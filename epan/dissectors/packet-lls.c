@@ -293,7 +293,10 @@ proto_reg_handoff_lls(void)
     lls_handle = create_dissector_handle(dissect_lls, proto_lls);
     xml_handle = find_dissector_add_dependency("xml", proto_lls);
     cms_handle = find_dissector_add_dependency("cms", proto_lls);
-    dissector_add_uint_with_preference("udp.port", LLS_PORT, lls_handle);
+    /* ATSC 3.0 fork: packet-atsc3-lls.c owns LLS_PORT by default (it also sets up
+     * ROUTE/MMTP conversations from the SLT); this dissector stays available
+     * through Decode As. */
+    dissector_add_for_decode_as_with_preference("udp.port", lls_handle);
 
 }
 

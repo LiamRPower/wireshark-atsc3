@@ -259,6 +259,70 @@ if(BUILD_udpdump)
 	add_dependencies(extcaps udpdump)
 endif()
 
+if(BUILD_hdhomerun_alp)
+	set(libhdhomerun_FILES
+		libhdhomerun/hdhomerun_discover.c
+		libhdhomerun/hdhomerun_pkt.c
+		libhdhomerun/hdhomerun_debug.c
+		libhdhomerun/hdhomerun_channels.c
+		libhdhomerun/hdhomerun_device.c
+		libhdhomerun/hdhomerun_channelscan.c
+		libhdhomerun/hdhomerun_control.c
+		libhdhomerun/hdhomerun_video.c
+		libhdhomerun/hdhomerun_sock.c
+		libhdhomerun/fixups_strnstr.c
+	)
+	set(hdhomerun_alp_LIBS
+		extcap-base
+		wsutil
+		writecap
+		${CMAKE_DL_LIBS}
+		${SOCKET_LIBRARY}
+	)
+	if(WIN32)
+		# Local interface detection, as upstream's Makefile chooses it
+		list(APPEND libhdhomerun_FILES
+			libhdhomerun/hdhomerun_os_windows.c
+			libhdhomerun/hdhomerun_sock_windows.c
+			libhdhomerun/hdhomerun_sock_netdevice.c
+		)
+		# GetAdaptersInfo
+		list(APPEND hdhomerun_alp_LIBS iphlpapi)
+	else()
+		list(APPEND libhdhomerun_FILES
+			libhdhomerun/hdhomerun_os_posix.c
+			libhdhomerun/hdhomerun_sock_posix.c
+		)
+		if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+			list(APPEND libhdhomerun_FILES libhdhomerun/hdhomerun_sock_netlink.c)
+		else()
+			list(APPEND libhdhomerun_FILES libhdhomerun/hdhomerun_sock_getifaddrs.c)
+		endif()
+		find_package(Threads REQUIRED)
+		list(APPEND hdhomerun_alp_LIBS Threads::Threads)
+	endif()
+	if(HAVE_LIBCURL)
+		list(APPEND hdhomerun_alp_LIBS CURL::libcurl)
+	endif()
+	# Third-party libhdhomerun code: don't hold it to Wireshark's warning set.
+	set_source_files_properties(${libhdhomerun_FILES} PROPERTIES COMPILE_OPTIONS "-w")
+
+	foreach(_hdhr_extcap hdhomerun_alp hdhomerun_alp_manual_ip)
+		string(REPLACE "_" "-" _hdhr_src "${_hdhr_extcap}")
+		set_executable_resources(${_hdhr_extcap} "${_hdhr_extcap}")
+		add_executable(${_hdhr_extcap}
+			${_hdhr_src}.c
+			${libhdhomerun_FILES}
+			../app/wireshark_flavor.c
+		)
+		set_extcap_executable_properties(${_hdhr_extcap})
+		target_link_libraries(${_hdhr_extcap} ${hdhomerun_alp_LIBS})
+		target_include_directories(${_hdhr_extcap} SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+		install(TARGETS ${_hdhr_extcap} RUNTIME DESTINATION ${EXTCAP_INSTALL_LIBDIR})
+		add_dependencies(extcaps ${_hdhr_extcap})
+	endforeach()
+endif()
+
 if(BUILD_randpktdump)
 	set(randpktdump_LIBS
 		extcap-base

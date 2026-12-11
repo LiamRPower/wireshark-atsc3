@@ -1712,6 +1712,19 @@ ws_find_package(ILBC ENABLE_ILBC HAVE_ILBC)
 
 ws_find_package(OPUS ENABLE_OPUS HAVE_OPUS)
 
+# ATSC 3.0: libcurl for the hdhomerun_alp extcaps (A/360 LLS signature
+# validation uses GnuTLS, found above). Homebrew installs curl keg-only.
+if(APPLE AND NOT CURL_ROOT)
+	execute_process(COMMAND brew --prefix curl
+		RESULT_VARIABLE _brew_curl_result
+		OUTPUT_VARIABLE _brew_curl_prefix
+		OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+	if(_brew_curl_result EQUAL 0 AND EXISTS "${_brew_curl_prefix}")
+		set(CURL_ROOT "${_brew_curl_prefix}")
+	endif()
+endif()
+ws_find_package(CURL ENABLE_LIBCURL HAVE_LIBCURL)
+
 if (BUILD_stratoshark)
 	# libsinsp+libscap, required for falco-events
 	ws_find_package(Sinsp ENABLE_SINSP HAVE_SINSP "0.17.1")

@@ -807,12 +807,14 @@ proto_register_alp(void)
     proto_alp = proto_register_protocol("ATSC Link-Layer Protocol", "ALP", "alp");
     proto_register_field_array(proto_alp, hf, array_length(hf));
     proto_register_subtree_array(ett, array_length(ett));
+
+    /* Named so tunnel dissectors (e.g. ATSC 3.0 STLTP) can hand ALP packets to it */
+    alp_handle = register_dissector("alp", dissect_alp, proto_alp);
 }
 
 void
 proto_reg_handoff_alp(void)
 {
-    alp_handle = create_dissector_handle(dissect_alp, proto_alp);
     dissector_add_uint("wtap_encap", WTAP_ENCAP_ATSC_ALP, alp_handle);
 
     ip_handle = find_dissector("ip");
