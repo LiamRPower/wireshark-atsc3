@@ -1,4 +1,5 @@
-/* dissector_tables_view.h
+/** @file
+ *
  * Tree view of Dissector Table data.
  *
  * Wireshark - Network traffic analyzer
@@ -14,26 +15,25 @@
 #include <config.h>
 #include <QTreeView>
 
+/**
+ * @brief A tree view widget specifically designed for displaying dissector tables.
+ */
 class DissectorTablesTreeView : public QTreeView
 {
     Q_OBJECT
 public:
+    /**
+     * @brief Constructs a new DissectorTablesTreeView.
+     * @param parent The parent widget, defaults to 0.
+     */
     DissectorTablesTreeView(QWidget *parent = 0);
 
 protected slots:
-    void currentChanged(const QModelIndex &current, const QModelIndex &previous);
+    /**
+     * @brief Slot triggered when the currently selected item in the view changes.
+     * @param current The newly selected model index.
+     * @param previous The previously selected model index.
+     */
+    void currentChanged(const QModelIndex &current, const QModelIndex &previous) override;
 };
 #endif // DISSECTOR_TABLES_VIEW_H
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

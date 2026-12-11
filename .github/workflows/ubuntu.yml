@@ -5,12 +5,14 @@ on: [push]
 jobs:
   ubuntu:
     name: Build & Test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v2
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Install deps
-        run: sudo tools/debian-setup.sh --install-optional --install-test-deps --install-deb-deps python3-pip -y
+        run: sudo tools/os_setup/debian-setup.sh --install-all python3-pip -y
       - name: Mkdir
         run: mkdir build
       - name: Cmake
@@ -22,26 +24,31 @@ jobs:
       - name: Build test-programs
         run: ninja test-programs
         working-directory: build
-      - name: Set up Python 3.8
-        uses: actions/setup-python@v1
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v6
         with:
-          python-version: 3.8
-# jjustman-2022-09-13 - disable tests
-#      - name: Install pytest
-#        run: pip install pytest pytest-xdist
-#      - name: Run tests
-#        env:
-#          PYTEST_ADDOPTS: --skip-missing-programs=rawshark
-#        run: pytest
-#        working-directory: build
+          python-version: "3.10"
+      - name: Install pytest
+        run: pip install pytest pytest-xdist
+      - name: Run tests
+        run: pytest
+        working-directory: build
       - name: Build debian pkg
-        run: dpkg-buildpackage -b -us -uc -jauto
+        run: |
+          ln --symbolic --no-dereference --force packaging/debian
+          # Ignore changed symbols (on development branch).
+          export DPKG_GENSYMBOLS_CHECK_LEVEL=0
+          tools/make-version.py --set-release .
+          export DEB_BUILD_OPTIONS="nocheck parallel=$(( $(getconf _NPROCESSORS_ONLN) + 2 ))"
+          export DH_QUIET=1
+          export MAKEFLAGS=--silent
+          dpkg-buildpackage -b -us -uc -jauto
       - name: Move deb packages
         run: |
           mkdir deb
           mv ../*.deb deb
       - name: Upload deb packages
-        uses: actions/upload-artifact@v1
+        uses: actions/upload-artifact@v6
         with:
           name: packages
           path: deb

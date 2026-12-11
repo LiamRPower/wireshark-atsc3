@@ -9,11 +9,14 @@
  */
 
 #include "config.h"
-#include <errno.h>
-#include <string.h>
-#include "wtap-int.h"
-#include "file_wrappers.h"
 #include "visual.h"
+
+#include <string.h>
+
+#include <wsutil/pint.h>
+
+#include "wtap_module.h"
+#include "file_wrappers.h"
 
 /*
  * A Visual Networks traffic capture file contains three sections. The
@@ -51,16 +54,16 @@ static const char visual_magic[] = {
 /* This structure is used to extract information */
 struct visual_file_hdr
 {
-    guint32 num_pkts;           /* Number of packets in the file */
-    guint32 start_time;         /* Capture start time in PC format */
-    guint16 media_type;         /* IANA ifType of packet source */
-    guint16 max_length;         /* Max allowable stored packet length */
-    guint16 file_flags;         /* File type flags */
+    uint32_t num_pkts;           /* Number of packets in the file */
+    uint32_t start_time;         /* Capture start time in PC format */
+    uint16_t media_type;         /* IANA ifType of packet source */
+    uint16_t max_length;         /* Max allowable stored packet length */
+    uint16_t file_flags;         /* File type flags */
                                 /*   Bit 0 indicates indexes present */
-    guint16 file_version;       /* Version number of this file format */
-    guint32 media_speed;        /* ifSpeed of packet source in bits/sec. */
-    guint16 media_param;        /* Media-specific extra parameter. */
-    char    RESERVED_[102];     /* MUST BE ALL ZEROS FOR FUTURE COMPATABILITY */
+    uint16_t file_version;       /* Version number of this file format */
+    uint32_t media_speed;        /* ifSpeed of packet source in bits/sec. */
+    uint16_t media_param;        /* Media-specific extra parameter. */
+    char    RESERVED_[102];     /* MUST BE ALL ZEROS FOR FUTURE COMPATIBILITY */
     char    description[64];    /* File description (null terminated) */
 };
 
@@ -78,12 +81,12 @@ struct visual_file_hdr
 /* This structure is used to extract information */
 struct visual_pkt_hdr
 {
-    guint32 ts_delta;           /* Time stamp - msecs since start of capture */
-    guint16 orig_len;           /* Actual length of packet */
-    guint16 incl_len;           /* Number of octets captured in file */
-    guint32 status;             /* Packet status flags (media specific) */
-    guint8  encap_hint;         /* Encapsulation type hint */
-    guint8  encap_skip;         /* Number of bytes to skip before decoding */
+    uint32_t ts_delta;           /* Time stamp - msecs since start of capture */
+    uint16_t orig_len;           /* Actual length of packet */
+    uint16_t incl_len;           /* Number of octets captured in file */
+    uint32_t status;             /* Packet status flags (media specific) */
+    uint8_t encap_hint;         /* Encapsulation type hint */
+    uint8_t encap_skip;         /* Number of bytes to skip before decoding */
     char    RESERVED_[6];       /* RESERVED - must be zero */
 };
 
@@ -91,14 +94,14 @@ struct visual_pkt_hdr
 /* This structure is used to extract information */
 struct visual_atm_hdr
 {
-   guint16 vpi;           /* 4 bits of zeros; 12 bits of ATM VPI */
-   guint16 vci;           /* ATM VCI */
-   guint8  info;          /* 4 bits version; 3 bits unused-zero; 1 bit direction */
-   guint8  category;      /* indicates type of traffic. 4 bits of status + 4 bits of type */
-   guint16 cell_count;    /* number of cells that make up this pdu */
-   guint32 data_length;   /* PDU data length for AAL-5 PDUs, all others - cellcount * 48 */
-   guint32 ts_secs;       /* seonds value of sysUpTime when the last cell of this PDU was captured */
-   guint32 ts_nsec;       /* nanoseonds value of sysUpTime when the last cell of this PDU was captured */
+   uint16_t vpi;           /* 4 bits of zeros; 12 bits of ATM VPI */
+   uint16_t vci;           /* ATM VCI */
+   uint8_t info;          /* 4 bits version; 3 bits unused-zero; 1 bit direction */
+   uint8_t category;      /* indicates type of traffic. 4 bits of status + 4 bits of type */
+   uint16_t cell_count;    /* number of cells that make up this pdu */
+   uint32_t data_length;   /* PDU data length for AAL-5 PDUs, all others - cellcount * 48 */
+   uint32_t ts_secs;       /* seconds value of sysUpTime when the last cell of this PDU was captured */
+   uint32_t ts_nsec;       /* nanoseconds value of sysUpTime when the last cell of this PDU was captured */
 
 };
 
@@ -127,8 +130,8 @@ struct visual_atm_hdr
 /* Additional information for reading Visual files */
 struct visual_read_info
 {
-    guint32 num_pkts;           /* Number of pkts in the file */
-    guint32 current_pkt;        /* Next packet to be read */
+    uint32_t num_pkts;           /* Number of pkts in the file */
+    uint32_t current_pkt;        /* Next packet to be read */
     time_t  start_time;         /* Capture start time in seconds */
 };
 
@@ -136,29 +139,34 @@ struct visual_read_info
 /* Additional information for writing Visual files */
 struct visual_write_info
 {
-    time_t  start_time;         /* Capture start time in seconds */
+    uint32_t start_time;         /* Capture start time in seconds */
     int     index_table_index;  /* Index of the next index entry */
     int     index_table_size;   /* Allocated size of the index table */
-    guint32 * index_table;      /* File offsets for the packets */
-    guint32 next_offset;        /* Offset of next packet */
+    uint32_t * index_table;      /* File offsets for the packets */
+    uint32_t next_offset;        /* Offset of next packet */
 };
 
 
 /* Local functions to handle file reads and writes */
-static gboolean visual_read(wtap *wth, wtap_rec *rec, Buffer *buf,
-    int *err, gchar **err_info, gint64 *data_offset);
-static gboolean visual_seek_read(wtap *wth, gint64 seek_off,
-    wtap_rec *rec, Buffer *buf, int *err, gchar **err_info);
-static gboolean visual_read_packet(wtap *wth, FILE_T fh,
-    wtap_rec *rec, Buffer *buf, int *err, gchar **err_info);
-static gboolean visual_dump(wtap_dumper *wdh, const wtap_rec *rec,
-    const guint8 *pd, int *err, gchar **err_info);
-static gboolean visual_dump_finish(wtap_dumper *wdh, int *err);
+static bool visual_read(wtap *wth, wtap_rec *rec, int *err,
+    char **err_info, int64_t *data_offset);
+static bool visual_seek_read(wtap *wth, int64_t seek_off, wtap_rec *rec,
+    int *err, char **err_info);
+static bool visual_read_packet(wtap *wth, FILE_T fh, wtap_rec *rec,
+    int *err, char **err_info);
+static bool visual_dump(wtap_dumper *wdh, const wtap_rec *rec,
+    int *err, char **err_info);
+static bool visual_dump_finish(wtap_dumper *wdh, int *err,
+    char **err_info);
 static void visual_dump_free(wtap_dumper *wdh);
+
+static int visual_file_type_subtype = -1;
+
+void register_visual(void);
 
 
 /* Open a file for reading */
-wtap_open_return_val visual_open(wtap *wth, int *err, gchar **err_info)
+wtap_open_return_val visual_open(wtap *wth, int *err, char **err_info)
 {
     char magic[sizeof visual_magic];
     struct visual_file_hdr vfile_hdr;
@@ -184,11 +192,11 @@ wtap_open_return_val visual_open(wtap *wth, int *err, gchar **err_info)
     }
 
     /* Verify the file version is known */
-    vfile_hdr.file_version = pletoh16(&vfile_hdr.file_version);
+    vfile_hdr.file_version = pletohu16(&vfile_hdr.file_version);
     if (vfile_hdr.file_version != 1)
     {
         *err = WTAP_ERR_UNSUPPORTED;
-        *err_info = g_strdup_printf("visual: file version %u unsupported", vfile_hdr.file_version);
+        *err_info = ws_strdup_printf("visual: file version %u unsupported", vfile_hdr.file_version);
         return WTAP_OPEN_ERROR;
     }
 
@@ -200,7 +208,7 @@ wtap_open_return_val visual_open(wtap *wth, int *err, gchar **err_info)
        the first packet is read.
 
        XXX - should we use WTAP_ENCAP_PER_PACKET for that? */
-    switch (pletoh16(&vfile_hdr.media_type))
+    switch (pletohu16(&vfile_hdr.media_type))
     {
     case  6:    /* ethernet-csmacd */
         encap = WTAP_ENCAP_ETHERNET;
@@ -229,15 +237,15 @@ wtap_open_return_val visual_open(wtap *wth, int *err, gchar **err_info)
 
     default:
         *err = WTAP_ERR_UNSUPPORTED;
-        *err_info = g_strdup_printf("visual: network type %u unknown or unsupported",
+        *err_info = ws_strdup_printf("visual: network type %u unknown or unsupported",
                                      vfile_hdr.media_type);
         return WTAP_OPEN_ERROR;
     }
 
     /* Fill in the wiretap struct with data from the file header */
-    wth->file_type_subtype = WTAP_FILE_TYPE_SUBTYPE_VISUAL_NETWORKS;
+    wth->file_type_subtype = visual_file_type_subtype;
     wth->file_encap = encap;
-    wth->snapshot_length = pletoh16(&vfile_hdr.max_length);
+    wth->snapshot_length = pletohu16(&vfile_hdr.max_length);
 
     /* Set up the pointers to the handlers for this file type */
     wth->subtype_read = visual_read;
@@ -245,11 +253,19 @@ wtap_open_return_val visual_open(wtap *wth, int *err, gchar **err_info)
     wth->file_tsprec = WTAP_TSPREC_MSEC;
 
     /* Add Visual-specific information to the wiretap struct for later use. */
-    visual = (struct visual_read_info *)g_malloc(sizeof(struct visual_read_info));
+    visual = g_new(struct visual_read_info, 1);
     wth->priv = (void *)visual;
-    visual->num_pkts = pletoh32(&vfile_hdr.num_pkts);
-    visual->start_time = pletoh32(&vfile_hdr.start_time);
+    visual->num_pkts = pletohu32(&vfile_hdr.num_pkts);
+    visual->start_time = pletohu32(&vfile_hdr.start_time);
     visual->current_pkt = 1;
+
+    /*
+     * Add an IDB; we don't know how many interfaces were
+     * involved, so we just say one interface, about which
+     * we only know the link-layer type, snapshot length,
+     * and time stamp resolution.
+     */
+    wtap_add_generated_idb(wth);
 
     return WTAP_OPEN_MINE;
 }
@@ -259,8 +275,8 @@ wtap_open_return_val visual_open(wtap *wth, int *err, gchar **err_info)
    in a loop to sequentially read the entire file one time.  After
    the file has been read once, any Future access to the packets is
    done through seek_read. */
-static gboolean visual_read(wtap *wth, wtap_rec *rec, Buffer *buf,
-    int *err, gchar **err_info, gint64 *data_offset)
+static bool visual_read(wtap *wth, wtap_rec *rec, int *err,
+    char **err_info, int64_t *data_offset)
 {
     struct visual_read_info *visual = (struct visual_read_info *)wth->priv;
 
@@ -270,64 +286,64 @@ static gboolean visual_read(wtap *wth, wtap_rec *rec, Buffer *buf,
     if (visual->current_pkt > visual->num_pkts)
     {
         *err = 0;   /* it's just an EOF, not an error */
-        return FALSE;
+        return false;
     }
     visual->current_pkt++;
 
     *data_offset = file_tell(wth->fh);
 
-    return visual_read_packet(wth, wth->fh, rec, buf, err, err_info);
+    return visual_read_packet(wth, wth->fh, rec, err, err_info);
 }
 
 /* Read packet header and data for random access. */
-static gboolean visual_seek_read(wtap *wth, gint64 seek_off,
-    wtap_rec *rec, Buffer *buf, int *err, gchar **err_info)
+static bool visual_seek_read(wtap *wth, int64_t seek_off, wtap_rec *rec,
+    int *err, char **err_info)
 {
     /* Seek to the packet header */
     if (file_seek(wth->random_fh, seek_off, SEEK_SET, err) == -1)
-        return FALSE;
+        return false;
 
     /* Read the packet. */
-    if (!visual_read_packet(wth, wth->random_fh, rec, buf, err, err_info)) {
+    if (!visual_read_packet(wth, wth->random_fh, rec, err, err_info)) {
         if (*err == 0)
             *err = WTAP_ERR_SHORT_READ;
-        return FALSE;
+        return false;
     }
-    return TRUE;
+    return true;
 }
 
-static gboolean
-visual_read_packet(wtap *wth, FILE_T fh, wtap_rec *rec,
-        Buffer *buf, int *err, gchar **err_info)
+static bool visual_read_packet(wtap *wth, FILE_T fh, wtap_rec *rec,
+    int *err, char **err_info)
 {
     struct visual_read_info *visual = (struct visual_read_info *)wth->priv;
     struct visual_pkt_hdr vpkt_hdr;
-    guint32 packet_size;
+    uint32_t packet_size;
     struct visual_atm_hdr vatm_hdr;
-    guint32 relmsecs;
-    guint32 packet_status;
-    guint8 *pd;
+    uint32_t relmsecs;
+    uint32_t packet_status;
+    const uint8_t *pd;
 
     /* Read the packet header. */
     if (!wtap_read_bytes_or_eof(fh, &vpkt_hdr, (unsigned int)sizeof vpkt_hdr, err, err_info))
     {
-        return FALSE;
+        return false;
     }
 
     /* Get the included length of data. This includes extra headers + payload */
-    packet_size = pletoh16(&vpkt_hdr.incl_len);
+    packet_size = pletohu16(&vpkt_hdr.incl_len);
 
-    rec->rec_type = REC_TYPE_PACKET;
+    wtap_setup_packet_rec(rec, wth->file_encap);
+    rec->block = wtap_block_create(WTAP_BLOCK_PACKET);
     rec->presence_flags = WTAP_HAS_TS|WTAP_HAS_CAP_LEN;
 
     /* Set the packet time and length. */
-    relmsecs = pletoh32(&vpkt_hdr.ts_delta);
+    relmsecs = pletohu32(&vpkt_hdr.ts_delta);
     rec->ts.secs = visual->start_time + relmsecs/1000;
     rec->ts.nsecs = (relmsecs % 1000)*1000000;
 
-    rec->rec_header.packet_header.len = pletoh16(&vpkt_hdr.orig_len);
+    rec->rec_header.packet_header.len = pletohu16(&vpkt_hdr.orig_len);
 
-    packet_status = pletoh32(&vpkt_hdr.status);
+    packet_status = pletohu32(&vpkt_hdr.status);
 
     /* Do encapsulation-specific processing.
 
@@ -339,7 +355,7 @@ visual_read_packet(wtap *wth, FILE_T fh, wtap_rec *rec,
        payload save to fail since then captured len != orig len.
 
        We adjust the original length to remove the FCS bytes we counted based
-       on the file encapsualtion type.  The only downside to this fix is
+       on the file encapsulation type.  The only downside to this fix is
        throughput calculations will be slightly lower as it won't include
        the FCS bytes.  However, as noted, that problem also exists with
        other capture formats.
@@ -355,9 +371,9 @@ visual_read_packet(wtap *wth, FILE_T fh, wtap_rec *rec,
         if (rec->rec_header.packet_header.len < 4)
         {
             *err = WTAP_ERR_BAD_FILE;
-            *err_info = g_strdup_printf("visual: Ethernet packet has %u-byte original packet, less than the FCS length",
+            *err_info = ws_strdup_printf("visual: Ethernet packet has %u-byte original packet, less than the FCS length",
                         rec->rec_header.packet_header.len);
-            return FALSE;
+            return false;
         }
         rec->rec_header.packet_header.len -= 4;
 
@@ -371,20 +387,20 @@ visual_read_packet(wtap *wth, FILE_T fh, wtap_rec *rec,
         if (rec->rec_header.packet_header.len < 2)
         {
             *err = WTAP_ERR_BAD_FILE;
-            *err_info = g_strdup_printf("visual: Cisco HDLC packet has %u-byte original packet, less than the FCS length",
+            *err_info = ws_strdup_printf("visual: Cisco HDLC packet has %u-byte original packet, less than the FCS length",
                         rec->rec_header.packet_header.len);
-            return FALSE;
+            return false;
         }
         rec->rec_header.packet_header.len -= 2;
 
-        rec->rec_header.packet_header.pseudo_header.p2p.sent = (packet_status & PS_SENT) ? TRUE : FALSE;
+        rec->rec_header.packet_header.pseudo_header.p2p.sent = (packet_status & PS_SENT) ? true : false;
         break;
 
     case WTAP_ENCAP_PPP_WITH_PHDR:
         /* No FCS.
            XXX - true?  Note that PPP can negotiate no FCS, a 2-byte FCS,
            or a 4-byte FCS. */
-        rec->rec_header.packet_header.pseudo_header.p2p.sent = (packet_status & PS_SENT) ? TRUE : FALSE;
+        rec->rec_header.packet_header.pseudo_header.p2p.sent = (packet_status & PS_SENT) ? true : false;
         break;
 
     case WTAP_ENCAP_FRELAY_WITH_PHDR:
@@ -392,9 +408,9 @@ visual_read_packet(wtap *wth, FILE_T fh, wtap_rec *rec,
         if (rec->rec_header.packet_header.len < 2)
         {
             *err = WTAP_ERR_BAD_FILE;
-            *err_info = g_strdup_printf("visual: Frame Relay packet has %u-byte original packet, less than the FCS length",
+            *err_info = ws_strdup_printf("visual: Frame Relay packet has %u-byte original packet, less than the FCS length",
                         rec->rec_header.packet_header.len);
-            return FALSE;
+            return false;
         }
         rec->rec_header.packet_header.len -= 2;
 
@@ -407,9 +423,9 @@ visual_read_packet(wtap *wth, FILE_T fh, wtap_rec *rec,
         if (rec->rec_header.packet_header.len < 2)
         {
             *err = WTAP_ERR_BAD_FILE;
-            *err_info = g_strdup_printf("visual: Frame Relay packet has %u-byte original packet, less than the FCS length",
+            *err_info = ws_strdup_printf("visual: Frame Relay packet has %u-byte original packet, less than the FCS length",
                         rec->rec_header.packet_header.len);
-            return FALSE;
+            return false;
         }
         rec->rec_header.packet_header.len -= 2;
 
@@ -425,13 +441,13 @@ visual_read_packet(wtap *wth, FILE_T fh, wtap_rec *rec,
            process it. */
         if (!wtap_read_bytes(fh, &vatm_hdr, (unsigned int)sizeof vatm_hdr, err, err_info))
         {
-            return FALSE;
+            return false;
         }
 
         /* Remove ATM header from length of included bytes in capture, as
            this header was appended by the processor doing the packet
            reassembly, and was not transmitted across the wire */
-        packet_size -= (guint32)sizeof vatm_hdr;
+        packet_size -= (uint32_t)sizeof vatm_hdr;
 
         /* Set defaults */
         rec->rec_header.packet_header.pseudo_header.atm.type = TRAF_UNKNOWN;
@@ -465,7 +481,7 @@ visual_read_packet(wtap *wth, FILE_T fh, wtap_rec *rec,
         case VN_AAL5:
             rec->rec_header.packet_header.pseudo_header.atm.aal = AAL_5;
             rec->rec_header.packet_header.pseudo_header.atm.type = TRAF_LLCMX;
-            rec->rec_header.packet_header.pseudo_header.atm.aal5t_len = pntoh32(&vatm_hdr.data_length);
+            rec->rec_header.packet_header.pseudo_header.atm.aal5t_len = pntohu32(&vatm_hdr.data_length);
             break;
 
         case VN_OAM:
@@ -481,9 +497,9 @@ visual_read_packet(wtap *wth, FILE_T fh, wtap_rec *rec,
             rec->rec_header.packet_header.pseudo_header.atm.aal = AAL_UNKNOWN;
             break;
         }
-        rec->rec_header.packet_header.pseudo_header.atm.vpi = pntoh16(&vatm_hdr.vpi) & 0x0FFF;
-        rec->rec_header.packet_header.pseudo_header.atm.vci = pntoh16(&vatm_hdr.vci);
-        rec->rec_header.packet_header.pseudo_header.atm.cells = pntoh16(&vatm_hdr.cell_count);
+        rec->rec_header.packet_header.pseudo_header.atm.vpi = pntohu16(&vatm_hdr.vpi) & 0x0FFF;
+        rec->rec_header.packet_header.pseudo_header.atm.vci = pntohu16(&vatm_hdr.vci);
+        rec->rec_header.packet_header.pseudo_header.atm.cells = pntohu16(&vatm_hdr.cell_count);
 
         /* Using bit value of 1 (DCE -> DTE) to indicate From Network */
         rec->rec_header.packet_header.pseudo_header.atm.channel = vatm_hdr.info & FROM_NETWORK;
@@ -491,8 +507,13 @@ visual_read_packet(wtap *wth, FILE_T fh, wtap_rec *rec,
 
     /* Not sure about token ring. Just leaving alone for now. */
     case WTAP_ENCAP_TOKEN_RING:
-    default:
         break;
+
+    default:
+        *err = WTAP_ERR_INTERNAL;
+        *err_info = ws_strdup_printf("visual: Unknown per-file encapsulation %d",
+                    wth->file_encap);
+        return false;
     }
 
     rec->rec_header.packet_header.caplen = packet_size;
@@ -503,14 +524,14 @@ visual_read_packet(wtap *wth, FILE_T fh, wtap_rec *rec,
         /* Probably a corrupt capture file; don't blow up trying
           to allocate space for an immensely-large packet. */
         *err = WTAP_ERR_BAD_FILE;
-        *err_info = g_strdup_printf("visual: File has %u-byte packet, bigger than maximum of %u",
+        *err_info = ws_strdup_printf("visual: File has %u-byte packet, bigger than maximum of %u",
             packet_size, WTAP_MAX_PACKET_SIZE_STANDARD);
-        return FALSE;
+        return false;
     }
 
     /* Read the packet data */
-    if (!wtap_read_packet_bytes(fh, buf, packet_size, err, err_info))
-        return FALSE;
+    if (!wtap_read_bytes_buffer(fh, &rec->data, packet_size, err, err_info))
+        return false;
 
     if (wth->file_encap == WTAP_ENCAP_CHDLC_WITH_PHDR)
     {
@@ -530,7 +551,7 @@ visual_read_packet(wtap *wth, FILE_T fh, wtap_rec *rec,
            be configured for auto-detect, in which case the encapsulation
            hint is 13, and the encapsulation must be guessed from the
            packet contents.  Auto-detect is the default. */
-        pd = ws_buffer_start_ptr(buf);
+        pd = ws_buffer_start_ptr(&rec->data);
 
         /* If PPP is specified in the encap hint, then use that */
         if (vpkt_hdr.encap_hint == 14)
@@ -561,13 +582,13 @@ visual_read_packet(wtap *wth, FILE_T fh, wtap_rec *rec,
         }
     }
 
-    return TRUE;
+    return true;
 }
 
 /* Check for media types that may be written in Visual file format.
    Returns 0 if the specified encapsulation type is supported,
    an error indication otherwise. */
-int visual_dump_can_write_encap(int encap)
+static int visual_dump_can_write_encap(int encap)
 {
     /* Per-packet encapsulations aren't supported. */
     if (encap == WTAP_ENCAP_PER_PACKET)
@@ -591,9 +612,9 @@ int visual_dump_can_write_encap(int encap)
 
 
 /* Open a file for writing.
-   Returns TRUE on success, FALSE on failure; sets "*err" to an
+   Returns true on success, false on failure; sets "*err" to an
    error code on failure */
-gboolean visual_dump_open(wtap_dumper *wdh, int *err)
+static bool visual_dump_open(wtap_dumper *wdh, int *err, char **err_info _U_)
 {
     struct visual_write_info *visual;
 
@@ -603,7 +624,7 @@ gboolean visual_dump_open(wtap_dumper *wdh, int *err)
 
     /* Create a struct to hold file information for the duration
        of the write */
-    visual = (struct visual_write_info *)g_malloc(sizeof(struct visual_write_info));
+    visual = g_new(struct visual_write_info, 1);
     wdh->priv = (void *)visual;
     visual->index_table_index = 0;
     visual->index_table_size = 1024;
@@ -614,49 +635,50 @@ gboolean visual_dump_open(wtap_dumper *wdh, int *err)
        just skip over it for now.  It will be created after all
        of the packets have been written. */
     if (wtap_dump_file_seek(wdh, CAPTUREFILE_HEADER_SIZE, SEEK_SET, err) == -1)
-        return FALSE;
+        return false;
 
-    return TRUE;
+    return true;
 }
 
 
 /* Write a packet to a Visual dump file.
-   Returns TRUE on success, FALSE on failure. */
-static gboolean visual_dump(wtap_dumper *wdh, const wtap_rec *rec,
-    const guint8 *pd, int *err, gchar **err_info _U_)
+   Returns true on success, false on failure. */
+static bool visual_dump(wtap_dumper *wdh, const wtap_rec *rec,
+    int *err, char **err_info _U_)
 {
     const union wtap_pseudo_header *pseudo_header = &rec->rec_header.packet_header.pseudo_header;
     struct visual_write_info * visual = (struct visual_write_info *)wdh->priv;
     struct visual_pkt_hdr vpkt_hdr = {0};
     size_t hdr_size = sizeof vpkt_hdr;
-    guint delta_msec;
-    guint32 packet_status;
+    unsigned delta_msec;
+    uint32_t packet_status;
 
     /* We can only write packet records. */
     if (rec->rec_type != REC_TYPE_PACKET) {
         *err = WTAP_ERR_UNWRITABLE_REC_TYPE;
-        return FALSE;
+        *err_info = wtap_unwritable_rec_type_err_string(rec);
+        return false;
     }
 
     /*
      * Make sure this packet doesn't have a link-layer type that
      * differs from the one for the file.
      */
-    if (wdh->encap != rec->rec_header.packet_header.pkt_encap) {
+    if (wdh->file_encap != rec->rec_header.packet_header.pkt_encap) {
         *err = WTAP_ERR_ENCAP_PER_PACKET_UNSUPPORTED;
-        return FALSE;
+        return false;
     }
 
     /* Don't write anything we're not willing to read. */
     if (rec->rec_header.packet_header.caplen > WTAP_MAX_PACKET_SIZE_STANDARD) {
         *err = WTAP_ERR_PACKET_TOO_LARGE;
-        return FALSE;
+        return false;
     }
 
     /* If the visual structure was never allocated then nothing useful
        can be done. */
     if (visual == 0)
-        return FALSE;
+        return false;
 
     /* Visual UpTime capture files have a capture start time in the
        file header.  Each packet has a capture time (in msec) relative
@@ -664,17 +686,27 @@ static gboolean visual_dump(wtap_dumper *wdh, const wtap_rec *rec,
        file start time. */
     if (visual->index_table_index == 0)
     {
-        /* This is the first packet.  Save its start time as the file time. */
-        visual->start_time = rec->ts.secs;
+        /*
+         * This is the first packet.  Save its start time as the file time.
+         *
+         * XXX - is the start time signed, or unsigned?  If it's signed,
+         * in which case we should check against INT32_MIN and INT32_MAX
+         * and make start_time a int32_t.
+         */
+        if (rec->ts.secs < 0 || rec->ts.secs > WTAP_NSTIME_32BIT_SECS_MAX) {
+            *err = WTAP_ERR_TIME_STAMP_NOT_SUPPORTED;
+            return false;
+        }
+        visual->start_time = (uint32_t)rec->ts.secs;
 
         /* Initialize the index table */
-        visual->index_table = (guint32 *)g_malloc(1024 * sizeof *visual->index_table);
+        visual->index_table = (uint32_t *)g_malloc(1024 * sizeof *visual->index_table);
         visual->index_table_size = 1024;
     }
 
     /* Calculate milliseconds since capture start. */
     delta_msec = rec->ts.nsecs / 1000000;
-    delta_msec += (guint32)((rec->ts.secs - visual->start_time) * 1000);
+    delta_msec += (uint32_t)((rec->ts.secs - visual->start_time) * 1000);
     vpkt_hdr.ts_delta = GUINT32_TO_LE(delta_msec);
 
     /* Fill in the length fields. */
@@ -682,7 +714,7 @@ static gboolean visual_dump(wtap_dumper *wdh, const wtap_rec *rec,
     vpkt_hdr.incl_len = GUINT16_TO_LE(rec->rec_header.packet_header.caplen);
 
     /* Fill in the encapsulation hint for the file's media type. */
-    switch (wdh->encap)
+    switch (wdh->file_encap)
     {
     case WTAP_ENCAP_ETHERNET:   /* Ethernet */
         vpkt_hdr.encap_hint = 2;
@@ -711,7 +743,7 @@ static gboolean visual_dump(wtap_dumper *wdh, const wtap_rec *rec,
        X.25 pseudo header.  It would probably be better to move this up
        into the phdr. */
     packet_status = 0;
-    switch (wdh->encap)
+    switch (wdh->file_encap)
     {
     case WTAP_ENCAP_CHDLC_WITH_PHDR:
         packet_status |= (pseudo_header->p2p.sent ? PS_SENT : 0x00);
@@ -727,33 +759,34 @@ static gboolean visual_dump(wtap_dumper *wdh, const wtap_rec *rec,
 
     /* Write the packet header. */
     if (!wtap_dump_file_write(wdh, &vpkt_hdr, hdr_size, err))
-        return FALSE;
+        return false;
 
     /* Write the packet data */
-    if (!wtap_dump_file_write(wdh, pd, rec->rec_header.packet_header.caplen, err))
-        return FALSE;
+    if (!wtap_dump_file_write(wdh, ws_buffer_start_ptr(&rec->data), rec->rec_header.packet_header.caplen, err))
+        return false;
 
     /* Store the frame offset in the index table. */
     if (visual->index_table_index >= visual->index_table_size)
     {
         /* End of table reached.  Reallocate with a larger size */
         visual->index_table_size *= 2;
-        visual->index_table = (guint32 *)g_realloc(visual->index_table,
+        visual->index_table = (uint32_t *)g_realloc(visual->index_table,
             visual->index_table_size * sizeof *visual->index_table);
     }
     visual->index_table[visual->index_table_index] = GUINT32_TO_LE(visual->next_offset);
 
     /* Update the table index and offset for the next frame. */
     visual->index_table_index++;
-    visual->next_offset += (guint32) hdr_size + rec->rec_header.packet_header.caplen;
+    visual->next_offset += (uint32_t) hdr_size + rec->rec_header.packet_header.caplen;
 
-    return TRUE;
+    return true;
 }
 
 
 /* Finish writing to a dump file.
-   Returns TRUE on success, FALSE on failure. */
-static gboolean visual_dump_finish(wtap_dumper *wdh, int *err)
+   Returns true on success, false on failure. */
+static bool visual_dump_finish(wtap_dumper *wdh, int *err,
+    char **err_info _U_)
 {
     struct visual_write_info * visual = (struct visual_write_info *)wdh->priv;
     size_t n_to_write;
@@ -764,7 +797,7 @@ static gboolean visual_dump_finish(wtap_dumper *wdh, int *err)
     /* If the visual structure was never allocated then nothing useful
        can be done. */
     if (visual == 0)
-        return FALSE;
+        return false;
 
     /* Write out the frame table at the end of the file. */
     if (visual->index_table)
@@ -774,19 +807,19 @@ static gboolean visual_dump_finish(wtap_dumper *wdh, int *err)
         if (!wtap_dump_file_write(wdh, visual->index_table, n_to_write, err))
         {
             visual_dump_free(wdh);
-            return FALSE;
+            return false;
         }
     }
 
     /* Write the magic number at the start of the file. */
     if (wtap_dump_file_seek(wdh, 0, SEEK_SET, err) == -1)
-        return FALSE;
+        return false;
     magicp = visual_magic;
     magic_size = sizeof visual_magic;
     if (!wtap_dump_file_write(wdh, magicp, magic_size, err))
     {
         visual_dump_free(wdh);
-        return FALSE;
+        return false;
     }
 
     vfile_hdr.num_pkts = GUINT32_TO_LE(visual->index_table_index);
@@ -794,10 +827,10 @@ static gboolean visual_dump_finish(wtap_dumper *wdh, int *err)
     vfile_hdr.max_length = GUINT16_TO_LE(65535);
     vfile_hdr.file_flags = GUINT16_TO_LE(1);  /* indexes are present */
     vfile_hdr.file_version = GUINT16_TO_LE(1);
-    g_strlcpy(vfile_hdr.description, "Wireshark file", 64);
+    (void) g_strlcpy(vfile_hdr.description, "Wireshark file", 64);
 
     /* Translate the encapsulation type */
-    switch (wdh->encap)
+    switch (wdh->file_encap)
     {
     case WTAP_ENCAP_ETHERNET:
         vfile_hdr.media_type = GUINT16_TO_LE(6);
@@ -826,12 +859,12 @@ static gboolean visual_dump_finish(wtap_dumper *wdh, int *err)
     if (!wtap_dump_file_write(wdh, &vfile_hdr, sizeof vfile_hdr, err))
     {
         visual_dump_free(wdh);
-        return FALSE;
+        return false;
     }
 
     /* Deallocate the file write data */
     visual_dump_free(wdh);
-    return TRUE;
+    return true;
 }
 
 
@@ -845,6 +878,31 @@ static void visual_dump_free(wtap_dumper *wdh)
         /* Free the index table memory. */
         g_free(visual->index_table);
     }
+}
+
+static const struct supported_block_type visual_blocks_supported[] = {
+    /*
+     * We support packet blocks, with no comments or other options.
+     */
+    { WTAP_BLOCK_PACKET, MULTIPLE_BLOCKS_SUPPORTED, NO_OPTIONS_SUPPORTED }
+};
+
+static const struct file_type_subtype_info visual_info = {
+    "Visual Networks traffic capture", "visual", NULL, NULL,
+    true, BLOCKS_SUPPORTED(visual_blocks_supported),
+    visual_dump_can_write_encap, visual_dump_open, NULL
+};
+
+void register_visual(void)
+{
+    visual_file_type_subtype = wtap_register_file_type_subtype(&visual_info);
+
+    /*
+     * Register name for backwards compatibility with the
+     * wtap_filetypes table in Lua.
+     */
+    wtap_register_backwards_compatibility_lua_name("VISUAL_NETWORKS",
+                                                   visual_file_type_subtype);
 }
 
 /*

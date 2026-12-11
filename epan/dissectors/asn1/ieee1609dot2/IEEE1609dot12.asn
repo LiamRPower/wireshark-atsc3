@@ -1,9 +1,10 @@
+-- https://standards.ieee.org/products-programs/regauth/psid/public/
 IEEE1609dot12
 
 DEFINITIONS AUTOMATIC TAGS ::= BEGIN
 	IMPORTS
 	Psid
-	FROM IEEE1609dot2BaseTypes {iso(1) identified-organization(3) ieee(111)
+	FROM Ieee1609Dot2BaseTypes {iso(1) identified-organization(3) ieee(111)
 	standards-association-numbered-series-standards(2) wave-stds(1609)
 	dot2(2) base(1) base-types(2)}
 	;
@@ -47,7 +48,8 @@ psid-ca-basic-services                                              Psid ::= 36 
 psid-den-basic-services                                             Psid ::= 37            -- ETSI-EN-302-637_3
 psid-misbehavior-reporting-for-common-applications                  Psid ::= 38            -- CAMP
 psid-vulnerable-road-users-safety-applications                      Psid ::= 39            -- SAE-DSRC-TC
--- 0x28 to 0x7E 0p28 to 0p7E Not allocated
+psid-avm-service                                                    Psid ::= 71            -- ETSI-TS-103-882
+-- 0x28 to 0x46, 0x48 to 0x7E Not allocated
 psid-testings                                                       Psid ::= 127           -- IEEE-P1609-WG
 psid-differential-gps-corrections-uncompressed                      Psid ::= 128           -- SAE-J2735
 psid-differential-gps-corrections-compressed                        Psid ::= 129           -- SAE-J2735
@@ -61,12 +63,21 @@ psid-peer-to-peer-distribution-of-security-management-information   Psid ::= 136
 psid-traffic-light-manoeuver-service                                Psid ::= 137           -- ISO-19091-ETSI-TS-103-301
 psid-road-and-lane-topology-service                                 Psid ::= 138           -- ISO-19091-ETSI-TS-103-301
 psid-infrastructure-to-vehicle-information-service                  Psid ::= 139           -- ISO-19321-ETSI-TS-103-301
-psid-traffic-light-control-service                                  Psid ::= 140           -- ISO-19091-ETSI-TS-103-301
+psid-traffic-light-control-requests-service                         Psid ::= 140           -- ISO-19091-ETSI-TS-103-301
 psid-geonetworking-management-communications                        Psid ::= 141           -- ETSI-EN-302-636-4-1
+psid-cooperative-automation-message                                 Psid ::= 142           -- SAE-J3268
+psid-v2x-based-fee-collection                                       Psid ::= 143           -- SAE-J3268
+psid-sensor-sharing-service                                         Psid ::= 144           -- SAE-J3268
+psid-maneuver-coordination-service                                  Psid ::= 145           -- SAE-J3268
+psid-certificate-revocation-list-application                        Psid ::= 256           -- IEEEE Std 1609.2 CAMP
+psid-traffic-light-control-status-service                           Psid ::= 637           -- ISO-19091-ETSI-TS-103-301
+psid-vru-awareness-basic-service                                    Psid ::= 638           -- ETSI-TS-103-300-3
+psid-collective-perception-service                                  Psid ::= 639           -- ETSI-TS-103-324
+psid-imz-basic-service                                              Psid ::= 640           -- ETSI-TS-103-724
+psid-mr-service                                                     Psid ::= 1618          -- ETSI-TS-103-759
+psid-poi-service                                                    Psid ::= 1619          -- ETSI-TS-103-916
 
 -- 0x8e to 0xFF 0p80-09 to 0p80-7F Not allocated
-
-psid-certificate-revocation-list-application                        Psid ::= 256           -- CAMP
 
 -- 0x01-01 to 0x3E-7F 0p80-81 to 0pBD-FF Not allocated
 -- 0x3E-80 to 0x40-1F 0pBE-00 to 0pBF-9F Reserved IEEE P1609 WG 416
@@ -93,6 +104,10 @@ psid-sra-private-applications-0x204084                              Psid ::= 211
 psid-sra-private-applications-0x204085                              Psid ::= 2113669       -- SRA, Inc,
 psid-sra-private-applications-0x204086                              Psid ::= 2113670       -- SRA, Inc,
 psid-sra-private-applications-0x204087                              Psid ::= 2113671       -- SRA, Inc,
+psid-traffic-signal-priority-status                                 Psid ::= 2113685       -- SAE-J3268
+psid-traffic-signal-request                                         Psid ::= 2113686       -- SAE-J3268
+psid-map-distribution                                               Psid ::= 2113687       -- SAE-J3268
+psid-road-weather-applications                                      Psid ::= 2113689       -- SAE-J3268
 psid-ipv6-routing                                                   Psid ::= 270549118     -- IEEE-Std-1609-3
 -- >4 bytes long its-aid/psid Not suported
 

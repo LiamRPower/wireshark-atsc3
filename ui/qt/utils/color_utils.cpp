@@ -8,26 +8,14 @@
  */
 
 #include <ui/qt/utils/color_utils.h>
-#include <ui/qt/utils/tango_colors.h>
-#include <ui/qt/wireshark_application.h>
+#include <ui/qt/utils/theme_manager.h>
+#include <ui/qt/utils/themes/color_math.h>
 
+#include <QAbstractItemView>
+#include <QApplication>
+#include <QPainter>
 #include <QPalette>
-
-// Colors we use in various parts of the UI.
-//
-// New colors should be chosen from tango_colors.h. The expert and hidden
-// colors come from the GTK+ UI and are grandfathered in.
-//
-// At some point we should probably make these configurable along with the
-// graph and sequence colors.
-
-const QColor ColorUtils::expert_color_comment    = QColor (0xb7, 0xf7, 0x74);        /* Green */
-const QColor ColorUtils::expert_color_chat       = QColor (0x80, 0xb7, 0xf7);        /* Light blue */
-const QColor ColorUtils::expert_color_note       = QColor (0xa0, 0xff, 0xff);        /* Bright turquoise */
-const QColor ColorUtils::expert_color_warn       = QColor (0xf7, 0xf2, 0x53);        /* Yellow */
-const QColor ColorUtils::expert_color_error      = QColor (0xff, 0x5c, 0x5c);        /* Pale red */
-const QColor ColorUtils::expert_color_foreground = QColor (0x00, 0x00, 0x00);        /* Black */
-const QColor ColorUtils::hidden_proto_item       = QColor (0x44, 0x44, 0x44);        /* Gray */
+#include <QStyle>
 
 ColorUtils::ColorUtils(QObject *parent) :
     QObject(parent)
@@ -89,105 +77,85 @@ QRgb ColorUtils::alphaBlend(const QBrush &brush1, const QBrush &brush2, qreal al
     return alphaBlend(brush1.color(), brush2.color(), alpha);
 }
 
-QList<QRgb> ColorUtils::graph_colors_;
-const QList<QRgb> ColorUtils::graphColors()
-{
-    if (graph_colors_.isEmpty()) {
-        // Available graph colors
-        // XXX - Add custom
-        graph_colors_ = QList<QRgb>()
-                << tango_aluminium_6 // Bar outline (use black instead)?
-                << tango_sky_blue_5
-                << tango_butter_6
-                << tango_chameleon_5
-                << tango_scarlet_red_5
-                << tango_plum_5
-                << tango_orange_6
-                << tango_aluminium_3
-                << tango_sky_blue_3
-                << tango_butter_3
-                << tango_chameleon_3
-                << tango_scarlet_red_3
-                << tango_plum_3
-                << tango_orange_3;
-    }
-    return graph_colors_;
-}
-
-QRgb ColorUtils::graphColor(int item)
-{
-    if (graph_colors_.isEmpty()) graphColors(); // Init list.
-    return graph_colors_[item % graph_colors_.size()];
-}
-
-QList<QRgb> ColorUtils::sequence_colors_;
-QRgb ColorUtils::sequenceColor(int item)
-{
-    if (sequence_colors_.isEmpty()) {
-        // Available sequence colors. Copied from gtk/graph_analysis.c.
-        // XXX - Add custom?
-        sequence_colors_ = QList<QRgb>()
-                << qRgb(144, 238, 144)
-                << qRgb(255, 160, 123)
-                << qRgb(255, 182, 193)
-                << qRgb(250, 250, 210)
-                << qRgb(255, 255, 52)
-                << qRgb(103, 205, 170)
-                << qRgb(224, 255, 255)
-                << qRgb(176, 196, 222)
-                << qRgb(135, 206, 254)
-                << qRgb(211, 211, 211);
-    }
-    return sequence_colors_[item % sequence_colors_.size()];
-}
-
-bool ColorUtils::themeIsDark()
-{
-    return wsApp->palette().windowText().color().lightness() > wsApp->palette().window().color().lightness();
-}
-
-// Qt < 5.12.6 on macOS always uses Qt::blue for the link color, which is
-// unreadable when using a dark theme. Changing the application palette
-// via ...Application::setPalette is problematic, since QGuiApplication
-// sets a flag (ApplicationPaletteExplicitlySet) which keeps us from
-// catching theme changes.
-//
-// themeLinkBrush and themeLinkStyle provide convenience routines for
-// fetching the link brush and style.
-//
-// We could also override WiresharkApplication::palette, but keeping the
-// routines together here seemed to make more sense.
 QBrush ColorUtils::themeLinkBrush()
 {
-#if QT_VERSION < QT_VERSION_CHECK(5, 12, 6)
-    // https://bugreports.qt.io/browse/QTBUG-71740
-    if (themeIsDark()) {
-        return QBrush(tango_sky_blue_2);
-    }
-#endif
-    return wsApp->palette().link();
+    return qApp->palette().link();
 }
 
 QString ColorUtils::themeLinkStyle()
 {
     QString link_style;
 
-    if (themeIsDark()) {
-        link_style = QString("<style>a:link { color: %1; }</style>")
+    if (ThemeManager::isDark()) {
+        link_style = QStringLiteral("<style>a:link { color: %1; }</style>")
                 .arg(themeLinkBrush().color().name());
     }
     return link_style;
 }
 
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */
+QString ColorUtils::itemHoverStyleSheet(const QString &selector)
+{
+    // Read the application palette: ThemeManager installs it before
+    // emitting themeChanged, while a widget's own palette may not have
+    // been propagated yet when its restyle slot runs.
+    const QPalette pal = QApplication::palette();
+    const ColorMath::TextOnFill hover = ColorMath::selectionHover(
+            pal.color(QPalette::Base), pal.color(QPalette::Highlight), pal.color(QPalette::Text));
+    return QStringLiteral("%1:item:hover { background-color: %2; color: %3; }")
+            .arg(selector, hover.fill.name(), hover.text.name());
+}
+
+void ColorUtils::paintFlatCell(QPainter *painter, const QAbstractItemView *view,
+                                const QStyleOptionViewItem &option, const QModelIndex &index,
+                                const QColor &bg, const QColor &fg)
+{
+    painter->save();
+    painter->fillRect(option.rect, bg);
+    painter->restore();
+
+    QStyleOptionViewItem cell_option = option;
+    cell_option.features |= QStyleOptionViewItem::HasDisplay;
+    cell_option.text = index.data(Qt::DisplayRole).toString();
+    cell_option.icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
+    QVariant alignment = index.data(Qt::TextAlignmentRole);
+    if (alignment.isValid()) {
+        cell_option.displayAlignment = Qt::Alignment(alignment.toInt());
+    }
+    cell_option.backgroundBrush = QBrush();
+    cell_option.palette.setBrush(QPalette::Base, QBrush());
+    cell_option.palette.setBrush(QPalette::Window, QBrush());
+    cell_option.palette.setColor(QPalette::Text, fg);
+    cell_option.palette.setColor(QPalette::WindowText, fg);
+    cell_option.palette.setColor(QPalette::HighlightedText, fg);
+
+    QStyle *style = view->style() ? view->style() : QApplication::style();
+    style->drawControl(QStyle::CE_ItemViewItem, &cell_option, painter, view);
+}
+
+void ColorUtils::paintRowBackground(QPainter *painter, const QStyleOptionViewItem &option,
+                                    const QModelIndex &index)
+{
+    const QVariant bg = index.data(Qt::BackgroundRole);
+    if (bg.canConvert<QBrush>()) {
+        painter->fillRect(option.rect, qvariant_cast<QBrush>(bg));
+    }
+}
+
+const QColor ColorUtils::warningBackground()
+{
+    return ThemeManager::instance()->color(ThemeManager::FilterDeprecated);
+}
+
+QColor ColorUtils::rowSeparatorColor(const QPalette &palette)
+{
+    const QColor base = palette.color(QPalette::Base);
+    if (ColorMath::isDark(base)) {
+        return ColorMath::mix(base, palette.color(QPalette::Text), 0.5);
+    }
+    return base;
+}
+
+const QColor ColorUtils::disabledForeground()
+{
+    return alphaBlend(QApplication::palette().windowText(), QApplication::palette().window(), 0.65);
+}

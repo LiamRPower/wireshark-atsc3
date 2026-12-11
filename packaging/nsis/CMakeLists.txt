@@ -8,25 +8,38 @@
 #
 
 # We should use CPack to generate the NSIS package. Even better,
-# we should use CPack to create a .msi using WIX.
+# we should use CPack to create a .msi using WiX.
 
-set(NSIS_GENERATED_FILES
-	${CMAKE_CURRENT_BINARY_DIR}/all-manifest.nsh
-	${CMAKE_CURRENT_BINARY_DIR}/config.nsh
-	${CMAKE_CURRENT_BINARY_DIR}/qt-dll-manifest.nsh
+set(WIRESHARK_NSIS_GENERATED_FILES
+	${CMAKE_CURRENT_BINARY_DIR}/wireshark-config.nsh
+	${CMAKE_CURRENT_BINARY_DIR}/wireshark-manifest.nsh
+	${CMAKE_CURRENT_BINARY_DIR}/wireshark-profile-manifest.nsh
 )
-set(NSIS_GENERATED_FILES ${NSIS_GENERATED_FILES} PARENT_SCOPE)
+if(NOT SKIP_NSIS_QT_DLLS)
+	list(APPEND WIRESHARK_NSIS_GENERATED_FILES ${CMAKE_CURRENT_BINARY_DIR}/wireshark-qt-manifest.nsh)
+endif()
+set(WIRESHARK_NSIS_GENERATED_FILES ${WIRESHARK_NSIS_GENERATED_FILES} PARENT_SCOPE)
 
-set(NSIS_FILES
-	wireshark.nsi
-	uninstall.nsi
-	common.nsh
-	GetWindowsVersion.nsh
-	servicelib.nsh
-	AdditionalTasksPage.ini
-	NpcapPage.ini
-	USBPcapPage.ini
-	${NSIS_GENERATED_FILES}
+set(WIRESHARK_NSIS_FILES
+	${CMAKE_CURRENT_SOURCE_DIR}/wireshark.nsi
+	${CMAKE_CURRENT_SOURCE_DIR}/wireshark-common.nsh
+	${CMAKE_CURRENT_SOURCE_DIR}/servicelib.nsh
+	${CMAKE_CURRENT_SOURCE_DIR}/NpcapPage.ini
+	${CMAKE_CURRENT_SOURCE_DIR}/USBPcapPage.ini
+	${WIRESHARK_NSIS_GENERATED_FILES}
+	PARENT_SCOPE
+)
+
+# The Stratoshark installer is a wrapper for the Stratoshark MSI package.
+# See packaging/wix for the contents of the package.
+set(STRATOSHARK_NSIS_GENERATED_FILES
+	${CMAKE_CURRENT_BINARY_DIR}/stratoshark-config.nsh
+)
+set(STRATOSHARK_NSIS_GENERATED_FILES ${STRATOSHARK_NSIS_GENERATED_FILES} PARENT_SCOPE)
+
+set(STRATOSHARK_NSIS_FILES
+	${CMAKE_CURRENT_SOURCE_DIR}/stratoshark.nsi
+	${STRATOSHARK_NSIS_GENERATED_FILES}
 	PARENT_SCOPE
 )
 
@@ -35,36 +48,17 @@ set(PROGRAM_NAME ${CMAKE_PROJECT_NAME})
 file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}" TOP_SRC_DIR)
 # STAGING_DIR depends on the build configuration so we pass it
 # on the command line below.
-file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}/docbook" DOCBOOK_DIR)
-if(WIRESHARK_TARGET_PLATFORM STREQUAL "win32")
-        set(TARGET_MACHINE x86)
-elseif(WIRESHARK_TARGET_PLATFORM STREQUAL "win64")
-        set(TARGET_MACHINE x64)
-else()
-        message(FATAL_ERROR "Your mysterious moon-man architecture \"${WIRESHARK_TARGET_PLATFORM}\" frightens and confuses us.")
-endif()
+file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}/doc" DOC_DIR)
 set (MMDBRESOLVE_EXE ${MAXMINDDB_FOUND})
-
-# Must match ${EXTRA_INSTALLER_DIR}/Npcap-X.Y.Z.exe
-set(NPCAP_PACKAGE_VERSION "0.9990")
-
-set(USBPCAP_PACKAGE_VERSION "1.5.3.0")
-
-set(PRODUCT_VERSION ${PROJECT_MAJOR_VERSION}.${PROJECT_MINOR_VERSION}.${PROJECT_PATCH_VERSION}.${PROJECT_BUILD_VERSION})
 
 # To do:
 # - Sync the various version names between CMake and NSIS.
-# - Set CMakeLists.txt version strings in tools/make-version.pl
+# - Set CMakeLists.txt version strings in tools/make-version.py
 # - Add a VERSION_EXTRA cmake option
-set (VERSION "${PROJECT_VERSION}")
-set (PRODUCT_VERSION=${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_MICRO}.${VERSION_BUILD})
+set (PRODUCT_VERSION ${PROJECT_MAJOR_VERSION}.${PROJECT_MINOR_VERSION}.${PROJECT_PATCH_VERSION}.${PROJECT_BUILD_VERSION})
+set (STRATOSHARK_PRODUCT_VERSION ${STRATOSHARK_MAJOR_VERSION}.${STRATOSHARK_MINOR_VERSION}.${PROJECT_PATCH_VERSION}.${PROJECT_BUILD_VERSION})
 
-#add_custom_target(build_nsis_package
-#	DEPENDS
-#		wireshark-$(WIRESHARK_TARGET_PLATFORM)-$(VERSION).exe
-#)
-
-if(BUILD_wireshark AND QT_FOUND)
+if((BUILD_wireshark OR BUILD_stratoshark) AND QT_FOUND)
 	set (QT_DIR "\${STAGING_DIR}")
 endif()
 
@@ -118,8 +112,8 @@ endif()
 
 find_program(_vcredist
 	NAMES
-		"vc_redist.${TARGET_MACHINE}.exe" # Visual Studio 2022 and later
-		"vcredist_${TARGET_MACHINE}.exe" # Visual Studio 2019 and earlier
+		"vc_redist.${WIRESHARK_TARGET_PLATFORM}.exe" # Visual Studio 2022 and later
+		"vcredist_${WIRESHARK_TARGET_PLATFORM}.exe" # Visual Studio 2019 and earlier
 	PATHS "${_PROJECT_LIB_DIR}" $ENV{VCToolsRedistDir} "${VCINSTALLDIR}"
 	PATH_SUFFIXES ${_ws_vcredist_subdir} ${_ms_vcredist_subdir}
 	NO_DEFAULT_PATH
@@ -131,82 +125,128 @@ if(_vcredist)
 	get_filename_component(VCREDIST_EXE ${_vcredist} NAME)
 endif()
 
-# Ideally we would generate this at compile time using a separate cmake
-# module, e.g. cmake/modules/configure_nsis_file.cmake. However we would
-# have to figure out a clean way to pass in the variables above.
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/config.nsh.in" _config_nsh_contents)
-string(CONFIGURE "${_config_nsh_contents}" _config_nsh_contents)
-string(REPLACE "#define" "!define" _config_nsh_contents "${_config_nsh_contents}")
-string(REPLACE "#undef" "!undef" _config_nsh_contents "${_config_nsh_contents}")
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/config.nsh" "${_config_nsh_contents}")
+# Get the NSIS File commands for the third party DLLs that an application
+# needs, from the DLLs registered with ws_add_runtime_dlls().
+function(get_nsis_runtime_dll_files out_var application)
+	ws_get_runtime_dll_names(_common _release _debug FOR ${application})
+	set(_files)
+	foreach(_dll IN LISTS _common)
+		string(APPEND _files "File \"\${STAGING_DIR}\\${_dll}\"\n")
+	endforeach()
+	if(_release OR _debug)
+		string(APPEND _files "!ifdef BUNDLE_DEBUG_DLLS\n")
+		foreach(_dll IN LISTS _debug)
+			string(APPEND _files "File \"\${STAGING_DIR}\\${_dll}\"\n")
+		endforeach()
+		string(APPEND _files "!else\n")
+		foreach(_dll IN LISTS _release)
+			string(APPEND _files "File \"\${STAGING_DIR}\\${_dll}\"\n")
+		endforeach()
+		string(APPEND _files "!endif\n")
+	endif()
+	set(${out_var} "${_files}" PARENT_SCOPE)
+endfunction()
 
-# all-manifest.nsh. Can be created at configure time.
-set(_all_manifest "${CMAKE_CURRENT_BINARY_DIR}/all-manifest.nsh")
-set(_all_manifest_contents "# Files required for all sections. Generated by CMake.\n")
-set(_all_manifest_contents "${_all_manifest_contents}!ifdef BUNDLE_DEBUG_DLLS\n")
-foreach(_dll ${GLIB2_DLLS_DEBUG})
-	set(_all_manifest_contents "${_all_manifest_contents}File \"\${STAGING_DIR}\\${_dll}\"\n")
-endforeach()
-set(_all_manifest_contents "${_all_manifest_contents}!else\n")
-foreach(_dll ${GLIB2_DLLS_RELEASE})
-	set(_all_manifest_contents "${_all_manifest_contents}File \"\${STAGING_DIR}\\${_dll}\"\n")
-endforeach()
-set(_all_manifest_contents "${_all_manifest_contents}!endif\n")
-foreach(_dll ${CARES_DLL} ${GCRYPT_DLLS}
-		${GNUTLS_DLLS} ${KERBEROS_DLLS} ${LIBSSH_DLL} ${LUA_DLL}
-		${LZ4_DLL} ${NGHTTP2_DLL} ${SBC_DLL} ${SMI_DLL} ${SNAPPY_DLL}
-		${SPANDSP_DLL} ${BCG729_DLL} ${LIBXML2_DLLS} ${WINSPARKLE_DLL}
-		${ZLIB_DLL} ${BROTLI_DLLS} ${ZSTD_DLL} ${ILBC_DLL}
-		# Needed for mmdbresolve
-		${MAXMINDDB_DLL}
-	)
-	set(_all_manifest_contents "${_all_manifest_contents}File \"\${STAGING_DIR}\\${_dll}\"\n")
-endforeach()
-foreach(_script "init.lua" "console.lua" "dtd_gen.lua")
-	set(_all_manifest_contents "${_all_manifest_contents}File \"\${STAGING_DIR}\\${_script}\"\n")
-endforeach()
-file(WRITE "${_all_manifest}" "${_all_manifest_contents}")
+if (BUILD_wireshark)
+	# Ideally we would generate this at compile time using a separate cmake
+	# module, e.g. cmake/modules/configure_nsis_file.cmake. However we would
+	# have to figure out a clean way to pass in the variables above.
+	file(READ "${CMAKE_CURRENT_SOURCE_DIR}/wireshark-config.nsh.in" _config_nsh_contents)
+	string(CONFIGURE "${_config_nsh_contents}" _config_nsh_contents)
+	string(REPLACE "#define" "!define" _config_nsh_contents "${_config_nsh_contents}")
+	string(REPLACE "#undef" "!undef" _config_nsh_contents "${_config_nsh_contents}")
+	file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/wireshark-config.nsh" "${_config_nsh_contents}")
+
+	# wireshark-manifest.nsh. Can be created at configure time.
+	set(_all_manifest "${CMAKE_CURRENT_BINARY_DIR}/wireshark-manifest.nsh")
+	set(_all_manifest_contents "# Files required for all sections. Generated by CMake.\n")
+	if(USE_REPOSITORY)
+		get_nsis_runtime_dll_files(_dll_files wireshark)
+		string(APPEND _all_manifest_contents "${_dll_files}")
+	elseif(USE_MSYSTEM)
+		include(${CMAKE_CURRENT_SOURCE_DIR}/InstallMSYS2.cmake)
+		foreach(_dll ${MINGW_DLLS})
+			file(TO_NATIVE_PATH "${_dll}" _path)
+			set(_all_manifest_contents "${_all_manifest_contents}File \"${_path}\"\n")
+		endforeach()
+	else()
+		include(${CMAKE_CURRENT_SOURCE_DIR}/InstallMinGW.cmake)
+		foreach(_dll ${MINGW_DLLS})
+			file(TO_NATIVE_PATH "${_dll}" _path)
+			set(_all_manifest_contents "${_all_manifest_contents}File \"${_path}\"\n")
+		endforeach()
+	endif()
+	file(WRITE "${_all_manifest}" "${_all_manifest_contents}")
+
+	# wireshark-profile-manifest.nsh.
+	set(_profile_manifest_contents "# Profile files. Generated by CMake.\n")
+	set(_outdir "Oops. This should not be here.")
+	foreach(_profile_file ${WIRESHARK_PROFILE_FILES})
+		if(${_profile_file} MATCHES "^([^/]+)/.+")
+			if (NOT ${_outdir} STREQUAL ${CMAKE_MATCH_1})
+				set(_outdir "${CMAKE_MATCH_1}")
+				# file and cmake_path use the format of the
+				# build system, not target system, so using
+				# NATIVE_PATH won't work when cross-compiling.
+				# The OutPath is parsed by the installing
+				# system.
+				set(_profile_manifest_contents "${_profile_manifest_contents}SetOutPath '\$INSTDIR\\profiles\\${_outdir}'\n")
+			endif()
+			# Using a UN*X style path still works when finding the
+			# source file to add when cross-compiling, because that
+			# is done on the build system. file(TO_NATIVE_PATH ...)
+			# adds an escaping backslash before a space on MinGW,
+			# which won't work, but cmake_path(NATIVE_PATH ...)
+			# doesn't, so use the latter.
+			if (GLOBAL_PROFILE_DATA_DIR)
+				cmake_path(CONVERT "${GLOBAL_PROFILE_DATA_DIR}/${_profile_file}" TO_NATIVE_PATH_LIST _native_profile_file)
+			else()
+				cmake_path(CONVERT "${TOP_SRC_DIR}/resources/share/wireshark/profiles/${_profile_file}" TO_NATIVE_PATH_LIST _native_profile_file)
+			endif()
+			set(_profile_manifest_contents "${_profile_manifest_contents}File \"${_native_profile_file}\"\n")
+		endif()
+	endforeach()
+	file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/wireshark-profile-manifest.nsh" "${_profile_manifest_contents}")
+
+endif()
+
+if (BUILD_stratoshark)
+	# Ideally we would generate this at compile time using a separate cmake
+	# module, e.g. cmake/modules/configure_nsis_file.cmake. However we would
+	# have to figure out a clean way to pass in the variables above.
+	file(READ "${CMAKE_CURRENT_SOURCE_DIR}/stratoshark-config.nsh.in" _config_nsh_contents)
+	string(CONFIGURE "${_config_nsh_contents}" _config_nsh_contents)
+	string(REPLACE "#define" "!define" _config_nsh_contents "${_config_nsh_contents}")
+	string(REPLACE "#undef" "!undef" _config_nsh_contents "${_config_nsh_contents}")
+	file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/stratoshark-config.nsh" "${_config_nsh_contents}")
+endif()
 
 file(TO_NATIVE_PATH "${DATAFILE_DIR}" _staging_dir)
+file(TO_NATIVE_PATH "${WIRESHARK_DATAFILE_DIR}" _wireshark_datafile_dir)
+file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}/packaging/wix/${STRATOSHARK_NAME}-${STRATOSHARK_VERSION}-${WIRESHARK_TARGET_PLATFORM}.msi" _stratoshark_msi_file)
 file(TO_NATIVE_PATH "${CMAKE_CURRENT_BINARY_DIR}" _outfile_dir)
 file(TO_NATIVE_PATH "${CMAKE_CURRENT_BINARY_DIR}" _nsis_include_dir)
 
 # Variables we can't set via config.nsh.
-set(NSIS_OPTIONS
-	/DSTAGING_DIR=${_staging_dir}
-	/DOUTFILE_DIR=${_outfile_dir}
-	/DNSIS_INCLUDE_DIR=${_nsis_include_dir}
-	/V4
+set(_nsis_options
+	-DSTAGING_DIR=${_staging_dir}
+	-DWIRESHARK_STAGING_DATAFILE_DIR=${_wireshark_datafile_dir}
+	-DOUTFILE_DIR=${_outfile_dir}
+	-DNSIS_INCLUDE_DIR=${_nsis_include_dir}
+	-V2
+)
+set(NSIS_OPTIONS ${_nsis_options} PARENT_SCOPE)
+
+# The Stratoshark installer also needs the location of the Stratoshark MSI.
+set(STRATOSHARK_NSIS_OPTIONS
+	${_nsis_options}
+	-DSTRATOSHARK_MSI_FILE=${_stratoshark_msi_file}
 	PARENT_SCOPE
 )
 
-# We want to sign all of the executables that we ship in the official
-# installers. This means that uninstall.exe must be built separately AND
-# that building the installer itself won't overwrite uninstall.exe
-macro( ADD_NSIS_UNINSTALLER_TARGET )
-	#
-	# XXX - if we're not building Wireshark, we can't build
-	# anything, so there's nothing to uninstall.
-	#
-	if(BUILD_wireshark)
-		set (_nsis_source_dir ${CMAKE_SOURCE_DIR}/packaging/nsis )
-		set (_nsis_binary_dir ${CMAKE_BINARY_DIR}/packaging/nsis )
-
-		add_custom_command(OUTPUT ${DATAFILE_DIR}/uninstall.exe
-			DEPENDS ${_nsis_source_dir}/uninstall.nsi
-				${_nsis_source_dir}/common.nsh
-			COMMAND ${MAKENSIS_EXECUTABLE} ${NSIS_OPTIONS}
-				uninstall.nsi
-			COMMAND ${DATAFILE_DIR}/uninstall_installer.exe
-			COMMAND ${CMAKE_COMMAND} -E remove ${DATAFILE_DIR}/uninstall_installer.exe
-			WORKING_DIRECTORY ${_nsis_source_dir}
-		)
-	else()
-		message(WARNING "The NSIS installer cannot be built if the Wireshark program isn't built.")
-	endif()
-endmacro( ADD_NSIS_UNINSTALLER_TARGET )
-
-macro( ADD_NSIS_PACKAGE_TARGET )
+macro( ADD_NSIS_PACKAGE_TARGETS )
+	set (_nsis_source_dir ${CMAKE_SOURCE_DIR}/packaging/nsis )
+	set (_nsis_binary_dir ${CMAKE_BINARY_DIR}/packaging/nsis )
 	#
 	# XXX - if we're not building Wireshark, we can't build the
 	# manifest below.  On the other hand, if we're not building
@@ -216,56 +256,122 @@ macro( ADD_NSIS_PACKAGE_TARGET )
 	# This should probably be fixed, so that people can produce
 	# command-line-only installer packages.
 	if(BUILD_wireshark)
-		#set (_nsis_package ${CMAKE_BINARY_DIR}/packaging/nsis/Wireshark-$(WIRESHARK_TARGET_PLATFORM)-$(VERSION).exe)
-
-		# qt-dll-manifest.nsh. Created using Wireshark.exe.
-		add_custom_command(OUTPUT ${_nsis_binary_dir}/qt-dll-manifest.nsh
-			COMMAND set "PATH=${QT_BIN_PATH};%PATH%"
-			COMMAND ${POWERSHELL_COMMAND} "${_nsis_source_dir}/windeployqt-to-nsis.ps1"
-				-Executable $<TARGET_FILE:wireshark>
-				-FilePath ${_nsis_binary_dir}/qt-dll-manifest.nsh
-				$<$<CONFIG:Debug>:-DebugConfig>
-			DEPENDS "${_nsis_source_dir}/windeployqt-to-nsis.ps1"
-		)
+		# wireshark-qt-manifest.nsh. Created using Wireshark.exe.
+		if(NOT SKIP_NSIS_QT_DLLS)
+			if (USE_REPOSITORY)
+				add_custom_command(OUTPUT ${_nsis_binary_dir}/wireshark-qt-manifest.nsh
+					COMMAND set "PATH=${QT_BIN_PATH};%PATH%"
+					COMMAND ${POWERSHELL_COMMAND} "${_nsis_source_dir}/windeployqt-to-nsis.ps1"
+						-Executable $<TARGET_FILE:wireshark>
+						-FilePath ${_nsis_binary_dir}/wireshark-qt-manifest.nsh
+						$<$<CONFIG:Debug>:-DebugConfig>
+					DEPENDS
+						"${_nsis_source_dir}/windeployqt-to-nsis.ps1"
+						$<TARGET_FILE:wireshark>
+				)
+			elseif(HAVE_MSYSTEM)
+				add_custom_command(OUTPUT ${_nsis_binary_dir}/wireshark-qt-manifest.nsh
+					COMMAND ${Python3_EXECUTABLE} "${_nsis_source_dir}/windeployqt-to-nsis.py"
+						--executable $<TARGET_FILE:wireshark>
+						${_nsis_binary_dir}/wireshark-qt-manifest.nsh
+						#$<$<CONFIG:Debug>:-DebugConfig>
+					DEPENDS
+						"${_nsis_source_dir}/windeployqt-to-nsis.py"
+						$<TARGET_FILE:wireshark>
+				)
+			elseif(MINGW AND CMAKE_CROSSCOMPILING)
+				add_custom_command(OUTPUT ${_nsis_binary_dir}/wireshark-qt-manifest.nsh
+					COMMAND ${Python3_EXECUTABLE} "${_nsis_source_dir}/windeployqt-to-nsis.py"
+						--sysroot "${MINGW_SYSROOT}"
+						--mapping "${_nsis_source_dir}/mingw64-qt-mapping.txt"
+						${_nsis_binary_dir}/wireshark-qt-manifest.nsh
+						#$<$<CONFIG:Debug>:-DebugConfig>
+					DEPENDS
+						"${_nsis_source_dir}/windeployqt-to-nsis.py"
+						"${_nsis_source_dir}/mingw64-qt-mapping.txt"
+				)
+			else()
+				message(FATAL_ERROR "Unknown Qt deployment method")
+			endif()
+		endif()
 
 		# Build NSIS package dependencies. We build the package in
-		# two stages so that nsis_package below doesn't trigger
+		# two stages so that wireshark_nsis below doesn't trigger
 		# any dependencies that might clobber any signed executables.
-		add_custom_target(nsis_package_prep
+		add_custom_target(wireshark_nsis_prep
 			DEPENDS
-				${NSIS_FILES}
+				${WIRESHARK_NSIS_FILES}
 				copy_data_files
-				user_guide_chm
-				faq_html
-				${DATAFILE_DIR}/uninstall.exe
+				user_guide_html
+				release_notes_html
 		)
-		set_target_properties(nsis_package_prep PROPERTIES
+		set_target_properties(wireshark_nsis_prep PROPERTIES
+			FOLDER "Packaging"
+			EXCLUDE_FROM_DEFAULT_BUILD True
+		)
+
+		# Make sure required blobs are available
+		FetchContent_MakeAvailable(Npcap USBPcap)
+
+		# Dump the installer into
+		# ${CMAKE_CURRENT_SOURCE_DIR}/packaging/nsis
+		# Note that executables and DLLs *must* be built separately
+		add_custom_target(wireshark_nsis
+			COMMAND ${MAKENSIS_EXECUTABLE} ${NSIS_OPTIONS}
+				$<$<CONFIG:Debug>:-DBUNDLE_DEBUG_DLLS>
+				$<$<BOOL:${MSVC}>:-DUSE_VCREDIST>
+				wireshark.nsi
+			WORKING_DIRECTORY ${_nsis_source_dir}
+		)
+		set_target_properties(wireshark_nsis PROPERTIES
+			FOLDER "Packaging"
+			EXCLUDE_FROM_DEFAULT_BUILD True
+		)
+	endif()
+
+	# The Stratoshark installer wraps the Stratoshark MSI package, so we
+	# need WiX.
+	if(BUILD_stratoshark AND WIX_EXECUTABLE)
+		# Build NSIS package dependencies. We build the package in
+		# two stages so that stratoshark_nsis below doesn't trigger
+		# any dependencies that might clobber any signed executables.
+		add_custom_target(stratoshark_nsis_prep
+			DEPENDS
+				${STRATOSHARK_NSIS_FILES}
+				copy_data_files
+		)
+		# These targets are defined in packaging/wix.
+		add_dependencies(stratoshark_nsis_prep stratoshark_wix_prep)
+		set_target_properties(stratoshark_nsis_prep PROPERTIES
 			FOLDER "Packaging"
 			EXCLUDE_FROM_DEFAULT_BUILD True
 		)
 
 		# Dump the installer into
 		# ${CMAKE_CURRENT_SOURCE_DIR}/packaging/nsis
-		# Note that executables and DLLs *must* be built separately
-		add_custom_target(nsis_package
-			COMMAND ${MAKENSIS_EXECUTABLE} ${NSIS_OPTIONS}
-				$<$<CONFIG:Debug>:/DBUNDLE_DEBUG_DLLS>
-				wireshark.nsi
+		# Note that executables, DLLs, and the Stratoshark MSI (the
+		# stratoshark_wix target) *must* be built separately. We don't
+		# depend on stratoshark_wix so that we don't clobber a signed MSI.
+		add_custom_target(stratoshark_nsis
+			COMMAND ${MAKENSIS_EXECUTABLE} ${STRATOSHARK_NSIS_OPTIONS}
+				$<$<CONFIG:Debug>:-DBUNDLE_DEBUG_DLLS>
+				stratoshark.nsi
 			WORKING_DIRECTORY ${_nsis_source_dir}
 		)
-		set_target_properties(nsis_package PROPERTIES
+		set_target_properties(stratoshark_nsis PROPERTIES
 			FOLDER "Packaging"
 			EXCLUDE_FROM_DEFAULT_BUILD True
 		)
 	endif()
-endmacro( ADD_NSIS_PACKAGE_TARGET )
+endmacro( ADD_NSIS_PACKAGE_TARGETS )
 
 set(CLEAN_FILES
-	all-manifest.nsh
-	config.nsh
-	#NEWS.txt
-	qt-dll-manifest.nsh
-	#user-guide.chm
-	${DATAFILE_DIR}/uninstall.exe
-	wireshark-$(WIRESHARK_TARGET_PLATFORM)-$(VERSION).exe
+	${DATAFILE_DIR}/uninstall-wireshark.exe
+	wireshark-${VERSION}-${WIRESHARK_TARGET_PLATFORM}.exe
+	wireshark-config.nsh
+	wireshark-manifest.nsh
+	wireshark-profile-manifest.nsh
+	wireshark-qt-manifest.nsh
+	stratoshark-${VERSION}-${WIRESHARK_TARGET_PLATFORM}.exe
+	stratoshark-config.nsh
 )

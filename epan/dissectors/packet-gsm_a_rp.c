@@ -22,8 +22,13 @@
 
 #include <epan/packet.h>
 #include <epan/expert.h>
+#include <epan/proto_data.h>
+#include <epan/tfs.h>
+#include <wsutil/wsjson.h>
+#include <wsutil/array.h>
 
 #include "packet-gsm_a_common.h"
+#include "packet-media-type.h"
 
 void proto_register_gsm_a_rp(void);
 void proto_reg_handoff_gsm_a_rp(void);
@@ -65,38 +70,39 @@ static const value_string gsm_rp_elem_strings[] = {
 value_string_ext gsm_rp_elem_strings_ext = VALUE_STRING_EXT_INIT(gsm_rp_elem_strings);
 
 /* Initialize the protocol and registered fields */
-static int proto_a_rp = -1;
+static int proto_a_rp;
 
-static int hf_gsm_a_rp_msg_type = -1;
-int hf_gsm_a_rp_elem_id = -1;
+static int hf_gsm_a_rp_msg_type;
+int hf_gsm_a_rp_elem_id;
 /* Generated from convert_proto_tree_add_text.pl */
-static int hf_gsm_a_rp_tpdu = -1;
-static int hf_gsm_a_rp_extension = -1;
-static int hf_gsm_a_rp_diagnostic_field = -1;
-static int hf_gsm_a_rp_cause = -1;
-static int hf_gsm_a_rp_message_elements = -1;
-static int hf_gsm_a_rp_rp_message_reference = -1;
+static int hf_gsm_a_rp_tpdu;
+static int hf_gsm_a_rp_extension;
+static int hf_gsm_a_rp_diagnostic_field;
+static int hf_gsm_a_rp_cause;
+static int hf_gsm_a_rp_message_elements;
+static int hf_gsm_a_rp_rp_message_reference;
 
 /* Initialize the subtree pointers */
-static gint ett_rp_msg = -1;
+static int ett_rp_msg;
 
-static expert_field ei_gsm_a_rp_extraneous_data = EI_INIT;
-static expert_field ei_gsm_a_rp_missing_mandatory_element = EI_INIT;
+static expert_field ei_gsm_a_rp_extraneous_data;
+static expert_field ei_gsm_a_rp_missing_mandatory_element;
 
 static dissector_handle_t gsm_sms_handle;	/* SMS TPDU */
+static dissector_handle_t gsm_a_dtap_handle;
 
-static proto_tree *g_tree;
+static int proto_json;
 
-#define	NUM_GSM_RP_ELEM (sizeof(gsm_rp_elem_strings)/sizeof(value_string))
-gint ett_gsm_rp_elem[NUM_GSM_RP_ELEM];
+#define	NUM_GSM_RP_ELEM array_length(gsm_rp_elem_strings)
+int ett_gsm_rp_elem[NUM_GSM_RP_ELEM];
 
 /*
  * [5] 8.2.3
  */
-static guint16
-de_rp_message_ref(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo _U_, guint32 offset, guint len _U_, gchar *add_string _U_, int string_len _U_)
+static uint16_t
+de_rp_message_ref(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo _U_, uint32_t offset, unsigned len _U_, char *add_string _U_, int string_len _U_)
 {
-	guint32	curr_offset;
+	uint32_t	curr_offset;
 
 	curr_offset = offset;
 
@@ -106,34 +112,34 @@ de_rp_message_ref(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo _U_, guint
 
 	/* no length check possible */
 
-	return(curr_offset - offset);
+	return curr_offset - offset;
 }
 
 /*
  * [5] 8.2.5.1
  */
-static guint16
-de_rp_orig_addr(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo _U_, guint32 offset, guint len, gchar *add_string, int string_len)
+static uint16_t
+de_rp_orig_addr(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo _U_, uint32_t offset, unsigned len, char *add_string, int string_len)
 {
-	return(de_cld_party_bcd_num(tvb, tree, pinfo, offset, len, add_string, string_len));
+	return de_clg_party_bcd_num(tvb, tree, pinfo, offset, len, add_string, string_len);
 }
 
 /*
  * [5] 8.2.5.2
  */
-static guint16
-de_rp_dest_addr(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo _U_, guint32 offset, guint len, gchar *add_string, int string_len)
+static uint16_t
+de_rp_dest_addr(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo _U_, uint32_t offset, unsigned len, char *add_string, int string_len)
 {
-	return(de_cld_party_bcd_num(tvb, tree, pinfo, offset, len, add_string, string_len));
+	return de_cld_party_bcd_num(tvb, tree, pinfo, offset, len, add_string, string_len);
 }
 
 /*
  * [5] 8.2.5.3
  */
-static guint16
-de_rp_user_data(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, guint32 offset, guint len, gchar *add_string _U_, int string_len _U_)
+static uint16_t
+de_rp_user_data(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, uint32_t offset, unsigned len, char *add_string _U_, int string_len _U_)
 {
-	guint32	  curr_offset;
+	uint32_t	  curr_offset;
 	tvbuff_t *tpdu_tvb;
 
 	curr_offset = offset;
@@ -145,13 +151,13 @@ de_rp_user_data(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, guint32 off
 	 */
 	tpdu_tvb = tvb_new_subset_length(tvb, curr_offset, len);
 
-	call_dissector_only(gsm_sms_handle, tpdu_tvb, pinfo, g_tree, NULL);
+	call_dissector_only(gsm_sms_handle, tpdu_tvb, pinfo, proto_tree_get_parent_tree(tree), NULL);
 
 	curr_offset += len;
 
 	EXTRANEOUS_DATA_CHECK(len, curr_offset - offset, pinfo, &ei_gsm_a_rp_extraneous_data);
 
-	return(curr_offset - offset);
+	return curr_offset - offset;
 }
 
 /*
@@ -185,19 +191,19 @@ static const value_string gsm_rp_cause_vals[] = {
 	{ 0, NULL }
 };
 
-value_string_ext gsm_rp_cause_vals_ext = VALUE_STRING_EXT_INIT(gsm_rp_cause_vals);
+static value_string_ext gsm_rp_cause_vals_ext = VALUE_STRING_EXT_INIT(gsm_rp_cause_vals);
 
 static const true_false_string tfs_extended_no_extension = { "Extended", "No extension"};
 
-static guint16
-de_rp_cause(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo _U_, guint32 offset, guint len, gchar *add_string, int string_len)
+static uint16_t
+de_rp_cause(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo _U_, uint32_t offset, unsigned len, char *add_string, int string_len)
 {
-	guint8	oct;
-	guint32	curr_offset;
+	uint8_t	oct;
+	uint32_t	curr_offset;
 
 	curr_offset = offset;
 
-	oct = tvb_get_guint8(tvb, curr_offset);
+	oct = tvb_get_uint8(tvb, curr_offset);
 
 	proto_tree_add_item(tree, hf_gsm_a_rp_extension, tvb, curr_offset, 1, ENC_NA);
 	proto_tree_add_item(tree, hf_gsm_a_rp_cause, tvb, curr_offset, 1, ENC_BIG_ENDIAN);
@@ -205,7 +211,7 @@ de_rp_cause(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo _U_, guint32 off
 	curr_offset++;
 
 	if (add_string)
-		g_snprintf(add_string, string_len, " - (%u) %s", oct & 0x7f, val_to_str_ext_const(oct & 0x7f, &gsm_rp_cause_vals_ext, "Reserved"));
+		snprintf(add_string, string_len, " - (%u) %s", oct & 0x7f, val_to_str_ext_const(oct & 0x7f, &gsm_rp_cause_vals_ext, "Reserved"));
 
 	NO_MORE_DATA_CHECK(len);
 
@@ -215,10 +221,10 @@ de_rp_cause(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo _U_, guint32 off
 
 	EXTRANEOUS_DATA_CHECK(len, curr_offset - offset, pinfo, &ei_gsm_a_rp_extraneous_data);
 
-	return(curr_offset - offset);
+	return curr_offset - offset;
 }
 
-guint16 (*rp_elem_fcn[])(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, guint32 offset, guint len, gchar *add_string, int string_len) = {
+uint16_t (* const rp_elem_fcn[])(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, uint32_t offset, unsigned len, char *add_string, int string_len) = {
 	/* Short Message Service Information Elements [5] 8.2 */
 	de_rp_message_ref, /* RP-Message Reference */
 	de_rp_orig_addr,   /* RP-Originator Address */
@@ -234,11 +240,11 @@ guint16 (*rp_elem_fcn[])(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, gu
  * [5] 7.3.1.1
  */
 void
-rp_data_n_ms(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, guint32 offset, guint len)
+rp_data_n_ms(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, uint32_t offset, unsigned len)
 {
-	guint32	curr_offset;
-	guint32	consumed;
-	guint	curr_len;
+	uint32_t	curr_offset;
+	uint32_t	consumed;
+	unsigned	curr_len;
 
 	curr_offset = offset;
 	curr_len = len;
@@ -260,11 +266,11 @@ rp_data_n_ms(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, guint32 offset
  * [5] 7.3.1.2
  */
 static void
-rp_data_ms_n(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, guint32 offset, guint len)
+rp_data_ms_n(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, uint32_t offset, unsigned len)
 {
-	guint32	curr_offset;
-	guint32	consumed;
-	guint	curr_len;
+	uint32_t	curr_offset;
+	uint32_t	consumed;
+	unsigned	curr_len;
 
 	curr_offset = offset;
 	curr_len = len;
@@ -286,11 +292,11 @@ rp_data_ms_n(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, guint32 offset
  * [5] 7.3.2
  */
 static void
-rp_smma(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo _U_, guint32 offset, guint len)
+rp_smma(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo _U_, uint32_t offset, unsigned len)
 {
-	guint32	curr_offset;
-	guint32	consumed;
-	guint	curr_len;
+	uint32_t	curr_offset;
+	uint32_t	consumed;
+	unsigned	curr_len;
 
 	curr_offset = offset;
 	curr_len = len;
@@ -304,11 +310,11 @@ rp_smma(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo _U_, guint32 offset,
  * [5] 7.3.3
  */
 static void
-rp_ack_n_ms(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, guint32 offset, guint len)
+rp_ack_n_ms(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, uint32_t offset, unsigned len)
 {
-	guint32	curr_offset;
-	guint32	consumed;
-	guint	curr_len;
+	uint32_t	curr_offset;
+	uint32_t	consumed;
+	unsigned	curr_len;
 
 	curr_offset = offset;
 	curr_len = len;
@@ -326,11 +332,11 @@ rp_ack_n_ms(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, guint32 offset,
  * [5] 7.3.3
  */
 static void
-rp_ack_ms_n(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, guint32 offset, guint len)
+rp_ack_ms_n(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, uint32_t offset, unsigned len)
 {
-	guint32	curr_offset;
-	guint32	consumed;
-	guint	curr_len;
+	uint32_t	curr_offset;
+	uint32_t	consumed;
+	unsigned	curr_len;
 
 	curr_offset = offset;
 	curr_len = len;
@@ -348,11 +354,11 @@ rp_ack_ms_n(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, guint32 offset,
  * [5] 7.3.4
  */
 static void
-rp_error_n_ms(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, guint32 offset, guint len)
+rp_error_n_ms(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, uint32_t offset, unsigned len)
 {
-	guint32	curr_offset;
-	guint32	consumed;
-	guint	curr_len;
+	uint32_t	curr_offset;
+	uint32_t	consumed;
+	unsigned	curr_len;
 
 	curr_offset = offset;
 	curr_len = len;
@@ -372,11 +378,11 @@ rp_error_n_ms(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, guint32 offse
  * [5] 7.3.4
  */
 static void
-rp_error_ms_n(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, guint32 offset, guint len)
+rp_error_ms_n(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, uint32_t offset, unsigned len)
 {
-	guint32	curr_offset;
-	guint32	consumed;
-	guint	curr_len;
+	uint32_t	curr_offset;
+	uint32_t	consumed;
+	unsigned	curr_len;
 
 	curr_offset = offset;
 	curr_len = len;
@@ -392,9 +398,9 @@ rp_error_ms_n(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, guint32 offse
 	EXTRANEOUS_DATA_CHECK(curr_len, 0, pinfo, &ei_gsm_a_rp_extraneous_data);
 }
 
-#define	NUM_GSM_RP_MSG (sizeof(gsm_rp_msg_strings)/sizeof(value_string))
-static gint ett_gsm_rp_msg[NUM_GSM_RP_MSG];
-static void (*rp_msg_fcn[])(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo _U_, guint32 offset, guint len) = {
+#define	NUM_GSM_RP_MSG array_length(gsm_rp_msg_strings)
+static int ett_gsm_rp_msg[NUM_GSM_RP_MSG];
+static void (* const rp_msg_fcn[])(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo _U_, uint32_t offset, unsigned len) = {
 	rp_data_ms_n,	/* RP-DATA (MS to Network) */
 	rp_data_n_ms,	/* RP-DATA (Network to MS) */
 	rp_ack_ms_n,	/* RP-ACK (MS to Network) */
@@ -410,29 +416,27 @@ static void (*rp_msg_fcn[])(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo 
 static int
 dissect_rp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-	guint8	     oct;
-	guint32	     offset, saved_offset;
-	guint32	     len;
-	gint	     idx;
+	uint8_t	     oct;
+	uint32_t	     offset, saved_offset;
+	uint32_t	     len;
+	int	     idx;
 	proto_item  *rp_item = NULL;
 	proto_tree  *rp_tree = NULL;
-	const gchar *str;
+	const char *str;
 
 	col_append_str(pinfo->cinfo, COL_INFO, "(RP) ");
 
 	offset = 0;
 	saved_offset = offset;
 
-	g_tree = tree;
-
 	len = tvb_reported_length(tvb);
 
 	/*
 	 * add RP message name
 	 */
-	oct = tvb_get_guint8(tvb, offset++);
+	oct = tvb_get_uint8(tvb, offset++);
 
-	str = try_val_to_str_idx((guint32) oct, gsm_rp_msg_strings, &idx);
+	str = try_val_to_str_idx((uint32_t) oct, gsm_rp_msg_strings, &idx);
 
 	/*
 	 * create the protocol tree
@@ -482,12 +486,83 @@ dissect_rp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 	return tvb_captured_length(tvb);
 }
 
+/* Cache of the parsed JSON part, so that it is parsed once per frame
+ * and not once per part that refers to it. */
+typedef struct {
+    tvbuff_t *json_tvb;
+    char *json_data;
+    jsmntok_t *tokens;
+} gsm_a_rp_json_cache_t;
+
+static gsm_a_rp_json_cache_t *
+gsm_a_rp_get_json(packet_info *pinfo, tvbuff_t *json_tvb)
+{
+    gsm_a_rp_json_cache_t *jc = (gsm_a_rp_json_cache_t *)p_get_proto_data(pinfo->pool, pinfo, proto_a_rp, 1);
+    int ret;
+
+    if (jc && jc->json_tvb == json_tvb)
+        return jc;
+    jc = wmem_new0(pinfo->pool, gsm_a_rp_json_cache_t);
+    jc->json_tvb = json_tvb;
+    jc->json_data = (char*)tvb_get_string_enc(pinfo->pool, json_tvb, 0, tvb_reported_length(json_tvb), ENC_UTF_8|ENC_NA);
+    ret = json_parse(jc->json_data, NULL, 0);
+    if (ret > 0) {
+        jc->tokens = wmem_alloc_array(pinfo->pool, jsmntok_t, ret);
+        if (json_parse(jc->json_data, jc->tokens, ret) <= 0)
+            jc->tokens = NULL;
+    }
+    p_remove_proto_data(pinfo->pool, pinfo, proto_a_rp, 1);
+    p_add_proto_data(pinfo->pool, pinfo, proto_a_rp, 1, jc);
+    return jc;
+}
+
+static int
+dissect_nf_media_type(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, media_content_info_t *content_info)
+{
+	tvbuff_t* json_tvb;
+	gsm_a_rp_json_cache_t *jc;
+	jsmntok_t *tokens, *cur_tok;
+	char *json_data;
+	const char *content_id;
+
+	if (!gsm_a_dtap_handle || !content_info || content_info->type > MEDIA_CONTAINER_HTTP_OTHERS || !content_info->content_id)
+		return 0;
+	json_tvb = (tvbuff_t*)p_get_proto_data(pinfo->pool, pinfo, proto_json, 0);
+	if (!json_tvb)
+		return 0;
+	jc = gsm_a_rp_get_json(pinfo, json_tvb);
+	if (!jc->tokens)
+		return 0;
+	json_data = jc->json_data;
+	tokens = jc->tokens;
+	cur_tok = json_get_object(json_data, tokens, "smsPayload");
+	if (!cur_tok)
+		return 0;
+	content_id = json_get_string(json_data, cur_tok, "contentId");
+	if (content_id && !strcmp(content_id, content_info->content_id))
+		return call_dissector_only(gsm_a_dtap_handle, tvb, pinfo, tree, NULL);
+
+	return 0;
+}
+
+static int
+dissect_rp_media_type(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
+{
+	int ret;
+	media_content_info_t *content_info = (media_content_info_t *)data;
+
+	ret = dissect_nf_media_type(tvb, pinfo, tree, content_info);
+	if (!ret)
+		ret = dissect_rp(tvb, pinfo, tree, NULL);
+	return ret;
+}
+
 /* Register the protocol with Wireshark */
 void
 proto_register_gsm_a_rp(void)
 {
-	guint i;
-	guint last_offset;
+	unsigned i;
+	unsigned last_offset;
 
 	/* Setup list of header fields */
 
@@ -513,7 +588,7 @@ proto_register_gsm_a_rp(void)
 	};
 
 	static ei_register_info ei[] = {
-		{ &ei_gsm_a_rp_extraneous_data, { "gsm_a.rp.extraneous_data", PI_PROTOCOL, PI_NOTE, "Extraneous Data, dissector bug or later version spec(report to wireshark.org)", EXPFILL }},
+		{ &ei_gsm_a_rp_extraneous_data, { "gsm_a.rp.extraneous_data", PI_PROTOCOL, PI_NOTE, "Extraneous Data, dissector bug or later version spec (report to wireshark.org)", EXPFILL }},
 		{ &ei_gsm_a_rp_missing_mandatory_element, { "gsm_a.rp.missing_mandatory_element", PI_PROTOCOL, PI_ERROR, "Missing Mandatory element, rest of dissection is suspect", EXPFILL }},
 	};
 
@@ -521,7 +596,7 @@ proto_register_gsm_a_rp(void)
 
 	/* Setup protocol subtree array */
 #define	NUM_INDIVIDUAL_ELEMS	1
-	gint *ett[NUM_INDIVIDUAL_ELEMS +
+	int *ett[NUM_INDIVIDUAL_ELEMS +
 		  NUM_GSM_RP_MSG +
 		  NUM_GSM_RP_ELEM];
 
@@ -531,13 +606,11 @@ proto_register_gsm_a_rp(void)
 
 	for (i=0; i < NUM_GSM_RP_MSG; i++, last_offset++)
 	{
-		ett_gsm_rp_msg[i] = -1;
 		ett[last_offset] = &ett_gsm_rp_msg[i];
 	}
 
 	for (i=0; i < NUM_GSM_RP_ELEM; i++, last_offset++)
 	{
-		ett_gsm_rp_elem[i] = -1;
 		ett[last_offset] = &ett_gsm_rp_elem[i];
 	}
 
@@ -558,10 +631,12 @@ proto_reg_handoff_gsm_a_rp(void)
 {
 	dissector_handle_t	gsm_a_rp_handle;
 
-	gsm_a_rp_handle = create_dissector_handle(dissect_rp, proto_a_rp);
+	gsm_a_rp_handle = create_dissector_handle(dissect_rp_media_type, proto_a_rp);
 	/* Dissect messages embedded in SIP */
 	dissector_add_string("media_type","application/vnd.3gpp.sms", gsm_a_rp_handle);
 	gsm_sms_handle = find_dissector_add_dependency("gsm_sms", proto_a_rp);
+	gsm_a_dtap_handle = find_dissector_add_dependency("gsm_a_dtap", proto_a_rp);
+	proto_json = proto_get_id_by_filter_name("json");
 }
 
 /*

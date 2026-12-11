@@ -8,7 +8,7 @@
 #
 
 if(EXTCAP_ANDROIDDUMP_LIBPCAP)
-	set(ANDROIDDUMP_USE_LIBPCAP 1)
+	set(ANDROIDDUMP_USE_LIBPCAP 1 PARENT_SCOPE)
 endif()
 
 if(LIBSSH_FOUND)
@@ -18,9 +18,6 @@ if(LIBSSH_FOUND)
 	set(CMAKE_REQUIRED_LIBRARIES ${LIBSSH_LIBRARIES})
 	check_function_exists(ssh_userauth_agent LIBSSH_USERAUTH_AGENT_FOUND)
 	cmake_pop_check_state()
-	if(LIBSSH_USERAUTH_AGENT_FOUND)
-		set(HAVE_SSH_USERAUTH_AGENT 1)
-	endif()
 endif()
 
 # Ensure "run/extcap" exists
@@ -30,59 +27,84 @@ endif()
 # )
 # list(APPEND copy_data_files_depends "${DATAFILE_DIR}/extcap")
 
-
-macro(set_extcap_executable_properties _executable)
+macro(set_common_executable_properties _executable _application)
 	set_target_properties(${_executable} PROPERTIES
 		LINK_FLAGS "${WS_LINK_FLAGS}"
 		FOLDER "Executables/Extcaps"
 		INSTALL_RPATH "${EXTCAP_INSTALL_RPATH}"
 	)
+	if(MSVC)
+		set_target_properties(${_executable} PROPERTIES LINK_FLAGS_DEBUG "${WS_MSVC_DEBUG_LINK_FLAGS}")
+	endif()
 
 	set(PROGLIST ${PROGLIST} ${_executable})
 
-	if(WIN32)
+	string(TOLOWER ${_application} _application_lower)
+	if(CMAKE_CONFIGURATION_TYPES)
 		set_target_properties(${_executable} PROPERTIES
-			RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/run/extcap
-			RUNTIME_OUTPUT_DIRECTORY_DEBUG ${CMAKE_BINARY_DIR}/run/Debug/extcap
-			RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/run/Release/extcap
-			RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL ${CMAKE_BINARY_DIR}/run/MinSizeRel/extcap
-			RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_BINARY_DIR}/run/RelWithDebInfo/extcap
+			RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/run/extcap/${_application_lower}
+			RUNTIME_OUTPUT_DIRECTORY_DEBUG ${CMAKE_BINARY_DIR}/run/Debug/extcap/${_application_lower}
+			RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/run/Release/extcap/${_application_lower}
+			RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL ${CMAKE_BINARY_DIR}/run/MinSizeRel/extcap/${_application_lower}
+			RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_BINARY_DIR}/run/RelWithDebInfo/extcap/${_application_lower}
 		)
 	else()
 		set_target_properties(${_executable} PROPERTIES
-			RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/run/extcap
+			RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/run/extcap/${_application_lower}
 		)
 		if(ENABLE_APPLICATION_BUNDLE)
-			if(NOT CMAKE_CFG_INTDIR STREQUAL ".")
+			if(GENERATOR_IS_MULTI_CONFIG)
 				# Xcode
 				set_target_properties(${_executable} PROPERTIES
-					RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/run/$<CONFIG>/Wireshark.app/Contents/MacOS/extcap
+					RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/run/$<CONFIG>/${_application}.app/Contents/MacOS/extcap
 				)
 			else()
 				set_target_properties(${_executable} PROPERTIES
-					RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/run/Wireshark.app/Contents/MacOS/extcap
+					RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/run/${_application}.app/Contents/MacOS/extcap
 				)
 				# Create a convenience link from run/<name> to its respective
 				# target in the application bundle.
 				add_custom_target(${_executable}-symlink
 					COMMAND ln -s -f
-						Wireshark.app/Contents/MacOS/extcap/${_executable}
+						${_application}.app/Contents/MacOS/extcap/${_executable}
 						${CMAKE_BINARY_DIR}/run/${_executable}
 				)
 				add_dependencies(${_executable} ${_executable}-symlink)
 			endif()
 		endif()
 	endif()
+
+	unset(_application_lower)
 endmacro()
+
+macro(set_extcap_executable_properties _executable)
+	set_common_executable_properties(${_executable} Wireshark)
+endmacro()
+
+macro(set_extlog_executable_properties _executable)
+	set_common_executable_properties(${_executable} Stratoshark)
+endmacro()
+
+add_compile_options("${WERROR_COMMON_FLAGS}")
 
 add_custom_target(extcaps)
 
+# XXX - Should this be a shared library, and the headers installed as public
+# headers, for development of extcaps outside the source tree?
 add_library(extcap-base OBJECT extcap-base.c)
+target_link_libraries(extcap-base
+	PRIVATE
+		capchild
+)
 if(LIBSSH_FOUND)
 	add_library(ssh-base OBJECT ssh-base.c)
 	target_include_directories(ssh-base SYSTEM
-		PRIVATE
+		PUBLIC
 			${LIBSSH_INCLUDE_DIRS}
+	)
+	target_link_libraries(ssh-base
+		PUBLIC
+			${LIBSSH_LIBRARIES}
 	)
 endif()
 
@@ -90,11 +112,9 @@ if(BUILD_androiddump)
 	if(EXTCAP_ANDROIDDUMP_LIBPCAP)
 		if(HAVE_LIBPCAP)
 			set(androiddump_LIBS
-				ui
-				wiretap
+				extcap-base
 				wsutil
-				${GLIB2_LIBRARIES}
-				${WIN_WS2_32_LIBRARY}
+				${SOCKET_LIBRARY}
 				$<$<BOOL:${PCAP_FOUND}>:pcap::pcap>
 			)
 		else()
@@ -102,19 +122,17 @@ if(BUILD_androiddump)
 		endif()
 	else()
 		set(androiddump_LIBS
+			extcap-base
 			ui
 			wiretap
 			wsutil
-			${GLIB2_LIBRARIES}
-			${ZLIB_LIBRARIES}
 			${CMAKE_DL_LIBS}
-			${WIN_WS2_32_LIBRARY}
+			${SOCKET_LIBRARY}
 		)
 	endif()
 	set(androiddump_FILES
-		$<TARGET_OBJECTS:cli_main>
-		$<TARGET_OBJECTS:extcap-base>
 		androiddump.c
+		../app/wireshark_flavor.c
 	)
 
 	set_executable_resources(androiddump "Androiddump")
@@ -127,24 +145,21 @@ endif()
 
 if(BUILD_sshdump AND LIBSSH_FOUND)
 	set(sshdump_LIBS
+		extcap-base
+		ssh-base
 		wsutil
-		${GLIB2_LIBRARIES}
 		${CMAKE_DL_LIBS}
-		${WIN_WS2_32_LIBRARY}
-		${LIBSSH_LIBRARIES}
+		${SOCKET_LIBRARY}
 	)
 	set(sshdump_FILES
-		$<TARGET_OBJECTS:cli_main>
-		$<TARGET_OBJECTS:extcap-base>
-		$<TARGET_OBJECTS:ssh-base>
 		sshdump.c
+		../app/wireshark_flavor.c
 	)
 
 	set_executable_resources(sshdump "Sshdump")
 	add_executable(sshdump ${sshdump_FILES})
 	set_extcap_executable_properties(sshdump)
 	target_link_libraries(sshdump ${sshdump_LIBS})
-	target_include_directories(sshdump SYSTEM PRIVATE ${LIBSSH_INCLUDE_DIRS})
 	install(TARGETS sshdump RUNTIME DESTINATION ${EXTCAP_INSTALL_LIBDIR})
 	add_dependencies(extcaps sshdump)
 elseif (BUILD_sshdump)
@@ -153,41 +168,62 @@ endif()
 
 if(BUILD_ciscodump AND LIBSSH_FOUND)
 	set(ciscodump_LIBS
+		extcap-base
+		ssh-base
 		writecap
 		wsutil
-		${GLIB2_LIBRARIES}
 		${CMAKE_DL_LIBS}
-		${WIN_WS2_32_LIBRARY}
-		${LIBSSH_LIBRARIES}
+		${SOCKET_LIBRARY}
 	)
 	set(ciscodump_FILES
-		$<TARGET_OBJECTS:cli_main>
-		$<TARGET_OBJECTS:extcap-base>
-		$<TARGET_OBJECTS:ssh-base>
 		ciscodump.c
+		../app/wireshark_flavor.c
 	)
 
 	set_executable_resources(ciscodump "Ciscodump")
 	add_executable(ciscodump ${ciscodump_FILES})
 	set_extcap_executable_properties(ciscodump)
 	target_link_libraries(ciscodump ${ciscodump_LIBS})
-	target_include_directories(ciscodump SYSTEM PRIVATE ${LIBSSH_INCLUDE_DIRS})
 	install(TARGETS ciscodump RUNTIME DESTINATION ${EXTCAP_INSTALL_LIBDIR})
 	add_dependencies(extcaps ciscodump)
 elseif (BUILD_ciscodump)
 	#message( WARNING "Cannot find libssh, cannot build ciscodump" )
 endif()
 
+if(BUILD_wifidump AND LIBSSH_FOUND)
+	set(wifidump_LIBS
+		extcap-base
+		ssh-base
+		writecap
+		wsutil
+		${CMAKE_DL_LIBS}
+		${SOCKET_LIBRARY}
+	)
+	set(wifidump_FILES
+		wifidump.c
+		../app/wireshark_flavor.c
+	)
+
+	set_executable_resources(wifidump "Wifidump")
+	add_executable(wifidump ${wifidump_FILES})
+	set_extcap_executable_properties(wifidump)
+	target_link_libraries(wifidump ${wifidump_LIBS})
+	install(TARGETS wifidump RUNTIME DESTINATION ${EXTCAP_INSTALL_LIBDIR})
+	add_dependencies(extcaps wifidump)
+elseif (BUILD_wifidump)
+	#message( WARNING "Cannot find libssh, cannot build wifidump" )
+endif()
+
 if(BUILD_dpauxmon AND HAVE_LIBNL3)
 	set(dpauxmon_LIBS
-		${GLIB2_LIBRARIES}
-		${CMAKE_DL_LIBS}
+		extcap-base
 		wsutil
 		writecap
+		${GLIB2_LIBRARIES}
+		${CMAKE_DL_LIBS}
 		${NL_LIBRARIES}
 	)
 	set(dpauxmon_FILES
-		$<TARGET_OBJECTS:extcap-base>
 		dpauxmon.c
 	)
 
@@ -204,17 +240,15 @@ endif()
 
 if(BUILD_udpdump)
 	set(udpdump_LIBS
+		extcap-base
 		wsutil
-		${GLIB2_LIBRARIES}
 		${CMAKE_DL_LIBS}
-		${WIN_WS2_32_LIBRARY}
-		wsutil
+		${SOCKET_LIBRARY}
 		writecap
 	)
 	set(udpdump_FILES
-		$<TARGET_OBJECTS:cli_main>
-		$<TARGET_OBJECTS:extcap-base>
 		udpdump.c
+		../app/wireshark_flavor.c
 	)
 
 	set_executable_resources(udpdump "udpdump")
@@ -225,20 +259,82 @@ if(BUILD_udpdump)
 	add_dependencies(extcaps udpdump)
 endif()
 
+if(BUILD_hdhomerun_alp)
+	set(libhdhomerun_FILES
+		libhdhomerun/hdhomerun_discover.c
+		libhdhomerun/hdhomerun_pkt.c
+		libhdhomerun/hdhomerun_debug.c
+		libhdhomerun/hdhomerun_channels.c
+		libhdhomerun/hdhomerun_device.c
+		libhdhomerun/hdhomerun_channelscan.c
+		libhdhomerun/hdhomerun_control.c
+		libhdhomerun/hdhomerun_video.c
+		libhdhomerun/hdhomerun_sock.c
+		libhdhomerun/fixups_strnstr.c
+	)
+	set(hdhomerun_alp_LIBS
+		extcap-base
+		wsutil
+		writecap
+		${CMAKE_DL_LIBS}
+		${SOCKET_LIBRARY}
+	)
+	if(WIN32)
+		# Local interface detection, as upstream's Makefile chooses it
+		list(APPEND libhdhomerun_FILES
+			libhdhomerun/hdhomerun_os_windows.c
+			libhdhomerun/hdhomerun_sock_windows.c
+			libhdhomerun/hdhomerun_sock_netdevice.c
+		)
+		# GetAdaptersInfo
+		list(APPEND hdhomerun_alp_LIBS iphlpapi)
+	else()
+		list(APPEND libhdhomerun_FILES
+			libhdhomerun/hdhomerun_os_posix.c
+			libhdhomerun/hdhomerun_sock_posix.c
+		)
+		if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+			list(APPEND libhdhomerun_FILES libhdhomerun/hdhomerun_sock_netlink.c)
+		else()
+			list(APPEND libhdhomerun_FILES libhdhomerun/hdhomerun_sock_getifaddrs.c)
+		endif()
+		find_package(Threads REQUIRED)
+		list(APPEND hdhomerun_alp_LIBS Threads::Threads)
+	endif()
+	if(HAVE_LIBCURL)
+		list(APPEND hdhomerun_alp_LIBS CURL::libcurl)
+	endif()
+	# Third-party libhdhomerun code: don't hold it to Wireshark's warning set.
+	set_source_files_properties(${libhdhomerun_FILES} PROPERTIES COMPILE_OPTIONS "-w")
+
+	foreach(_hdhr_extcap hdhomerun_alp hdhomerun_alp_manual_ip)
+		string(REPLACE "_" "-" _hdhr_src "${_hdhr_extcap}")
+		set_executable_resources(${_hdhr_extcap} "${_hdhr_extcap}")
+		add_executable(${_hdhr_extcap}
+			${_hdhr_src}.c
+			${libhdhomerun_FILES}
+			../app/wireshark_flavor.c
+		)
+		set_extcap_executable_properties(${_hdhr_extcap})
+		target_link_libraries(${_hdhr_extcap} ${hdhomerun_alp_LIBS})
+		target_include_directories(${_hdhr_extcap} SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+		install(TARGETS ${_hdhr_extcap} RUNTIME DESTINATION ${EXTCAP_INSTALL_LIBDIR})
+		add_dependencies(extcaps ${_hdhr_extcap})
+	endforeach()
+endif()
+
 if(BUILD_randpktdump)
 	set(randpktdump_LIBS
+		extcap-base
 		randpkt_core
 		wiretap
 		wsutil
-		${GLIB2_LIBRARIES}
-		${ZLIB_LIBRARIES}
 		${CMAKE_DL_LIBS}
-		${WIN_WS2_32_LIBRARY}
+		${SOCKET_LIBRARY}
 	)
 	set(randpktdump_FILES
-		$<TARGET_OBJECTS:cli_main>
-		$<TARGET_OBJECTS:extcap-base>
 		randpktdump.c
+		../app/wireshark_flavor.c
 	)
 
 	set_executable_resources(randpktdump "randpktdump")
@@ -249,28 +345,119 @@ if(BUILD_randpktdump)
 	add_dependencies(extcaps randpktdump)
 endif()
 
+
+if(BUILD_etwdump AND WIN32)
+	set(etwdump_LIBS
+		extcap-base
+		wiretap
+		wsutil
+		tdh
+		wevtapi
+		rpcrt4
+		${CMAKE_DL_LIBS}
+		${SOCKET_LIBRARY}
+	)
+	set(etwdump_FILES
+		etwdump.c
+		etl.c
+		etw_message.c
+		etw_ndiscap.c
+		../app/wireshark_flavor.c
+	)
+
+	set_executable_resources(etwdump "etwdump")
+	add_executable(etwdump ${etwdump_FILES})
+	set_extcap_executable_properties(etwdump)
+	target_link_libraries(etwdump ${etwdump_LIBS})
+	install(TARGETS etwdump RUNTIME DESTINATION ${EXTCAP_INSTALL_LIBDIR})
+	add_dependencies(extcaps etwdump)
+endif()
+
 if(BUILD_sdjournal AND SYSTEMD_FOUND)
 	set(sdjournal_LIBS
-		wiretap
+		extcap-base
 		writecap
 		wsutil
-		${GLIB2_LIBRARIES}
-		${ZLIB_LIBRARIES}
 		${CMAKE_DL_LIBS}
 		${SYSTEMD_LIBRARIES}
 	)
 	set(sdjournal_FILES
-		$<TARGET_OBJECTS:extcap-base>
 		sdjournal.c
+		../app/stratoshark_flavor.c
 	)
 
 	set_executable_resources(sdjournal "sdjournal")
 	add_executable(sdjournal ${sdjournal_FILES})
-	set_extcap_executable_properties(sdjournal)
+	set_extlog_executable_properties(sdjournal)
 	target_link_libraries(sdjournal ${sdjournal_LIBS})
 	target_include_directories(sdjournal SYSTEM PRIVATE ${SYSTEMD_INCLUDE_DIRS})
-	install(TARGETS sdjournal RUNTIME DESTINATION ${EXTCAP_INSTALL_LIBDIR})
+	install(TARGETS sdjournal RUNTIME DESTINATION ${STRATOSHARK_EXTCAP_INSTALL_LIBDIR})
 	add_dependencies(extcaps sdjournal)
+endif()
+
+if(BUILD_dumpcalls AND SINSP_FOUND)
+	set(dumpcalls_LIBS
+		extcap-base
+		wsutil
+		sinsp::sinsp
+		${CMAKE_DL_LIBS}
+		${GCRYPT_LIBRARIES}
+	)
+	set(dumpcalls_FILES
+		dumpcalls.cpp
+		../app/stratoshark_flavor.c
+	)
+
+	set_executable_resources(dumpcalls "dumpcalls")
+	add_executable(dumpcalls ${dumpcalls_FILES})
+	set_extlog_executable_properties(dumpcalls)
+	target_link_libraries(dumpcalls ${dumpcalls_LIBS})
+	install(TARGETS dumpcalls RUNTIME DESTINATION ${STRATOSHARK_EXTCAP_INSTALL_LIBDIR})
+	add_dependencies(extcaps dumpcalls)
+endif()
+
+if(BUILD_falcodump AND SINSP_FOUND)
+	set(falcodump_LIBS
+		extcap-base
+		wsutil
+		sinsp::sinsp
+		${CMAKE_DL_LIBS}
+		${GCRYPT_LIBRARIES}
+	)
+	set(falcodump_FILES
+		falcodump.cpp
+		../app/stratoshark_flavor.c
+	)
+
+	set_executable_resources(falcodump "falcodump")
+	add_executable(falcodump ${falcodump_FILES})
+	set_extlog_executable_properties(falcodump)
+	target_link_libraries(falcodump ${falcodump_LIBS})
+	install(TARGETS falcodump RUNTIME DESTINATION ${STRATOSHARK_EXTCAP_INSTALL_LIBDIR})
+	add_dependencies(extcaps falcodump)
+endif()
+
+if(BUILD_sshdig AND LIBSSH_FOUND)
+	set(sshdig_LIBS
+		extcap-base
+		ssh-base
+		wsutil
+		${CMAKE_DL_LIBS}
+		${SOCKET_LIBRARY}
+	)
+	set(sshdig_FILES
+		sshdig.c
+		../app/stratoshark_flavor.c
+	)
+
+	set_executable_resources(sshdig "Sshdig")
+	add_executable(sshdig ${sshdig_FILES})
+	set_extlog_executable_properties(sshdig)
+	target_link_libraries(sshdig ${sshdig_LIBS})
+	install(TARGETS sshdig RUNTIME DESTINATION ${STRATOSHARK_EXTCAP_INSTALL_LIBDIR})
+	add_dependencies(extcaps sshdig)
+elseif (BUILD_sshdig)
+	#message( WARNING "Cannot find libssh, cannot build sshdig" )
 endif()
 
 #

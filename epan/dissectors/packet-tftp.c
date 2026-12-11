@@ -24,6 +24,16 @@
  * RFC 2348: TFTP Blocksize Option
  * RFC 2349: TFTP Timeout Interval and Transfer Size Options
  *           (not yet implemented)
+ * RFC 7440: TFTP Windowsize Option
+ *
+ * "msftwindow" reverse-engineered from Windows Deployment Services traffic:
+ *  - Requested by RRQ (or WRQ?) including "msftwindow" option, with value
+ *    "31416" (round(M_PI * 10000)).
+ *  - Granted by OACK including "msftwindow" option, with value "27182"
+ *    (floor(e * 10000)).
+ *  - Each subsequent ACK will include an extra byte carrying the next
+ *    windowsize -- the number of DATA blocks expected before another ACK will
+ *    be sent.
  */
 
 #include "config.h"
@@ -44,69 +54,80 @@ void proto_register_tftp(void);
 
 /* Things we may want to remember for a whole conversation */
 typedef struct _tftp_conv_info_t {
-  guint16      blocksize;
-  const guint8 *source_file, *destination_file;
-  gboolean     tsize_requested;
-  guint16      prev_opcode;
+  uint16_t     blocksize;
+  const char  *source_file, *destination_file;
+  uint32_t     request_frame;
+  bool         tsize_requested;
+  bool         dynamic_windowing_active;
+  uint16_t     windowsize;
+  uint16_t     prev_opcode;
 
   /* Sequence analysis */
-  guint32      next_block_num;
-  gboolean     blocks_missing;
-  guint        file_length;
-  gboolean     last_package_available;
+  uint32_t     next_block_num;
+  bool         blocks_missing;
+  unsigned     file_length;
+  bool         last_package_available;
 
   /* When exporting file object, build data here */
-  guint32      next_tap_block_num;
-  guint8       *payload_data;
+  uint32_t     next_tap_block_num;
+  uint8_t      *payload_data;
 
   /* Assembly of fragments */
-  guint32      reassembly_id;
-  guint32      last_reassembly_package;
+  uint32_t     reassembly_id;
+  uint32_t     last_reassembly_package;
 
   /* Is the TFTP payload a regular file, or a frame of a higher protocol */
-  gboolean     is_simple_file;
+  bool         is_simple_file;
 } tftp_conv_info_t;
 
 
-static int proto_tftp = -1;
-static int hf_tftp_opcode = -1;
-static int hf_tftp_source_file = -1;
-static int hf_tftp_destination_file = -1;
-static int hf_tftp_transfer_type = -1;
-static int hf_tftp_blocknum = -1;
-static int hf_tftp_full_blocknum = -1;
-static int hf_tftp_error_code = -1;
-static int hf_tftp_error_string = -1;
-static int hf_tftp_option_name = -1;
-static int hf_tftp_option_value = -1;
-static int hf_tftp_data = -1;
+static int proto_tftp;
+static int hf_tftp_opcode;
+static int hf_tftp_source_file;
+static int hf_tftp_destination_file;
+static int hf_tftp_request_frame;
+static int hf_tftp_transfer_type;
+static int hf_tftp_blocknum;
+static int hf_tftp_full_blocknum;
+static int hf_tftp_nextwindowsize;
+static int hf_tftp_error_code;
+static int hf_tftp_error_string;
+static int hf_tftp_option_name;
+static int hf_tftp_option_value;
+static int hf_tftp_data;
 
-static int hf_tftp_fragments = -1;
-static int hf_tftp_fragment = -1;
-static int hf_tftp_fragment_overlap = -1;
-static int hf_tftp_fragment_overlap_conflicts = -1;
-static int hf_tftp_fragment_multiple_tails = -1;
-static int hf_tftp_fragment_too_long_fragment = -1;
-static int hf_tftp_fragment_error = -1;
-static int hf_tftp_fragment_count = -1;
-static int hf_tftp_reassembled_in = -1;
-static int hf_tftp_reassembled_length = -1;
-static int hf_tftp_reassembled_data = -1;
+static int hf_tftp_fragments;
+static int hf_tftp_fragment;
+static int hf_tftp_fragment_overlap;
+static int hf_tftp_fragment_overlap_conflicts;
+static int hf_tftp_fragment_multiple_tails;
+static int hf_tftp_fragment_too_long_fragment;
+static int hf_tftp_fragment_error;
+static int hf_tftp_fragment_count;
+static int hf_tftp_reassembled_in;
+static int hf_tftp_reassembled_length;
+static int hf_tftp_reassembled_data;
 
-static gint ett_tftp = -1;
-static gint ett_tftp_option = -1;
+static int ett_tftp;
+static int ett_tftp_option;
 
-static gint ett_tftp_fragment = -1;
-static gint ett_tftp_fragments = -1;
+static int ett_tftp_fragment;
+static int ett_tftp_fragments;
 
-static expert_field ei_tftp_error = EI_INIT;
-static expert_field ei_tftp_likely_tsize_probe = EI_INIT;
-static expert_field ei_tftp_blocksize_range = EI_INIT;
-static expert_field ei_tftp_blocknum_will_wrap = EI_INIT;
+static expert_field ei_tftp_error;
+static expert_field ei_tftp_likely_tsize_probe;
+static expert_field ei_tftp_blocksize_range;
+static expert_field ei_tftp_blocknum_will_wrap;
+static expert_field ei_tftp_windowsize_range;
+static expert_field ei_tftp_msftwindow_unrecognized;
+static expert_field ei_tftp_windowsize_change;
+static expert_field ei_tftp_oack_late;
 
 #define LIKELY_TSIZE_PROBE_KEY 0
 #define FULL_BLOCKNUM_KEY 1
 #define CONVERSATION_KEY 2
+#define WINDOWSIZE_CHANGE_KEY 3
+#define LATE_OPTIONS_ACK_KEY 4
 
 static dissector_handle_t tftp_handle;
 
@@ -135,7 +156,7 @@ static const fragment_items tftp_frag_items = {
 void proto_reg_handoff_tftp (void);
 
 /* User definable values */
-static range_t *global_tftp_port_range = NULL;
+//static range_t *global_tftp_port_range;
 
 /* minimum length is an ACK message of 4 bytes */
 #define MIN_HDR_LEN  4
@@ -186,21 +207,24 @@ static const value_string tftp_error_code_vals[] = {
   { 0, NULL }
 };
 
-static int tftp_eo_tap = -1;
+static int tftp_eo_tap;
 
 /* Preference setting - defragment fragmented TFTP files */
-static gboolean tftp_defragment = FALSE;
+static bool tftp_defragment;
 
 /* Used for TFTP Export Object feature */
+/* Points to dissector memory; the tap callback makes its own copies,
+ * so nothing leaks when the queued tap data is not delivered (for
+ * example in the first pass of tshark -2). */
 typedef struct _tftp_eo_t {
-  gchar    *filename;
-  guint32  payload_len;
-  guint8   *payload_data;
+  const char    *filename;
+  uint32_t       payload_len;
+  const uint8_t *payload_data;
 } tftp_eo_t;
 
 /* Tap function */
 static tap_packet_status
-tftp_eo_packet(void *tapdata, packet_info *pinfo, epan_dissect_t *edt _U_, const void *data)
+tftp_eo_packet(void *tapdata, packet_info *pinfo, epan_dissect_t *edt _U_, const void *data, tap_flags_t flags _U_)
 {
   export_object_list_t *object_list = (export_object_list_t *)tapdata;
   const tftp_eo_t *eo_info = (const tftp_eo_t *)data;
@@ -215,12 +239,9 @@ tftp_eo_packet(void *tapdata, packet_info *pinfo, epan_dissect_t *edt _U_, const
   /* Copy filename */
   entry->filename = g_path_get_basename(eo_info->filename);
 
-  /* Free up unnecessary memory */
-  g_free(eo_info->filename);
-
-  /* Pass out the contiguous data and length already accumulated. */
+  /* Pass out a copy of the contiguous data and length already accumulated. */
   entry->payload_len = eo_info->payload_len;
-  entry->payload_data = eo_info->payload_data;
+  entry->payload_data = (uint8_t *)g_memdup2(eo_info->payload_data, eo_info->payload_len);
 
   /* These 2 fields not used */
   entry->hostname = NULL;
@@ -234,7 +255,7 @@ tftp_eo_packet(void *tapdata, packet_info *pinfo, epan_dissect_t *edt _U_, const
 
 static void
 tftp_dissect_options(tvbuff_t *tvb, packet_info *pinfo, int offset,
-                     proto_tree *tree, guint16 opcode, tftp_conv_info_t *tftp_info)
+                     proto_tree *tree, uint16_t opcode, tftp_conv_info_t *tftp_info)
 {
   int         option_len, value_len;
   int         value_offset;
@@ -249,16 +270,16 @@ tftp_dissect_options(tvbuff_t *tvb, packet_info *pinfo, int offset,
     value_len = tvb_strsize(tvb, value_offset);
     /* use xxx_len-1 to exclude the trailing 0 byte, it would be
        displayed as nonprinting character
-       tvb_format_text() creates a temporary 0-terminated buffer */
-    optionname = tvb_format_text(tvb, offset, option_len-1);
-    optionvalue = tvb_format_text(tvb, value_offset, value_len-1);
+       tvb_format_text(pinfo->pool, ) creates a temporary 0-terminated buffer */
+    optionname = tvb_format_text(pinfo->pool, tvb, offset, option_len-1);
+    optionvalue = tvb_format_text(pinfo->pool, tvb, value_offset, value_len-1);
     opt_tree = proto_tree_add_subtree_format(tree, tvb, offset, option_len+value_len,
                                    ett_tftp_option, NULL, "Option: %s = %s", optionname, optionvalue);
 
     proto_tree_add_item(opt_tree, hf_tftp_option_name, tvb, offset,
-                        option_len, ENC_ASCII|ENC_NA);
+                        option_len, ENC_ASCII);
     proto_tree_add_item(opt_tree, hf_tftp_option_value, tvb, value_offset,
-                        value_len, ENC_ASCII|ENC_NA);
+                        value_len, ENC_ASCII);
 
     offset += option_len + value_len;
 
@@ -266,23 +287,50 @@ tftp_dissect_options(tvbuff_t *tvb, packet_info *pinfo, int offset,
                     optionname, optionvalue);
 
     /* Special code to handle individual options */
-    if (!g_ascii_strcasecmp((const char *)optionname, "blksize") &&
-        opcode == TFTP_OACK) {
-      gint blocksize = (gint)strtol((const char *)optionvalue, NULL, 10);
-      if (blocksize < 8 || blocksize > 65464) {
-        expert_add_info(pinfo, NULL, &ei_tftp_blocksize_range);
-      } else {
-        tftp_info->blocksize = blocksize;
-      }
-    } else if (!g_ascii_strcasecmp((const char *)optionname, "tsize") &&
+    if ((opcode == TFTP_RRQ || opcode == TFTP_WRQ)) {
+      if (!g_ascii_strcasecmp((const char *)optionname, "msftwindow")) {
+        if (g_strcmp0((const char *)optionvalue, "31416")) {
+          expert_add_info(pinfo, opt_tree, &ei_tftp_msftwindow_unrecognized);
+        }
+      } else if (!g_ascii_strcasecmp((const char *)optionname, "windowsize")) {
+        int windowsize = (int)strtol((const char *)optionvalue, NULL, 10);
+        if (windowsize < 1 || windowsize > 65535) {
+          expert_add_info(pinfo, opt_tree, &ei_tftp_windowsize_range);
+        }
+      } else if (!g_ascii_strcasecmp((const char *)optionname, "tsize") &&
                opcode == TFTP_RRQ) {
-      tftp_info->tsize_requested = TRUE;
+        tftp_info->tsize_requested = true;
+      }
+    } else if (opcode == TFTP_OACK) {
+      /* Don't change tftp_info for options that arrive after the transfer
+       * of data has begun. */
+      if (!g_ascii_strcasecmp((const char *)optionname, "blksize")) {
+        int blocksize = (int)strtol((const char *)optionvalue, NULL, 10);
+        if (blocksize < 8 || blocksize > 65464) {
+          expert_add_info(pinfo, opt_tree, &ei_tftp_blocksize_range);
+        } else if (!PINFO_FD_VISITED(pinfo) && tftp_info->next_block_num == 1) {
+          tftp_info->blocksize = blocksize;
+        }
+      } else if (!g_ascii_strcasecmp((const char *)optionname, "windowsize")) {
+        int windowsize = (int)strtol((const char *)optionvalue, NULL, 10);
+        if (windowsize < 1 || windowsize > 65535) {
+          expert_add_info(pinfo, opt_tree, &ei_tftp_windowsize_range);
+        } else if (!PINFO_FD_VISITED(pinfo) && tftp_info->next_block_num == 1) {
+          tftp_info->windowsize = windowsize;
+        }
+      } else if (!g_ascii_strcasecmp((const char *)optionname, "msftwindow")) {
+        if (g_strcmp0((const char *)optionvalue, "27182") != 0) {
+          expert_add_info(pinfo, opt_tree, &ei_tftp_msftwindow_unrecognized);
+        } else if (!PINFO_FD_VISITED(pinfo) && tftp_info->next_block_num == 1) {
+          tftp_info->dynamic_windowing_active = true;
+        }
+      }
     }
   }
 }
 
-static gboolean
-error_is_likely_tsize_probe(guint16 error, const tftp_conv_info_t *tftp_info)
+static bool
+error_is_likely_tsize_probe(uint16_t error, const tftp_conv_info_t *tftp_info)
 {
   /*
    * The TFTP protocol does not define an explicit "close" for non-error
@@ -299,32 +347,32 @@ error_is_likely_tsize_probe(guint16 error, const tftp_conv_info_t *tftp_info)
    * size query.
    */
   if (error != TFTP_ERR_OPT_FAIL && error != TFTP_ERR_NOT_DEF) {
-    return FALSE;
+    return false;
   }
 
   if (tftp_info->source_file != NULL && tftp_info->tsize_requested) {
     /* There was an earlier RRQ requesting the transfer size. */
     if (tftp_info->prev_opcode == TFTP_OACK) {
       /* Response to RRQ when server supports Option Negotiation. */
-      return TRUE;
+      return true;
     }
     if (tftp_info->prev_opcode == TFTP_DATA && tftp_info->next_block_num == 2) {
       /* Response to RRQ when server doesn't support Option Negotiation. */
-      return TRUE;
+      return true;
     }
   }
-  return FALSE;
+  return false;
 }
 
-static guint32
-determine_full_blocknum(guint16 blocknum, const tftp_conv_info_t *tftp_info)
+static uint32_t
+determine_full_blocknum(uint16_t blocknum, const tftp_conv_info_t *tftp_info)
 {
   /*
    * 'blocknum' might have wrapped around after extending beyond 16 bits.  Use
    * the rest of the conversation state to recover any missing bits.
    */
-  gint16 delta = (gint16)(tftp_info->next_block_num - blocknum);
-  if (delta > (gint32)tftp_info->next_block_num) {
+  int16_t delta = (int16_t)(tftp_info->next_block_num - blocknum);
+  if (delta > (int32_t)tftp_info->next_block_num) {
     /* Avoid wrapping back across 0. */
     return blocknum;
   }
@@ -339,21 +387,21 @@ static void dissect_tftp_message(tftp_conv_info_t *tftp_info,
   proto_item *root_ti;
   proto_item *ti;
   proto_item *blocknum_item;
-  gint        offset    = 0;
-  guint16     opcode;
+  int         offset    = 0;
+  uint16_t    opcode;
   const char  *filename = NULL;
-  guint16     bytes;
-  guint32     blocknum;
-  guint       i1;
-  guint16     error;
-  gboolean    likely_tsize_probe;
-  gboolean    is_last_package;
-  gboolean    is_fragmented;
+  uint16_t    bytes;
+  uint32_t    blocknum;
+  unsigned    i1;
+  uint16_t    error;
+  bool        likely_tsize_probe;
+  bool        is_last_package;
+  bool        is_fragmented;
   tvbuff_t    *next_tvb;
   fragment_head *tftpfd_head = NULL;
   heur_dtbl_entry_t *hdtbl_entry;
   struct tftpinfo tftpinfo;
-  guint32     payload_data_offset;
+  uint32_t    payload_data_offset;
 
   col_set_str(pinfo->cinfo, COL_PROTOCOL, "TFTP");
 
@@ -365,12 +413,12 @@ static void dissect_tftp_message(tftp_conv_info_t *tftp_info,
   opcode = tvb_get_ntohs(tvb, offset);
   proto_tree_add_uint(tftp_tree, hf_tftp_opcode, tvb, offset, 2, opcode);
   col_add_str(pinfo->cinfo, COL_INFO,
-              val_to_str(opcode, tftp_opcode_vals, "Unknown (0x%04x)"));
+              val_to_str(pinfo->pool, opcode, tftp_opcode_vals, "Unknown (0x%04x)"));
   offset += 2;
 
   /* read and write requests contain file names
      for other messages, we add the filenames from the conversation */
-  if (opcode!=TFTP_RRQ && opcode!=TFTP_WRQ) {
+  if (tftp_info->request_frame != 0 && opcode != TFTP_RRQ && opcode != TFTP_WRQ) {
     if (tftp_info->source_file) {
       filename = tftp_info->source_file;
     } else if (tftp_info->destination_file) {
@@ -379,6 +427,13 @@ static void dissect_tftp_message(tftp_conv_info_t *tftp_info,
 
     ti = proto_tree_add_string(tftp_tree, hf_tftp_destination_file, tvb, 0, 0, filename);
     proto_item_set_generated(ti);
+
+    ti = proto_tree_add_uint_format(tftp_tree, hf_tftp_request_frame,
+                                    tvb, 0, 0, tftp_info->request_frame,
+                                    "%s in frame %u",
+                                    tftp_info->source_file ? "Read Request" : "Write Request",
+                                    tftp_info->request_frame);
+    proto_item_set_generated(ti);
   }
 
   switch (opcode) {
@@ -386,24 +441,25 @@ static void dissect_tftp_message(tftp_conv_info_t *tftp_info,
   case TFTP_RRQ:
     i1 = tvb_strsize(tvb, offset);
     proto_tree_add_item_ret_string(tftp_tree, hf_tftp_source_file,
-                        tvb, offset, i1, ENC_ASCII|ENC_NA, wmem_file_scope(), &tftp_info->source_file);
+                        tvb, offset, i1, ENC_ASCII|ENC_NA, wmem_file_scope(), (const uint8_t**)&tftp_info->source_file);
 
     /* we either have a source file name (for read requests) or a
        destination file name (for write requests)
        when we set one of the names, we clear the other */
     tftp_info->destination_file = NULL;
+    tftp_info->request_frame = pinfo->num;
 
     col_append_fstr(pinfo->cinfo, COL_INFO, ", File: %s",
-                    tvb_format_stringzpad(tvb, offset, i1));
+                    tvb_format_stringzpad(pinfo->pool, tvb, offset, i1));
 
     offset += i1;
 
     i1 = tvb_strsize(tvb, offset);
     proto_tree_add_item(tftp_tree, hf_tftp_transfer_type,
-                        tvb, offset, i1, ENC_ASCII|ENC_NA);
+                        tvb, offset, i1, ENC_ASCII);
 
     col_append_fstr(pinfo->cinfo, COL_INFO, ", Transfer type: %s",
-                    tvb_format_stringzpad(tvb, offset, i1));
+                    tvb_format_stringzpad(pinfo->pool, tvb, offset, i1));
 
     offset += i1;
 
@@ -414,21 +470,22 @@ static void dissect_tftp_message(tftp_conv_info_t *tftp_info,
   case TFTP_WRQ:
     i1 = tvb_strsize(tvb, offset);
     proto_tree_add_item_ret_string(tftp_tree, hf_tftp_destination_file,
-                        tvb, offset, i1, ENC_ASCII|ENC_NA, wmem_file_scope(), &tftp_info->destination_file);
+                        tvb, offset, i1, ENC_ASCII|ENC_NA, wmem_file_scope(), (const uint8_t**)&tftp_info->destination_file);
 
     tftp_info->source_file = NULL; /* see above */
+    tftp_info->request_frame = pinfo->num;
 
     col_append_fstr(pinfo->cinfo, COL_INFO, ", File: %s",
-                    tvb_format_stringzpad(tvb, offset, i1));
+                    tvb_format_stringzpad(pinfo->pool, tvb, offset, i1));
 
     offset += i1;
 
     i1 = tvb_strsize(tvb, offset);
     proto_tree_add_item(tftp_tree, hf_tftp_transfer_type,
-                        tvb, offset, i1, ENC_ASCII|ENC_NA);
+                        tvb, offset, i1, ENC_ASCII);
 
     col_append_fstr(pinfo->cinfo, COL_INFO, ", Transfer type: %s",
-                    tvb_format_stringzpad(tvb, offset, i1));
+                    tvb_format_stringzpad(pinfo->pool, tvb, offset, i1));
 
     offset += i1;
 
@@ -460,6 +517,8 @@ static void dissect_tftp_message(tftp_conv_info_t *tftp_info,
     proto_item_set_generated(ti);
 
     bytes = tvb_reported_length_remaining(tvb, offset);
+    /* XXX - What if bytes is *larger* than the blocksize? What if there are
+     * multiple blocks with size smaller than the blocksize? */
     is_last_package = (bytes < tftp_info->blocksize);
 
     /* Sequence analysis on blocknums (first pass only) */
@@ -468,7 +527,7 @@ static void dissect_tftp_message(tftp_conv_info_t *tftp_info,
       if (blocknum > tftp_info->next_block_num) {
         /* There is a gap.  Don't try to recover from this. */
         tftp_info->next_block_num = blocknum + 1;
-        tftp_info->blocks_missing = TRUE;
+        tftp_info->blocks_missing = true;
         /* TODO: add info to a result table for showing expert info in later passes */
       }
       else if (blocknum == tftp_info->next_block_num) {
@@ -518,7 +577,7 @@ static void dissect_tftp_message(tftp_conv_info_t *tftp_info,
                                      tree, &hdtbl_entry, &tftpinfo)) {
           call_data_dissector(next_tvb, pinfo, tree);
         } else {
-          tftp_info->is_simple_file = FALSE;
+          tftp_info->is_simple_file = false;
         }
       }
     }
@@ -535,11 +594,16 @@ static void dissect_tftp_message(tftp_conv_info_t *tftp_info,
         tftp_info->is_simple_file            /* This is a simple file */
         && filename != NULL                  /* There is a file name */
         && !tftp_info->blocks_missing        /* No missing blocks */
-        && tftp_info->last_package_available /* Last package known */
+        && (tftp_info->last_package_available || !PINFO_FD_VISITED(pinfo))
+          /* If this is the first pass (i.e., this is tshark one-pass
+           * mode and we're tapping), then we can't know if the last
+           * block is present in the file yet. */
     ) {
 
-      if (blocknum == 1 && !tftp_info->payload_data) {
-          tftp_info->payload_data = (guint8 *)g_try_malloc((gsize)tftp_info->file_length);
+      /* Always use a file-scope buffer; the tap gets a copy, since it
+       * frees what it is given. */
+      if (!PINFO_FD_VISITED(pinfo) || blocknum == 1) {
+        tftp_info->payload_data = (uint8_t *)wmem_realloc(wmem_file_scope(), tftp_info->payload_data, (size_t)tftp_info->file_length);
       }
 
       if (tftp_info->payload_data == NULL ||
@@ -549,6 +613,13 @@ static void dissect_tftp_message(tftp_conv_info_t *tftp_info,
       }
       payload_data_offset =
           (tftp_info->next_tap_block_num - 1) * tftp_info->blocksize;
+
+      if (payload_data_offset > tftp_info->file_length ||
+          bytes > tftp_info->file_length - payload_data_offset) {
+        /* Inconsistent transfer, drop this object */
+        tftp_info->next_tap_block_num = 1;
+        break;
+      }
 
       /* Copy data to its place in the payload_data */
       tvb_memcpy(tvb, tftp_info->payload_data + payload_data_offset, offset,
@@ -560,10 +631,10 @@ static void dissect_tftp_message(tftp_conv_info_t *tftp_info,
         tftp_eo_t        *eo_info;
 
         /* Create the eo_info to pass to the listener */
-        eo_info = wmem_new(wmem_packet_scope(), tftp_eo_t);
+        eo_info = wmem_new(pinfo->pool, tftp_eo_t);
 
         /* Set filename */
-        eo_info->filename = g_strdup(filename);
+        eo_info->filename = filename;
 
         /* Set payload */
         eo_info->payload_len = tftp_info->file_length;
@@ -598,6 +669,33 @@ static void dissect_tftp_message(tftp_conv_info_t *tftp_info,
 
     col_append_fstr(pinfo->cinfo, COL_INFO, ", Block: %u",
                     blocknum);
+    offset += 2;
+
+    if (tftp_info->dynamic_windowing_active && tvb_bytes_exist(tvb, offset, 1)) {
+      bool windowsize_changed;
+      uint8_t windowsize = tvb_get_uint8(tvb, offset);
+      ti = proto_tree_add_uint(tftp_tree, hf_tftp_nextwindowsize, tvb,
+                               offset, 1, windowsize);
+      if (!PINFO_FD_VISITED(pinfo)) {
+        /*
+         * Note changes in window size, but ignore the final ACK which includes
+         * an unnecessary (and seemingly bogus) window size.
+         */
+        windowsize_changed = windowsize != tftp_info->windowsize &&
+                             !tftp_info->last_package_available;
+        if (windowsize_changed) {
+          p_add_proto_data(wmem_file_scope(), pinfo, proto_tftp,
+                           WINDOWSIZE_CHANGE_KEY, GUINT_TO_POINTER(1));
+          tftp_info->windowsize = windowsize;
+        }
+      } else {
+        windowsize_changed = p_get_proto_data(wmem_file_scope(), pinfo, proto_tftp, WINDOWSIZE_CHANGE_KEY) != NULL;
+      }
+
+      if (windowsize_changed) {
+        expert_add_info(pinfo, ti, &ei_tftp_windowsize_change);
+      }
+    }
     break;
 
   case TFTP_ERROR:
@@ -606,16 +704,16 @@ static void dissect_tftp_message(tftp_conv_info_t *tftp_info,
                         error);
 
     col_append_fstr(pinfo->cinfo, COL_INFO, ", Code: %s",
-                    val_to_str(error, tftp_error_code_vals, "Unknown (%u)"));
+                    val_to_str(pinfo->pool, error, tftp_error_code_vals, "Unknown (%u)"));
 
     offset += 2;
 
     i1 = tvb_strsize(tvb, offset);
     proto_tree_add_item(tftp_tree, hf_tftp_error_string, tvb, offset,
-                        i1, ENC_ASCII|ENC_NA);
+                        i1, ENC_ASCII);
 
     col_append_fstr(pinfo->cinfo, COL_INFO, ", Message: %s",
-                    tvb_format_stringzpad(tvb, offset, i1));
+                    tvb_format_stringzpad(pinfo->pool, tvb, offset, i1));
 
     /*
      * If the packet looks like an intentional "close" after a transfer-size
@@ -636,6 +734,19 @@ static void dissect_tftp_message(tftp_conv_info_t *tftp_info,
     break;
 
   case TFTP_OACK:
+    /* RFC 2347 says options can be negotiated "prior to the transfer."
+     * New values for Microsoft's dynamic window size are sent in an ACK,
+     * not an OACK. */
+    if (!PINFO_FD_VISITED(pinfo)) {
+      if (tftp_info->next_block_num != 1) {
+        expert_add_info(pinfo, tftp_tree, &ei_tftp_oack_late);
+        p_add_proto_data(wmem_file_scope(), pinfo, proto_tftp, LATE_OPTIONS_ACK_KEY, GUINT_TO_POINTER(1));
+      }
+    } else {
+      if (GPOINTER_TO_UINT(p_get_proto_data(wmem_file_scope(), pinfo, proto_tftp, LATE_OPTIONS_ACK_KEY)) != 0) {
+        expert_add_info(pinfo, tftp_tree, &ei_tftp_oack_late);
+      }
+    }
     tftp_dissect_options(tvb, pinfo, offset, tftp_tree,
                          opcode, tftp_info);
     break;
@@ -659,37 +770,116 @@ tftp_info_for_conversation(conversation_t *conversation)
     tftp_info->blocksize = 512; /* TFTP default block size */
     tftp_info->source_file = NULL;
     tftp_info->destination_file = NULL;
-    tftp_info->tsize_requested = FALSE;
+    tftp_info->request_frame = 0;
+    tftp_info->tsize_requested = false;
+    tftp_info->dynamic_windowing_active = false;
+    tftp_info->windowsize = 0;
     tftp_info->prev_opcode = TFTP_NO_OPCODE;
     tftp_info->next_block_num = 1;
-    tftp_info->blocks_missing = FALSE;
-    tftp_info->next_tap_block_num = 1;
+    tftp_info->blocks_missing = false;
     tftp_info->file_length = 0;
-    tftp_info->reassembly_id = conversation->conv_index;
-    tftp_info->last_reassembly_package = G_MAXUINT32;
-    tftp_info->is_simple_file = TRUE;
+    tftp_info->last_package_available = false;
+    tftp_info->next_tap_block_num = 1;
     tftp_info->payload_data = NULL;
-    tftp_info->last_package_available = FALSE;
+    tftp_info->reassembly_id = conversation->conv_index;
+    tftp_info->last_reassembly_package = UINT32_MAX;
+    tftp_info->is_simple_file = true;
     conversation_add_proto_data(conversation, proto_tftp, tftp_info);
   }
   return tftp_info;
 }
 
-static gboolean
+static bool
+is_valid_request_body(tvbuff_t *tvb, packet_info *pinfo)
+{
+  int offset = 2;
+  unsigned zeros_counter = 0;
+  for (int i = offset; i < (int)tvb_captured_length(tvb); ++i) {
+    char c = (char)tvb_get_uint8(tvb, i);
+    if (c == '\0') {
+      zeros_counter++;
+    } else if (!g_ascii_isprint(c)) {
+      return false;
+    }
+  }
+
+  if (zeros_counter % 2 != 0 || zeros_counter == 0)
+    return false;
+
+  offset += tvb_strsize(tvb, offset);
+  unsigned len = tvb_strsize(tvb, offset);
+  const char* mode = tvb_format_stringzpad(pinfo->pool, tvb, offset, len);
+
+  const char* modes[] = {"netascii", "octet", "mail"};
+  for(unsigned i = 0; i < array_length(modes); ++i) {
+    if (g_ascii_strcasecmp(mode, modes[i]) == 0) return true;
+  }
+
+  return false;
+}
+
+static bool
+is_valid_request(tvbuff_t *tvb, packet_info *pinfo)
+{
+  if (tvb_captured_length(tvb) < MIN_HDR_LEN)
+    return false;
+  uint16_t opcode = tvb_get_ntohs(tvb, 0);
+  if ((opcode != TFTP_RRQ) && (opcode != TFTP_WRQ))
+    return false;
+  return is_valid_request_body(tvb, pinfo);
+}
+
+static conversation_t* create_tftp_conversation(packet_info *pinfo)
+{
+  conversation_t* conversation = NULL;
+  if (!PINFO_FD_VISITED(pinfo)) {
+    /* New read or write request on first pass, so create conversation with client port only */
+    /* XXX - We might want to create one conversation for the addresses and
+     * port, and have a wmem_tree_t of tftp_conv_info_t, which is the
+     * information for a single transfer.
+     */
+    conversation = conversation_new_strat(pinfo, CONVERSATION_UDP, NO_PORT2);
+
+    conversation_set_dissector(conversation, tftp_handle);
+    /* Store conversation in this frame */
+    p_add_proto_data(wmem_file_scope(), pinfo, proto_tftp, CONVERSATION_KEY,
+                     (void *)conversation);
+  } else {
+    /* Read or write request, but not first pass, so look up existing conversation */
+    conversation = (conversation_t *)p_get_proto_data(wmem_file_scope(), pinfo,
+                                                      proto_tftp, CONVERSATION_KEY);
+  }
+  return conversation;
+}
+
+static bool
+dissect_tftp_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
+{
+  if (is_valid_request_body(tvb, pinfo)) {
+    conversation_t* conversation = create_tftp_conversation(pinfo);
+    if (!conversation)
+      conversation = find_or_create_conversation(pinfo);
+    dissect_tftp_message(tftp_info_for_conversation(conversation), tvb, pinfo, tree);
+    return true;
+  }
+  return false;
+}
+
+static bool
 dissect_embeddedtftp_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
 {
   /* Used to dissect TFTP packets where one can not assume
      that the TFTP is the only protocol used by that port, and
      that TFTP may not be carried by UDP */
   conversation_t   *conversation;
-  guint16           opcode;
+  uint16_t          opcode;
 
   /*
    * We need to verify it could be a TFTP message before creating a conversation
    */
 
   if (tvb_captured_length(tvb) < MIN_HDR_LEN)
-    return FALSE;
+    return false;
 
   opcode = tvb_get_ntohs(tvb, 0);
 
@@ -697,22 +887,8 @@ dissect_embeddedtftp_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, v
     case TFTP_RRQ:
     case TFTP_WRQ:
       /* These 2 opcodes have a NULL-terminated source file name after opcode. Verify */
-      {
-        gint char_offset = 1;
-        while (tvb_captured_length_remaining(tvb, char_offset)) {
-          gchar c = (gchar)tvb_get_guint8(tvb, char_offset++);
-          if (c == '\0') {
-            /* NULL termination found - continue with dissection */
-            break;
-          }
-          else if (!g_ascii_isprint(c)) {
-            /* Not part of a file name - give up now */
-            return FALSE;
-          }
-        }
-        /* Would have to have a short capture length to not include the whole filename,
-           but fall through here anyway rather than returning FALSE */
-     }
+      if (!is_valid_request_body(tvb, pinfo))
+        return false;
      /* Intentionally dropping through here... */
     case TFTP_DATA:
     case TFTP_ACK:
@@ -733,16 +909,16 @@ dissect_embeddedtftp_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, v
         case TFTP_ERR_OPT_FAIL:
           break;
         default:
-          return FALSE;
+          return false;
       }
       break;
     default:
-      return FALSE;
+      return false;
   }
 
   conversation = find_or_create_conversation(pinfo);
   dissect_tftp_message(tftp_info_for_conversation(conversation), tvb, pinfo, tree);
-  return TRUE;
+  return true;
 }
 
 static int
@@ -751,60 +927,67 @@ dissect_tftp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
   conversation_t   *conversation = NULL;
 
   /*
-   * The first TFTP packet goes to the TFTP port; the second one
-   * comes from some *other* port, but goes back to the same
-   * IP address and port as the ones from which the first packet
-   * came; all subsequent packets go between those two IP addresses
-   * and ports.
+   * The first TFTP packet (which is always a read or write request)
+   * goes to the TFTP port; the second one comes from some *other* port,
+   * but goes back to the same IP address and port as the ones from which
+   * the first packet came; all subsequent packets go between those two
+   * IP addresses and ports.
    *
-   * If this packet went to the TFTP port (either to one of the ports
-   * set in the preferences or to a port set via Decode As), we check
-   * to see if there's already a conversation with one address/port pair
-   * matching the source IP address and port of this packet,
-   * the other address matching the destination IP address of this
-   * packet, and any destination port.
-   *
-   * If not, we create one, with its address 1/port 1 pair being
+   * If this packet looks like the first of a transfer, we create
+   * a conversation, with its address 1/port 1 pair being
    * the source address/port of this packet, its address 2 being
    * the destination address of this packet, and its port 2 being
    * wildcarded, and give it the TFTP dissector as a dissector.
+   *
+   * By checking if it looks like a request, we handle the case where
+   * the same port is reused for another file transfer later in the
+   * capture, and also handle the (rare but apparently existing) case
+   * where the *other* port is still the TFTP port.
    */
-  if (value_is_in_range(global_tftp_port_range, pinfo->destport) ||
-      (pinfo->match_uint == pinfo->destport)) {
-    if (!PINFO_FD_VISITED(pinfo)) {
-      /* New read or write request on first pass, so create conversation with client port only */
-      conversation = conversation_new(pinfo->num, &pinfo->src, &pinfo->dst, ENDPOINT_UDP,
-                                      pinfo->srcport, 0, NO_PORT2);
-      conversation_set_dissector(conversation, tftp_handle);
-      /* Store conversation in this frame */
-      p_add_proto_data(wmem_file_scope(), pinfo, proto_tftp, CONVERSATION_KEY,
-                       (void *)conversation);
-    } else {
-      /* Read or write request, but not first pass, so look up existing conversation */
-      conversation = (conversation_t *)p_get_proto_data(wmem_file_scope(), pinfo,
-                                                        proto_tftp, CONVERSATION_KEY);
-    }
-  } else {
+  if (is_valid_request(tvb, pinfo))
+  {
+    conversation = create_tftp_conversation(pinfo);
+  }
+
+  if (conversation == NULL)
+  {
     /* Not the initial read or write request */
-    if (!PINFO_FD_VISITED(pinfo)) {
-      /* During first pass, look for conversation based upon client port */
-      conversation = find_conversation(pinfo->num, &pinfo->src, &pinfo->dst, ENDPOINT_UDP,
-                                       pinfo->destport, 0, NO_PORT2);
-      if (conversation != NULL) {
-        /* Set other side of conversation (server port) */
-        if (pinfo->destport == conversation_key_port1(conversation->key_ptr))
-          conversation_set_port2(conversation, pinfo->srcport);
-        else
-          /* Direction of conv match must have been wrong - ignore! */
-          return 0;
+    /* Look for wildcarded conversation based upon client port, checking
+     * both directions (we don't know which side *is* the client port.) */
+    if ((conversation = find_conversation_strat(pinfo, CONVERSATION_UDP,
+                                     NO_PORT_B, true)) && conversation_get_dissector(conversation, pinfo->num) == tftp_handle) {
+#if 0
+      /* XXX: While setting the wildcarded port makes sense, if we do that,
+       * it's more complicated to find the correct conversation if ports are
+       * reused. (find_conversation with full information prefers any exact
+       * match, even with an earlier setup frame, to any wildcarded match.)
+       * We would want to find the most recent conversations with one wildcard
+       * and with both ports, and take the latest of those.
+       */
+      /* Set other side of conversation (server port) */
+      if (pinfo->destport == conversation_key_port1(conversation->key_ptr))
+        conversation_set_port2(conversation, pinfo->srcport);
+#endif
+    } else if ((conversation = find_conversation_strat(pinfo, CONVERSATION_UDP,
+                                     NO_PORT_B, false)) && conversation_get_dissector(conversation, pinfo->num) == tftp_handle) {
+
+    } else {
+      /* How did we get here? We must have matched one of the TFTP ports
+       * and missed the WRQ/RRQ. While it is contrary to the spirit of
+       * RFC 1350 for the server not to change ports, there appear to be
+       * such servers out there (issue #18122), and since the default port
+       * is IANA assigned it doesn't do harm to process it. Note that in
+       * that case the conversation won't have the tftp dissector set. */
+      conversation = find_conversation_pinfo_strat(pinfo, 0);
+      if (conversation == NULL) {
+        return 0;
       }
     }
-    if (conversation == NULL) {
-      conversation = find_conversation_pinfo(pinfo, 0);
-    }
   }
-  DISSECTOR_ASSERT(conversation);
 
+  if (pinfo->num > conversation->last_frame) {
+    conversation->last_frame = pinfo->num;
+  }
   dissect_tftp_message(tftp_info_for_conversation(conversation), tvb, pinfo, tree);
   return tvb_captured_length(tvb);
 }
@@ -812,7 +995,7 @@ dissect_tftp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
 
 static void
 apply_tftp_prefs(void) {
-  global_tftp_port_range = prefs_get_range_value("tftp", "udp.port");
+  // global_tftp_port_range = prefs_get_range_value("tftp", "udp.port");
 }
 
 void
@@ -834,6 +1017,11 @@ proto_register_tftp(void)
         FT_STRINGZ, BASE_NONE, NULL, 0x0,
         "TFTP destination file name", HFILL }},
 
+    { &hf_tftp_request_frame,
+      { "Request frame",        "tftp.request_frame",
+        FT_FRAMENUM, BASE_NONE, NULL, 0x00,
+        "TFTP request is in frame", HFILL }},
+
     { &hf_tftp_transfer_type,
       { "Type",               "tftp.type",
         FT_STRINGZ, BASE_NONE, NULL, 0x0,
@@ -848,6 +1036,11 @@ proto_register_tftp(void)
       { "Full Block Number",  "tftp.block.full",
         FT_UINT32, BASE_DEC, NULL, 0x0,
         "Block number, adjusted for wrapping", HFILL }},
+
+    { &hf_tftp_nextwindowsize,
+      { "Next Window Size", "tftp.nextwindowsize",
+        FT_UINT16, BASE_DEC, NULL, 0x0,
+        "Number of blocks in next transfer window", HFILL }},
 
     { &hf_tftp_error_code,
       { "Error code",         "tftp.error.code",
@@ -886,23 +1079,23 @@ proto_register_tftp(void)
 
     { &hf_tftp_fragment_overlap,
       { "Fragment overlap",        "tftp.fragment.overlap",
-        FT_BOOLEAN, 0, NULL, 0x00,
+        FT_BOOLEAN, BASE_NONE, NULL, 0x00,
         "Fragment overlaps with other fragments", HFILL }},
 
     { &hf_tftp_fragment_overlap_conflicts,
       { "Conflicting data in fragment overlap",
         "tftp.fragment.overlap.conflicts",
-        FT_BOOLEAN, 0, NULL, 0x00,
+        FT_BOOLEAN, BASE_NONE, NULL, 0x00,
         "Overlapping fragments contained conflicting data", HFILL }},
 
     { &hf_tftp_fragment_multiple_tails,
       { "Multiple tail fragments found",        "tftp.fragment.multipletails",
-        FT_BOOLEAN, 0, NULL, 0x00,
+        FT_BOOLEAN, BASE_NONE, NULL, 0x00,
         "Several tails were found when defragmenting the packet", HFILL }},
 
     { &hf_tftp_fragment_too_long_fragment,
       { "Fragment too long",        "tftp.fragment.toolongfragment",
-        FT_BOOLEAN, 0, NULL, 0x00,
+        FT_BOOLEAN, BASE_NONE, NULL, 0x00,
         "Fragment contained data past end of packet", HFILL }},
 
     { &hf_tftp_fragment_error,
@@ -930,7 +1123,7 @@ proto_register_tftp(void)
         FT_BYTES, BASE_NONE, NULL, 0x0,
         "The reassembled payload", HFILL }},
   };
-  static gint *ett[] = {
+  static int *ett[] = {
     &ett_tftp,
     &ett_tftp_option,
     &ett_tftp_fragment,
@@ -942,6 +1135,10 @@ proto_register_tftp(void)
      { &ei_tftp_likely_tsize_probe, { "tftp.likely_tsize_probe", PI_REQUEST_CODE, PI_CHAT, "Likely transfer size (tsize) probe", EXPFILL }},
      { &ei_tftp_blocksize_range, { "tftp.blocksize_range", PI_RESPONSE_CODE, PI_WARN, "TFTP blocksize out of range", EXPFILL }},
      { &ei_tftp_blocknum_will_wrap, { "tftp.block.wrap", PI_SEQUENCE, PI_NOTE, "TFTP block number is about to wrap", EXPFILL }},
+     { &ei_tftp_windowsize_range, { "tftp.windowsize_range", PI_RESPONSE_CODE, PI_WARN, "TFTP windowsize out of range", EXPFILL }},
+     { &ei_tftp_msftwindow_unrecognized, { "tftp.msftwindow.unrecognized", PI_RESPONSE_CODE, PI_WARN, "Unrecognized msftwindow option", EXPFILL }},
+     { &ei_tftp_windowsize_change, { "tftp.windowsize.change", PI_SEQUENCE, PI_CHAT, "TFTP window size is changing", EXPFILL }},
+     { &ei_tftp_oack_late, { "tftp.oack.late", PI_PROTOCOL, PI_WARN, "Option negotiation after transfer start ignored", EXPFILL }},
   };
 
   module_t *tftp_module;
@@ -953,7 +1150,7 @@ proto_register_tftp(void)
   expert_tftp = expert_register_protocol(proto_tftp);
   expert_register_field_array(expert_tftp, ei, array_length(ei));
 
-  heur_subdissector_list = register_heur_dissector_list("tftp", proto_tftp);
+  heur_subdissector_list = register_heur_dissector_list_with_description("tftp", "TFTP payload", proto_tftp);
   reassembly_table_register(&tftp_reassembly_table, &addresses_ports_reassembly_table_functions);
 
   tftp_handle = register_dissector("tftp", dissect_tftp, proto_tftp);
@@ -971,6 +1168,7 @@ void
 proto_reg_handoff_tftp(void)
 {
   heur_dissector_add("stun", dissect_embeddedtftp_heur, "TFTP over TURN", "tftp_stun", proto_tftp, HEURISTIC_ENABLE);
+  heur_dissector_add("udp", dissect_tftp_heur, "TFTP", "tftp", proto_tftp, HEURISTIC_ENABLE);
 
   dissector_add_uint_range_with_preference("udp.port", UDP_PORT_TFTP_RANGE, tftp_handle);
   apply_tftp_prefs();

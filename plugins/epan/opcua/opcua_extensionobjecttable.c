@@ -24,8 +24,9 @@
 #include "opcua_complextypeparser.h"
 #include "opcua_extensionobjectids.h"
 #include "opcua_hfindeces.h"
+#include "opcua_infomodel.h"
 
-ExtensionObjectParserEntry g_arExtensionObjectParserTable[] = {
+static ExtensionObjectParserEntry g_arExtensionObjectParserTable[] = {
     { OpcUaId_TrustListDataType_Encoding_DefaultBinary, parseTrustListDataType, "TrustListDataType" },
     { OpcUaId_Node_Encoding_DefaultBinary, parseNode, "Node" },
     { OpcUaId_InstanceNode_Encoding_DefaultBinary, parseInstanceNode, "InstanceNode" },
@@ -167,23 +168,23 @@ ExtensionObjectParserEntry g_arExtensionObjectParserTable[] = {
     { OpcUaId_ProgramDiagnosticDataType_Encoding_DefaultBinary, parseProgramDiagnosticDataType, "ProgramDiagnosticDataType" },
     { OpcUaId_Annotation_Encoding_DefaultBinary, parseAnnotation, "Annotation" },
 };
-const int g_NumTypes = sizeof(g_arExtensionObjectParserTable) / sizeof(ExtensionObjectParserEntry);
 
 /** Dispatch all extension objects to a special parser function. */
-void dispatchExtensionObjectType(proto_tree *tree, tvbuff_t *tvb, packet_info *pinfo, gint *pOffset, int TypeId)
+void dispatchExtensionObjectType(proto_tree *tree, tvbuff_t *tvb, packet_info *pinfo, int *pOffset, const ExtensionObjectTypeId *typeId)
 {
-    gint    iOffset = *pOffset;
-    int     indx = 0;
-    int     bFound = 0;
-    gint32  iLen = 0;
+    int      iOffset = *pOffset;
+    unsigned indx = 0;
+    int      bFound = 0;
+    int32_t  iLen = 0;
 
     /* get the length of the body */
     iLen = tvb_get_letohl(tvb, iOffset);
     iOffset += 4;
 
-    while (indx < g_NumTypes)
+    /* the built-in parsers are for the types of namespace 0 */
+    while (typeId->ns == 0 && typeId->isNumeric && indx < array_length(g_arExtensionObjectParserTable))
     {
-        if (g_arExtensionObjectParserTable[indx].iRequestId == TypeId)
+        if (g_arExtensionObjectParserTable[indx].iRequestId == (int)typeId->numeric)
         {
             bFound = 1;
             (*g_arExtensionObjectParserTable[indx].pParser)(tree, tvb, pinfo, &iOffset, g_arExtensionObjectParserTable[indx].typeName);
@@ -192,7 +193,14 @@ void dispatchExtensionObjectType(proto_tree *tree, tvbuff_t *tvb, packet_info *p
         indx++;
     }
 
-    /* display contained object as ByteString if unknown type */
+    /* other types: custom datatype of the information model, else display as ByteString
+     * (also a body longer than the packet, the ByteString reports that) */
+    if (bFound == 0 && iLen >= 0 && (unsigned)iLen <= tvb_reported_length_remaining(tvb, iOffset) &&
+        opcua_infomodel_dissect(tree, tvb, pinfo, iOffset, iLen, typeId))
+    {
+        bFound = 1;
+        iOffset += iLen; /* continue after the body, whatever the decoder consumed */
+    }
     if (bFound == 0)
     {
         if (iLen == -1)

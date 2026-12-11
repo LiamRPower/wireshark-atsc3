@@ -1,4 +1,5 @@
-/* simple_dialog.h
+/** @file
+ *
  * Definitions for alert box routines with toolkit-independent APIs but
  * toolkit-dependent implementations.
  *
@@ -11,6 +12,10 @@
 
 #ifndef __SIMPLE_DIALOG_UI_H__
 #define __SIMPLE_DIALOG_UI_H__
+
+#include <glib.h>
+
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -74,40 +79,21 @@ typedef enum {
  * @param ... Printf like parameters
  * @return The newly created dialog
  */
-/*
- * XXX This is a bit clunky. We typically pass in:
- * - simple_dialog_primary_start
- * - The primary message
- * - simple_dialog_primary_end
- * - Optionally, the secondary message.
- *
- * In the Qt UI we use primary_start and _end to split the primary and
- * secondary messages. They are then added to a QMessageBox via setText and
- * setInformativeText respectively. No formatting is applied.
- *
- * Callers are responsible for wrapping the primary message and formatting
- * the message text.
- *
- * Explicitly passing in separate primary and secondary messages would let us
- * get rid of primary_start and primary_end and reduce the amount of
- * gymnastics we have to to in the Qt UI.
- */
-extern gpointer simple_dialog(ESD_TYPE_E type, gint btn_mask,
-    const gchar *msg_format, ...)
+extern void *simple_dialog(ESD_TYPE_E type, int btn_mask,
+    const char *msg_format, ...)
     G_GNUC_PRINTF(3, 4);
 
-extern gpointer simple_dialog_async(ESD_TYPE_E type, gint btn_mask,
-    const gchar *msg_format, ...)
+/**
+ * @brief Show a simple dialog asynchronously.
+ *
+ * @param type Type of the dialog to show.
+ * @param btn_mask Bitmask defining which buttons to display on the dialog.
+ * @param msg_format Format string for the message to be displayed.
+ * @return void* Always returns NULL.
+ */
+extern void *simple_dialog_async(ESD_TYPE_E type, int btn_mask,
+    const char *msg_format, ...)
     G_GNUC_PRINTF(3, 4);
-
-/** Surround the primary dialog message text by
- *  simple_dialog_primary_start() and simple_dialog_primary_end().
- */
-extern const char *simple_dialog_primary_start(void);
-/** Surround the primary dialog message text by
- *  simple_dialog_primary_start() and simple_dialog_primary_end().
- */
-extern const char *simple_dialog_primary_end(void);
 
 /** Escape the message text, if it probably contains Pango escape sequences.
  *  For example html like tags starting with a <.
@@ -117,26 +103,43 @@ extern const char *simple_dialog_primary_end(void);
  */
 extern char *simple_dialog_format_message(const char *msg);
 
-/*
- * Alert box, with optional "don't show this message again" variable
+/**
+ * @brief Show an Alert box, with optional "don't show this message again" variable
  * and checkbox, and optional secondary text.
+ *
+ * @param type Type of the alert box to show.
+ * @param notagain Pointer to a boolean variable that will be set to true if the user checks the "don't show this message again" checkbox, or false otherwise.
+ * @param secondary_msg Optional secondary message to display in the alert box, or NULL if no secondary message is needed.
+ * @param msg_format Format string for the primary message to be displayed in the alert box.
+ * @param ... Additional arguments for the format string of the primary message.
  */
-extern void simple_message_box(ESD_TYPE_E type, gboolean *notagain,
+extern void simple_message_box(ESD_TYPE_E type, bool *notagain,
                                const char *secondary_msg,
                                const char *msg_format, ...) G_GNUC_PRINTF(4, 5);
 
-/*
- * Error alert box, taking a format and a va_list argument.
+/**
+ * @brief Display an error alert box, taking a format and a va_list argument.
+ *
+ * @param msg_format The format string for the message.
+ * @param ap         The va_list of arguments for the format string.
  */
 extern void vsimple_error_message_box(const char *msg_format, va_list ap);
 
-/*
- * Error alert box, taking a format and a list of arguments.
+
+/**
+ * @brief Display an error alert box, taking a format and a list of arguments.
+ *
+ * @param msg_format The format string for the message.
+ * @param ...        Arguments for the format string.
  */
 extern void simple_error_message_box(const char *msg_format, ...) G_GNUC_PRINTF(1, 2);
 
-/*
- * Warning alert box, taking a format and a va_list argument.
+
+/**
+ * @brief Display a warning alert box, taking a format and a va_list argument.
+ *
+ * @param msg_format The format string for the message.
+ * @param ap         The va_list of arguments for the format string.
  */
 extern void vsimple_warning_message_box(const char *msg_format, va_list ap);
 
@@ -145,16 +148,3 @@ extern void vsimple_warning_message_box(const char *msg_format, va_list ap);
 #endif /* __cplusplus */
 
 #endif /* __SIMPLE_DIALOG_UI_H__ */
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

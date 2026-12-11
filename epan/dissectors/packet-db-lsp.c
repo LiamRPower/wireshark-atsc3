@@ -19,31 +19,23 @@
 #include "packet-tcp.h"
 #include "packet-x509af.h"
 
-#define PNAME  "Dropbox LAN sync Protocol"
-#define PSNAME "DB-LSP"
-#define PFNAME "db-lsp"
-
-#define PNAME_DISC  "Dropbox LAN sync Discovery Protocol"
-#define PSNAME_DISC "DB-LSP-DISC"
-#define PFNAME_DISC "db-lsp-disc"
-
 #define DB_LSP_PORT  17500
 
 void proto_register_db_lsp(void);
 void proto_reg_handoff_db_lsp(void);
 
-static int proto_db_lsp = -1;
-static int proto_db_lsp_disc = -1;
+static int proto_db_lsp;
+static int proto_db_lsp_disc;
 
-static int hf_type = -1;
-static int hf_magic = -1;
-static int hf_length = -1;
-static int hf_opvalue = -1;
-static int hf_data = -1;
-static int hf_value = -1;
-static int hf_text = -1;
+static int hf_type;
+static int hf_magic;
+static int hf_length;
+static int hf_opvalue;
+static int hf_data;
+static int hf_value;
+static int hf_text;
 
-static gint ett_db_lsp = -1;
+static int ett_db_lsp;
 
 static heur_dissector_list_t heur_subdissector_list;
 
@@ -51,9 +43,9 @@ static dissector_handle_t db_lsp_tcp_handle;
 static dissector_handle_t db_lsp_udp_handle;
 
 /* Use heuristic */
-static gboolean try_heuristic = TRUE;
+static bool try_heuristic = true;
 /* desegmentation of tcp payload */
-static gboolean db_lsp_desegment = TRUE;
+static bool db_lsp_desegment = true;
 
 #define TYPE_CONFIG   0x16
 #define TYPE_DATA     0x17
@@ -76,18 +68,17 @@ dissect_db_lsp_pdu (tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* d
 {
   proto_tree *db_lsp_tree;
   proto_item *db_lsp_item;
-  gint        offset = 0;
-  guint8      type, opvalue;
-  guint16     magic, length;
+  int         offset = 0;
+  uint8_t     type, opvalue;
+  uint16_t    magic, length;
 
-  col_set_str (pinfo->cinfo, COL_PROTOCOL, PSNAME);
-  col_set_str (pinfo->cinfo, COL_INFO, PNAME);
+  col_set_str (pinfo->cinfo, COL_PROTOCOL, "DB-LSP");
+  col_set_str (pinfo->cinfo, COL_INFO, "Dropbox LAN sync Protocol");
 
   db_lsp_item = proto_tree_add_item (tree, proto_db_lsp, tvb, offset, -1, ENC_NA);
   db_lsp_tree = proto_item_add_subtree (db_lsp_item, ett_db_lsp);
 
-  type = tvb_get_guint8 (tvb, offset);
-  proto_tree_add_item (db_lsp_tree, hf_type, tvb, offset, 1, ENC_BIG_ENDIAN);
+  proto_tree_add_item_ret_uint8 (db_lsp_tree, hf_type, tvb, offset, 1, ENC_BIG_ENDIAN, &type);
   offset += 1;
 
   if (type == 0x80) {
@@ -95,12 +86,10 @@ dissect_db_lsp_pdu (tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* d
     offset += 2;
   }
 
-  magic = tvb_get_ntohs (tvb, offset);
-  proto_tree_add_item (db_lsp_tree, hf_magic, tvb, offset, 2, ENC_BIG_ENDIAN);
+  proto_tree_add_item_ret_uint16 (db_lsp_tree, hf_magic, tvb, offset, 2, ENC_BIG_ENDIAN, &magic);
   offset += 2;
 
-  length = tvb_get_ntohs (tvb, offset);
-  proto_tree_add_item (db_lsp_tree, hf_length, tvb, offset, 2, ENC_BIG_ENDIAN);
+  proto_tree_add_item_ret_uint16 (db_lsp_tree, hf_length, tvb, offset, 2, ENC_BIG_ENDIAN, &length);
   offset += 2;
 
   if (magic != 0x0301 || length > tvb_reported_length_remaining (tvb, offset)) {
@@ -110,8 +99,7 @@ dissect_db_lsp_pdu (tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* d
   }
 
   if (type == TYPE_CONFIG) {
-    opvalue = tvb_get_guint8 (tvb, offset);
-    proto_tree_add_item (db_lsp_tree, hf_opvalue, tvb, offset, 1, ENC_BIG_ENDIAN);
+    proto_tree_add_item_ret_uint8 (db_lsp_tree, hf_opvalue, tvb, offset, 1, ENC_BIG_ENDIAN, &opvalue);
 
     if (opvalue == OP_CERT) {
       /* X509 Certificate */
@@ -132,7 +120,7 @@ dissect_db_lsp_pdu (tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* d
   return tvb_reported_length(tvb);
 }
 
-static guint
+static unsigned
 get_db_lsp_pdu_len (packet_info *pinfo _U_, tvbuff_t *tvb,
                     int offset, void *data _U_)
 {
@@ -157,12 +145,12 @@ dissect_db_lsp_disc (tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* 
 {
   proto_tree *db_lsp_tree;
   proto_item *db_lsp_item;
-  gint        offset = 0;
+  int         offset = 0;
   heur_dtbl_entry_t *hdtbl_entry;
   proto_tree *data_subtree;
 
-  col_set_str (pinfo->cinfo, COL_PROTOCOL, PSNAME_DISC);
-  col_set_str (pinfo->cinfo, COL_INFO, PNAME_DISC);
+  col_set_str (pinfo->cinfo, COL_PROTOCOL, "DB-LSP-DISC");
+  col_set_str (pinfo->cinfo, COL_INFO, "Dropbox LAN sync Discovery Protocol");
 
   db_lsp_item = proto_tree_add_item (tree, proto_db_lsp_disc, tvb, offset, -1, ENC_NA);
   db_lsp_tree = proto_item_add_subtree (db_lsp_item, ett_db_lsp);
@@ -176,7 +164,7 @@ dissect_db_lsp_disc (tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* 
   }
 
   /* heuristic failed. Print remaining bytes as text */
-  proto_tree_add_item (db_lsp_tree, hf_text, tvb, offset, -1, ENC_ASCII|ENC_NA);
+  proto_tree_add_item (db_lsp_tree, hf_text, tvb, offset, -1, ENC_ASCII);
   return tvb_captured_length(tvb);
 }
 
@@ -220,18 +208,18 @@ proto_register_db_lsp (void)
         NULL, HFILL } },
   };
 
-  static gint *ett[] = {
+  static int *ett[] = {
     &ett_db_lsp,
   };
 
   module_t *db_lsp_module;
 
-  proto_db_lsp = proto_register_protocol (PNAME, PSNAME, PFNAME);
-  proto_db_lsp_disc = proto_register_protocol (PNAME_DISC, PSNAME_DISC, PFNAME_DISC);
+  proto_db_lsp = proto_register_protocol ("Dropbox LAN sync Protocol", "DB-LSP", "db-lsp");
+  proto_db_lsp_disc = proto_register_protocol ("Dropbox LAN sync Discovery Protocol", "DB-LSP-DISC", "db-lsp-disc");
   db_lsp_tcp_handle = register_dissector ("db-lsp.tcp", dissect_db_lsp_tcp, proto_db_lsp);
   db_lsp_udp_handle = register_dissector ("db-lsp.udp", dissect_db_lsp_disc, proto_db_lsp_disc);
 
-  heur_subdissector_list = register_heur_dissector_list("db-lsp", proto_db_lsp);
+  heur_subdissector_list = register_heur_dissector_list_with_description("db-lsp", "DB-LSP-DISC payload", proto_db_lsp);
 
   proto_register_field_array (proto_db_lsp, hf, array_length (hf));
   proto_register_subtree_array (ett, array_length (ett));

@@ -9,15 +9,15 @@
 
 #include "config.h"
 
-#include <glib.h>
-
-#include <epan/column-info.h>
 #include <epan/column.h>
 #include <epan/prefs.h>
 #include <ui/recent.h>
 
 #include <ui/preference_utils.h>
-#include <ui/qt/wireshark_application.h>
+#include <ui/qt/utils/font_manager.h>
+#include <ui/qt/utils/zoom_scaling.h>
+
+#include "main_application.h"
 
 #include "column_editor_frame.h"
 #include <ui_column_editor_frame.h>
@@ -25,6 +25,7 @@
 #include <QPushButton>
 #include <QComboBox>
 #include <QKeyEvent>
+#include <QAbstractItemView>
 
 ColumnEditorFrame::ColumnEditorFrame(QWidget *parent) :
     AccordionFrame(parent),
@@ -32,19 +33,41 @@ ColumnEditorFrame::ColumnEditorFrame(QWidget *parent) :
     cur_column_(-1)
 {
     ui->setupUi(this);
+    ZoomScaling::scaleSizeLimits(ui->buttonBox);
+    ui->fieldsNameLineEdit->setType(CustomColumnToEnter);
 
-#ifdef Q_OS_MAC
-    foreach (QWidget *w, findChildren<QWidget *>()) {
-        w->setAttribute(Qt::WA_MacSmallSize, true);
-    }
+#ifdef Q_OS_MACOS
+    ZoomScaling::scaleMacControlSizes(this);
 #endif
 
     for (int i = 0; i < NUM_COL_FMTS; i++) {
         ui->typeComboBox->addItem(col_format_desc(i), QVariant(i));
     }
 
-    connect(ui->fieldsNameLineEdit, SIGNAL(textChanged(QString)),
-            ui->fieldsNameLineEdit, SLOT(checkCustomColumn(QString)));
+    // We want a behavior where the occurrenceLineEdit and type line edit
+    // will shrink, but where they won't expand past their needed space.
+    // Setting a stretch factor will make them expand (ignoring their
+    // SizePolicy) unless we also set the maximum width to their size hints.
+    //
+    ui->horizontalLayout->setStretchFactor(ui->titleLineEdit, 2);
+    ui->horizontalLayout->setStretchFactor(ui->occurrenceLineEdit, 1);
+    // This lets the typeComboBox shrink a bit if the width is very small.
+    ui->typeComboBox->setMinimumContentsLength(20);
+
+    ui->displayComboBox->addItem(tr("Values"), QVariant(COLUMN_DISPLAY_VALUES));
+    ui->displayComboBox->addItem(tr("Strings"), QVariant(COLUMN_DISPLAY_STRINGS));
+    ui->displayComboBox->addItem(tr("Details"), QVariant(COLUMN_DISPLAY_DETAILS));
+
+    connect(ui->fieldsNameLineEdit, &DisplayFilterEdit::textChanged,
+            ui->fieldsNameLineEdit, &DisplayFilterEdit::checkCustomColumn);
+    connect(ui->fieldsNameLineEdit, &DisplayFilterEdit::textChanged,
+            this, &ColumnEditorFrame::checkCanResolve);
+    connect(ui->typeComboBox, &QComboBox::currentIndexChanged, this,
+            &ColumnEditorFrame::typeChanged);
+
+    updateWidthLimits();
+    connect(FontManager::instance(), &FontManager::zoomChanged,
+            this, &ColumnEditorFrame::updateWidthLimits);
 }
 
 ColumnEditorFrame::~ColumnEditorFrame()
@@ -79,6 +102,44 @@ void ColumnEditorFrame::setFields(int index)
     ui->buttonBox->button(QDialogButtonBox::Ok)->setEnabled(ok);
 }
 
+void ColumnEditorFrame::typeChanged(int index)
+{
+    // The fieldsNameLineEdit and occurrenceLineEdit are only relevant if the
+    // typeComboBox is COL_CUSTOM. The text for "Custom" is small. So when
+    // COL_CUSTOM is selected, shrink the size of the typeComboBox to what is
+    // necessary for "Custom" and give extra space to the fieldsNameLineEdit.
+    // For any other column type, do the reverse.
+    if (index == COL_CUSTOM) {
+        int width = fontMetrics().boundingRect(ui->typeComboBox->currentText()).width();
+        if (!ui->typeComboBox->itemIcon(index).isNull()) {
+            width += ui->typeComboBox->iconSize().width() + 4;
+        }
+        QStyleOptionComboBox opt;
+        opt.initFrom(ui->typeComboBox);
+        QSize sh(width, ui->typeComboBox->height());
+        width = ui->typeComboBox->style()->sizeFromContents(QStyle::CT_ComboBox, &opt, sh, ui->typeComboBox).width();
+        ui->typeComboBox->setMaximumWidth(width);
+        ui->fieldsNameLineEdit->setMaximumWidth(16777215); // Default (no) maximum
+        ui->horizontalLayout->setStretchFactor(ui->typeComboBox, 1);
+        ui->horizontalLayout->setStretchFactor(ui->fieldsNameLineEdit, 4);
+    } else {
+        ui->typeComboBox->setMaximumWidth(ui->typeComboBox->sizeHint().width());
+        ui->fieldsNameLineEdit->setMaximumWidth(ui->fieldsNameLineEdit->sizeHint().width());
+        ui->horizontalLayout->setStretchFactor(ui->typeComboBox, 2);
+        ui->horizontalLayout->setStretchFactor(ui->fieldsNameLineEdit, 1);
+    }
+}
+
+void ColumnEditorFrame::updateWidthLimits()
+{
+    ui->occurrenceLineEdit->setMaximumWidth(ui->occurrenceLineEdit->sizeHint().width());
+    // On Windows, this is necessary to make the popup be the width of the
+    // longest item, instead of the width matching the combobox and using
+    // ellipses. (Linux has the popup wider by default.)
+    ui->typeComboBox->view()->setMinimumWidth(ui->typeComboBox->sizeHint().width());
+    typeChanged(ui->typeComboBox->currentIndex());
+}
+
 void ColumnEditorFrame::editColumn(int column)
 {
     cur_column_ = column;
@@ -86,6 +147,7 @@ void ColumnEditorFrame::editColumn(int column)
     saved_fields_ = get_column_custom_fields(column);
     saved_occurrence_ = QString::number(get_column_custom_occurrence(column));
     ui->typeComboBox->setCurrentIndex(get_column_format(column));
+    ui->displayComboBox->setCurrentIndex(ui->displayComboBox->findData(get_column_display_format(column)));
     setFields(ui->typeComboBox->currentIndex());
 }
 
@@ -142,16 +204,16 @@ void ColumnEditorFrame::on_buttonBox_accepted()
         set_column_title(cur_column_, col_str.constData());
         set_column_format(cur_column_, ui->typeComboBox->currentIndex());
         if (ui->typeComboBox->currentIndex() == COL_CUSTOM) {
-            gint width = recent_get_column_width(cur_column_);
-            gchar xalign = recent_get_column_xalign(cur_column_);
             col_str = ui->fieldsNameLineEdit->text().toUtf8();
             set_column_custom_fields(cur_column_, col_str.constData());
-            recent_set_column_width(cur_column_, width);
-            recent_set_column_xalign(cur_column_, xalign);
             if (!ui->occurrenceLineEdit->text().isEmpty()) {
                 set_column_custom_occurrence(cur_column_, ui->occurrenceLineEdit->text().toInt());
             }
+            if (ui->displayComboBox->isEnabled()) {
+                set_column_display_format(cur_column_, ui->displayComboBox->itemData(ui->displayComboBox->currentIndex()).toInt());
+            }
         }
+        recent_set_column_format(cur_column_, ui->typeComboBox->currentIndex());
         prefs_main_write();
         emit columnEdited();
     }
@@ -168,11 +230,11 @@ void ColumnEditorFrame::keyPressEvent(QKeyEvent *event)
             if (ui->buttonBox->button(QDialogButtonBox::Ok)->isEnabled()) {
                 on_buttonBox_accepted();
             } else if (ui->fieldsNameLineEdit->syntaxState() == SyntaxLineEdit::Empty) {
-                wsApp->pushStatus(WiresharkApplication::FilterSyntax, tr("Missing fields."));
+                mainApp->pushStatus(MainApplication::FilterSyntax, tr("Missing fields."));
             } else if (ui->fieldsNameLineEdit->syntaxState() != SyntaxLineEdit::Valid) {
-                wsApp->pushStatus(WiresharkApplication::FilterSyntax, tr("Invalid fields."));
+                mainApp->pushStatus(MainApplication::FilterSyntax, tr("Invalid fields."));
             } else if (ui->occurrenceLineEdit->syntaxState() == SyntaxLineEdit::Invalid) {
-                wsApp->pushStatus(WiresharkApplication::FilterSyntax, tr("Invalid occurrence value."));
+                mainApp->pushStatus(MainApplication::FilterSyntax, tr("Invalid occurrence value."));
             }
         }
     }
@@ -180,15 +242,41 @@ void ColumnEditorFrame::keyPressEvent(QKeyEvent *event)
     AccordionFrame::keyPressEvent(event);
 }
 
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */
+void ColumnEditorFrame::checkCanResolve()
+{
+    bool canResolve = false;
+
+    if (ui->fieldsNameLineEdit->syntaxState() == SyntaxLineEdit::Valid) {
+        bool displayStrings = column_prefs_custom_display_strings(ui->fieldsNameLineEdit->text().toUtf8().constData());
+        int strings_idx = ui->displayComboBox->findData(COLUMN_DISPLAY_STRINGS);
+
+        if (displayStrings && strings_idx == -1) {
+            ui->displayComboBox->insertItem(1, "Strings", QVariant(COLUMN_DISPLAY_STRINGS));
+        } else if (!displayStrings && strings_idx != -1) {
+            ui->displayComboBox->removeItem(strings_idx);
+        }
+
+        bool displayDetails = column_prefs_custom_display_details(ui->fieldsNameLineEdit->text().toUtf8().constData());
+        int details_idx = ui->displayComboBox->findData(COLUMN_DISPLAY_DETAILS);
+
+        if (displayDetails && details_idx == -1) {
+            ui->displayComboBox->addItem("Details", QVariant(COLUMN_DISPLAY_DETAILS));
+        } else if (!displayDetails && details_idx != -1) {
+            ui->displayComboBox->removeItem(details_idx);
+        }
+
+        canResolve = displayStrings || displayDetails;
+    }
+
+    ui->displayLabel->setEnabled(canResolve);
+    ui->displayComboBox->setEnabled(canResolve);
+    if (canResolve) {
+        int idx = ui->displayComboBox->findData(get_column_display_format(cur_column_));
+        if (idx == -1) {
+            idx = 0;
+        }
+        ui->displayComboBox->setCurrentIndex(idx);
+    } else {
+        ui->displayComboBox->setCurrentIndex(-1);
+    }
+}

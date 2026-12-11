@@ -9,13 +9,9 @@
 
 #include <config.h>
 
-#include <errno.h>
-
-#include <glib.h>
-
-#include <ui/filter_files.h>
-
+#include <wsutil/filter_files.h>
 #include <wsutil/filesystem.h>
+#include <app/application_flavor.h>
 
 #include "filter_dialog.h"
 #include <ui_filter_dialog.h>
@@ -25,75 +21,122 @@
 #include <QUrl>
 #include <QSortFilterProxyModel>
 
+#include "ui/simple_dialog.h"
+
+#include <ui/qt/utils/inherit_selection.h>
 #include <ui/qt/utils/qt_ui_utils.h>
-#include <ui/qt/widgets/capture_filter_edit.h>
+#include <ui/qt/widgets/copy_from_profile_button.h>
+#include <ui/qt/widgets/filter_edit.h>
+#include <ui/qt/utils/hide_overridden_rows.h>
+#include <ui/qt/widgets/list_edit_buttons.h>
+#include <ui/qt/widgets/include_parent_check_box.h>
+#include <ui/qt/models/capture_filter_validator.h>
 #include <ui/qt/widgets/display_filter_edit.h>
-#include "wireshark_application.h"
+#include "main_application.h"
 
 FilterDialog::FilterDialog(QWidget *parent, FilterType filter_type, QString new_filter_) :
     GeometryStateDialog(parent),
     ui(new Ui::FilterDialog),
     filter_type_(filter_type),
-    filter_tree_delegate_(new FilterTreeDelegate(this, filter_type))
+    filter_tree_delegate_(new FilterTreeDelegate(this, filter_type)),
+    copy_button_(nullptr),
+    include_parent_check_box_(nullptr)
 {
     ui->setupUi(this);
+    commit_editor_on_click(ui->buttonBox);
 
     if (parent) loadGeometry(parent->width() * 2 / 3, parent->height() * 2 / 3);
-    setWindowIcon(wsApp->normalIcon());
+    setWindowIcon(mainApp->normalIcon());
 
-    ui->newToolButton->setStockIcon("list-add");
-    ui->deleteToolButton->setStockIcon("list-remove");
-    ui->copyToolButton->setStockIcon("list-copy");
-
-#ifdef Q_OS_MAC
-    ui->newToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-    ui->deleteToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-    ui->copyToolButton->setAttribute(Qt::WA_MacSmallSize, true);
+#ifdef Q_OS_MACOS
     ui->pathLabel->setAttribute(Qt::WA_MacSmallSize, true);
 #endif
 
-#if 0
-    ui->filterTreeWidget->setDragEnabled(true);
-    ui->filterTreeWidget->viewport()->setAcceptDrops(true);
-    ui->filterTreeWidget->setDropIndicatorShown(true);
-    ui->filterTreeWidget->setDragDropMode(QAbstractItemView::InternalMove);
-#endif
-    ui->filterTreeView->setDragEnabled(true);
-    ui->filterTreeView->setAcceptDrops(true);
-    ui->filterTreeView->setDropIndicatorShown(true);
-
-    const gchar * filename = NULL;
     QString newFilterText;
-    if (filter_type == CaptureFilter) {
-        setWindowTitle(wsApp->windowTitleString(tr("Capture Filters")));
-        filename = CFILTER_FILE_NAME;
-        newFilterText = tr("New capture filter");
-        model_ = new FilterListModel(FilterListModel::Capture, this);
-    } else {
-        setWindowTitle(wsApp->windowTitleString(tr("Display Filters")));
-        filename = DFILTER_FILE_NAME;
-        newFilterText = tr("New display filter");
-        model_ = new FilterListModel(FilterListModel::Display, this);
+    QString copyToolTip;
+    ListEditButtons::ToolTips tool_tips;
+    switch (filter_type) {
+        case CaptureFilter:
+            setWindowTitle(mainApp->windowTitleString(tr("Capture Filters")));
+            filename_ = CFILTER_FILE_NAME;
+            newFilterText = tr("New capture filter");
+            copyToolTip = tr("Copy capture filters from another profile.");
+            tool_tips.add = tr("Create a new filter.");
+            tool_tips.remove = tr("Remove the selected filters.");
+            tool_tips.copy = tr("Copy this filter.");
+            tool_tips.moveUp = tr("Move the selected filters up.");
+            tool_tips.moveDown = tr("Move the selected filters down.");
+            tool_tips.clear = tr("Clear all filters.");
+            model_ = new FilterListModel(FilterListModel::Capture, this);
+            break;
+        case DisplayFilter:
+            setWindowTitle(mainApp->windowTitleString(tr("Display Filters")));
+            filename_ = DFILTER_FILE_NAME;
+            newFilterText = tr("New display filter");
+            copyToolTip = tr("Copy display filters from another profile.");
+            tool_tips.add = tr("Create a new filter.");
+            tool_tips.remove = tr("Remove the selected filters.");
+            tool_tips.copy = tr("Copy this filter.");
+            tool_tips.moveUp = tr("Move the selected filters up.");
+            tool_tips.moveDown = tr("Move the selected filters down.");
+            tool_tips.clear = tr("Clear all filters.");
+            model_ = new FilterListModel(FilterListModel::Display, this);
+            break;
+        case DisplayMacro:
+            setWindowTitle(mainApp->windowTitleString(tr("Display Filter Macros")));
+            filename_ = DMACROS_FILE_NAME;
+            newFilterText = tr("New macro");
+            copyToolTip = tr("Copy display filter macros from another profile.");
+            tool_tips.add = tr("Create a new macro.");
+            tool_tips.remove = tr("Remove the selected macros.");
+            tool_tips.copy = tr("Copy this macro.");
+            tool_tips.moveUp = tr("Move the selected macros up.");
+            tool_tips.moveDown = tr("Move the selected macros down.");
+            tool_tips.clear = tr("Clear all macros.");
+            model_ = new FilterListModel(FilterListModel::DisplayMacro, this);
+            break;
+        default:
+            ws_assert_not_reached();
     }
 
-    if (new_filter_.length() > 0)
-        model_->addFilter(newFilterText, new_filter_);
+    ui->editButtons->setToolTips(tool_tips);
+    connect(ui->editButtons, &ListEditButtons::newClicked, this, &FilterDialog::newClicked);
+    connect(ui->editButtons, &ListEditButtons::deleteClicked, this, &FilterDialog::deleteClicked);
+    connect(ui->editButtons, &ListEditButtons::copyClicked, this, &FilterDialog::copyClicked);
+    connect(ui->editButtons, &ListEditButtons::clearClicked, this, &FilterDialog::clearClicked);
+    connect(ui->editButtons, &ListEditButtons::moveUpClicked, ui->filterTreeView, &RowMoveTreeView::moveSelectedRowsUp);
+    connect(ui->editButtons, &ListEditButtons::moveDownClicked, ui->filterTreeView, &RowMoveTreeView::moveSelectedRowsDown);
 
     ui->filterTreeView->setModel(model_);
 
     ui->filterTreeView->setItemDelegate(new FilterTreeDelegate(this, filter_type));
 
+    connect(ui->filterTreeView->selectionModel(), &QItemSelectionModel::selectionChanged, this, &FilterDialog::selectionChanged);
+    connect(model_, &FilterListModel::rowsInserted, this, &FilterDialog::updateWidgets);
+    connect(model_, &FilterListModel::rowsRemoved, this, &FilterDialog::updateWidgets);
+    connect(model_, &FilterListModel::rowsMoved, this, &FilterDialog::updateWidgets);
+    connect(model_, &FilterListModel::modelReset, this, &FilterDialog::updateWidgets);
+
+    // Whether the parent profiles are included, next to the button clearing them
+    include_parent_check_box_ = IncludeParentCheckBox::addNextTo(this, ui->horizontalLayout, ui->editButtons, filename_);
+    connect(include_parent_check_box_, &IncludeParentCheckBox::includeParentChanged, this, &FilterDialog::includeParentChanged);
+
+    // Not used entries can be hidden, which is not stored
+    connect(addHideNotUsedCheckBox(this, ui->horizontalLayout, include_parent_check_box_, ui->filterTreeView, model_, -1),
+            &QCheckBox::toggled, this, &FilterDialog::updateWidgets);
+
+    copy_button_ = new CopyFromProfileButton(this, filename_, copyToolTip);
+    ui->buttonBox->addButton(copy_button_, QDialogButtonBox::ActionRole);
+    connect(copy_button_, &CopyFromProfileButton::copyProfile, this, &FilterDialog::copyFromProfile);
+
+    if (new_filter_.length() > 0)
+        addFilter(newFilterText, new_filter_, true);
+
     ui->filterTreeView->resizeColumnToContents(FilterListModel::ColumnName);
 
-    connect(ui->filterTreeView->selectionModel(), &QItemSelectionModel::selectionChanged, this, &FilterDialog::selectionChanged);
-
-    QString abs_path = gchar_free_to_qstring(get_persconffile_path(filename, TRUE));
-    if (file_exists(abs_path.toUtf8().constData())) {
-        ui->pathLabel->setText(abs_path);
-        ui->pathLabel->setUrl(QUrl::fromLocalFile(abs_path).toString());
-        ui->pathLabel->setToolTip(tr("Open ") + filename);
-        ui->pathLabel->setEnabled(true);
-    }
+    updatePathLabel();
+    followInheritedProfiles(model_, this, &FilterDialog::updatePathLabel);
+    updateWidgets();
 }
 
 FilterDialog::~FilterDialog()
@@ -106,20 +149,33 @@ void FilterDialog::addFilter(QString name, QString filter, bool start_editing)
     if (model_)
     {
         QModelIndex idx = model_->addFilter(name, filter);
-        if (start_editing)
+        if (!idx.isValid())
+            return;
+        ui->filterTreeView->scrollTo(idx);
+        if (start_editing) {
+            // Select the new filter, not the copied one
+            ui->filterTreeView->setCurrentIndex(idx);
             ui->filterTreeView->edit(idx);
+        }
+        else
+            ui->filterTreeView->selectionModel()->select(idx,QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
     }
+}
+
+void FilterDialog::updatePathLabel()
+{
+    include_parent_check_box_->updatePathLabel(ui->pathLabel, inheritedProfiles(model_));
 }
 
 void FilterDialog::updateWidgets()
 {
-    if (! ui->filterTreeView->selectionModel())
+    if (! ui->filterTreeView->selectionModel() || ! include_parent_check_box_)
         return;
 
-    int num_selected = ui->filterTreeView->selectionModel()->selectedRows().count();
+    InheritSelection sel = inheritSelection(model_, ui->filterTreeView->selectionModel()->selectedIndexes(), ui->filterTreeView);
 
-    ui->copyToolButton->setEnabled(num_selected == 1);
-    ui->deleteToolButton->setEnabled(num_selected > 0);
+    // Inherited filters can be copied into the own filters, but not changed
+    ui->editButtons->setSelection(sel);
 }
 
 void FilterDialog::selectionChanged(const QItemSelection &/*selected*/, const QItemSelection &/*deselected*/)
@@ -127,39 +183,58 @@ void FilterDialog::selectionChanged(const QItemSelection &/*selected*/, const QI
     updateWidgets();
 }
 
-void FilterDialog::on_newToolButton_clicked()
+void FilterDialog::includeParentChanged(bool include_parent)
+{
+    model_->setIncludeParent(include_parent);
+    ui->filterTreeView->resizeColumnToContents(FilterListModel::ColumnName);
+    updatePathLabel();
+    updateWidgets();
+}
+
+void FilterDialog::copyFromProfile(QString filename)
+{
+    QString err;
+    if (!model_->importFile(filename, err)) {
+        simple_dialog(ESD_TYPE_ERROR, ESD_BTN_OK, "%s", err.toUtf8().constData());
+    }
+    ui->filterTreeView->resizeColumnToContents(FilterListModel::ColumnName);
+}
+
+void FilterDialog::newClicked()
 {
     QString name;
     QString filter;
 
-    if (filter_type_ == CaptureFilter) {
-        //: This text is automatically filled in when a new filter is created
-        name = tr("New capture filter");
-        filter = "ip host host.example.com";
-    } else {
-        //: This text is automatically filled in when a new filter is created
-        name = tr("New display filter");
-        filter = "ip.addr == host.example.com";
+    switch (filter_type_) {
+        case CaptureFilter:
+            //: This text is automatically filled in when a new filter is created
+            name = tr("New capture filter");
+            filter = "ip host host.example.com";
+            break;
+        case DisplayFilter:
+            //: This text is automatically filled in when a new filter is created
+            name = tr("New display filter");
+            filter = "ip.host == host.example.com";
+            break;
+        case DisplayMacro:
+            //: This text is automatically filled in when a new filter is created
+            name = "eq_example_com";
+            filter = "$1 == host.example.com";
+            break;
+        default:
+            ws_assert_not_reached();
     }
 
     addFilter(name, filter, true);
 }
 
-void FilterDialog::on_deleteToolButton_clicked()
+void FilterDialog::deleteClicked()
 {
-    QModelIndexList selected = ui->filterTreeView->selectionModel()->selectedRows();
-    QList<int> rows;
-    foreach (QModelIndex idx, selected)
-    {
-        if (idx.isValid() && ! rows.contains(idx.row()))
-        {
-            rows << idx.row();
-            model_->removeFilter(idx);
-        }
-    }
+    for (int row : rowsLastFirst(ui->filterTreeView->selectionModel()->selectedRows()))
+        model_->removeRows(row, 1);
 }
 
-void FilterDialog::on_copyToolButton_clicked()
+void FilterDialog::copyClicked()
 {
     QModelIndexList selected = ui->filterTreeView->selectionModel()->selectedRows();
     if (selected.count() <= 0)
@@ -168,26 +243,60 @@ void FilterDialog::on_copyToolButton_clicked()
     int rowNr = selected.at(0).row();
     QModelIndex row = selected.at(0).sibling(rowNr, FilterListModel::ColumnName);
 
-    addFilter(row.data().toString(), row.sibling(rowNr, FilterListModel::ColumnExpression).data().toString(), true);
+    // An inherited filter is copied into the own filters, where the copy hides it
+    addFilter(row.data(Qt::EditRole).toString(), row.sibling(rowNr, FilterListModel::ColumnExpression).data(Qt::EditRole).toString(), true);
+}
+
+void FilterDialog::clearClicked()
+{
+    removeVisibleOwnRows(ui->filterTreeView, model_);
 }
 
 void FilterDialog::on_buttonBox_accepted()
 {
-    model_->saveList();
+    // The include parent setting is only kept with the filters written for it, and before reloading them
+    QString err;
+    if (!model_->saveList(&err) || !include_parent_check_box_->saveIncludeParent(err)) {
+        simple_dialog(ESD_TYPE_ERROR, ESD_BTN_OK, "%s", err.toUtf8().constData());
+    }
 
-    if (filter_type_ == CaptureFilter) {
-        wsApp->emitAppSignal(WiresharkApplication::CaptureFilterListChanged);
-    } else {
-        wsApp->emitAppSignal(WiresharkApplication::DisplayFilterListChanged);
+    switch (filter_type_) {
+        case CaptureFilter:
+            mainApp->emitAppSignal(MainApplication::CaptureFilterListChanged);
+            break;
+        case DisplayFilter:
+            mainApp->emitAppSignal(MainApplication::DisplayFilterListChanged);
+            break;
+        case DisplayMacro:
+            mainApp->reloadDisplayFilterMacros();
+            // The function above emits MainApplication::FieldsChanged, which
+            // takes care of invalidating the current display filter text if
+            // it no longer compiles.
+            // XXX - What if the current display filter means something
+            // different now? Should we force a refilter (not redissection,
+            // the dissection shouldn't have changed) with the current display
+            // filter, or wait for the user to refilter?
+            // The UAT based display macro system did not refilter.
+            break;
+        default:
+            ws_assert_not_reached();
     }
 }
 
 void FilterDialog::on_buttonBox_helpRequested()
 {
-    if (filter_type_ == CaptureFilter) {
-        wsApp->helpTopicAction(HELP_CAPTURE_FILTERS_DIALOG);
-    } else {
-        wsApp->helpTopicAction(HELP_DISPLAY_FILTERS_DIALOG);
+    switch (filter_type_) {
+        case CaptureFilter:
+            mainApp->helpTopicAction(HELP_CAPTURE_FILTERS_DIALOG);
+            break;
+        case DisplayFilter:
+            mainApp->helpTopicAction(HELP_DISPLAY_FILTERS_DIALOG);
+            break;
+        case DisplayMacro:
+            mainApp->helpTopicAction(HELP_DISPLAY_MACRO_DIALOG);
+            break;
+        default:
+            ws_assert_not_reached();
     }
 }
 
@@ -201,23 +310,45 @@ FilterTreeDelegate::FilterTreeDelegate(QObject *parent, FilterDialog::FilterType
     filter_type_(filter_type)
 {}
 
+QSize FilterTreeDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const
+{
+    QStyleOptionViewItem opt = option;
+    initStyleOption(&opt, index);
+    return IncludeParentCheckBox::inheritedSizeHint(opt, QStyledItemDelegate::sizeHint(option, index),
+                                                    false);
+}
+
 QWidget *FilterTreeDelegate::createEditor(QWidget *parent, const QStyleOptionViewItem &option, const QModelIndex &index) const
 {
     QWidget * w = Q_NULLPTR;
     if (index.column() != FilterListModel::ColumnExpression) {
         w = QStyledItemDelegate::createEditor(parent, option, index);
     }
-    else
-    {
-        if (filter_type_ == FilterDialog::CaptureFilter) {
-            w = new CaptureFilterEdit(parent, true);
-        } else {
-            w = new DisplayFilterEdit(parent, DisplayFilterToEnter);
-        }
+    else if (filter_type_ == FilterDialog::CaptureFilter) {
+        // Plain capture-filter edit for the inline cell: validity tinting only,
+        // no bookmark/history chrome (this is the saved-filter manager itself).
+        FilterEdit *fe = new FilterEdit(parent);
+        fe->setValidator(new CaptureFilterValidator(fe));
+        w = fe;
+    }
+    else if (filter_type_ == FilterDialog::DisplayFilter) {
+        w = new DisplayFilterEdit(parent, DisplayFilterToEnter);
+    }
+    else {
+        w = QStyledItemDelegate::createEditor(parent, option, index);
     }
 
-    if (qobject_cast<QLineEdit *>(w) && index.column() == FilterListModel::ColumnName)
-        qobject_cast<QLineEdit *>(w)->setValidator(new FilterValidator());
+    QLineEdit *le = qobject_cast<QLineEdit *>(w);
+    if (le != nullptr) {
+        if (index.column() == FilterListModel::ColumnName) {
+            if (filter_type_ == FilterDialog::DisplayMacro) {
+                le->setValidator(new MacroNameValidator(le));
+            }
+            else {
+                le->setValidator(new DialogFilterValidator(le));
+            }
+        }
+    }
 
     return w;
 }
@@ -233,7 +364,7 @@ void FilterTreeDelegate::setEditorData(QWidget *editor, const QModelIndex &index
         qobject_cast<QLineEdit *>(editor)->setText(index.data().toString());
 }
 
-QValidator::State FilterValidator::validate(QString & input, int & /*pos*/) const
+QValidator::State DialogFilterValidator::validate(QString & input, int & /*pos*/) const
 {
     /* Making this a list to be able to easily add additional values in the future */
     QStringList invalidKeys = QStringList() << "\"";
@@ -248,15 +379,16 @@ QValidator::State FilterValidator::validate(QString & input, int & /*pos*/) cons
     return QValidator::Acceptable;
 }
 
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */
+QValidator::State MacroNameValidator::validate(QString &input, int & /*pos*/) const
+{
+    if (input.length() <= 0)
+        return QValidator::Intermediate;
+
+    for (QChar ch: input) {
+        if (!ch.isLetterOrNumber() && ch != '_') {
+            return QValidator::Invalid;
+        }
+    }
+
+    return QValidator::Acceptable;
+}

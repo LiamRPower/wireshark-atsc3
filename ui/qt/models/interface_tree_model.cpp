@@ -12,10 +12,12 @@
 
 #include <ui/qt/models/interface_tree_model.h>
 
+#include <ui/qt/manager/interface_statistics.h>
+
 #ifdef HAVE_LIBPCAP
 #include "ui/capture.h"
-#include "caputils/capture-pcap-util.h"
-#include "capture_opts.h"
+#include "capture/capture-pcap-util.h"
+#include "ui/capture_opts.h"
 #include "ui/capture_ui_utils.h"
 #include "ui/capture_globals.h"
 #endif
@@ -23,8 +25,10 @@
 #include "wsutil/filesystem.h"
 
 #include <ui/qt/utils/qt_ui_utils.h>
-#include <ui/qt/utils/stock_icon.h>
-#include "wireshark_application.h"
+#include <ui/qt/utils/themes/contrast_adapt_icon.h>
+#include "main_application.h"
+#include <ui/qt/main_window.h>
+#include <ui/qt/manager/interface_list_manager.h>
 
 /* Needed for the meta type declaration of QList<int>* */
 #include <ui/qt/models/sparkline_delegate.h>
@@ -40,23 +44,14 @@ const QString InterfaceTreeModel::DefaultNumericValue = QObject::tr("default");
  * to the index from within the view, has to be filtered through the proxy model.
  */
 InterfaceTreeModel::InterfaceTreeModel(QObject *parent) :
-    QAbstractTableModel(parent)
-#ifdef HAVE_LIBPCAP
-    ,stat_cache_(NULL)
-#endif
+    QAbstractTableModel(parent),
+    interface_stats_(nullptr)
 {
-    connect(wsApp, &WiresharkApplication::appInitialized, this, &InterfaceTreeModel::interfaceListChanged);
-    connect(wsApp, &WiresharkApplication::localInterfaceListChanged, this, &InterfaceTreeModel::interfaceListChanged);
+    connect(mainApp, &MainApplication::interfaceListChanged, this, &InterfaceTreeModel::interfaceListChanged);
 }
 
 InterfaceTreeModel::~InterfaceTreeModel(void)
 {
-#ifdef HAVE_LIBPCAP
-    if (stat_cache_) {
-        capture_stat_stop(stat_cache_);
-        stat_cache_ = NULL;
-    }
-#endif // HAVE_LIBPCAP
 }
 
 QString InterfaceTreeModel::interfaceError()
@@ -136,7 +131,7 @@ QVariant InterfaceTreeModel::data(const QModelIndex &index, int role) const
             }
             else if (col == IFTREE_COL_DESCRIPTION)
             {
-                return QString(device->friendly_name);
+                return QString(device->if_info.friendly_name);
             }
             else if (col == IFTREE_COL_DISPLAY_NAME)
             {
@@ -159,12 +154,10 @@ QVariant InterfaceTreeModel::data(const QModelIndex &index, int role) const
             {
                 return device->has_snaplen ? QString::number(device->snaplen) : DefaultNumericValue;
             }
-#ifdef CAN_SET_CAPTURE_BUFFER_SIZE
             else if (col == IFTREE_COL_BUFFERLEN)
             {
                 return QString::number(device->buffer);
             }
-#endif
             else if (col == IFTREE_COL_TYPE)
             {
                 return QVariant::fromValue((int)device->if_info.type);
@@ -215,25 +208,37 @@ QVariant InterfaceTreeModel::data(const QModelIndex &index, int role) const
             {
                 return device->pmode ? Qt::Checked : Qt::Unchecked;
             }
-#ifdef HAVE_PCAP_CREATE
             else if (col == IFTREE_COL_MONITOR_MODE)
             {
                 return device->monitor_mode_enabled ? Qt::Checked : Qt::Unchecked;
             }
-#endif
+            else if (col == IFTREE_COL_OPTIMIZE)
+            {
+                return device->optimize ? Qt::Checked : Qt::Unchecked;
+            }
         }
         /* Used by SparkLineDelegate for loading the data for the statistics line */
         else if (role == Qt::UserRole)
         {
             if (col == IFTREE_COL_STATS)
             {
-                if (points.contains(device->name))
-                    return QVariant::fromValue(points[device->name]);
+                if (interface_stats_ && interface_stats_->isActive(device->name))
+                    return QVariant::fromValue(interface_stats_->pointsFor(device->name));
+            }
+            else if (col == IFTREE_COL_ACTIVE)
+            {
+                return QVariant::fromValue(interface_stats_ != nullptr && interface_stats_->isActive(device->name));
             }
             else if (col == IFTREE_COL_HIDDEN)
             {
                 return QVariant::fromValue((bool)device->hidden);
             }
+        }
+        /* Dropped-packet series, drawn as the sparkline's secondary line */
+        else if (role == SparkLineDelegate::SecondaryPointsRole)
+        {
+            if (col == IFTREE_COL_STATS && interface_stats_ && interface_stats_->isActive(device->name))
+                return QVariant::fromValue(interface_stats_->droppedPointsFor(device->name));
         }
         /* Displays the configuration icon for extcap interfaces */
         else if (role == Qt::DecorationRole)
@@ -241,7 +246,11 @@ QVariant InterfaceTreeModel::data(const QModelIndex &index, int role) const
             if (col == IFTREE_COL_EXTCAP)
             {
                 if (device->if_info.type == IF_EXTCAP)
-                    return QIcon(StockIcon("x-capture-options"));
+                    // Pilot: contrast-adapting SVG engine in an item view, so the
+                    // Selected-row (highlight) background path gets exercised.
+                    // QPalette::Base since the surface here is the tree, not chrome.
+                    return QIcon(ContrastAdaptIcon(QStringLiteral(":/svg_icons/capture-options.svg"),
+                                                   QPalette::Base, QSize(16, 16)));
             }
         }
         else if (role == Qt::TextAlignmentRole)
@@ -307,21 +316,29 @@ QVariant InterfaceTreeModel::headerData(int section, Qt::Orientation orientation
             {
                 return tr("Snaplen (B)");
             }
-#ifdef CAN_SET_CAPTURE_BUFFER_SIZE
             else if (section == IFTREE_COL_BUFFERLEN)
             {
                 return tr("Buffer (MB)");
             }
-#endif
-#ifdef HAVE_PCAP_CREATE
             else if (section == IFTREE_COL_MONITOR_MODE)
             {
                 return tr("Monitor Mode");
             }
-#endif
+            else if (section == IFTREE_COL_OPTIMIZE)
+            {
+                return tr("Optimize");
+            }
             else if (section == IFTREE_COL_CAPTURE_FILTER)
             {
                 return tr("Capture Filter");
+            }
+            else if (section == IFTREE_COL_STATS)
+            {
+                return tr("Traffic");
+            }
+            else if (section == IFTREE_COL_EXTCAP)
+            {
+                return QString();
             }
         }
     }
@@ -351,11 +368,10 @@ bool InterfaceTreeModel::isRemote(int idx)
  */
 void InterfaceTreeModel::interfaceListChanged()
 {
-    emit beginResetModel();
-
-    points.clear();
-
-    emit endResetModel();
+    // Statistics/activity history lives in InterfaceStatistics and is retained
+    // across rescans there; the model just re-reads the (possibly changed) list.
+    beginResetModel();
+    endResetModel();
 }
 
 /*
@@ -364,7 +380,7 @@ void InterfaceTreeModel::interfaceListChanged()
 QVariant InterfaceTreeModel::toolTipForInterface(int idx) const
 {
 #ifdef HAVE_LIBPCAP
-    if (! global_capture_opts.all_ifaces || global_capture_opts.all_ifaces->len <= (guint) idx)
+    if (! global_capture_opts.all_ifaces || global_capture_opts.all_ifaces->len <= (unsigned) idx)
         return QVariant();
 
     interface_t *device = &g_array_index(global_capture_opts.all_ifaces, interface_t, idx);
@@ -372,14 +388,14 @@ QVariant InterfaceTreeModel::toolTipForInterface(int idx) const
     QString tt_str = "<p>";
     if (device->no_addresses > 0)
     {
-        tt_str += QString("%1: %2")
+        tt_str += QStringLiteral("%1: %2")
                 .arg(device->no_addresses > 1 ? tr("Addresses") : tr("Address"))
                 .arg(html_escape(device->addresses))
                 .replace('\n', ", ");
     }
     else if (device->if_info.type == IF_EXTCAP)
     {
-        tt_str = QString(tr("Extcap interface: %1")).arg(get_basename(device->if_info.extcap));
+        tt_str = tr("Extcap interface: %1").arg(get_basename(device->if_info.extcap));
     }
     else
     {
@@ -394,7 +410,7 @@ QVariant InterfaceTreeModel::toolTipForInterface(int idx) const
     }
     else
     {
-        tt_str += QString("%1: %2")
+        tt_str += QStringLiteral("%1: %2")
                 .arg(tr("Capture filter"))
                 .arg(html_escape(cfilter));
     }
@@ -408,68 +424,39 @@ QVariant InterfaceTreeModel::toolTipForInterface(int idx) const
 #endif
 }
 
-#ifdef HAVE_LIBPCAP
-void InterfaceTreeModel::stopStatistic()
+void InterfaceTreeModel::setStatistics(InterfaceStatistics *statistics)
 {
-    if (stat_cache_)
+    if (interface_stats_ == statistics)
+        return;
+
+    if (interface_stats_)
+        disconnect(interface_stats_, nullptr, this, nullptr);
+
+    interface_stats_ = statistics;
+
+    if (interface_stats_)
     {
-        capture_stat_stop(stat_cache_);
-        stat_cache_ = NULL;
+        connect(interface_stats_, &InterfaceStatistics::statisticsUpdated,
+                this, &InterfaceTreeModel::onStatisticsUpdated);
+        connect(interface_stats_, &InterfaceStatistics::activityChanged,
+                this, &InterfaceTreeModel::onActivityChanged);
     }
 }
-#endif
 
-void InterfaceTreeModel::updateStatistic(unsigned int idx)
+void InterfaceTreeModel::onStatisticsUpdated()
 {
-#ifdef HAVE_LIBPCAP
-    if (! global_capture_opts.all_ifaces || global_capture_opts.all_ifaces->len <= (guint) idx)
+    if (rowCount() == 0)
         return;
 
-    interface_t *device = &g_array_index(global_capture_opts.all_ifaces, interface_t, idx);
-
-    if (device->if_info.type == IF_PIPE)
-        return;
-
-    if (!stat_cache_)
-    {
-        // Start gathering statistics using dumpcap
-        // We crash (on macOS at least) if we try to do this from ::showEvent.
-        stat_cache_ = capture_stat_start(&global_capture_opts);
-    }
-
-    struct pcap_stat stats;
-    unsigned diff = 0;
-
-    if (capture_stats(stat_cache_, device->name, &stats))
-    {
-        if ((int)(stats.ps_recv - device->last_packets) >= 0)
-        {
-            diff = stats.ps_recv - device->last_packets;
-            device->packet_diff = diff;
-        }
-        device->last_packets = stats.ps_recv;
-    }
-
-    points[device->name].append(diff);
-    emit dataChanged(index(idx, IFTREE_COL_STATS), index(idx, IFTREE_COL_STATS));
-#else
-    Q_UNUSED(idx)
-#endif
+    // Repaint the live statistics (sparkline) column for every interface.
+    emit dataChanged(index(0, IFTREE_COL_STATS), index(rowCount() - 1, IFTREE_COL_STATS));
 }
 
-void InterfaceTreeModel::getPoints(int idx, PointList *pts)
+void InterfaceTreeModel::onActivityChanged()
 {
-#ifdef HAVE_LIBPCAP
-    if (! global_capture_opts.all_ifaces || global_capture_opts.all_ifaces->len <= (guint) idx)
-        return;
-
-    interface_t *device = &g_array_index(global_capture_opts.all_ifaces, interface_t, idx);
-    if (points.contains(device->name))
-        pts->append(points[device->name]);
-#else
-    Q_UNUSED(idx)
-    Q_UNUSED(pts)
-#endif
+    // The activity-first sort key changed; ask the proxy to re-sort.
+    emit layoutAboutToBeChanged();
+    emit layoutChanged();
 }
 
 QItemSelection InterfaceTreeModel::selectedDevices()
@@ -526,12 +513,12 @@ bool InterfaceTreeModel::updateSelectedDevices(QItemSelection sourceSelection)
         {
             if (! device->selected)
                 selectionHasChanged = true;
-            device->selected = TRUE;
+            device->selected = true;
             global_capture_opts.num_selected++;
         } else {
             if (device->selected)
                 selectionHasChanged = true;
-            device->selected = FALSE;
+            device->selected = false;
         }
     }
 #else
@@ -539,17 +526,3 @@ bool InterfaceTreeModel::updateSelectedDevices(QItemSelection sourceSelection)
 #endif
     return selectionHasChanged;
 }
-
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

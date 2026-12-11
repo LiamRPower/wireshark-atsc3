@@ -14,24 +14,19 @@
 
 #include "config.h"
 
-#ifdef HAVE_ZLIB
-#define ZLIB_CONST
-#include <zlib.h>
-#endif
-
 #include <stdlib.h>
 #include <errno.h>
 
 #include <epan/packet.h>
 #include <epan/strutil.h>
 #include <epan/addr_resolv.h>
-#include <epan/ipv6.h>
 #include <epan/expert.h>
 #include <epan/asn1.h>
 #include <epan/proto_data.h>
 #include <epan/oids.h>
 #include <epan/secrets.h>
 
+#include <wsutil/inet_cidr.h>
 #include <wsutil/filesystem.h>
 #include <wsutil/file_util.h>
 #include <wsutil/str_util.h>
@@ -40,7 +35,9 @@
 #include <wsutil/strtoi.h>
 #include <wsutil/wsgcrypt.h>
 #include <wsutil/rsa.h>
-#include <version_info.h>
+#include <wsutil/ws_assert.h>
+#include <wsutil/zlib_compat.h>
+#include "conversation.h"
 #include "packet-ber.h"
 #include "packet-x509af.h"
 #include "packet-x509if.h"
@@ -48,28 +45,38 @@
 #include "packet-ocsp.h"
 #include "packet-tls.h"
 #include "packet-dtls.h"
+#include "packet-quic.h"
 #if defined(HAVE_LIBGNUTLS)
 #include <gnutls/abstract.h>
+#include <gnutls/x509.h>
+#include <gnutls/pkcs12.h>
 #endif
-#if GCRYPT_VERSION_NUMBER >= 0x010600 /* 1.6.0 */
-/* Whether to provide support for authentication in addition to decryption. */
-#define HAVE_LIBGCRYPT_AEAD
-#endif
-#if GCRYPT_VERSION_NUMBER >= 0x010700 /* 1.7.0 */
-/* Whether AEAD_CHACHA20_POLY1305 can be supported. */
-#define HAVE_LIBGCRYPT_CHACHA20_POLY1305
-#endif
+
+/* JA3/JA3S calculations must ignore GREASE values
+ * as described in RFC 8701.
+ */
+#define IS_GREASE_TLS(x) ((((x) & 0x0f0f) == 0x0a0a) && \
+                        (((x) & 0xff) == (((x)>>8) & 0xff)))
+
+/* Section 22.3 of RFC 9000 (QUIC) reserves values of this
+ * form for a similar purpose as GREASE.
+ */
+#define IS_GREASE_QUIC(x) ((x) > 27 ? ((((x) - 27) % 31) == 0) : 0)
+
+#define DTLS13_MAX_EPOCH 10
 
 /* Lookup tables {{{ */
 const value_string ssl_version_short_names[] = {
     { SSLV2_VERSION,        "SSLv2" },
     { SSLV3_VERSION,        "SSLv3" },
     { TLSV1_VERSION,        "TLSv1" },
+    { TLCPV1_VERSION,       "TLCP" },
     { TLSV1DOT1_VERSION,    "TLSv1.1" },
     { TLSV1DOT2_VERSION,    "TLSv1.2" },
     { TLSV1DOT3_VERSION,    "TLSv1.3" },
     { DTLSV1DOT0_VERSION,   "DTLSv1.0" },
     { DTLSV1DOT2_VERSION,   "DTLSv1.2" },
+    { DTLSV1DOT3_VERSION,   "DTLSv1.3" },
     { DTLSV1DOT0_OPENSSL_VERSION, "DTLS 1.0 (OpenSSL pre 0.9.8f)" },
     { 0x00, NULL }
 };
@@ -78,6 +85,7 @@ const value_string ssl_versions[] = {
     { SSLV2_VERSION,        "SSL 2.0" },
     { SSLV3_VERSION,        "SSL 3.0" },
     { TLSV1_VERSION,        "TLS 1.0" },
+    { TLCPV1_VERSION,       "TLCP" },
     { TLSV1DOT1_VERSION,    "TLS 1.1" },
     { TLSV1DOT2_VERSION,    "TLS 1.2" },
     { TLSV1DOT3_VERSION,    "TLS 1.3" },
@@ -101,6 +109,37 @@ const value_string ssl_versions[] = {
     { DTLSV1DOT0_OPENSSL_VERSION, "DTLS 1.0 (OpenSSL pre 0.9.8f)" },
     { DTLSV1DOT0_VERSION,   "DTLS 1.0" },
     { DTLSV1DOT2_VERSION,   "DTLS 1.2" },
+    { DTLSV1DOT3_VERSION,   "DTLS 1.3" },
+    { 0x0A0A,               "Reserved (GREASE)" }, /* RFC 8701 */
+    { 0x1A1A,               "Reserved (GREASE)" }, /* RFC 8701 */
+    { 0x2A2A,               "Reserved (GREASE)" }, /* RFC 8701 */
+    { 0x3A3A,               "Reserved (GREASE)" }, /* RFC 8701 */
+    { 0x4A4A,               "Reserved (GREASE)" }, /* RFC 8701 */
+    { 0x5A5A,               "Reserved (GREASE)" }, /* RFC 8701 */
+    { 0x6A6A,               "Reserved (GREASE)" }, /* RFC 8701 */
+    { 0x7A7A,               "Reserved (GREASE)" }, /* RFC 8701 */
+    { 0x8A8A,               "Reserved (GREASE)" }, /* RFC 8701 */
+    { 0x9A9A,               "Reserved (GREASE)" }, /* RFC 8701 */
+    { 0xAAAA,               "Reserved (GREASE)" }, /* RFC 8701 */
+    { 0xBABA,               "Reserved (GREASE)" }, /* RFC 8701 */
+    { 0xCACA,               "Reserved (GREASE)" }, /* RFC 8701 */
+    { 0xDADA,               "Reserved (GREASE)" }, /* RFC 8701 */
+    { 0xEAEA,               "Reserved (GREASE)" }, /* RFC 8701 */
+    { 0xFAFA,               "Reserved (GREASE)" }, /* RFC 8701 */
+    { 0x00, NULL }
+};
+
+static const value_string ssl_version_ja4_names[] = {
+    { 0x0100,               "s1" },
+    { SSLV2_VERSION,        "s2" },
+    { SSLV3_VERSION,        "s3" },
+    { TLSV1_VERSION,        "10" },
+    { TLSV1DOT1_VERSION,    "11" },
+    { TLSV1DOT2_VERSION,    "12" },
+    { TLSV1DOT3_VERSION,    "13" },
+    { DTLSV1DOT0_VERSION,   "d1" },
+    { DTLSV1DOT2_VERSION,   "d2" },
+    { DTLSV1DOT3_VERSION,   "d3" },
     { 0x00, NULL }
 };
 
@@ -376,6 +415,27 @@ static const value_string ssl_20_cipher_suites[] = {
     { 0x00CCAD, "TLS_DHE_PSK_WITH_CHACHA20_POLY1305_SHA256" },
     { 0x00CCAE, "TLS_RSA_PSK_WITH_CHACHA20_POLY1305_SHA256" },
 
+    /* GM/T 0024-2014 */
+    { 0x00e001, "ECDHE_SM1_SM3"},
+    { 0x00e003, "ECC_SM1_SM3"},
+    { 0x00e005, "IBSDH_SM1_SM3"},
+    { 0x00e007, "IBC_SM1_SM3"},
+    { 0x00e009, "RSA_SM1_SM3"},
+    { 0x00e00a, "RSA_SM1_SHA1"},
+    { 0x00e011, "ECDHE_SM4_CBC_SM3"},
+    { 0x00e013, "ECC_SM4_CBC_SM3"},
+    { 0x00e015, "IBSDH_SM4_CBC_SM3"},
+    { 0x00e017, "IBC_SM4_CBC_SM3"},
+    { 0x00e019, "RSA_SM4_CBC_SM3"},
+    { 0x00e01a, "RSA_SM4_CBC_SHA1"},
+    { 0x00e01c, "RSA_SM4_CBC_SHA256"},
+    { 0x00e051, "ECDHE_SM4_GCM_SM3"},
+    { 0x00e053, "ECC_SM4_GCM_SM3"},
+    { 0x00e055, "IBSDH_SM4_GCM_SM3"},
+    { 0x00e057, "IBC_SM4_GCM_SM3"},
+    { 0x00e059, "RSA_SM4_GCM_SM3"},
+    { 0x00e05a, "RSA_SM4_GCM_SHA256"},
+
     /* https://tools.ietf.org/html/draft-josefsson-salsa20-tls */
     { 0x00E410, "TLS_RSA_WITH_ESTREAM_SALSA20_SHA1" },
     { 0x00E411, "TLS_RSA_WITH_SALSA20_SHA1" },
@@ -455,17 +515,36 @@ const value_string ssl_extension_curves[] = {
     { 28, "brainpoolP512r1" }, /* RFC 7027 */
     { 29, "x25519" }, /* RFC 8446 / RFC 8422 */
     { 30, "x448" }, /* RFC 8446 / RFC 8422 */
+    { 31, "brainpoolP256r1tls13" }, /* RFC8734 */
+    { 32, "brainpoolP384r1tls13" }, /* RFC8734 */
+    { 33, "brainpoolP512r1tls13" }, /* RFC8734 */
+    { 34, "GC256A" }, /* RFC9189 */
+    { 35, "GC256B" }, /* RFC9189 */
+    { 36, "GC256C" }, /* RFC9189 */
+    { 37, "GC256D" }, /* RFC9189 */
+    { 38, "GC512A" }, /* RFC9189 */
+    { 39, "GC512B" }, /* RFC9189 */
+    { 40, "GC512C" }, /* RFC9189 */
+    { 41, "curveSM2" }, /* RFC 8998 */
     { 256, "ffdhe2048" }, /* RFC 7919 */
     { 257, "ffdhe3072" }, /* RFC 7919 */
     { 258, "ffdhe4096" }, /* RFC 7919 */
     { 259, "ffdhe6144" }, /* RFC 7919 */
     { 260, "ffdhe8192" }, /* RFC 7919 */
+    { 512, "MLKEM512"}, /* draft-connolly-tls-mlkem-key-agreement-03 */
+    { 513, "MLKEM768"}, /* draft-connolly-tls-mlkem-key-agreement-03 */
+    { 514, "MLKEM1024"}, /* draft-connolly-tls-mlkem-key-agreement-03 */
     { 2570, "Reserved (GREASE)" }, /* RFC 8701 */
+    { 4587, "SecP256r1MLKEM768" }, /* draft-kwiatkowski-tls-ecdhe-mlkem-02 */
+    { 4588, "X25519MLKEM768" }, /* draft-kwiatkowski-tls-ecdhe-mlkem-03 */
+    { 4589, "SecP384r1MLKEM1024" }, /* draft-kwiatkowski-tls-ecdhe-mlkem-03 */
     { 6682, "Reserved (GREASE)" }, /* RFC 8701 */
     { 10794, "Reserved (GREASE)" }, /* RFC 8701 */
     { 14906, "Reserved (GREASE)" }, /* RFC 8701 */
     { 19018, "Reserved (GREASE)" }, /* RFC 8701 */
     { 23130, "Reserved (GREASE)" }, /* RFC 8701 */
+    { 25497, "X25519Kyber768Draft00 (OBSOLETE)" }, /* draft-tls-westerbaan-xyber768d00-02 */
+    { 25498, "SecP256r1Kyber768Draft00 (OBSOLETE)" }, /* draft-kwiatkowski-tls-ecdhe-kyber-01 */
     { 27242, "Reserved (GREASE)" }, /* RFC 8701 */
     { 31354, "Reserved (GREASE)" }, /* RFC 8701 */
     { 35466, "Reserved (GREASE)" }, /* RFC 8701 */
@@ -478,6 +557,97 @@ const value_string ssl_extension_curves[] = {
     { 64250, "Reserved (GREASE)" }, /* RFC 8701 */
     { 0xFF01, "arbitrary_explicit_prime_curves" },
     { 0xFF02, "arbitrary_explicit_char2_curves" },
+    /* Below are various unofficial values that have been used for testing. */
+    /* PQC key exchange algorithms from OQS-OpenSSL,
+        see https://github.com/open-quantum-safe/oqs-provider/blob/main/oqs-template/oqs-kem-info.md
+        These use IANA unassigned values and this list may be incomplete.
+     */
+    { 0x2F00, "p256_frodo640aes" },
+    { 0x2F01, "p256_frodo640shake" },
+    { 0x2F02, "p384_frodo976aes" },
+    { 0x0203, "frodo976shake" },
+    { 0x2F03, "p384_frodo976shake" },
+    { 0x0204, "frodo1344aes" },
+    { 0x2F04, "p521_frodo1344aes" },
+    { 0x0205, "frodo1344shake" },
+    { 0x2F05, "p521_frodo1344shake" },
+    { 0x023A, "kyber512" },
+    { 0x2F3A, "p256_kyber512" },
+    { 0x023C, "kyber768" },
+    { 0x2F3C, "p384_kyber768" },
+    { 0x023D, "kyber1024" },
+    { 0x2F3D, "p521_kyber1024" },
+    { 0x0214, "ntru_hps2048509" },
+    { 0x2F14, "p256_ntru_hps2048509" },
+    { 0x0215, "ntru_hps2048677" },
+    { 0x2F15, "p384_ntru_hps2048677" },
+    { 0x0216, "ntru_hps4096821" },
+    { 0x2F16, "p521_ntru_hps4096821" },
+    { 0x0245, "ntru_hps40961229" },
+    { 0x2F45, "p521_ntru_hps40961229" },
+    { 0x0217, "ntru_hrss701" },
+    { 0x2F17, "p384_ntru_hrss701" },
+    { 0x0246, "ntru_hrss1373" },
+    { 0x2F46, "p521_ntru_hrss1373" },
+    { 0x0218, "lightsaber" },
+    { 0x2F18, "p256_lightsaber" },
+    { 0x0219, "saber" },
+    { 0x2F19, "p384_saber" },
+    { 0x021A, "firesaber" },
+    { 0x2F1A, "p521_firesaber" },
+    { 0x021B, "sidhp434" },
+    { 0x2F1B, "p256_sidhp434" },
+    { 0x021C, "sidhp503" },
+    { 0x2F1C, "p256_sidhp503" },
+    { 0x021D, "sidhp610" },
+    { 0x2F1D, "p384_sidhp610" },
+    { 0x021E, "sidhp751" },
+    { 0x2F1E, "p521_sidhp751" },
+    { 0x021F, "sikep434" },
+    { 0x2F1F, "p256_sikep434" },
+    { 0x0220, "sikep503" },
+    { 0x2F20, "p256_sikep503" },
+    { 0x0221, "sikep610" },
+    { 0x2F21, "p384_sikep610" },
+    { 0x0222, "sikep751" },
+    { 0x2F22, "p521_sikep751" },
+    { 0x0238, "bikel1" },
+    { 0x2F38, "p256_bikel1" },
+    { 0x023B, "bikel3" },
+    { 0x2F3B, "p384_bikel3" },
+    { 0x023E, "kyber90s512" },
+    { 0x2F3E, "p256_kyber90s512" },
+    { 0x023F, "kyber90s768" },
+    { 0x2F3F, "p384_kyber90s768" },
+    { 0x0240, "kyber90s1024" },
+    { 0x2F40, "p521_kyber90s1024" },
+    { 0x022C, "hqc128" },
+    { 0x2F2C, "p256_hqc128" },
+    { 0x022D, "hqc192" },
+    { 0x2F2D, "p384_hqc192" },
+    { 0x022E, "hqc256" },
+    { 0x2F2E, "p521_hqc256" },
+    { 0x022F, "ntrulpr653" },
+    { 0x2F2F, "p256_ntrulpr653" },
+    { 0x0230, "ntrulpr761" },
+    { 0x2F43, "p256_ntrulpr761" },
+    { 0x0231, "ntrulpr857" },
+    { 0x2F31, "p384_ntrulpr857" },
+    { 0x0241, "ntrulpr1277" },
+    { 0x2F41, "p521_ntrulpr1277" },
+    { 0x0232, "sntrup653" },
+    { 0x2F32, "p256_sntrup653" },
+    { 0x0233, "sntrup761" },
+    { 0x2F44, "p256_sntrup761" },
+    { 0x0234, "sntrup857" },
+    { 0x2F34, "p384_sntrup857" },
+    { 0x0242, "sntrup1277" },
+    { 0x2F42, "p521_sntrup1277" },
+    /* Other PQ key exchange algorithms, using Reserved for Private Use values
+        https://blog.cloudflare.com/post-quantum-for-all
+	https://www.ietf.org/archive/id/draft-tls-westerbaan-xyber768d00-02.txt */
+    { 0xFE30, "X25519Kyber512Draft00 (OBSOLETE)" },
+    { 0xFE31, "X25519Kyber768Draft00 (OBSOLETE)" },
     { 0x00, NULL }
 };
 
@@ -507,6 +677,7 @@ const value_string ssl_31_content_type[] = {
     { 22, "Handshake" },
     { 23, "Application Data" },
     { 24, "Heartbeat" },
+    { 25, "Connection ID" },
     { 0x00, NULL }
 };
 
@@ -561,6 +732,7 @@ const value_string ssl_31_alert_description[] = {
     { 115, "Unknown PSK Identity" },
     { 116, "Certificate Required" },
     { 120, "No application Protocol" },
+    { 121, "ECH Required" },
     { 0x00, NULL }
 };
 
@@ -638,6 +810,7 @@ const value_string ssl_31_client_certificate_type[] = {
     { 64, "ECDSA Sign" },
     { 65, "RSA Fixed ECDH" },
     { 66, "ECDSA Fixed ECDH" },
+    { 80, "IBC Params" },
     { 0x00, NULL }
 };
 
@@ -831,7 +1004,7 @@ static const value_string ssl_31_ciphersuite[] = {
     { 0x00C3, "TLS_DHE_DSS_WITH_CAMELLIA_256_CBC_SHA256" },
     { 0x00C4, "TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA256" },
     { 0x00C5, "TLS_DH_anon_WITH_CAMELLIA_256_CBC_SHA256" },
-    /* draft-yang-tls-tls13-sm-suites */
+    /* RFC 8998 */
     { 0x00C6, "TLS_SM4_GCM_SM3" },
     { 0x00C7, "TLS_SM4_CCM_SM3" },
     /* 0x00,0xC8-FE Unassigned */
@@ -1084,13 +1257,33 @@ static const value_string ssl_31_ciphersuite[] = {
     { 0xCCAC, "TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256" },
     { 0xCCAD, "TLS_DHE_PSK_WITH_CHACHA20_POLY1305_SHA256" },
     { 0xCCAE, "TLS_RSA_PSK_WITH_CHACHA20_POLY1305_SHA256" },
-    /* https://tools.ietf.org/html/draft-ietf-tls-ecdhe-psk-aead */
+    /* RFC 8442 */
     { 0xD001, "TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256" },
     { 0xD002, "TLS_ECDHE_PSK_WITH_AES_256_GCM_SHA384" },
     { 0xD003, "TLS_ECDHE_PSK_WITH_AES_128_CCM_8_SHA256" },
     { 0xD005, "TLS_ECDHE_PSK_WITH_AES_128_CCM_SHA256" },
     /* RFC 8701 */
     { 0xDADA, "Reserved (GREASE)" },
+    /* GM/T 0024-2014 */
+    { 0xe001, "ECDHE_SM1_SM3"},
+    { 0xe003, "ECC_SM1_SM3"},
+    { 0xe005, "IBSDH_SM1_SM3"},
+    { 0xe007, "IBC_SM1_SM3"},
+    { 0xe009, "RSA_SM1_SM3"},
+    { 0xe00a, "RSA_SM1_SHA1"},
+    { 0xe011, "ECDHE_SM4_CBC_SM3"},
+    { 0xe013, "ECC_SM4_CBC_SM3"},
+    { 0xe015, "IBSDH_SM4_CBC_SM3"},
+    { 0xe017, "IBC_SM4_CBC_SM3"},
+    { 0xe019, "RSA_SM4_CBC_SM3"},
+    { 0xe01a, "RSA_SM4_CBC_SHA1"},
+    { 0xe01c, "RSA_SM4_CBC_SHA256"},
+    { 0xe051, "ECDHE_SM4_GCM_SM3"},
+    { 0xe053, "ECC_SM4_GCM_SM3"},
+    { 0xe055, "IBSDH_SM4_GCM_SM3"},
+    { 0xe057, "IBC_SM4_GCM_SM3"},
+    { 0xe059, "RSA_SM4_GCM_SM3"},
+    { 0xe05a, "RSA_SM4_GCM_SHA256"},
     /* https://tools.ietf.org/html/draft-josefsson-salsa20-tls */
     { 0xE410, "TLS_RSA_WITH_ESTREAM_SALSA20_SHA1" },
     { 0xE411, "TLS_RSA_WITH_SALSA20_SHA1" },
@@ -1115,6 +1308,8 @@ static const value_string ssl_31_ciphersuite[] = {
          security/pki/nss/ssl/fips-ssl-ciphersuites.html */
     { 0xfefe, "SSL_RSA_FIPS_WITH_DES_CBC_SHA"},
     { 0xfeff, "SSL_RSA_FIPS_WITH_3DES_EDE_CBC_SHA" },
+    /* https://datatracker.ietf.org/doc/html/rfc9189 */
+    { 0xff85, "TLS_GOSTR341112_256_WITH_28147_CNT_IMIT"},
     { 0xffe0, "SSL_RSA_FIPS_WITH_3DES_EDE_CBC_SHA" },
     { 0xffe1, "SSL_RSA_FIPS_WITH_DES_CBC_SHA" },
     /* note that ciphersuites 0xff00 - 0xffff are private */
@@ -1153,6 +1348,7 @@ const value_string tls_hello_extension_types[] = {
     { SSL_HND_HELLO_EXT_CACHED_INFO, "cached_info" }, /* RFC 7924 */
     { SSL_HND_HELLO_EXT_COMPRESS_CERTIFICATE, "compress_certificate" }, /* https://tools.ietf.org/html/draft-ietf-tls-certificate-compression-03 */
     { SSL_HND_HELLO_EXT_RECORD_SIZE_LIMIT, "record_size_limit" }, /* RFC 8449 */
+    { SSL_HND_HELLO_EXT_DELEGATED_CREDENTIALS, "delegated_credentials" }, /* draft-ietf-tls-subcerts-10.txt */
     { SSL_HND_HELLO_EXT_SESSION_TICKET_TLS, "session_ticket" }, /* RFC 5077 / RFC 8447 */
     { SSL_HND_HELLO_EXT_KEY_SHARE_OLD, "Reserved (key_share)" }, /* https://tools.ietf.org/html/draft-ietf-tls-tls13-22 (removed in -23) */
     { SSL_HND_HELLO_EXT_PRE_SHARED_KEY, "pre_shared_key" }, /* RFC 8446 */
@@ -1166,11 +1362,21 @@ const value_string tls_hello_extension_types[] = {
     { SSL_HND_HELLO_EXT_POST_HANDSHAKE_AUTH, "post_handshake_auth" }, /* RFC 8446 */
     { SSL_HND_HELLO_EXT_SIGNATURE_ALGORITHMS_CERT, "signature_algorithms_cert" }, /* RFC 8446 */
     { SSL_HND_HELLO_EXT_KEY_SHARE, "key_share" }, /* RFC 8446 */
+    { SSL_HND_HELLO_EXT_TRANSPARENCY_INFO, "transparency_info" }, /* draft-ietf-trans-rfc6962-bis-41 */
+    { SSL_HND_HELLO_EXT_CONNECTION_ID_DEPRECATED, "connection_id (deprecated)" }, /* draft-ietf-tls-dtls-connection-id-07 */
+    { SSL_HND_HELLO_EXT_CONNECTION_ID, "connection_id" }, /* RFC 9146 */
+    { SSL_HND_HELLO_EXT_EXTERNAL_ID_HASH, "external_id_hash" }, /* RFC 8844 */
+    { SSL_HND_HELLO_EXT_EXTERNAL_SESSION_ID, "external_session_id" }, /* RFC 8844 */
+    { SSL_HND_HELLO_EXT_QUIC_TRANSPORT_PARAMETERS_V1, "quic_transport_parameters" }, /* draft-ietf-quic-tls-33 */
+    { SSL_HND_HELLO_EXT_TICKET_REQUEST, "ticket_request" }, /* draft-ietf-tls-ticketrequests-07 */
+    { SSL_HND_HELLO_EXT_DNSSEC_CHAIN, "dnssec_chain" }, /* RFC 9102 */
     { SSL_HND_HELLO_EXT_GREASE_0A0A, "Reserved (GREASE)" }, /* RFC 8701 */
     { SSL_HND_HELLO_EXT_GREASE_1A1A, "Reserved (GREASE)" }, /* RFC 8701 */
     { SSL_HND_HELLO_EXT_GREASE_2A2A, "Reserved (GREASE)" }, /* RFC 8701 */
-    { SSL_HND_HELLO_EXT_NPN, "next_protocol_negotiation"}, /* https://tools.ietf.org/id/draft-agl-tls-nextprotoneg-03.html */
+    { SSL_HND_HELLO_EXT_NPN, "next_protocol_negotiation"}, /* https://datatracker.ietf.org/doc/html/draft-agl-tls-nextprotoneg-03 */
     { SSL_HND_HELLO_EXT_GREASE_3A3A, "Reserved (GREASE)" }, /* RFC 8701 */
+    { SSL_HND_HELLO_EXT_ALPS_OLD, "application_settings_old" }, /* draft-vvv-tls-alps-01 */
+    { SSL_HND_HELLO_EXT_ALPS, "application_settings" }, /* draft-vvv-tls-alps-01 */ /* https://chromestatus.com/feature/5149147365900288 */
     { SSL_HND_HELLO_EXT_GREASE_4A4A, "Reserved (GREASE)" }, /* RFC 8701 */
     { SSL_HND_HELLO_EXT_GREASE_5A5A, "Reserved (GREASE)" }, /* RFC 8701 */
     { SSL_HND_HELLO_EXT_GREASE_6A6A, "Reserved (GREASE)" }, /* RFC 8701 */
@@ -1188,8 +1394,10 @@ const value_string tls_hello_extension_types[] = {
     { SSL_HND_HELLO_EXT_GREASE_DADA, "Reserved (GREASE)" }, /* RFC 8701 */
     { SSL_HND_HELLO_EXT_GREASE_EAEA, "Reserved (GREASE)" }, /* RFC 8701 */
     { SSL_HND_HELLO_EXT_GREASE_FAFA, "Reserved (GREASE)" }, /* RFC 8701 */
-    { SSL_HND_HELLO_EXT_QUIC_TRANSPORT_PARAMETERS, "quic_transports_parameters" }, /* https://tools.ietf.org/html/draft-ietf-quic-tls */
+    { SSL_HND_HELLO_EXT_QUIC_TRANSPORT_PARAMETERS, "quic_transport_parameters (drafts version)" }, /* https://tools.ietf.org/html/draft-ietf-quic-tls */
     { SSL_HND_HELLO_EXT_ENCRYPTED_SERVER_NAME, "encrypted_server_name" }, /* https://tools.ietf.org/html/draft-ietf-tls-esni-01 */
+    { SSL_HND_HELLO_EXT_ENCRYPTED_CLIENT_HELLO, "encrypted_client_hello" }, /* https://datatracker.ietf.org/doc/draft-ietf-tls-esni/17/ */
+    { SSL_HND_HELLO_EXT_ECH_OUTER_EXTENSIONS, "ech_outer_extensions" }, /* https://datatracker.ietf.org/doc/draft-ietf-tls-esni/17/ */
     { 0, NULL }
 };
 
@@ -1214,6 +1422,15 @@ const value_string tls_hello_ext_psk_ke_mode[] = {
     { 0, NULL }
 };
 
+/* RFC 6066 Section 6 */
+const value_string tls_hello_ext_trusted_ca_key_type[] = {
+    {0, "pre_agreed"},
+    {1, "key_sha1_hash"},
+    {2, "x509_name"},
+    {3, "cert_sha1_hash"},
+    {0, NULL}
+};
+
 const value_string tls13_key_update_request[] = {
     { 0, "update_not_requested" },
     { 1, "update_requested" },
@@ -1221,6 +1438,18 @@ const value_string tls13_key_update_request[] = {
 };
 
 /* RFC 5246 7.4.1.4.1 */
+/* https://www.iana.org/assignments/tls-parameters/tls-parameters.xhtml */
+/* Note that the TLS 1.3 SignatureScheme registry reserves all values
+ * with first octet 0x00-0x06 and all values with second octet 0x00-0x03
+ * for backwards compatibility with TLS 1.2 SignatureAndHashAlgorithm.
+ *
+ * RFC 8422 and RFC 9189 add official support in TLS 1.2 for some algorithms
+ * originally defined for TLS 1.3, and extend the TLS SignatureAlgorithm
+ * and TLS HashAlgorithm registries, but the new values are not compatible
+ * with all of the TLS 1.3-only SignatureSchemes. Adding those values could
+ * cause confusion if used to interpret one of those schemes in a
+ * signature_algorithms extension offered in a TLS 1.3 ClientHello.
+ */
 const value_string tls_hash_algorithm[] = {
     { 0, "None" },
     { 1, "MD5" },
@@ -1229,6 +1458,14 @@ const value_string tls_hash_algorithm[] = {
     { 4, "SHA256" },
     { 5, "SHA384" },
     { 6, "SHA512" },
+#if 0
+    /* RFC 8422 adds this to the HashAlgorithm registry, but it really
+     * only applies to 0x0807 and 0x0808, not for other TLS 1.3
+     * SignatureSchemes with 0x08 in the octet used for Hash in TLS 1.2.
+     * E.g., we don't want to display this for 0x0806 rsa_pss_rsae_sha512.
+     */
+    { 8, "Intrinsic" },
+#endif
     { 0, NULL }
 };
 
@@ -1237,6 +1474,13 @@ const value_string tls_signature_algorithm[] = {
     { 1, "RSA" },
     { 2, "DSA" },
     { 3, "ECDSA" },
+#if 0
+    /* As above. */
+    { 7, "ED25519" },
+    { 8, "ED448" },
+    { 64, "GOSTR34102012_256" },
+    { 65, "GOSTR34102012_512" },
+#endif
     { 0, NULL }
 };
 
@@ -1246,10 +1490,25 @@ const value_string tls13_signature_algorithm[] = {
     { 0x0203, "ecdsa_sha1" },
     { 0x0401, "rsa_pkcs1_sha256" },
     { 0x0403, "ecdsa_secp256r1_sha256" },
+    { 0x0420, "rsa_pkcs1_sha256_legacy" }, /* draft-davidben-tls13-pkcs1-01 */
     { 0x0501, "rsa_pkcs1_sha384" },
     { 0x0503, "ecdsa_secp384r1_sha384" },
+    { 0x0520, "rsa_pkcs1_sha384_legacy" }, /* draft-davidben-tls13-pkcs1-01 */
     { 0x0601, "rsa_pkcs1_sha512" },
     { 0x0603, "ecdsa_secp521r1_sha512" },
+    { 0x0620, "rsa_pkcs1_sha512_legacy" }, /* draft-davidben-tls13-pkcs1-01 */
+    { 0x0704, "eccsi_sha256" }, /* draft-wang-tls-raw-public-key-with-ibc-02 */
+    { 0x0705, "iso_ibs1" }, /* draft-wang-tls-raw-public-key-with-ibc-02 */
+    { 0x0706, "iso_ibs2" }, /* draft-wang-tls-raw-public-key-with-ibc-02 */
+    { 0x0707, "iso_chinese_ibs" }, /* draft-wang-tls-raw-public-key-with-ibc-02 */
+    { 0x0708, "sm2sig_sm3" },
+    { 0x0709, "gostr34102012_256a" }, /* RFC9367 */
+    { 0x070a, "gostr34102012_256b" }, /* RFC9367 */
+    { 0x070b, "gostr34102012_256c" }, /* RFC9367 */
+    { 0x070c, "gostr34102012_256d" }, /* RFC9367 */
+    { 0x070d, "gostr34102012_512a" }, /* RFC9367 */
+    { 0x070e, "gostr34102012_512b" }, /* RFC9367 */
+    { 0x070f, "gostr34102012_512c" }, /* RFC9367 */
     { 0x0804, "rsa_pss_rsae_sha256" },
     { 0x0805, "rsa_pss_rsae_sha384" },
     { 0x0806, "rsa_pss_rsae_sha512" },
@@ -1258,6 +1517,81 @@ const value_string tls13_signature_algorithm[] = {
     { 0x0809, "rsa_pss_pss_sha256" },
     { 0x080a, "rsa_pss_pss_sha384" },
     { 0x080b, "rsa_pss_pss_sha512" },
+    { 0x081a, "ecdsa_brainpoolP256r1tls13_sha256" }, /* RFC8734 */
+    { 0x081b, "ecdsa_brainpoolP384r1tls13_sha384" }, /* RFC8734 */
+    { 0x081c, "ecdsa_brainpoolP512r1tls13_sha512" }, /* RFC8734 */
+    { 0x0904, "mldsa44" }, /* draft-ietf-tls-mldsa-00 */
+    { 0x0905, "mldsa65" }, /* draft-ietf-tls-mldsa-00 */
+    { 0x0906, "mldsa87" }, /* draft-ietf-tls-mldsa-00 */
+    { 0x0911, "slhdsa_sha2_128s" }, /* draft-reddy-tls-slhdsa-01 */
+    { 0x0912, "slhdsa_sha2_128f" }, /* draft-reddy-tls-slhdsa-01 */
+    { 0x0913, "slhdsa_sha2_192s" }, /* draft-reddy-tls-slhdsa-01 */
+    { 0x0914, "slhdsa_sha2_192f" }, /* draft-reddy-tls-slhdsa-01 */
+    { 0x0915, "slhdsa_sha2_256s" }, /* draft-reddy-tls-slhdsa-01 */
+    { 0x0916, "slhdsa_sha2_256f" }, /* draft-reddy-tls-slhdsa-01 */
+    { 0x0917, "slhdsa_shake_128s" }, /* draft-reddy-tls-slhdsa-01 */
+    { 0x0918, "slhdsa_shake_128f" }, /* draft-reddy-tls-slhdsa-01 */
+    { 0x0919, "slhdsa_shake_192s" }, /* draft-reddy-tls-slhdsa-01 */
+    { 0x091a, "slhdsa_shake_192f" }, /* draft-reddy-tls-slhdsa-01 */
+    { 0x091b, "slhdsa_shake_256s" }, /* draft-reddy-tls-slhdsa-01 */
+    { 0x091c, "slhdsa_shake_256f" }, /* draft-reddy-tls-slhdsa-01 */
+    { 0x0a0a, "GREASE" },
+    { 0x1a1a, "GREASE" },
+    { 0x2a2a, "GREASE" },
+    { 0x3a3a, "GREASE" },
+    { 0x4a4a, "GREASE" },
+    { 0x5a5a, "GREASE" },
+    { 0x6a6a, "GREASE" },
+    { 0x7a7a, "GREASE" },
+    { 0x8a8a, "GREASE" },
+    { 0x9a9a, "GREASE" },
+    { 0xaaaa, "GREASE" },
+    { 0xbaba, "GREASE" },
+    { 0xcaca, "GREASE" },
+    { 0xdada, "GREASE" },
+    { 0xeaea, "GREASE" },
+    { 0xfafa, "GREASE" },
+    /* PQC digital signature algorithms from OQS-OpenSSL,
+        see https://github.com/open-quantum-safe/oqs-provider/blob/main/oqs-template/oqs-sig-info.md */
+    { 0xfea0, "dilithium2" },
+    { 0xfea1, "p256_dilithium2" },
+    { 0xfea2, "rsa3072_dilithium2" },
+    { 0xfea3, "dilithium3" },
+    { 0xfea4, "p384_dilithium3" },
+    { 0xfea5, "dilithium5" },
+    { 0xfea6, "p521_dilithium5" },
+    { 0xfea7, "dilithium2_aes" },
+    { 0xfea8, "p256_dilithium2_aes" },
+    { 0xfea9, "rsa3072_dilithium2_aes" },
+    { 0xfeaa, "dilithium3_aes" },
+    { 0xfeab, "p384_dilithium3_aes" },
+    { 0xfeac, "dilithium5_aes" },
+    { 0xfead, "p521_dilithium5_aes" },
+    { 0xfe0b, "falcon512" },
+    { 0xfe0c, "p256_falcon512" },
+    { 0xfe0d, "rsa3072_falcon512" },
+    { 0xfe0e, "falcon1024" },
+    { 0xfe0f, "p521_falcon1024" },
+    { 0xfe96, "picnicl1full" },
+    { 0xfe97, "p256_picnicl1full" },
+    { 0xfe98, "rsa3072_picnicl1full" },
+    { 0xfe1b, "picnic3l1" },
+    { 0xfe1c, "p256_picnic3l1" },
+    { 0xfe1d, "rsa3072_picnic3l1" },
+    { 0xfe27, "rainbowIclassic" },
+    { 0xfe28, "p256_rainbowIclassic" },
+    { 0xfe29, "rsa3072_rainbowIclassic" },
+    { 0xfe3c, "rainbowVclassic" },
+    { 0xfe3d, "p521_rainbowVclassic" },
+    { 0xfe42, "sphincsharaka128frobust" },
+    { 0xfe43, "p256_sphincsharaka128frobust" },
+    { 0xfe44, "rsa3072_sphincsharaka128frobust" },
+    { 0xfe5e, "sphincssha256128frobust" },
+    { 0xfe5f, "p256_sphincssha256128frobust" },
+    { 0xfe60, "rsa3072_sphincssha256128frobust" },
+    { 0xfe7a, "sphincsshake256128frobust" },
+    { 0xfe7b, "p256_sphincsshake256128frobust" },
+    { 0xfe7c, "rsa3072_sphincsshake256128frobust" },
     { 0, NULL }
 };
 
@@ -1281,258 +1615,279 @@ const value_string tls_cert_status_type[] = {
     { 0, NULL }
 };
 
-/* Generated by tools/make-tls-ct-logids.py
- * Last-Modified Mon, 23 Dec 2019 15:15:00 GMT, 83 entries. */
+/* Generated by tools/dissector_generators/generate-tls-ct-logids.py
+ * Last-Modified Sat, 17 Oct 2026 14:08:00 GMT, 45 entries. */
 static const bytes_string ct_logids[] = {
-    { "\xfa\xd4\xc9\x7c\xc4\x9e\xe2\xf8\xac\x85\xc5\xea\x5c\xea\x09\xd0"
-      "\x22\x0d\xbb\xf4\xe4\x9c\x6b\x50\x66\x2f\xf8\x68\xf8\x6b\x8c\x28", 32,
-      "Google 'Argon2017' log" },
-    { "\xa4\x50\x12\x69\x05\x5a\x15\x54\x5e\x62\x11\xab\x37\xbc\x10\x3f"
-      "\x62\xae\x55\x76\xa4\x5e\x4b\x17\x14\x45\x3e\x1b\x22\x10\x6a\x25", 32,
-      "Google 'Argon2018' log" },
-    { "\x63\xf2\xdb\xcd\xe8\x3b\xcc\x2c\xcf\x0b\x72\x84\x27\x57\x6b\x33"
-      "\xa4\x8d\x61\x77\x8f\xbd\x75\xa6\x38\xb1\xc7\x68\x54\x4b\xd8\x8d", 32,
-      "Google 'Argon2019' log" },
-    { "\xb2\x1e\x05\xcc\x8b\xa2\xcd\x8a\x20\x4e\x87\x66\xf9\x2b\xb9\x8a"
-      "\x25\x20\x67\x6b\xda\xfa\x70\xe7\xb2\x49\x53\x2d\xef\x8b\x90\x5e", 32,
-      "Google 'Argon2020' log" },
-    { "\xf6\x5c\x94\x2f\xd1\x77\x30\x22\x14\x54\x18\x08\x30\x94\x56\x8e"
-      "\xe3\x4d\x13\x19\x33\xbf\xdf\x0c\x2f\x20\x0b\xcc\x4e\xf1\x64\xe3", 32,
-      "Google 'Argon2021' log" },
-    { "\x29\x79\xbe\xf0\x9e\x39\x39\x21\xf0\x56\x73\x9f\x63\xa5\x77\xe5"
-      "\xbe\x57\x7d\x9c\x60\x0a\xf8\xf9\x4d\x5d\x26\x5c\x25\x5d\xc7\x84", 32,
-      "Google 'Argon2022' log" },
-    { "\xe8\x3e\xd0\xda\x3e\xf5\x06\x35\x32\xe7\x57\x28\xbc\x89\x6b\xc9"
-      "\x03\xd3\xcb\xd1\x11\x6b\xec\xeb\x69\xe1\x77\x7d\x6d\x06\xbd\x6e", 32,
-      "Google 'Argon2023' log" },
-    { "\xb1\x0c\xd5\x59\xa6\xd6\x78\x46\x81\x1f\x7d\xf9\xa5\x15\x32\x73"
-      "\x9a\xc4\x8d\x70\x3b\xea\x03\x23\xda\x5d\x38\x75\x5b\xc0\xad\x4e", 32,
-      "Google 'Xenon2018' log" },
-    { "\x08\x41\x14\x98\x00\x71\x53\x2c\x16\x19\x04\x60\xbc\xfc\x47\xfd"
-      "\xc2\x65\x3a\xfa\x29\x2c\x72\xb3\x7f\xf8\x63\xae\x29\xcc\xc9\xf0", 32,
-      "Google 'Xenon2019' log" },
-    { "\x07\xb7\x5c\x1b\xe5\x7d\x68\xff\xf1\xb0\xc6\x1d\x23\x15\xc7\xba"
-      "\xe6\x57\x7c\x57\x94\xb7\x6a\xee\xbc\x61\x3a\x1a\x69\xd3\xa2\x1c", 32,
-      "Google 'Xenon2020' log" },
-    { "\x7d\x3e\xf2\xf8\x8f\xff\x88\x55\x68\x24\xc2\xc0\xca\x9e\x52\x89"
-      "\x79\x2b\xc5\x0e\x78\x09\x7f\x2e\x6a\x97\x68\x99\x7e\x22\xf0\xd7", 32,
-      "Google 'Xenon2021' log" },
-    { "\x46\xa5\x55\xeb\x75\xfa\x91\x20\x30\xb5\xa2\x89\x69\xf4\xf3\x7d"
-      "\x11\x2c\x41\x74\xbe\xfd\x49\xb8\x85\xab\xf2\xfc\x70\xfe\x6d\x47", 32,
-      "Google 'Xenon2022' log" },
-    { "\xad\xf7\xbe\xfa\x7c\xff\x10\xc8\x8b\x9d\x3d\x9c\x1e\x3e\x18\x6a"
-      "\xb4\x67\x29\x5d\xcf\xb1\x0c\x24\xca\x85\x86\x34\xeb\xdc\x82\x8a", 32,
-      "Google 'Xenon2023' log" },
-    { "\x68\xf6\x98\xf8\x1f\x64\x82\xbe\x3a\x8c\xee\xb9\x28\x1d\x4c\xfc"
-      "\x71\x51\x5d\x67\x93\xd4\x44\xd1\x0a\x67\xac\xbb\x4f\x4f\xfb\xc4", 32,
-      "Google 'Aviator' log" },
-    { "\x29\x3c\x51\x96\x54\xc8\x39\x65\xba\xaa\x50\xfc\x58\x07\xd4\xb7"
-      "\x6f\xbf\x58\x7a\x29\x72\xdc\xa4\xc3\x0c\xf4\xe5\x45\x47\xf4\x78", 32,
-      "Google 'Icarus' log" },
-    { "\xa4\xb9\x09\x90\xb4\x18\x58\x14\x87\xbb\x13\xa2\xcc\x67\x70\x0a"
-      "\x3c\x35\x98\x04\xf9\x1b\xdf\xb8\xe3\x77\xcd\x0e\xc8\x0d\xdc\x10", 32,
-      "Google 'Pilot' log" },
-    { "\xee\x4b\xbd\xb7\x75\xce\x60\xba\xe1\x42\x69\x1f\xab\xe1\x9e\x66"
-      "\xa3\x0f\x7e\x5f\xb0\x72\xd8\x83\x00\xc4\x7b\x89\x7a\xa8\xfd\xcb", 32,
-      "Google 'Rocketeer' log" },
-    { "\xbb\xd9\xdf\xbc\x1f\x8a\x71\xb5\x93\x94\x23\x97\xaa\x92\x7b\x47"
-      "\x38\x57\x95\x0a\xab\x52\xe8\x1a\x90\x96\x64\x36\x8e\x1e\xd1\x85", 32,
-      "Google 'Skydiver' log" },
-    { "\xa8\x99\xd8\x78\x0c\x92\x90\xaa\xf4\x62\xf3\x18\x80\xcc\xfb\xd5"
-      "\x24\x51\xe9\x70\xd0\xfb\xf5\x91\xef\x75\xb0\xd9\x9b\x64\x56\x81", 32,
-      "Google 'Submariner' log" },
-    { "\x1d\x02\x4b\x8e\xb1\x49\x8b\x34\x4d\xfd\x87\xea\x3e\xfc\x09\x96"
-      "\xf7\x50\x6f\x23\x5d\x1d\x49\x70\x61\xa4\x77\x3c\x43\x9c\x25\xfb", 32,
-      "Google 'Daedalus' log" },
-    { "\xb0\xcc\x83\xe5\xa5\xf9\x7d\x6b\xaf\x7c\x09\xcc\x28\x49\x04\x87"
-      "\x2a\xc7\xe8\x8b\x13\x2c\x63\x50\xb7\xc6\xfd\x26\xe1\x6c\x6c\x77", 32,
-      "Google 'Testtube' log" },
-    { "\xc3\xbf\x03\xa7\xe1\xca\x88\x41\xc6\x07\xba\xe3\xff\x42\x70\xfc"
-      "\xa5\xec\x45\xb1\x86\xeb\xbe\x4e\x2c\xf3\xfc\x77\x86\x30\xf5\xf6", 32,
-      "Google 'Crucible' log" },
-    { "\x52\xeb\x4b\x22\x5e\xc8\x96\x97\x48\x50\x67\x5f\x23\xe4\x3b\xc1"
-      "\xd0\x21\xe3\x21\x4c\xe5\x2e\xcd\x5f\xa8\x7c\x20\x3c\xdf\xca\x03", 32,
-      "Google 'Solera2018' log" },
-    { "\x0b\x76\x0e\x9a\x8b\x9a\x68\x2f\x88\x98\x5b\x15\xe9\x47\x50\x1a"
-      "\x56\x44\x6b\xba\x88\x30\x78\x5c\x38\x42\x99\x43\x86\x45\x0c\x00", 32,
-      "Google 'Solera2019' log" },
-    { "\x1f\xc7\x2c\xe5\xa1\xb7\x99\xf4\x00\xc3\x59\xbf\xf9\x6c\xa3\x91"
-      "\x35\x48\xe8\x64\x42\x20\x61\x09\x52\xe9\xba\x17\x74\xf7\xba\xc7", 32,
-      "Google 'Solera2020' log" },
-    { "\xa3\xc9\x98\x45\xe8\x0a\xb7\xce\x00\x15\x7b\x37\x42\xdf\x02\x07"
-      "\xdd\x27\x2b\x2b\x60\x2e\xcf\x98\xee\x2c\x12\xdb\x9c\x5a\xe7\xe7", 32,
-      "Google 'Solera2021' log" },
-    { "\x69\x7a\xaf\xca\x1a\x6b\x53\x6f\xae\x21\x20\x50\x46\xde\xba\xd7"
-      "\xe0\xea\xea\x13\xd2\x43\x2e\x6e\x9d\x8f\xb3\x79\xf2\xb9\xaa\xf3", 32,
-      "Google 'Solera2022' log" },
-    { "\xf9\x7e\x97\xb8\xd3\x3e\xf7\xa1\x59\x02\xa5\x3a\x19\xe1\x79\x90"
-      "\xe5\xdc\x40\x6a\x03\x18\x25\xba\xad\x93\xe9\x8f\x9b\x9c\x69\xcb", 32,
-      "Google 'Solera2023' log" },
-    { "\x1f\xbc\x36\xe0\x02\xed\xe9\x7f\x40\x19\x9e\x86\xb3\x57\x3b\x8a"
-      "\x42\x17\xd8\x01\x87\x74\x6a\xd0\xda\x03\xa0\x60\x54\xd2\x0d\xf4", 32,
-      "Cloudflare 'Nimbus2017' Log" },
-    { "\xdb\x74\xaf\xee\xcb\x29\xec\xb1\xfe\xca\x3e\x71\x6d\x2c\xe5\xb9"
-      "\xaa\xbb\x36\xf7\x84\x71\x83\xc7\x5d\x9d\x4f\x37\xb6\x1f\xbf\x64", 32,
-      "Cloudflare 'Nimbus2018' Log" },
-    { "\x74\x7e\xda\x83\x31\xad\x33\x10\x91\x21\x9c\xce\x25\x4f\x42\x70"
-      "\xc2\xbf\xfd\x5e\x42\x20\x08\xc6\x37\x35\x79\xe6\x10\x7b\xcc\x56", 32,
-      "Cloudflare 'Nimbus2019' Log" },
-    { "\x5e\xa7\x73\xf9\xdf\x56\xc0\xe7\xb5\x36\x48\x7d\xd0\x49\xe0\x32"
-      "\x7a\x91\x9a\x0c\x84\xa1\x12\x12\x84\x18\x75\x96\x81\x71\x45\x58", 32,
-      "Cloudflare 'Nimbus2020' Log" },
-    { "\x44\x94\x65\x2e\xb0\xee\xce\xaf\xc4\x40\x07\xd8\xa8\xfe\x28\xc0"
-      "\xda\xe6\x82\xbe\xd8\xcb\x31\xb5\x3f\xd3\x33\x96\xb5\xb6\x81\xa8", 32,
-      "Cloudflare 'Nimbus2021' Log" },
-    { "\x41\xc8\xca\xb1\xdf\x22\x46\x4a\x10\xc6\xa1\x3a\x09\x42\x87\x5e"
-      "\x4e\x31\x8b\x1b\x03\xeb\xeb\x4b\xc7\x68\xf0\x90\x62\x96\x06\xf6", 32,
-      "Cloudflare 'Nimbus2022' Log" },
-    { "\x7a\x32\x8c\x54\xd8\xb7\x2d\xb6\x20\xea\x38\xe0\x52\x1e\xe9\x84"
-      "\x16\x70\x32\x13\x85\x4d\x3b\xd2\x2b\xc1\x3a\x57\xa3\x52\xeb\x52", 32,
-      "Cloudflare 'Nimbus2023' Log" },
-    { "\x56\x14\x06\x9a\x2f\xd7\xc2\xec\xd3\xf5\xe1\xbd\x44\xb2\x3e\xc7"
-      "\x46\x76\xb9\xbc\x99\x11\x5c\xc0\xef\x94\x98\x55\xd6\x89\xd0\xdd", 32,
-      "DigiCert Log Server" },
-    { "\x87\x75\xbf\xe7\x59\x7c\xf8\x8c\x43\x99\x5f\xbd\xf3\x6e\xff\x56"
-      "\x8d\x47\x56\x36\xff\x4a\xb5\x60\xc1\xb4\xea\xff\x5e\xa0\x83\x0f", 32,
-      "DigiCert Log Server 2" },
-    { "\xc1\x16\x4a\xe0\xa7\x72\xd2\xd4\x39\x2d\xc8\x0a\xc1\x07\x70\xd4"
-      "\xf0\xc4\x9b\xde\x99\x1a\x48\x40\xc1\xfa\x07\x51\x64\xf6\x33\x60", 32,
-      "DigiCert Yeti2018 Log" },
-    { "\xe2\x69\x4b\xae\x26\xe8\xe9\x40\x09\xe8\x86\x1b\xb6\x3b\x83\xd4"
-      "\x3e\xe7\xfe\x74\x88\xfb\xa4\x8f\x28\x93\x01\x9d\xdd\xf1\xdb\xfe", 32,
-      "DigiCert Yeti2019 Log" },
-    { "\xf0\x95\xa4\x59\xf2\x00\xd1\x82\x40\x10\x2d\x2f\x93\x88\x8e\xad"
-      "\x4b\xfe\x1d\x47\xe3\x99\xe1\xd0\x34\xa6\xb0\xa8\xaa\x8e\xb2\x73", 32,
-      "DigiCert Yeti2020 Log" },
-    { "\x5c\xdc\x43\x92\xfe\xe6\xab\x45\x44\xb1\x5e\x9a\xd4\x56\xe6\x10"
-      "\x37\xfb\xd5\xfa\x47\xdc\xa1\x73\x94\xb2\x5e\xe6\xf6\xc7\x0e\xca", 32,
-      "DigiCert Yeti2021 Log" },
-    { "\x22\x45\x45\x07\x59\x55\x24\x56\x96\x3f\xa1\x2f\xf1\xf7\x6d\x86"
-      "\xe0\x23\x26\x63\xad\xc0\x4b\x7f\x5d\xc6\x83\x5c\x6e\xe2\x0f\x02", 32,
-      "DigiCert Yeti2022 Log" },
-    { "\x35\xcf\x19\x1b\xbf\xb1\x6c\x57\xbf\x0f\xad\x4c\x6d\x42\xcb\xbb"
-      "\xb6\x27\x20\x26\x51\xea\x3f\xe1\x2a\xef\xa8\x03\xc3\x3b\xd6\x4c", 32,
-      "DigiCert Yeti2023 Log" },
-    { "\x6f\xf1\x41\xb5\x64\x7e\x42\x22\xf7\xef\x05\x2c\xef\xae\x7c\x21"
-      "\xfd\x60\x8e\x27\xd2\xaf\x5a\x6e\x9f\x4b\x8a\x37\xd6\x63\x3e\xe5", 32,
-      "DigiCert Nessie2018 Log" },
-    { "\xfe\x44\x61\x08\xb1\xd0\x1a\xb7\x8a\x62\xcc\xfe\xab\x6a\xb2\xb2"
-      "\xba\xbf\xf3\xab\xda\xd8\x0a\x4d\x8b\x30\xdf\x2d\x00\x08\x83\x0c", 32,
-      "DigiCert Nessie2019 Log" },
-    { "\xc6\x52\xa0\xec\x48\xce\xb3\xfc\xab\x17\x09\x92\xc4\x3a\x87\x41"
-      "\x33\x09\xe8\x00\x65\xa2\x62\x52\x40\x1b\xa3\x36\x2a\x17\xc5\x65", 32,
-      "DigiCert Nessie2020 Log" },
-    { "\xee\xc0\x95\xee\x8d\x72\x64\x0f\x92\xe3\xc3\xb9\x1b\xc7\x12\xa3"
-      "\x69\x6a\x09\x7b\x4b\x6a\x1a\x14\x38\xe6\x47\xb2\xcb\xed\xc5\xf9", 32,
-      "DigiCert Nessie2021 Log" },
-    { "\x51\xa3\xb0\xf5\xfd\x01\x79\x9c\x56\x6d\xb8\x37\x78\x8f\x0c\xa4"
-      "\x7a\xcc\x1b\x27\xcb\xf7\x9e\x88\x42\x9a\x0d\xfe\xd4\x8b\x05\xe5", 32,
-      "DigiCert Nessie2022 Log" },
-    { "\xb3\x73\x77\x07\xe1\x84\x50\xf8\x63\x86\xd6\x05\xa9\xdc\x11\x09"
-      "\x4a\x79\x2d\xb1\x67\x0c\x0b\x87\xdc\xf0\x03\x0e\x79\x36\xa5\x9a", 32,
-      "DigiCert Nessie2023 Log" },
-    { "\xdd\xeb\x1d\x2b\x7a\x0d\x4f\xa6\x20\x8b\x81\xad\x81\x68\x70\x7e"
-      "\x2e\x8e\x9d\x01\xd5\x5c\x88\x8d\x3d\x11\xc4\xcd\xb6\xec\xbe\xcc", 32,
-      "Symantec log" },
-    { "\xbc\x78\xe1\xdf\xc5\xf6\x3c\x68\x46\x49\x33\x4d\xa1\x0f\xa1\x5f"
-      "\x09\x79\x69\x20\x09\xc0\x81\xb4\xf3\xf6\x91\x7f\x3e\xd9\xb8\xa5", 32,
-      "Symantec 'Vega' log" },
-    { "\xa7\xce\x4a\x4e\x62\x07\xe0\xad\xde\xe5\xfd\xaa\x4b\x1f\x86\x76"
-      "\x87\x67\xb5\xd0\x02\xa5\x5d\x47\x31\x0e\x7e\x67\x0a\x95\xea\xb2", 32,
-      "Symantec Deneb" },
-    { "\x15\x97\x04\x88\xd7\xb9\x97\xa0\x5b\xeb\x52\x51\x2a\xde\xe8\xd2"
-      "\xe8\xb4\xa3\x16\x52\x64\x12\x1a\x9f\xab\xfb\xd5\xf8\x5a\xd9\x3f", 32,
-      "Symantec 'Sirius' log" },
-    { "\xcd\xb5\x17\x9b\x7f\xc1\xc0\x46\xfe\xea\x31\x13\x6a\x3f\x8f\x00"
-      "\x2e\x61\x82\xfa\xf8\x89\x6f\xec\xc8\xb2\xf5\xb5\xab\x60\x49\x00", 32,
-      "Certly.IO log" },
-    { "\x74\x61\xb4\xa0\x9c\xfb\x3d\x41\xd7\x51\x59\x57\x5b\x2e\x76\x49"
-      "\xa4\x45\xa8\xd2\x77\x09\xb0\xcc\x56\x4a\x64\x82\xb7\xeb\x41\xa3", 32,
-      "Izenpe log" },
-    { "\x89\x41\x44\x9c\x70\x74\x2e\x06\xb9\xfc\x9c\xe7\xb1\x16\xba\x00"
-      "\x24\xaa\x36\xd5\x9a\xf4\x4f\x02\x04\x40\x4f\x00\xf7\xea\x85\x66", 32,
-      "Izenpe 'Argi' log" },
-    { "\x9e\x4f\xf7\x3d\xc3\xce\x22\x0b\x69\x21\x7c\x89\x9e\x46\x80\x76"
-      "\xab\xf8\xd7\x86\x36\xd5\xcc\xfc\x85\xa3\x1a\x75\x62\x8b\xa8\x8b", 32,
-      "WoSign CT log #1" },
-    { "\x41\xb2\xdc\x2e\x89\xe6\x3c\xe4\xaf\x1b\xa7\xbb\x29\xbf\x68\xc6"
-      "\xde\xe6\xf9\xf1\xcc\x04\x7e\x30\xdf\xfa\xe3\xb3\xba\x25\x92\x63", 32,
-      "WoSign log" },
-    { "\x63\xd0\x00\x60\x26\xdd\xe1\x0b\xb0\x60\x1f\x45\x24\x46\x96\x5e"
-      "\xe2\xb6\xea\x2c\xd4\xfb\xc9\x5a\xc8\x66\xa5\x50\xaf\x90\x75\xb7", 32,
-      "WoSign log 2" },
-    { "\xc9\xcf\x89\x0a\x21\x10\x9c\x66\x6c\xc1\x7a\x3e\xd0\x65\xc9\x30"
-      "\xd0\xe0\x13\x5a\x9f\xeb\xa8\x5a\xf1\x42\x10\xb8\x07\x24\x21\xaa", 32,
-      "GDCA CT log #1" },
-    { "\x92\x4a\x30\xf9\x09\x33\x6f\xf4\x35\xd6\x99\x3a\x10\xac\x75\xa2"
-      "\xc6\x41\x72\x8e\x7f\xc2\xd6\x59\xae\x61\x88\xff\xad\x40\xce\x01", 32,
-      "GDCA CT log #2" },
-    { "\x71\x7e\xa7\x42\x09\x75\xbe\x84\xa2\x72\x35\x53\xf1\x77\x7c\x26"
-      "\xdd\x51\xaf\x4e\x10\x21\x44\x09\x4d\x90\x19\xb4\x62\xfb\x66\x68", 32,
-      "GDCA Log 1" },
-    { "\x14\x30\x8d\x90\xcc\xd0\x30\x13\x50\x05\xc0\x1c\xa5\x26\xd8\x1e"
-      "\x84\xe8\x76\x24\xe3\x9b\x62\x48\xe0\x8f\x72\x4a\xea\x3b\xb4\x2a", 32,
-      "GDCA Log 2" },
-    { "\xdb\x76\xfd\xad\xac\x65\xe7\xd0\x95\x08\x88\x6e\x21\x59\xbd\x8b"
-      "\x90\x35\x2f\x5f\xea\xd3\xe3\xdc\x5e\x22\xeb\x35\x0a\xcc\x7b\x98", 32,
-      "Sectigo 'Dodo' CT log" },
-    { "\x55\x81\xd4\xc2\x16\x90\x36\x01\x4a\xea\x0b\x9b\x57\x3c\x53\xf0"
-      "\xc0\xe4\x38\x78\x70\x25\x08\x17\x2f\xa3\xaa\x1d\x07\x13\xd3\x0c", 32,
-      "Sectigo 'Sabre' CT log" },
-    { "\x6f\x53\x76\xac\x31\xf0\x31\x19\xd8\x99\x00\xa4\x51\x15\xff\x77"
-      "\x15\x1c\x11\xd9\x02\xc1\x00\x29\x06\x8d\xb2\x08\x9a\x37\xd9\x13", 32,
-      "Sectigo 'Mammoth' CT log" },
-    { "\xac\x3b\x9a\xed\x7f\xa9\x67\x47\x57\x15\x9e\x6d\x7d\x57\x56\x72"
-      "\xf9\xd9\x81\x00\x94\x1e\x9b\xde\xff\xec\xa1\x31\x3b\x75\x78\x2d", 32,
-      "Venafi log" },
-    { "\x03\x01\x9d\xf3\xfd\x85\xa6\x9a\x8e\xbd\x1f\xac\xc6\xda\x9b\xa7"
-      "\x3e\x46\x97\x74\xfe\x77\xf5\x79\xfc\x5a\x08\xb8\x32\x8c\x1d\x6b", 32,
-      "Venafi Gen2 CT log" },
-    { "\xa5\x77\xac\x9c\xed\x75\x48\xdd\x8f\x02\x5b\x67\xa2\x41\x08\x9d"
-      "\xf8\x6e\x0f\x47\x6e\xc2\x03\xc2\xec\xbe\xdb\x18\x5f\x28\x26\x38", 32,
-      "CNNIC CT log" },
-    { "\x34\xbb\x6a\xd6\xc3\xdf\x9c\x03\xee\xa8\xa4\x99\xff\x78\x91\x48"
-      "\x6c\x9d\x5e\x5c\xac\x92\xd0\x1f\x7b\xfd\x1b\xce\x19\xdb\x48\xef", 32,
-      "StartCom log" },
-    { "\xe0\x12\x76\x29\xe9\x04\x96\x56\x4e\x3d\x01\x47\x98\x44\x98\xaa"
-      "\x48\xf8\xad\xb1\x66\x00\xeb\x79\x02\xa1\xef\x99\x09\x90\x62\x73", 32,
-      "PuChuangSiDa CT log" },
-    { "\x53\x7b\x69\xa3\x56\x43\x35\xa9\xc0\x49\x04\xe3\x95\x93\xb2\xc2"
-      "\x98\xeb\x8d\x7a\x6e\x83\x02\x36\x35\xc6\x27\x24\x8c\xd6\xb4\x40", 32,
-      "Nordu 'flimsy' log" },
-    { "\xaa\xe7\x0b\x7f\x3c\xb8\xd5\x66\xc8\x6c\x2f\x16\x97\x9c\x9f\x44"
-      "\x5f\x69\xab\x0e\xb4\x53\x55\x89\xb2\xf7\x7a\x03\x01\x04\xf3\xcd", 32,
-      "Nordu 'plausible' log" },
-    { "\xcf\x55\xe2\x89\x23\x49\x7c\x34\x0d\x52\x06\xd0\x53\x53\xae\xb2"
-      "\x58\x34\xb5\x2f\x1f\x8d\xc9\x52\x68\x09\xf2\x12\xef\xdd\x7c\xa6", 32,
-      "SHECA CT log 1" },
-    { "\x32\xdc\x59\xc2\xd4\xc4\x19\x68\xd5\x6e\x14\xbc\x61\xac\x8f\x0e"
-      "\x45\xdb\x39\xfa\xf3\xc1\x55\xaa\x42\x52\xf5\x00\x1f\xa0\xc6\x23", 32,
-      "SHECA CT log 2" },
-    { "\x96\x06\xc0\x2c\x69\x00\x33\xaa\x1d\x14\x5f\x59\xc6\xe2\x64\x8d"
-      "\x05\x49\xf0\xdf\x96\xaa\xb8\xdb\x91\x5a\x70\xd8\xec\xf3\x90\xa5", 32,
-      "Akamai CT Log" },
-    { "\x39\x37\x6f\x54\x5f\x7b\x46\x07\xf5\x97\x42\xd7\x68\xcd\x5d\x24"
-      "\x37\xbf\x34\x73\xb6\x53\x4a\x48\x34\xbc\xf7\x2e\x68\x1c\x83\xc9", 32,
-      "Alpha CT Log" },
-    { "\x65\x9b\x33\x50\xf4\x3b\x12\xcc\x5e\xa5\xab\x4e\xc7\x65\xd3\xfd"
-      "\xe6\xc8\x82\x43\x77\x77\x78\xe7\x20\x03\xf9\xeb\x2b\x8c\x31\x29", 32,
-      "Let's Encrypt 'Oak2019' log" },
-    { "\xe7\x12\xf2\xb0\x37\x7e\x1a\x62\xfb\x8e\xc9\x0c\x61\x84\xf1\xea"
-      "\x7b\x37\xcb\x56\x1d\x11\x26\x5b\xf3\xe0\xf3\x4b\xf2\x41\x54\x6e", 32,
-      "Let's Encrypt 'Oak2020' log" },
-    { "\x94\x20\xbc\x1e\x8e\xd5\x8d\x6c\x88\x73\x1f\x82\x8b\x22\x2c\x0d"
-      "\xd1\xda\x4d\x5e\x6c\x4f\x94\x3d\x61\xdb\x4e\x2f\x58\x4d\xa2\xc2", 32,
-      "Let's Encrypt 'Oak2021' log" },
-    { "\xdf\xa5\x5e\xab\x68\x82\x4f\x1f\x6c\xad\xee\xb8\x5f\x4e\x3e\x5a"
-      "\xea\xcd\xa2\x12\xa4\x6a\x5e\x8e\x3b\x12\xc0\x20\x44\x5c\x2a\x73", 32,
-      "Let's Encrypt 'Oak2022' log" },
-    { "\x29\x6a\xfa\x2d\x56\x8b\xca\x0d\x2e\xa8\x44\x95\x6a\xe9\x72\x1f"
-      "\xc3\x5f\xa3\x55\xec\xda\x99\x69\x3a\xaf\xd4\x58\xa7\x1a\xef\xdd", 32,
-      "Let's Encrypt 'Clicky' log" },
-    { "\xb0\xb7\x84\xbc\x81\xc0\xdd\xc4\x75\x44\xe8\x83\xf0\x59\x85\xbb"
-      "\x90\x77\xd1\x34\xd8\xab\x88\xb2\xb2\xe5\x33\x98\x0b\x8e\x50\x8b", 32,
-      "Up In The Air 'Behind the Sofa' log" },
+    { (const uint8_t[]){
+          0x0e, 0x57, 0x94, 0xbc, 0xf3, 0xae, 0xa9, 0x3e, 0x33, 0x1b, 0x2c,
+          0x99, 0x07, 0xb3, 0xf7, 0x90, 0xdf, 0x9b, 0xc2, 0x3d, 0x71, 0x32,
+          0x25, 0xdd, 0x21, 0xa9, 0x25, 0xac, 0x61, 0xc5, 0x4e, 0x21,
+      },
+      32, "Google Argon2026h1" },
+    { (const uint8_t[]){
+          0xd7, 0x6d, 0x7d, 0x10, 0xd1, 0xa7, 0xf5, 0x77, 0xc2, 0xc7, 0xe9,
+          0x5f, 0xd7, 0x00, 0xbf, 0xf9, 0x82, 0xc9, 0x33, 0x5a, 0x65, 0xe1,
+          0xd0, 0xb3, 0x01, 0x73, 0x17, 0xc0, 0xc8, 0xc5, 0x69, 0x77,
+      },
+      32, "Google Argon2026h2" },
+    { (const uint8_t[]){
+          0xd6, 0xd5, 0x8d, 0xa9, 0xd0, 0x17, 0x53, 0xf3, 0x6a, 0x4a, 0xa0,
+          0xc7, 0x57, 0x49, 0x02, 0xaf, 0xeb, 0xc7, 0xdc, 0x2c, 0xd3, 0x8c,
+          0xd9, 0xf7, 0x64, 0xc8, 0x0c, 0x89, 0x19, 0x1e, 0x9f, 0x02,
+      },
+      32, "Google Argon2027h1" },
+    { (const uint8_t[]){
+          0x96, 0x97, 0x64, 0xbf, 0x55, 0x58, 0x97, 0xad, 0xf7, 0x43, 0x87,
+          0x68, 0x37, 0x08, 0x42, 0x77, 0xe9, 0xf0, 0x3a, 0xd5, 0xf6, 0xa4,
+          0xf3, 0x36, 0x6e, 0x46, 0xa4, 0x3f, 0x0f, 0xca, 0xa9, 0xc6,
+      },
+      32, "Google Xenon2026h1" },
+    { (const uint8_t[]){
+          0xd8, 0x09, 0x55, 0x3b, 0x94, 0x4f, 0x7a, 0xff, 0xc8, 0x16, 0x19,
+          0x6f, 0x94, 0x4f, 0x85, 0xab, 0xb0, 0xf8, 0xfc, 0x5e, 0x87, 0x55,
+          0x26, 0x0f, 0x15, 0xd1, 0x2e, 0x72, 0xbb, 0x45, 0x4b, 0x14,
+      },
+      32, "Google Xenon2026h2" },
+    { (const uint8_t[]){
+          0x44, 0xc2, 0xbd, 0x0c, 0xe9, 0x14, 0x0e, 0x64, 0xa5, 0xc9, 0x4a,
+          0x01, 0x93, 0x0a, 0x5a, 0xa1, 0xbb, 0x35, 0x97, 0x0e, 0x00, 0xee,
+          0x11, 0x16, 0x89, 0x68, 0x2a, 0x1c, 0x44, 0xd7, 0xb5, 0x66,
+      },
+      32, "Google Xenon2027h1" },
+    { (const uint8_t[]){
+          0xa8, 0x99, 0xd8, 0x78, 0x0c, 0x92, 0x90, 0xaa, 0xf4, 0x62, 0xf3,
+          0x18, 0x80, 0xcc, 0xfb, 0xd5, 0x24, 0x51, 0xe9, 0x70, 0xd0, 0xfb,
+          0xf5, 0x91, 0xef, 0x75, 0xb0, 0xd9, 0x9b, 0x64, 0x56, 0x81,
+      },
+      32, "Google Submariner" },
+    { (const uint8_t[]){
+          0x1d, 0x02, 0x4b, 0x8e, 0xb1, 0x49, 0x8b, 0x34, 0x4d, 0xfd, 0x87,
+          0xea, 0x3e, 0xfc, 0x09, 0x96, 0xf7, 0x50, 0x6f, 0x23, 0x5d, 0x1d,
+          0x49, 0x70, 0x61, 0xa4, 0x77, 0x3c, 0x43, 0x9c, 0x25, 0xfb,
+      },
+      32, "Google Daedalus" },
+    { (const uint8_t[]){
+          0xb0, 0xcc, 0x83, 0xe5, 0xa5, 0xf9, 0x7d, 0x6b, 0xaf, 0x7c, 0x09,
+          0xcc, 0x28, 0x49, 0x04, 0x87, 0x2a, 0xc7, 0xe8, 0x8b, 0x13, 0x2c,
+          0x63, 0x50, 0xb7, 0xc6, 0xfd, 0x26, 0xe1, 0x6c, 0x6c, 0x77,
+      },
+      32, "Google Testtube" },
+    { (const uint8_t[]){
+          0xc3, 0xbf, 0x03, 0xa7, 0xe1, 0xca, 0x88, 0x41, 0xc6, 0x07, 0xba,
+          0xe3, 0xff, 0x42, 0x70, 0xfc, 0xa5, 0xec, 0x45, 0xb1, 0x86, 0xeb,
+          0xbe, 0x4e, 0x2c, 0xf3, 0xfc, 0x77, 0x86, 0x30, 0xf5, 0xf6,
+      },
+      32, "Google Crucible" },
+    { (const uint8_t[]){
+          0xc8, 0x4b, 0x90, 0x7a, 0x07, 0xbe, 0xaa, 0x29, 0xa6, 0x14, 0xc2,
+          0x45, 0x84, 0xb7, 0xa3, 0xf6, 0x62, 0x43, 0x94, 0x68, 0x7b, 0x25,
+          0xfe, 0x62, 0x83, 0x8b, 0x71, 0xec, 0x42, 0x2a, 0xd2, 0xf9,
+      },
+      32, "Google Solera2026h1" },
+    { (const uint8_t[]){
+          0x62, 0xe9, 0x00, 0x60, 0x04, 0xa3, 0x07, 0x95, 0x5a, 0x75, 0x44,
+          0xb4, 0xd5, 0x84, 0xa9, 0x62, 0x68, 0xca, 0x1d, 0x6e, 0x45, 0x85,
+          0xad, 0xf0, 0x91, 0x6d, 0xfe, 0x5f, 0xdc, 0x1f, 0x04, 0xdb,
+      },
+      32, "Google Solera2026h2" },
+    { (const uint8_t[]){
+          0x3d, 0xe4, 0x92, 0xa8, 0x98, 0x93, 0xad, 0x70, 0x5e, 0x78, 0x46,
+          0xed, 0x21, 0xd4, 0x8d, 0xca, 0xfb, 0xad, 0x13, 0x9e, 0xa6, 0x4e,
+          0xd1, 0xe3, 0x49, 0xf9, 0x00, 0xb0, 0xa2, 0xcd, 0xa5, 0xe2,
+      },
+      32, "Google Solera2027h1" },
+    { (const uint8_t[]){
+          0xcb, 0x38, 0xf7, 0x15, 0x89, 0x7c, 0x84, 0xa1, 0x44, 0x5f, 0x5b,
+          0xc1, 0xdd, 0xfb, 0xc9, 0x6e, 0xf2, 0x9a, 0x59, 0xcd, 0x47, 0x0a,
+          0x69, 0x05, 0x85, 0xb0, 0xcb, 0x14, 0xc3, 0x14, 0x58, 0xe7,
+      },
+      32, "Cloudflare Nimbus2026" },
+    { (const uint8_t[]){
+          0x4c, 0x63, 0xdc, 0x98, 0xe5, 0x9c, 0x1d, 0xab, 0x88, 0xf6, 0x1e,
+          0x8a, 0x3d, 0xde, 0xae, 0x8f, 0xab, 0x44, 0xa3, 0x37, 0x7b, 0x5f,
+          0x9b, 0x94, 0xc3, 0xfb, 0xa1, 0x9c, 0xfc, 0xc1, 0xbe, 0x26,
+      },
+      32, "Cloudflare Nimbus2027" },
+    { (const uint8_t[]){
+          0x64, 0x11, 0xc4, 0x6c, 0xa4, 0x12, 0xec, 0xa7, 0x89, 0x1c, 0xa2,
+          0x02, 0x2e, 0x00, 0xbc, 0xab, 0x4f, 0x28, 0x07, 0xd4, 0x1e, 0x35,
+          0x27, 0xab, 0xea, 0xfe, 0xd5, 0x03, 0xc9, 0x7d, 0xcd, 0xf0,
+      },
+      32, "DigiCert Wyvern2026h1" },
+    { (const uint8_t[]){
+          0xc2, 0x31, 0x7e, 0x57, 0x45, 0x19, 0xa3, 0x45, 0xee, 0x7f, 0x38,
+          0xde, 0xb2, 0x90, 0x41, 0xeb, 0xc7, 0xc2, 0x21, 0x5a, 0x22, 0xbf,
+          0x7f, 0xd5, 0xb5, 0xad, 0x76, 0x9a, 0xd9, 0x0e, 0x52, 0xcd,
+      },
+      32, "DigiCert Wyvern2026h2" },
+    { (const uint8_t[]){
+          0x00, 0x1a, 0x5d, 0x1a, 0x1c, 0x2d, 0x93, 0x75, 0xb6, 0x48, 0x55,
+          0x78, 0xf8, 0x2f, 0x71, 0xa1, 0xae, 0x6e, 0xef, 0x39, 0x7d, 0x29,
+          0x7c, 0x8a, 0xe3, 0x15, 0x7b, 0xca, 0xde, 0xe1, 0xa0, 0x1e,
+      },
+      32, "DigiCert Wyvern2027h1" },
+    { (const uint8_t[]){
+          0x37, 0xaa, 0x07, 0xcc, 0x21, 0x6f, 0x2e, 0x6d, 0x91, 0x9c, 0x70,
+          0x9d, 0x24, 0xd8, 0xf7, 0x31, 0xb0, 0x0f, 0x2b, 0x14, 0x7c, 0x62,
+          0x1c, 0xc0, 0x91, 0xa5, 0xfa, 0x1a, 0x84, 0xd8, 0x16, 0xdd,
+      },
+      32, "DigiCert Wyvern2027h2" },
+    { (const uint8_t[]){
+          0x49, 0x9c, 0x9b, 0x69, 0xde, 0x1d, 0x7c, 0xec, 0xfc, 0x36, 0xde,
+          0xcd, 0x87, 0x64, 0xa6, 0xb8, 0x5b, 0xaf, 0x0a, 0x87, 0x80, 0x19,
+          0xd1, 0x55, 0x52, 0xfb, 0xe9, 0xeb, 0x29, 0xdd, 0xf8, 0xc3,
+      },
+      32, "DigiCert Sphinx2026h1" },
+    { (const uint8_t[]){
+          0x94, 0x4e, 0x43, 0x87, 0xfa, 0xec, 0xc1, 0xef, 0x81, 0xf3, 0x19,
+          0x24, 0x26, 0xa8, 0x18, 0x65, 0x01, 0xc7, 0xd3, 0x5f, 0x38, 0x02,
+          0x01, 0x3f, 0x72, 0x67, 0x7d, 0x55, 0x37, 0x2e, 0x19, 0xd8,
+      },
+      32, "DigiCert Sphinx2026h2" },
+    { (const uint8_t[]){
+          0x46, 0xa2, 0x39, 0x67, 0xc6, 0x0d, 0xb6, 0x46, 0x87, 0xc6, 0x6f,
+          0x3d, 0xf9, 0x99, 0x94, 0x76, 0x93, 0xa6, 0xa6, 0x11, 0x20, 0x84,
+          0x57, 0xd5, 0x55, 0xe7, 0xe3, 0xd0, 0xa1, 0xd9, 0xb6, 0x46,
+      },
+      32, "DigiCert Sphinx2027h1" },
+    { (const uint8_t[]){
+          0x1f, 0xb0, 0xf8, 0xa9, 0x2d, 0x8a, 0xdd, 0xa1, 0x21, 0x77, 0x6c,
+          0x05, 0xe2, 0xaa, 0x2e, 0x15, 0xba, 0xcb, 0xc6, 0x2b, 0x65, 0x39,
+          0x36, 0x95, 0x57, 0x6a, 0xaa, 0xb5, 0x2e, 0x11, 0xd1, 0x1d,
+      },
+      32, "DigiCert Sphinx2027h2" },
+    { (const uint8_t[]){
+          0x25, 0x2f, 0x94, 0xc2, 0x2b, 0x29, 0xe9, 0x6e, 0x9f, 0x41, 0x1a,
+          0x72, 0x07, 0x2b, 0x69, 0x5c, 0x5b, 0x52, 0xff, 0x97, 0xa9, 0x0d,
+          0x25, 0x40, 0xbb, 0xfc, 0xdc, 0x51, 0xec, 0x4d, 0xee, 0x0b,
+      },
+      32, "Sectigo Mammoth2026h1" },
+    { (const uint8_t[]){
+          0x94, 0xb1, 0xc1, 0x8a, 0xb0, 0xd0, 0x57, 0xc4, 0x7b, 0xe0, 0xac,
+          0x04, 0x0e, 0x1f, 0x2c, 0xbc, 0x8d, 0xc3, 0x75, 0x72, 0x7b, 0xc9,
+          0x51, 0xf2, 0x0a, 0x52, 0x61, 0x26, 0x86, 0x3b, 0xa7, 0x3c,
+      },
+      32, "Sectigo Mammoth2026h2" },
+    { (const uint8_t[]){
+          0x56, 0x6c, 0xd5, 0xa3, 0x76, 0xbe, 0x83, 0xdf, 0xe3, 0x42, 0xb6,
+          0x75, 0xc4, 0x9c, 0x23, 0x24, 0x98, 0xa7, 0x69, 0xba, 0xc3, 0x82,
+          0xcb, 0xab, 0x49, 0xa3, 0x87, 0x7d, 0x9a, 0xb3, 0x2d, 0x01,
+      },
+      32, "Sectigo Sabre2026h1" },
+    { (const uint8_t[]){
+          0x1f, 0x56, 0xd1, 0xab, 0x94, 0x70, 0x4a, 0x41, 0xdd, 0x3f, 0xea,
+          0xfd, 0xf4, 0x69, 0x93, 0x55, 0x30, 0x2c, 0x14, 0x31, 0xbf, 0xe6,
+          0x13, 0x46, 0x08, 0x9f, 0xff, 0xae, 0x79, 0x5d, 0xcc, 0x2f,
+      },
+      32, "Sectigo Sabre2026h2" },
+    { (const uint8_t[]){
+          0xd1, 0x6e, 0xa9, 0xa5, 0x68, 0x07, 0x7e, 0x66, 0x35, 0xa0, 0x3f,
+          0x37, 0xa5, 0xdd, 0xbc, 0x03, 0xa5, 0x3c, 0x41, 0x12, 0x14, 0xd4,
+          0x88, 0x18, 0xf5, 0xe9, 0x31, 0xb3, 0x23, 0xcb, 0x95, 0x04,
+      },
+      32, "Sectigo Elephant2026h1" },
+    { (const uint8_t[]){
+          0xaf, 0x67, 0x88, 0x3b, 0x57, 0xb0, 0x4e, 0xdd, 0x8f, 0xa6, 0xd9,
+          0x7e, 0xf6, 0x2e, 0xa8, 0xeb, 0x81, 0x0a, 0xc7, 0x71, 0x60, 0xf0,
+          0x24, 0x5e, 0x55, 0xd6, 0x0c, 0x2f, 0xe7, 0x85, 0x87, 0x3a,
+      },
+      32, "Sectigo Elephant2026h2" },
+    { (const uint8_t[]){
+          0x60, 0x4c, 0x9a, 0xaf, 0x7a, 0x7f, 0x77, 0x5f, 0x01, 0xd4, 0x06,
+          0xfc, 0x92, 0x0d, 0xc8, 0x99, 0xeb, 0x0b, 0x1c, 0x7d, 0xf8, 0xc9,
+          0x52, 0x1b, 0xfa, 0xfa, 0x17, 0x77, 0x3b, 0x97, 0x8b, 0xc9,
+      },
+      32, "Sectigo Elephant2027h1" },
+    { (const uint8_t[]){
+          0xa2, 0x49, 0x0c, 0xdc, 0xdb, 0x8e, 0x33, 0xa4, 0x00, 0x32, 0x17,
+          0x60, 0xd6, 0xd4, 0xd5, 0x1a, 0x20, 0x36, 0x19, 0x1e, 0xa7, 0x7d,
+          0x96, 0x8b, 0xe2, 0x6a, 0x8a, 0x00, 0xf6, 0xff, 0xff, 0xf7,
+      },
+      32, "Sectigo Elephant2027h2" },
+    { (const uint8_t[]){
+          0x16, 0x83, 0x2d, 0xab, 0xf0, 0xa9, 0x25, 0x0f, 0x0f, 0xf0, 0x3a,
+          0xa5, 0x45, 0xff, 0xc8, 0xbf, 0xc8, 0x23, 0xd0, 0x87, 0x4b, 0xf6,
+          0x04, 0x29, 0x27, 0xf8, 0xe7, 0x1f, 0x33, 0x13, 0xf5, 0xfa,
+      },
+      32, "Sectigo Tiger2026h1" },
+    { (const uint8_t[]){
+          0xc8, 0xa3, 0xc4, 0x7f, 0xc7, 0xb3, 0xad, 0xb9, 0x35, 0x6b, 0x01,
+          0x3f, 0x6a, 0x7a, 0x12, 0x6d, 0xe3, 0x3a, 0x4e, 0x43, 0xa5, 0xc6,
+          0x46, 0xf9, 0x97, 0xad, 0x39, 0x75, 0x99, 0x1d, 0xcf, 0x9a,
+      },
+      32, "Sectigo Tiger2026h2" },
+    { (const uint8_t[]){
+          0x1c, 0x9f, 0x68, 0x2c, 0xe9, 0xfa, 0xf0, 0x45, 0x69, 0x50, 0xf8,
+          0x1b, 0x96, 0x8a, 0x87, 0xdd, 0xdb, 0x32, 0x10, 0xd8, 0x4c, 0xe6,
+          0xc8, 0xb2, 0xe3, 0x82, 0x52, 0x4a, 0xc4, 0xcf, 0x59, 0x9f,
+      },
+      32, "Sectigo Tiger2027h1" },
+    { (const uint8_t[]){
+          0x03, 0x80, 0x2a, 0xc2, 0x62, 0xf6, 0xe0, 0x5e, 0x03, 0xf8, 0xbc,
+          0x6f, 0x7b, 0x98, 0x51, 0x32, 0x4f, 0xd7, 0x6a, 0x3d, 0xf5, 0xb7,
+          0x59, 0x51, 0x75, 0xe2, 0x22, 0xfb, 0x8e, 0x9b, 0xd5, 0xf6,
+      },
+      32, "Sectigo Tiger2027h2" },
+    { (const uint8_t[]){
+          0x61, 0xa3, 0x5d, 0xc3, 0x98, 0x06, 0x1b, 0x2a, 0x59, 0x5b, 0xfe,
+          0x34, 0x46, 0x89, 0x95, 0x18, 0xf0, 0xfe, 0xac, 0x14, 0xb0, 0x1b,
+          0xe0, 0x2a, 0x93, 0xbf, 0x05, 0x21, 0x46, 0x3a, 0x9d, 0xbd,
+      },
+      32, "Sectigo Dumbo" },
+    { (const uint8_t[]){
+          0xbe, 0x31, 0xd3, 0x65, 0x88, 0xdf, 0xd8, 0x05, 0xc8, 0x6d, 0x35,
+          0x20, 0x29, 0x84, 0xac, 0xc9, 0xaa, 0x44, 0xae, 0xe3, 0x84, 0x08,
+          0x0b, 0x9f, 0xcf, 0x42, 0xeb, 0xc8, 0x73, 0x55, 0xe4, 0x9b,
+      },
+      32, "Sectigo Tigger2026" },
+    { (const uint8_t[]){
+          0xfa, 0x63, 0x12, 0x74, 0x9a, 0xdc, 0xc8, 0x19, 0x95, 0x4e, 0x3e,
+          0xf3, 0x01, 0x1d, 0x42, 0x67, 0x76, 0x88, 0xd4, 0x47, 0x1c, 0xfe,
+          0xf6, 0x35, 0x3f, 0x89, 0x1d, 0xc8, 0x7c, 0x12, 0xac, 0xd4,
+      },
+      32, "Sectigo Tigger2027" },
+    { (const uint8_t[]){
+          0x19, 0x86, 0xd4, 0xc7, 0x28, 0xaa, 0x6f, 0xfe, 0xba, 0x03, 0x6f,
+          0x78, 0x2a, 0x4d, 0x01, 0x91, 0xaa, 0xce, 0x2d, 0x72, 0x31, 0x0f,
+          0xae, 0xce, 0x5d, 0x70, 0x41, 0x2d, 0x25, 0x4c, 0xc7, 0xd4,
+      },
+      32, "Let's Encrypt Oak2026h1" },
+    { (const uint8_t[]){
+          0xac, 0xab, 0x30, 0x70, 0x6c, 0xeb, 0xec, 0x84, 0x31, 0xf4, 0x13,
+          0xd2, 0xf4, 0x91, 0x5f, 0x11, 0x1e, 0x42, 0x24, 0x43, 0xb1, 0xf2,
+          0xa6, 0x8c, 0x4f, 0x3c, 0x2b, 0x3b, 0xa7, 0x1e, 0x02, 0xc3,
+      },
+      32, "Let's Encrypt Oak2026h2" },
+    { (const uint8_t[]){
+          0x74, 0xdb, 0x9d, 0x58, 0xf7, 0xd4, 0x7e, 0x9d, 0xfd, 0x78, 0x7a,
+          0x16, 0x2a, 0x99, 0x1c, 0x18, 0xcf, 0x69, 0x8d, 0xa7, 0xc7, 0x29,
+          0x91, 0x8c, 0x9a, 0x18, 0xb0, 0x45, 0x0d, 0xba, 0x44, 0xbc,
+      },
+      32, "TrustAsia log2026a" },
+    { (const uint8_t[]){
+          0x25, 0xb7, 0xef, 0xde, 0xa1, 0x13, 0x01, 0x93, 0xed, 0x93, 0x07,
+          0x97, 0x70, 0xaa, 0x32, 0x2a, 0x26, 0x62, 0x0d, 0xe3, 0x5a, 0xc8,
+          0xaa, 0x7c, 0x75, 0x19, 0x7d, 0xe0, 0xb1, 0xa9, 0xe0, 0x65,
+      },
+      32, "TrustAsia log2026b" },
+    { (const uint8_t[]){
+          0xed, 0xda, 0xeb, 0x81, 0x5c, 0x63, 0x21, 0x34, 0x49, 0xb4, 0x7b,
+          0xe5, 0x07, 0x79, 0x05, 0xab, 0xd0, 0xd9, 0x31, 0x47, 0xc2, 0x7a,
+          0xc5, 0x14, 0x6b, 0x3b, 0xc5, 0x8e, 0x43, 0xe9, 0xb6, 0xc7,
+      },
+      32, "TrustAsia HETU2027" },
+    { (const uint8_t[]){
+          0x2e, 0xd6, 0xa4, 0x4d, 0xeb, 0x8f, 0x0c, 0x86, 0x46, 0x67, 0x76,
+          0x9c, 0x4e, 0xdd, 0x04, 0x1f, 0x84, 0x23, 0x67, 0x55, 0xfa, 0x3a,
+          0xac, 0xa6, 0x34, 0xd0, 0x93, 0x5d, 0xfc, 0xd5, 0x9a, 0x70,
+      },
+      32, "Bogus placeholder log to unbreak misbehaving CT libraries" },
+    { (const uint8_t[]){
+          0xd2, 0xfc, 0x65, 0x2f, 0xa5, 0xf9, 0xb7, 0x38, 0xb8, 0x37, 0x55,
+          0xfa, 0x5e, 0xb1, 0x5f, 0x0b, 0x45, 0x25, 0x3f, 0x4e, 0x8f, 0xa3,
+          0xb9, 0xb6, 0x4f, 0xd4, 0xde, 0x56, 0x62, 0xd1, 0x87, 0x08,
+      },
+      32, "Bogus RFC6962 log to avoid breaking misbehaving CT libraries" },
     { NULL, 0, NULL }
 };
 
@@ -1567,11 +1922,11 @@ const value_string compress_certificate_algorithm_vals[] = {
 };
 
 
-const value_string quic_transport_parameter_id[] = {
-    { SSL_HND_QUIC_TP_ORIGINAL_CONNECTION_ID, "original_connection_id" },
+const val64_string quic_transport_parameter_id[] = {
+    { SSL_HND_QUIC_TP_ORIGINAL_DESTINATION_CONNECTION_ID, "original_destination_connection_id" },
     { SSL_HND_QUIC_TP_MAX_IDLE_TIMEOUT, "max_idle_timeout" },
     { SSL_HND_QUIC_TP_STATELESS_RESET_TOKEN, "stateless_reset_token" },
-    { SSL_HND_QUIC_TP_MAX_PACKET_SIZE, "max_packet_size" },
+    { SSL_HND_QUIC_TP_MAX_UDP_PAYLOAD_SIZE, "max_udp_payload_size" },
     { SSL_HND_QUIC_TP_INITIAL_MAX_DATA, "initial_max_data" },
     { SSL_HND_QUIC_TP_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL, "initial_max_stream_data_bidi_local" },
     { SSL_HND_QUIC_TP_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE, "initial_max_stream_data_bidi_remote" },
@@ -1583,29 +1938,116 @@ const value_string quic_transport_parameter_id[] = {
     { SSL_HND_QUIC_TP_DISABLE_ACTIVE_MIGRATION, "disable_active_migration" },
     { SSL_HND_QUIC_TP_PREFERRED_ADDRESS, "preferred_address" },
     { SSL_HND_QUIC_TP_ACTIVE_CONNECTION_ID_LIMIT, "active_connection_id_limit" },
+    { SSL_HND_QUIC_TP_INITIAL_SOURCE_CONNECTION_ID, "initial_source_connection_id" },
+    { SSL_HND_QUIC_TP_RETRY_SOURCE_CONNECTION_ID, "retry_source_connection_id" },
     { SSL_HND_QUIC_TP_MAX_DATAGRAM_FRAME_SIZE, "max_datagram_frame_size" },
+    { SSL_HND_QUIC_TP_CIBIR_ENCODING, "cibir_encoding" },
     { SSL_HND_QUIC_TP_LOSS_BITS, "loss_bits" },
+    { SSL_HND_QUIC_TP_GREASE_QUIC_BIT, "grease_quic_bit" },
     { SSL_HND_QUIC_TP_ENABLE_TIME_STAMP, "enable_time_stamp" },
+    { SSL_HND_QUIC_TP_ENABLE_TIME_STAMP_V2, "enable_time_stamp_v2" },
+    { SSL_HND_QUIC_TP_VERSION_INFORMATION, "version_information" },
+    { SSL_HND_QUIC_TP_VERSION_INFORMATION_DRAFT, "version_information_draft" },
+    { SSL_HND_QUIC_TP_MIN_ACK_DELAY_OLD, "min_ack_delay" },
+    { SSL_HND_QUIC_TP_GOOGLE_USER_AGENT, "google_user_agent" },
+    { SSL_HND_QUIC_TP_GOOGLE_KEY_UPDATE_NOT_YET_SUPPORTED, "google_key_update_not_yet_supported" },
+    { SSL_HND_QUIC_TP_GOOGLE_QUIC_VERSION, "google_quic_version" },
+    { SSL_HND_QUIC_TP_GOOGLE_INITIAL_RTT, "google_initial_rtt" },
+    { SSL_HND_QUIC_TP_GOOGLE_SUPPORT_HANDSHAKE_DONE, "google_support_handshake_done" },
+    { SSL_HND_QUIC_TP_GOOGLE_QUIC_PARAMS, "google_quic_params" },
+    { SSL_HND_QUIC_TP_GOOGLE_CONNECTION_OPTIONS, "google_connection_options" },
+    { SSL_HND_QUIC_TP_FACEBOOK_PARTIAL_RELIABILITY, "facebook_partial_reliability" },
+    { SSL_HND_QUIC_TP_ADDRESS_DISCOVERY, "address_discovery" },
+    { SSL_HND_QUIC_TP_MIN_ACK_DELAY_DRAFT_V1, "min_ack_delay (draft-01)" },
+    { SSL_HND_QUIC_TP_MIN_ACK_DELAY_DRAFT05, "min_ack_delay (draft-05)" },
     { SSL_HND_QUIC_TP_MIN_ACK_DELAY, "min_ack_delay" },
+    { SSL_HND_QUIC_TP_ENABLE_MULTIPATH_DRAFT04, "enable_multipath (draft-04)" },
+    { SSL_HND_QUIC_TP_ENABLE_MULTIPATH_DRAFT05, "enable_multipath (draft-05)" },
+    { SSL_HND_QUIC_TP_ENABLE_MULTIPATH, "enable_multipath (draft-06)" },
+    { SSL_HND_QUIC_TP_INITIAL_MAX_PATHS, "initial_max_paths (draft-07/08)" },
+    { SSL_HND_QUIC_TP_INITIAL_MAX_PATH_ID_DRAFT09, "initial_max_path_id (draft-09/10)" },
+    { SSL_HND_QUIC_TP_INITIAL_MAX_PATH_ID_DRAFT11, "initial_max_path_id (draft-11)" },
+    { SSL_HND_QUIC_TP_INITIAL_MAX_PATH_ID_DRAFT12, "initial_max_path_id (draft-12)" },
+    { SSL_HND_QUIC_TP_INITIAL_MAX_PATH_ID_DRAFT13, "initial_max_path_id (draft-13)" },
+    { SSL_HND_QUIC_TP_INITIAL_MAX_PATH_ID, "initial_max_path_id" },
+    { 0, NULL }
+};
+
+/* https://tools.ietf.org/html/draft-ietf-quic-address-discovery-00 */
+const val64_string quic_address_discovery_vals[] = {
+    { 0, "The node is willing to provide address observations to its peer, but is not interested in receiving address observations itself" },
+    { 1, "The node is interested in receiving address observations, but it is not willing to provide address observations" },
+    { 2, "The node is interested in receiving address observations, and it is willing to provide address observations" },
+    { 0, NULL }
+};
+
+/* https://tools.ietf.org/html/draft-huitema-quic-ts-03 */
+const val64_string quic_enable_time_stamp_v2_vals[] = {
+    { 1, "I would like to receive TIME_STAMP frames" },
+    { 2, "I am able to generate TIME_STAMP frames" },
+    { 3, "I am able to generate TIME_STAMP frames and I would like to receive them" },
+    { 0, NULL }
+};
+
+/* https://datatracker.ietf.org/doc/draft-ietf-quic-multipath/04/ */
+const val64_string quic_enable_multipath_vals[] = {
+    { 0, "don't support multipath" },
+    { 1, "support multipath as defined in this document" },
+    { 0, NULL }
+};
+
+/* https://www.ietf.org/archive/id/draft-ietf-tls-esni-16.txt */
+const value_string tls_hello_ext_ech_clienthello_types[] = {
+    { 0, "Outer Client Hello" },
+    { 1, "Inner Client Hello" },
+    { 0, NULL }
+};
+
+/* RFC 9180 */
+const value_string kem_id_type_vals[] = {
+    { 0x0000, "Reserved" },
+    { 0x0010, "DHKEM(P-256, HKDF-SHA256)" },
+    { 0x0011, "DHKEM(P-384, HKDF-SHA384)" },
+    { 0x0012, "DHKEM(P-521, HKDF-SHA512)" },
+    { 0x0020, "DHKEM(X25519, HKDF-SHA256)" },
+    { 0x0021, "DHKEM(X448, HKDF-SHA512)" },
+    { 0,      NULL }
+};
+const value_string kdf_id_type_vals[] = {
+    { 0x0000, "Reserved" },
+    { 0x0001, "HKDF-SHA256" },
+    { 0x0002, "HKDF-SHA384" },
+    { 0x0003, "HKDF-SHA512" },
+    { 0,      NULL }
+};
+const value_string aead_id_type_vals[] = {
+    { 0x0000, "Reserved" },
+    { 0x0001, "AES-128-GCM" },
+    { 0x0002, "AES-256-GCM" },
+    { 0x0003, "ChaCha20Poly1305" },
+    { 0xFFFF, "Export-only" },
+    { 0,      NULL }
+};
+
+const value_string token_binding_key_parameter_vals[] = {
+    { 0, "rsa2048_pkcs1.5" },
+    { 1, "rsa2048_pss" },
+    { 2, "ecdsap256" },
     { 0, NULL }
 };
 
 /* Lookup tables }}} */
 
 void
-quic_transport_parameter_id_base_custom(gchar *result, guint64 parameter_id)
+quic_transport_parameter_id_base_custom(char *result, uint64_t parameter_id)
 {
     const char *label;
-    /* GREASE? https://tools.ietf.org/html/draft-ietf-quic-transport-27#section-18.1 */
-    if (((parameter_id - 27) % 31) == 0) {
+    if (IS_GREASE_QUIC(parameter_id)) {
         label = "GREASE";
-    } else if (parameter_id > 0xffffffff) {
-        // There are no 64-bit Parameter IDs at the moment.
-        label = "Unknown";
     } else {
-        label = val_to_str_const((guint32)parameter_id, quic_transport_parameter_id, "Unknown");
+        label = val64_to_str_const(parameter_id, quic_transport_parameter_id, "Unknown");
     }
-    g_snprintf(result, ITEM_LABEL_LENGTH, "%s (0x%02" G_GINT64_MODIFIER "x)", label, parameter_id);
+    snprintf(result, ITEM_LABEL_LENGTH, "%s (0x%02" PRIx64 ")", label, parameter_id);
 }
 
 /* we keep this internal to packet-tls-utils, as there should be
@@ -1614,15 +2056,15 @@ quic_transport_parameter_id_base_custom(gchar *result, guint64 parameter_id)
    This also allows us to hide the dependency on zlib.
 */
 struct _SslDecompress {
-    gint compression;
-#ifdef HAVE_ZLIB
-    z_stream istream;
+    int compression;
+#ifdef USE_ZLIB_OR_ZLIBNG
+    zlib_stream istream;
 #endif
 };
 
 /* To assist in parsing client/server key exchange messages
    0 indicates unknown */
-gint ssl_get_keyex_alg(gint cipher)
+int ssl_get_keyex_alg(int cipher)
 {
     /* Map Cipher suite number to Key Exchange algorithm {{{ */
     switch(cipher) {
@@ -1815,6 +2257,10 @@ gint ssl_get_keyex_alg(gint cipher)
     case 0xccac:
     case 0xe418:
     case 0xe419:
+    case 0xd001:
+    case 0xd002:
+    case 0xd003:
+    case 0xd005:
         return KEX_ECDHE_PSK;
     case 0xc010:
     case 0xc011:
@@ -1945,6 +2391,10 @@ gint ssl_get_keyex_alg(gint cipher)
         return KEX_SRP_SHA_RSA;
     case 0xc0ff:
         return KEX_ECJPAKE;
+    case 0xe003:
+    case 0xe013:
+    case 0xe053:
+        return KEX_ECC_SM2;
     default:
         break;
     }
@@ -1953,33 +2403,127 @@ gint ssl_get_keyex_alg(gint cipher)
     /* }}} */
 }
 
+/* Sessions by connection ID. The key is one length byte followed by the CID
+ * bytes. cid_lens_seen lists the distinct CID lengths in the map, so a
+ * lookup costs one hash lookup per distinct length rather than a walk over
+ * all sessions. */
+static wmem_map_t *cid_session_map;
+static uint8_t cid_lens_seen[256];
+static unsigned n_cid_lens_seen;
+
+static unsigned
+cid_key_hash(const void *key)
+{
+    const uint8_t *k = (const uint8_t *)key;
+    return wmem_strong_hash(k, (size_t)k[0] + 1);
+}
+
+static gboolean
+cid_key_equal(const void *a, const void *b)
+{
+    const uint8_t *ka = (const uint8_t *)a;
+    const uint8_t *kb = (const uint8_t *)b;
+    return ka[0] == kb[0] && memcmp(ka, kb, (size_t)ka[0] + 1) == 0;
+}
+
+void
+ssl_init_cid_list(void) {
+    cid_session_map = wmem_map_new(wmem_file_scope(), cid_key_hash, cid_key_equal);
+    n_cid_lens_seen = 0;
+}
+
+void
+ssl_cleanup_cid_list(void) {
+    /* The map lives in file scope and is freed with it. */
+    cid_session_map = NULL;
+    n_cid_lens_seen = 0;
+}
+
+static void
+ssl_map_cid(SslDecryptSession *session, const uint8_t *cid, uint8_t cid_len)
+{
+    uint8_t *key;
+    unsigned i;
+
+    if (cid == NULL || cid_len == 0)
+        return;
+    key = (uint8_t *)wmem_alloc(wmem_file_scope(), (size_t)cid_len + 1);
+    key[0] = cid_len;
+    memcpy(key + 1, cid, cid_len);
+    if (wmem_map_lookup(cid_session_map, key) == session) {
+        wmem_free(wmem_file_scope(), key);
+        return;
+    }
+    /* A later session with the same CID replaces an earlier one. */
+    wmem_map_insert(cid_session_map, key, session);
+    for (i = 0; i < n_cid_lens_seen; i++) {
+        if (cid_lens_seen[i] == cid_len)
+            return;
+    }
+    cid_lens_seen[n_cid_lens_seen++] = cid_len;
+}
+
+void
+ssl_add_session_by_cid(SslDecryptSession *session)
+{
+    if (cid_session_map == NULL)
+        return;
+    ssl_map_cid(session, session->session.client_cid, session->session.client_cid_len);
+    ssl_map_cid(session, session->session.server_cid, session->session.server_cid_len);
+    session->session.cid_listed = true;
+}
+
+SslDecryptSession *
+ssl_get_session_by_cid(tvbuff_t *tvb, uint32_t offset)
+{
+    uint8_t key[256];
+    unsigned i;
+
+    if (cid_session_map == NULL)
+        return NULL;
+
+    for (i = 0; i < n_cid_lens_seen; i++) {
+        uint8_t len = cid_lens_seen[i];
+        SslDecryptSession *ssl;
+
+        if (!tvb_bytes_exist(tvb, offset, len))
+            continue;
+        key[0] = len;
+        tvb_memcpy(tvb, key + 1, offset, len);
+        ssl = (SslDecryptSession *)wmem_map_lookup(cid_session_map, key);
+        if (ssl != NULL)
+            return ssl;
+    }
+
+    return NULL;
+}
 
 /* StringInfo structure (len + data) functions {{{ */
 
-gint
+int
 ssl_data_alloc(StringInfo* str, size_t len)
 {
-    str->data = (guchar *)g_malloc(len);
+    str->data = (unsigned char *)g_malloc(len);
     /* the allocator can return a null pointer for a size equal to 0,
      * and that must be allowed */
     if (len > 0 && !str->data)
         return -1;
-    str->data_len = (guint) len;
+    str->data_len = (unsigned) len;
     return 0;
 }
 
 void
-ssl_data_set(StringInfo* str, const guchar* data, guint len)
+ssl_data_set(StringInfo* str, const unsigned char* data, unsigned len)
 {
     DISSECTOR_ASSERT(data);
     memcpy(str->data, data, len);
     str->data_len = len;
 }
 
-static gint
-ssl_data_realloc(StringInfo* str, guint len)
+static int
+ssl_data_realloc(StringInfo* str, unsigned len)
 {
-    str->data = (guchar *)g_realloc(str->data, len);
+    str->data = (unsigned char *)g_realloc(str->data, len);
     if (!str->data)
         return -1;
     str->data_len = len;
@@ -1992,12 +2536,12 @@ ssl_data_clone(StringInfo *str)
     StringInfo *cloned_str;
     cloned_str = (StringInfo *) wmem_alloc0(wmem_file_scope(),
             sizeof(StringInfo) + str->data_len);
-    cloned_str->data = (guchar *) (cloned_str + 1);
+    cloned_str->data = (unsigned char *) (cloned_str + 1);
     ssl_data_set(cloned_str, str->data, str->data_len);
     return cloned_str;
 }
 
-static gint
+static int
 ssl_data_copy(StringInfo* dst, StringInfo* src)
 {
     if (dst->data_len < src->data_len) {
@@ -2010,24 +2554,24 @@ ssl_data_copy(StringInfo* dst, StringInfo* src)
 }
 
 /* from_hex converts |hex_len| bytes of hex data from |in| and sets |*out| to
- * the result. |out->data| will be allocated using wmem_file_scope. Returns TRUE on
+ * the result. |out->data| will be allocated using wmem_file_scope. Returns true on
  * success. */
-static gboolean from_hex(StringInfo* out, const char* in, gsize hex_len) {
-    gsize i;
+static bool from_hex(StringInfo* out, const char* in, size_t hex_len) {
+    size_t i;
 
     if (hex_len & 1)
-        return FALSE;
+        return false;
 
-    out->data = (guchar *)wmem_alloc(wmem_file_scope(), hex_len / 2);
+    out->data = (unsigned char *)wmem_alloc(wmem_file_scope(), hex_len / 2);
     for (i = 0; i < hex_len / 2; i++) {
         int a = ws_xton(in[i*2]);
         int b = ws_xton(in[i*2 + 1]);
         if (a == -1 || b == -1)
-            return FALSE;
+            return false;
         out->data[i] = a << 4 | b;
     }
-    out->data_len = (guint)hex_len / 2;
-    return TRUE;
+    out->data_len = (unsigned)hex_len / 2;
+    return true;
 }
 /* StringInfo structure (len + data) functions }}} */
 
@@ -2036,8 +2580,8 @@ static gboolean from_hex(StringInfo* out, const char* in, gsize hex_len) {
 /* hmac abstraction layer */
 #define SSL_HMAC gcry_md_hd_t
 
-static inline gint
-ssl_hmac_init(SSL_HMAC* md, const void * key, gint len, gint algo)
+static inline int
+ssl_hmac_init(SSL_HMAC* md, int algo)
 {
     gcry_error_t  err;
     const char   *err_str, *err_src;
@@ -2049,19 +2593,42 @@ ssl_hmac_init(SSL_HMAC* md, const void * key, gint len, gint algo)
         ssl_debug_printf("ssl_hmac_init(): gcry_md_open failed %s/%s", err_str, err_src);
         return -1;
     }
-    gcry_md_setkey (*(md), key, len);
     return 0;
 }
+
+static inline int
+ssl_hmac_setkey(SSL_HMAC* md, const void * key, int len)
+{
+    gcry_error_t  err;
+    const char   *err_str, *err_src;
+
+    err = gcry_md_setkey (*(md), key, len);
+    if (err != 0) {
+        err_str = gcry_strerror(err);
+        err_src = gcry_strsource(err);
+        ssl_debug_printf("ssl_hmac_setkey(): gcry_md_setkey failed %s/%s", err_str, err_src);
+        return -1;
+    }
+    return 0;
+}
+
+static inline int
+ssl_hmac_reset(SSL_HMAC* md)
+{
+    gcry_md_reset(*md);
+    return 0;
+}
+
 static inline void
-ssl_hmac_update(SSL_HMAC* md, const void* data, gint len)
+ssl_hmac_update(SSL_HMAC* md, const void* data, int len)
 {
     gcry_md_write(*(md), data, len);
 }
 static inline void
-ssl_hmac_final(SSL_HMAC* md, guchar* data, guint* datalen)
+ssl_hmac_final(SSL_HMAC* md, unsigned char* data, unsigned* datalen)
 {
-    gint  algo;
-    guint len;
+    int   algo;
+    unsigned len;
 
     algo = gcry_md_get_algo (*(md));
     len  = gcry_md_get_algo_dlen(algo);
@@ -2078,8 +2645,8 @@ ssl_hmac_cleanup(SSL_HMAC* md)
 /* message digest abstraction layer*/
 #define SSL_MD gcry_md_hd_t
 
-static inline gint
-ssl_md_init(SSL_MD* md, gint algo)
+static inline int
+ssl_md_init(SSL_MD* md, int algo)
 {
     gcry_error_t  err;
     const char   *err_str, *err_src;
@@ -2093,15 +2660,15 @@ ssl_md_init(SSL_MD* md, gint algo)
     return 0;
 }
 static inline void
-ssl_md_update(SSL_MD* md, guchar* data, gint len)
+ssl_md_update(SSL_MD* md, const unsigned char* data, unsigned len)
 {
     gcry_md_write(*(md), data, len);
 }
 static inline void
-ssl_md_final(SSL_MD* md, guchar* data, guint* datalen)
+ssl_md_final(SSL_MD* md, unsigned char* data, unsigned* datalen)
 {
-    gint algo;
-    gint len;
+    int algo;
+    int len;
     algo = gcry_md_get_algo (*(md));
     len = gcry_md_get_algo_dlen (algo);
     memcpy(data, gcry_md_read(*(md),  algo), len);
@@ -2113,48 +2680,86 @@ ssl_md_cleanup(SSL_MD* md)
     gcry_md_close(*(md));
 }
 
+static inline void
+ssl_md_reset(SSL_MD* md)
+{
+    gcry_md_reset(*md);
+}
+
 /* md5 /sha abstraction layer */
 #define SSL_SHA_CTX gcry_md_hd_t
 #define SSL_MD5_CTX gcry_md_hd_t
 
-static inline void
+static inline int
 ssl_sha_init(SSL_SHA_CTX* md)
 {
-    gcry_md_open(md,GCRY_MD_SHA1, 0);
+    gcry_error_t  err;
+    const char   *err_str, *err_src;
+    err = gcry_md_open(md, GCRY_MD_SHA1, 0);
+    if (err != 0) {
+        err_str = gcry_strerror(err);
+        err_src = gcry_strsource(err);
+        ssl_debug_printf("ssl_sha_init(): gcry_md_open failed %s/%s", err_str, err_src);
+        return -1;
+    }
+    return 0;
 }
 static inline void
-ssl_sha_update(SSL_SHA_CTX* md, guchar* data, gint len)
+ssl_sha_update(SSL_SHA_CTX* md, unsigned char* data, int len)
 {
     gcry_md_write(*(md), data, len);
 }
 static inline void
-ssl_sha_final(guchar* buf, SSL_SHA_CTX* md)
+ssl_sha_final(unsigned char* buf, SSL_SHA_CTX* md)
 {
     memcpy(buf, gcry_md_read(*(md),  GCRY_MD_SHA1),
            gcry_md_get_algo_dlen(GCRY_MD_SHA1));
 }
+
+static inline void
+ssl_sha_reset(SSL_SHA_CTX* md)
+{
+    gcry_md_reset(*md);
+}
+
 static inline void
 ssl_sha_cleanup(SSL_SHA_CTX* md)
 {
     gcry_md_close(*(md));
 }
 
-static inline gint
+static inline int
 ssl_md5_init(SSL_MD5_CTX* md)
 {
-    return gcry_md_open(md,GCRY_MD_MD5, 0);
+    gcry_error_t  err;
+    const char   *err_str, *err_src;
+    err = gcry_md_open(md,GCRY_MD_MD5, 0);
+    if (err != 0) {
+        err_str = gcry_strerror(err);
+        err_src = gcry_strsource(err);
+        ssl_debug_printf("ssl_md5_init(): gcry_md_open failed %s/%s", err_str, err_src);
+        return -1;
+    }
+    return 0;
 }
 static inline void
-ssl_md5_update(SSL_MD5_CTX* md, guchar* data, gint len)
+ssl_md5_update(SSL_MD5_CTX* md, unsigned char* data, int len)
 {
     gcry_md_write(*(md), data, len);
 }
 static inline void
-ssl_md5_final(guchar* buf, SSL_MD5_CTX* md)
+ssl_md5_final(unsigned char* buf, SSL_MD5_CTX* md)
 {
     memcpy(buf, gcry_md_read(*(md),  GCRY_MD_MD5),
            gcry_md_get_algo_dlen(GCRY_MD_MD5));
 }
+
+static inline void
+ssl_md5_reset(SSL_MD5_CTX* md)
+{
+    gcry_md_reset(*md);
+}
+
 static inline void
 ssl_md5_cleanup(SSL_MD5_CTX* md)
 {
@@ -2163,13 +2768,13 @@ ssl_md5_cleanup(SSL_MD5_CTX* md)
 /* libgcrypt wrappers for HMAC/message digest operations }}} */
 
 /* libgcrypt wrappers for Cipher state manipulation {{{ */
-gint
-ssl_cipher_setiv(SSL_CIPHER_CTX *cipher, guchar* iv, gint iv_len)
+int
+ssl_cipher_setiv(SSL_CIPHER_CTX *cipher, unsigned char* iv, int iv_len)
 {
-    gint ret;
+    int ret;
 #if 0
-    guchar *ivp;
-    gint i;
+    unsigned char *ivp;
+    int i;
     gcry_cipher_hd_t c;
     c=(gcry_cipher_hd_t)*cipher;
 #endif
@@ -2194,29 +2799,20 @@ ssl_cipher_setiv(SSL_CIPHER_CTX *cipher, guchar* iv, gint iv_len)
     return ret;
 }
 /* stream cipher abstraction layer*/
-static gint
-ssl_cipher_init(gcry_cipher_hd_t *cipher, gint algo, guchar* sk,
-        guchar* iv, gint mode)
+static int
+ssl_cipher_init(gcry_cipher_hd_t *cipher, int algo, unsigned char* sk,
+        unsigned char* iv, int mode)
 {
-    gint gcry_modes[] = {
+    int gcry_modes[] = {
         GCRY_CIPHER_MODE_STREAM,
         GCRY_CIPHER_MODE_CBC,
-#ifdef HAVE_LIBGCRYPT_AEAD
         GCRY_CIPHER_MODE_GCM,
         GCRY_CIPHER_MODE_CCM,
         GCRY_CIPHER_MODE_CCM,
-#else
-        GCRY_CIPHER_MODE_CTR,
-        GCRY_CIPHER_MODE_CTR,
-        GCRY_CIPHER_MODE_CTR,
-#endif
-#ifdef HAVE_LIBGCRYPT_CHACHA20_POLY1305
         GCRY_CIPHER_MODE_POLY1305,
-#else
-        -1,                         /* AEAD_CHACHA20_POLY1305 is unsupported. */
-#endif
+        GCRY_CIPHER_MODE_ECB, /* used for DTLSv1.3 seq number encryption */
     };
-    gint err;
+    int err;
     if (algo == -1) {
         /* NULL mode */
         *(cipher) = (gcry_cipher_hd_t)-1;
@@ -2236,9 +2832,9 @@ ssl_cipher_init(gcry_cipher_hd_t *cipher, gint algo, guchar* sk,
     }
     return 0;
 }
-static inline gint
-ssl_cipher_decrypt(gcry_cipher_hd_t *cipher, guchar * out, gint outl,
-                   const guchar * in, gint inl)
+static inline int
+ssl_cipher_decrypt(gcry_cipher_hd_t *cipher, unsigned char * out, int outl,
+                   const unsigned char * in, int inl)
 {
     if ((*cipher) == (gcry_cipher_hd_t)-1)
     {
@@ -2248,13 +2844,13 @@ ssl_cipher_decrypt(gcry_cipher_hd_t *cipher, guchar * out, gint outl,
     }
     return gcry_cipher_decrypt ( *(cipher), out, outl, in, inl);
 }
-static inline gint
-ssl_get_digest_by_name(const gchar*name)
+static inline int
+ssl_get_digest_by_name(const char*name)
 {
     return gcry_md_map_name(name);
 }
-static inline gint
-ssl_get_cipher_by_name(const gchar* name)
+static inline int
+ssl_get_cipher_by_name(const char* name)
 {
     return gcry_cipher_map_name(name);
 }
@@ -2274,6 +2870,7 @@ static const SslDigestAlgo digests[]={
     {"SHA1",    20},
     {"SHA256",  32},
     {"SHA384",  48},
+    {"SM3",     32},
     {"Not Applicable",  0},
 };
 
@@ -2282,10 +2879,13 @@ static const SslDigestAlgo digests[]={
 /* get index digest index */
 static const SslDigestAlgo *
 ssl_cipher_suite_dig(const SslCipherSuite *cs) {
+    if (!cs || cs->dig < DIG_MD5 || cs->dig > DIG_NA) {
+        return &digests[DIG_NA - DIG_MD5];
+    }
     return &digests[cs->dig - DIG_MD5];
 }
 
-static const gchar *ciphers[]={
+static const char *ciphers[]={
     "DES",
     "3DES",
     "ARCFOUR", /* libgcrypt does not support rc4, but this should be 100% compatible*/
@@ -2297,6 +2897,8 @@ static const gchar *ciphers[]={
     "CAMELLIA256",
     "SEED",
     "CHACHA20", /* since Libgcrypt 1.7.0 */
+    "SM1",
+    "SM4",
     "*UNKNOWN*"
 };
 
@@ -2442,6 +3044,7 @@ static const SslCipherSuite cipher_suites[]={
     {0x1303,KEX_TLS13,          ENC_CHACHA20,   DIG_SHA256, MODE_POLY1305 }, /* TLS_CHACHA20_POLY1305_SHA256 */
     {0x1304,KEX_TLS13,          ENC_AES,        DIG_SHA256, MODE_CCM   },   /* TLS_AES_128_CCM_SHA256 */
     {0x1305,KEX_TLS13,          ENC_AES,        DIG_SHA256, MODE_CCM_8 },   /* TLS_AES_128_CCM_8_SHA256 */
+    {0x00C6,KEX_TLS13,          ENC_SM4,        DIG_SM3,    MODE_GCM   },   /* TLS_SM4_GCM_SM3 */
 
     {0xC001,KEX_ECDH_ECDSA,     ENC_NULL,       DIG_SHA,    MODE_STREAM},   /* TLS_ECDH_ECDSA_WITH_NULL_SHA */
     {0xC002,KEX_ECDH_ECDSA,     ENC_RC4,        DIG_SHA,    MODE_STREAM},   /* TLS_ECDH_ECDSA_WITH_RC4_128_SHA */
@@ -2469,6 +3072,15 @@ static const SslCipherSuite cipher_suites[]={
     {0xC017,KEX_ECDH_ANON,      ENC_3DES,       DIG_SHA,    MODE_CBC   },   /* TLS_ECDH_anon_WITH_3DES_EDE_CBC_SHA */
     {0xC018,KEX_ECDH_ANON,      ENC_AES,        DIG_SHA,    MODE_CBC   },   /* TLS_ECDH_anon_WITH_AES_128_CBC_SHA */
     {0xC019,KEX_ECDH_ANON,      ENC_AES256,     DIG_SHA,    MODE_CBC   },   /* TLS_ECDH_anon_WITH_AES_256_CBC_SHA */
+    {0xC01A,KEX_SRP_SHA,        ENC_3DES,       DIG_SHA,    MODE_CBC   },   /* TLS_SRP_SHA_WITH_3DES_EDE_CBC_SHA */
+    {0xC01B,KEX_SRP_SHA_RSA,    ENC_3DES,       DIG_SHA,    MODE_CBC   },   /* TLS_SRP_SHA_RSA_WITH_3DES_EDE_CBC_SHA */
+    {0xC01C,KEX_SRP_SHA_DSS,    ENC_3DES,       DIG_SHA,    MODE_CBC   },   /* TLS_SRP_SHA_DSS_WITH_3DES_EDE_CBC_SHA */
+    {0xC01D,KEX_SRP_SHA,        ENC_AES,        DIG_SHA,    MODE_CBC   },   /* TLS_SRP_SHA_WITH_AES_128_CBC_SHA */
+    {0xC01E,KEX_SRP_SHA_RSA,    ENC_AES,        DIG_SHA,    MODE_CBC   },   /* TLS_SRP_SHA_RSA_WITH_AES_128_CBC_SHA */
+    {0xC01F,KEX_SRP_SHA_DSS,    ENC_AES,        DIG_SHA,    MODE_CBC   },   /* TLS_SRP_SHA_DSS_WITH_AES_128_CBC_SHA */
+    {0xC020,KEX_SRP_SHA,        ENC_AES256,     DIG_SHA,    MODE_CBC   },   /* TLS_SRP_SHA_WITH_AES_256_CBC_SHA */
+    {0xC021,KEX_SRP_SHA_RSA,    ENC_AES256,     DIG_SHA,    MODE_CBC   },   /* TLS_SRP_SHA_RSA_WITH_AES_256_CBC_SHA */
+    {0xC022,KEX_SRP_SHA_DSS,    ENC_AES256,     DIG_SHA,    MODE_CBC   },   /* TLS_SRP_SHA_DSS_WITH_AES_256_CBC_SHA */
     {0xC023,KEX_ECDHE_ECDSA,    ENC_AES,        DIG_SHA256, MODE_CBC   },   /* TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256 */
     {0xC024,KEX_ECDHE_ECDSA,    ENC_AES256,     DIG_SHA384, MODE_CBC   },   /* TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384 */
     {0xC025,KEX_ECDH_ECDSA,     ENC_AES,        DIG_SHA256, MODE_CBC   },   /* TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA256 */
@@ -2563,6 +3175,30 @@ static const SslCipherSuite cipher_suites[]={
     {0xCCAC,KEX_ECDHE_PSK,      ENC_CHACHA20,   DIG_SHA256, MODE_POLY1305 }, /* TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256 */
     {0xCCAD,KEX_DHE_PSK,        ENC_CHACHA20,   DIG_SHA256, MODE_POLY1305 }, /* TLS_DHE_PSK_WITH_CHACHA20_POLY1305_SHA256 */
     {0xCCAE,KEX_RSA_PSK,        ENC_CHACHA20,   DIG_SHA256, MODE_POLY1305 }, /* TLS_RSA_PSK_WITH_CHACHA20_POLY1305_SHA256 */
+    {0xD001,KEX_ECDHE_PSK,      ENC_AES,        DIG_SHA256, MODE_GCM},       /* TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256 */
+    {0xD002,KEX_ECDHE_PSK,      ENC_AES256,     DIG_SHA384, MODE_GCM},       /* TLS_ECDHE_PSK_WITH_AES_256_GCM_SHA384 */
+    {0xD003,KEX_ECDHE_PSK,      ENC_AES,        DIG_SHA256, MODE_CCM_8},     /* TLS_ECDHE_PSK_WITH_AES_128_CCM_8_SHA256 */
+    {0xD005,KEX_ECDHE_PSK,      ENC_AES,        DIG_SHA256, MODE_CCM},       /* TLS_ECDHE_PSK_WITH_AES_128_CCM_SHA256 */
+    /* GM */
+    {0xe001,KEX_ECDHE_SM2,      ENC_SM1,        DIG_SM3,    MODE_CBC},        /* ECDHE_SM1_SM3 */
+    {0xe003,KEX_ECC_SM2,        ENC_SM1,        DIG_SM3,    MODE_CBC},        /* ECC_SM1_SM3 */
+    {0xe005,KEX_IBSDH_SM9,      ENC_SM1,        DIG_SM3,    MODE_CBC},        /* IBSDH_SM1_SM3 */
+    {0xe007,KEX_IBC_SM9,        ENC_SM1,        DIG_SM3,    MODE_CBC},        /* IBC_SM1_SM3 */
+    {0xe009,KEX_RSA,            ENC_SM1,        DIG_SM3,    MODE_CBC},        /* RSA_SM1_SM3 */
+    {0xe00a,KEX_RSA,            ENC_SM1,        DIG_SHA,    MODE_CBC},        /* RSA_SM1_SHA1 */
+    {0xe011,KEX_ECDHE_SM2,      ENC_SM4,        DIG_SM3,    MODE_CBC},        /* ECDHE_SM4_CBC_SM3 */
+    {0xe013,KEX_ECC_SM2,        ENC_SM4,        DIG_SM3,    MODE_CBC},        /* ECC_SM4_CBC_SM3 */
+    {0xe015,KEX_IBSDH_SM9,      ENC_SM4,        DIG_SM3,    MODE_CBC},        /* IBSDH_SM4_CBC_SM3 */
+    {0xe017,KEX_IBC_SM9,        ENC_SM4,        DIG_SM3,    MODE_CBC},        /* IBC_SM4_CBC_SM3 */
+    {0xe019,KEX_RSA,            ENC_SM4,        DIG_SM3,    MODE_CBC},        /* RSA_SM4_CBC_SM3 */
+    {0xe01a,KEX_RSA,            ENC_SM4,        DIG_SHA,    MODE_CBC},        /* RSA_SM4_CBC_SHA1 */
+    {0xe01c,KEX_RSA,            ENC_SM4,        DIG_SHA256, MODE_CBC},        /* RSA_SM4_CBC_SHA256 */
+    {0xe051,KEX_ECDHE_SM2,      ENC_SM4,        DIG_SM3,    MODE_GCM},        /* ECDHE_SM4_GCM_SM3 */
+    {0xe053,KEX_ECC_SM2,        ENC_SM4,        DIG_SM3,    MODE_GCM},        /* ECC_SM4_GCM_SM3 */
+    {0xe055,KEX_IBSDH_SM9,      ENC_SM4,        DIG_SM3,    MODE_GCM},        /* IBSDH_SM4_GCM_SM3 */
+    {0xe057,KEX_IBC_SM9,        ENC_SM4,        DIG_SM3,    MODE_GCM},        /* IBC_SM4_GCM_SM3 */
+    {0xe059,KEX_RSA,            ENC_SM4,        DIG_SM3,    MODE_GCM},        /* RSA_SM4_GCM_SM3 */
+    {0xe05a,KEX_RSA,            ENC_SM4,        DIG_SHA256, MODE_GCM},        /* RSA_SM4_GCM_SHA256 */
     {-1,    0,                  0,              0,          MODE_STREAM}
 };
 
@@ -2585,19 +3221,19 @@ ssl_find_cipher(int num)
 int
 ssl_get_cipher_algo(const SslCipherSuite *cipher_suite)
 {
-    return gcry_cipher_map_name(ciphers[cipher_suite->enc - 0x30]);
+    return gcry_cipher_map_name(ciphers[cipher_suite->enc - ENC_START]);
 }
 
-guint
+unsigned
 ssl_get_cipher_blocksize(const SslCipherSuite *cipher_suite)
 {
-    gint cipher_algo;
+    int cipher_algo;
     if (cipher_suite->mode != MODE_CBC) return 0;
-    cipher_algo = ssl_get_cipher_by_name(ciphers[cipher_suite->enc - 0x30]);
-    return (guint)gcry_cipher_get_algo_blklen(cipher_algo);
+    cipher_algo = ssl_get_cipher_by_name(ciphers[cipher_suite->enc - ENC_START]);
+    return (unsigned)gcry_cipher_get_algo_blklen(cipher_algo);
 }
 
-static guint
+static unsigned
 ssl_get_cipher_export_keymat_size(int cipher_suite_num)
 {
     switch (cipher_suite_num) {
@@ -2637,9 +3273,9 @@ ssl_get_cipher_export_keymat_size(int cipher_suite_num)
 
 
 /* HMAC and the Pseudorandom function {{{ */
-static void
-tls_hash(StringInfo *secret, StringInfo *seed, gint md,
-         StringInfo *out, guint out_len)
+static int
+tls_hash(StringInfo *secret, StringInfo *seed, int md,
+         StringInfo *out, unsigned out_len)
 {
     /* RFC 2246 5. HMAC and the pseudorandom function
      * '+' denotes concatenation.
@@ -2648,11 +3284,11 @@ tls_hash(StringInfo *secret, StringInfo *seed, gint md,
      * A(0) = seed
      * A(i) = HMAC_hash(secret, A(i - 1))
      */
-    guint8   *ptr;
-    guint     left, tocpy;
-    guint8   *A;
-    guint8    _A[DIGEST_MAX_SIZE], tmp[DIGEST_MAX_SIZE];
-    guint     A_l, tmp_l;
+    uint8_t  *ptr;
+    unsigned  left, tocpy;
+    uint8_t  *A;
+    uint8_t   _A[DIGEST_MAX_SIZE], tmp[DIGEST_MAX_SIZE];
+    unsigned  A_l, tmp_l;
     SSL_HMAC  hm;
 
     ptr  = out->data;
@@ -2664,22 +3300,25 @@ tls_hash(StringInfo *secret, StringInfo *seed, gint md,
     A = seed->data;
     A_l = seed->data_len;
 
+    if (ssl_hmac_init(&hm, md) != 0) {
+        return -1;
+    }
     while (left) {
         /* A(i) = HMAC_hash(secret, A(i-1)) */
-        ssl_hmac_init(&hm, secret->data, secret->data_len, md);
+        ssl_hmac_setkey(&hm, secret->data, secret->data_len);
         ssl_hmac_update(&hm, A, A_l);
         A_l = sizeof(_A); /* upper bound len for hash output */
         ssl_hmac_final(&hm, _A, &A_l);
-        ssl_hmac_cleanup(&hm);
         A = _A;
 
         /* HMAC_hash(secret, A(i) + seed) */
-        ssl_hmac_init(&hm, secret->data, secret->data_len, md);
+        ssl_hmac_reset(&hm);
+        ssl_hmac_setkey(&hm, secret->data, secret->data_len);
         ssl_hmac_update(&hm, A, A_l);
         ssl_hmac_update(&hm, seed->data, seed->data_len);
         tmp_l = sizeof(tmp); /* upper bound len for hash output */
         ssl_hmac_final(&hm, tmp, &tmp_l);
-        ssl_hmac_cleanup(&hm);
+        ssl_hmac_reset(&hm);
 
         /* ssl_hmac_final puts the actual digest output size in tmp_l */
         tocpy = MIN(left, tmp_l);
@@ -2687,28 +3326,30 @@ tls_hash(StringInfo *secret, StringInfo *seed, gint md,
         ptr += tocpy;
         left -= tocpy;
     }
+    ssl_hmac_cleanup(&hm);
     out->data_len = out_len;
 
     ssl_print_string("hash out", out);
+    return 0;
 }
 
-static gboolean
-tls_prf(StringInfo* secret, const gchar *usage,
-        StringInfo* rnd1, StringInfo* rnd2, StringInfo* out, guint out_len)
+static bool
+tls_prf(StringInfo* secret, const char *usage,
+        StringInfo* rnd1, StringInfo* rnd2, StringInfo* out, unsigned out_len)
 {
     StringInfo  seed, sha_out, md5_out;
-    guint8     *ptr;
+    uint8_t    *ptr;
     StringInfo  s1, s2;
-    guint       i,s_l;
+    unsigned    i,s_l;
     size_t      usage_len, rnd2_len;
-    gboolean    success = FALSE;
+    bool        success = false;
     usage_len = strlen(usage);
     rnd2_len = rnd2 ? rnd2->data_len : 0;
 
-    /* initalize buffer for sha, md5 random seed*/
+    /* initialize buffer for sha, md5 random seed*/
     if (ssl_data_alloc(&sha_out, MAX(out_len, 20)) < 0) {
         ssl_debug_printf("tls_prf: can't allocate sha out\n");
-        return FALSE;
+        return false;
     }
     if (ssl_data_alloc(&md5_out, MAX(out_len, 16)) < 0) {
         ssl_debug_printf("tls_prf: can't allocate md5 out\n");
@@ -2730,7 +3371,7 @@ tls_prf(StringInfo* secret, const gchar *usage,
         /*ptr+=rnd2->data_len;*/
     }
 
-    /* initalize buffer for client/server seeds*/
+    /* initialize buffer for client/server seeds*/
     s_l=secret->data_len/2 + secret->data_len%2;
     if (ssl_data_alloc(&s1, s_l) < 0) {
         ssl_debug_printf("tls_prf: can't allocate secret %d\n", s_l);
@@ -2745,17 +3386,20 @@ tls_prf(StringInfo* secret, const gchar *usage,
     memcpy(s2.data,secret->data + (secret->data_len - s_l),s_l);
 
     ssl_debug_printf("tls_prf: tls_hash(md5 secret_len %d seed_len %d )\n", s1.data_len, seed.data_len);
-    tls_hash(&s1, &seed, ssl_get_digest_by_name("MD5"), &md5_out, out_len);
+    if(tls_hash(&s1, &seed, ssl_get_digest_by_name("MD5"), &md5_out, out_len) != 0)
+        goto free_s2;
     ssl_debug_printf("tls_prf: tls_hash(sha)\n");
-    tls_hash(&s2, &seed, ssl_get_digest_by_name("SHA1"), &sha_out, out_len);
+    if(tls_hash(&s2, &seed, ssl_get_digest_by_name("SHA1"), &sha_out, out_len) != 0)
+        goto free_s2;
 
     for (i = 0; i < out_len; i++)
         out->data[i] = md5_out.data[i] ^ sha_out.data[i];
     /* success, now store the new meaningful data length */
     out->data_len = out_len;
-    success = TRUE;
+    success = true;
 
     ssl_print_string("PRF out",out);
+free_s2:
     g_free(s2.data);
 free_s1:
     g_free(s1.data);
@@ -2768,18 +3412,19 @@ free_sha:
     return success;
 }
 
-static gboolean
-tls12_prf(gint md, StringInfo* secret, const gchar* usage,
-          StringInfo* rnd1, StringInfo* rnd2, StringInfo* out, guint out_len)
+static bool
+tls12_prf(int md, StringInfo* secret, const char* usage,
+          StringInfo* rnd1, StringInfo* rnd2, StringInfo* out, unsigned out_len)
 {
     StringInfo label_seed;
+    int success;
     size_t     usage_len, rnd2_len;
     rnd2_len = rnd2 ? rnd2->data_len : 0;
 
     usage_len = strlen(usage);
     if (ssl_data_alloc(&label_seed, usage_len+rnd1->data_len+rnd2_len) < 0) {
         ssl_debug_printf("tls12_prf: can't allocate label_seed\n");
-        return FALSE;
+        return false;
     }
     memcpy(label_seed.data, usage, usage_len);
     memcpy(label_seed.data+usage_len, rnd1->data, rnd1->data_len);
@@ -2787,20 +3432,25 @@ tls12_prf(gint md, StringInfo* secret, const gchar* usage,
         memcpy(label_seed.data+usage_len+rnd1->data_len, rnd2->data, rnd2->data_len);
 
     ssl_debug_printf("tls12_prf: tls_hash(hash_alg %s secret_len %d seed_len %d )\n", gcry_md_algo_name(md), secret->data_len, label_seed.data_len);
-    tls_hash(secret, &label_seed, md, out, out_len);
+    success = tls_hash(secret, &label_seed, md, out, out_len);
     g_free(label_seed.data);
-    ssl_print_string("PRF out", out);
-    return TRUE;
+    if(success != -1){
+        ssl_print_string("PRF out", out);
+        return true;
+    }
+    return false;
 }
 
-static void
+static bool
 ssl3_generate_export_iv(StringInfo *r1, StringInfo *r2,
-                        StringInfo *out, guint out_len)
+                        StringInfo *out, unsigned out_len)
 {
     SSL_MD5_CTX md5;
-    guint8      tmp[16];
+    uint8_t     tmp[16];
 
-    ssl_md5_init(&md5);
+    if (ssl_md5_init(&md5) != 0) {
+        return false;
+    }
     ssl_md5_update(&md5,r1->data,r1->data_len);
     ssl_md5_update(&md5,r2->data,r2->data_len);
     ssl_md5_final(tmp,&md5);
@@ -2809,20 +3459,28 @@ ssl3_generate_export_iv(StringInfo *r1, StringInfo *r2,
     DISSECTOR_ASSERT(out_len <= sizeof(tmp));
     ssl_data_set(out, tmp, out_len);
     ssl_print_string("export iv", out);
+    return true;
 }
 
-static gboolean
-ssl3_prf(StringInfo* secret, const gchar* usage,
-         StringInfo* rnd1, StringInfo* rnd2, StringInfo* out, guint out_len)
+static bool
+ssl3_prf(StringInfo* secret, const char* usage,
+         StringInfo* rnd1, StringInfo* rnd2, StringInfo* out, unsigned out_len)
 {
     SSL_MD5_CTX  md5;
     SSL_SHA_CTX  sha;
-    guint        off;
-    gint         i = 0,j;
-    guint8       buf[20];
+    unsigned     off;
+    int          i = 0,j;
+    uint8_t      buf[20];
 
+    if (ssl_sha_init(&sha) != 0) {
+        return false;
+    }
+    if (ssl_md5_init(&md5) != 0) {
+        ssl_sha_cleanup(&sha);
+        return false;
+    }
     for (off = 0; off < out_len; off += 16) {
-        guchar outbuf[16];
+        unsigned char outbuf[16];
         i++;
 
         ssl_debug_printf("ssl3_prf: sha1_hash(%d)\n",i);
@@ -2831,7 +3489,6 @@ ssl3_prf(StringInfo* secret, const gchar* usage,
             buf[j]=64+i;
         }
 
-        ssl_sha_init(&sha);
         ssl_sha_update(&sha,buf,i);
         ssl_sha_update(&sha,secret->data,secret->data_len);
 
@@ -2847,28 +3504,29 @@ ssl3_prf(StringInfo* secret, const gchar* usage,
         }
 
         ssl_sha_final(buf,&sha);
-        ssl_sha_cleanup(&sha);
+        ssl_sha_reset(&sha);
 
         ssl_debug_printf("ssl3_prf: md5_hash(%d) datalen %d\n",i,
             secret->data_len);
-        ssl_md5_init(&md5);
         ssl_md5_update(&md5,secret->data,secret->data_len);
         ssl_md5_update(&md5,buf,20);
         ssl_md5_final(outbuf,&md5);
-        ssl_md5_cleanup(&md5);
+        ssl_md5_reset(&md5);
 
         memcpy(out->data + off, outbuf, MIN(out_len - off, 16));
     }
+    ssl_sha_cleanup(&sha);
+    ssl_md5_cleanup(&md5);
     out->data_len = out_len;
 
-    return TRUE;
+    return true;
 }
 
 /* out_len is the wanted output length for the pseudorandom function.
  * Ensure that ssl->cipher_suite is set. */
-static gboolean
-prf(SslDecryptSession *ssl, StringInfo *secret, const gchar *usage,
-    StringInfo *rnd1, StringInfo *rnd2, StringInfo *out, guint out_len)
+static bool
+prf(SslDecryptSession *ssl, StringInfo *secret, const char *usage,
+    StringInfo *rnd1, StringInfo *rnd2, StringInfo *out, unsigned out_len)
 {
     switch (ssl->session.version) {
     case SSLV3_VERSION:
@@ -2882,6 +3540,13 @@ prf(SslDecryptSession *ssl, StringInfo *secret, const gchar *usage,
 
     default: /* TLSv1.2 */
         switch (ssl->cipher_suite->dig) {
+        case DIG_SM3:
+#if GCRYPT_VERSION_NUMBER >= 0x010900
+            return tls12_prf(GCRY_MD_SM3, secret, usage, rnd1, rnd2,
+                             out, out_len);
+#else
+            return false;
+#endif
         case DIG_SHA384:
             return tls12_prf(GCRY_MD_SHA384, secret, usage, rnd1, rnd2,
                              out, out_len);
@@ -2892,7 +3557,7 @@ prf(SslDecryptSession *ssl, StringInfo *secret, const gchar *usage,
     }
 }
 
-static gint tls_handshake_hash(SslDecryptSession* ssl, StringInfo* out)
+static int tls_handshake_hash(SslDecryptSession* ssl, StringInfo* out)
 {
     SSL_MD5_CTX  md5;
     SSL_SHA_CTX  sha;
@@ -2900,25 +3565,28 @@ static gint tls_handshake_hash(SslDecryptSession* ssl, StringInfo* out)
     if (ssl_data_alloc(out, 36) < 0)
         return -1;
 
-    ssl_md5_init(&md5);
+    if (ssl_md5_init(&md5) != 0)
+        return -1;
     ssl_md5_update(&md5,ssl->handshake_data.data,ssl->handshake_data.data_len);
     ssl_md5_final(out->data,&md5);
     ssl_md5_cleanup(&md5);
 
-    ssl_sha_init(&sha);
+    if (ssl_sha_init(&sha) != 0)
+        return -1;
     ssl_sha_update(&sha,ssl->handshake_data.data,ssl->handshake_data.data_len);
     ssl_sha_final(out->data+16,&sha);
     ssl_sha_cleanup(&sha);
     return 0;
 }
 
-static gint tls12_handshake_hash(SslDecryptSession* ssl, gint md, StringInfo* out)
+static int tls12_handshake_hash(SslDecryptSession* ssl, int md, StringInfo* out)
 {
     SSL_MD  mc;
-    guint8 tmp[48];
-    guint  len;
+    uint8_t tmp[48];
+    unsigned  len;
 
-    ssl_md_init(&mc, md);
+    if (ssl_md_init(&mc, md) != 0)
+        return -1;
     ssl_md_update(&mc,ssl->handshake_data.data,ssl->handshake_data.data_len);
     ssl_md_final(&mc, tmp, &len);
     ssl_md_cleanup(&mc);
@@ -2929,15 +3597,45 @@ static gint tls12_handshake_hash(SslDecryptSession* ssl, gint md, StringInfo* ou
     return 0;
 }
 
+bool
+tls_load_psk(SslDecryptSession* tls_session, const char *tls_psk)
+{
+    if (!tls_psk || (tls_psk[0] == 0)) {
+        ssl_debug_printf("%s: can't find pre-shared key\n", G_STRFUNC);
+        return false;
+    }
+
+    wmem_free(wmem_file_scope(), tls_session->psk.data);
+    /* convert hex string into char*/
+    if (!from_hex(&tls_session->psk, tls_psk, strlen(tls_psk))) {
+        ssl_debug_printf("%s: ssl.psk/dtls.psk contains invalid hex\n",
+                         G_STRFUNC);
+        return false;
+    }
+
+    if (tls_session->psk.data_len >= (2 << 15)) {
+        ssl_debug_printf("%s: ssl.psk/dtls.psk must not be larger than 2^15 - 1\n",
+                         G_STRFUNC);
+        wmem_free(wmem_file_scope(), tls_session->psk.data);
+        tls_session->psk.data = NULL;
+        tls_session->psk.data_len = 0;
+        return false;
+    }
+
+    return true;
+}
+
 /**
  * Obtains the label prefix used in HKDF-Expand-Label.  This function can be
  * inlined and removed once support for draft 19 and before is dropped.
  */
 static inline const char *
-tls13_hkdf_label_prefix(guint8 tls13_draft_version)
+tls13_hkdf_label_prefix(SslDecryptSession *ssl_session)
 {
-    if (tls13_draft_version && tls13_draft_version < 20) {
+    if (ssl_session->session.tls13_draft_version && ssl_session->session.tls13_draft_version < 20) {
         return "TLS 1.3, ";
+    } else if (ssl_session->session.version == DTLSV1DOT3_VERSION) {
+        return "dtls13";
     } else {
         return "tls13 ";
     }
@@ -2948,11 +3646,11 @@ tls13_hkdf_label_prefix(guint8 tls13_draft_version)
  * custom label prefix. If "context_hash" is NULL, then an empty context is
  * used. Otherwise it must have the same length as the hash algorithm output.
  */
-gboolean
+bool
 tls13_hkdf_expand_label_context(int md, const StringInfo *secret,
                         const char *label_prefix, const char *label,
-                        const guint8 *context_hash, guint8 context_length,
-                        guint16 out_len, guchar **out)
+                        const uint8_t *context_hash, uint8_t context_length,
+                        uint16_t out_len, unsigned char **out)
 {
     /* RFC 8446 Section 7.1:
      * HKDF-Expand-Label(Secret, Label, Context, Length) =
@@ -2967,52 +3665,72 @@ tls13_hkdf_expand_label_context(int md, const StringInfo *secret,
      * HKDF-Expand(PRK, info, L) -> OKM
      */
     gcry_error_t err;
-    const guint label_prefix_length = (guint) strlen(label_prefix);
-    const guint label_length = (guint) strlen(label);
+    const unsigned label_prefix_length = (unsigned) strlen(label_prefix);
+    const unsigned label_length = (unsigned) strlen(label);
 
     /* Some sanity checks */
     DISSECTOR_ASSERT(label_length > 0 && label_prefix_length + label_length <= 255);
 
     /* info = HkdfLabel { length, label, context } */
     GByteArray *info = g_byte_array_new();
-    const guint16 length = g_htons(out_len);
-    g_byte_array_append(info, (const guint8 *)&length, sizeof(length));
+    const uint16_t length = g_htons(out_len);
+    g_byte_array_append(info, (const uint8_t *)&length, sizeof(length));
 
-    const guint8 label_vector_length = label_prefix_length + label_length;
+    const uint8_t label_vector_length = label_prefix_length + label_length;
     g_byte_array_append(info, &label_vector_length, 1);
-    g_byte_array_append(info, label_prefix, label_prefix_length);
-    g_byte_array_append(info, label, label_length);
+    g_byte_array_append(info, (const uint8_t *)label_prefix, label_prefix_length);
+    g_byte_array_append(info, (const uint8_t*)label, label_length);
 
     g_byte_array_append(info, &context_length, 1);
     if (context_length) {
         g_byte_array_append(info, context_hash, context_length);
     }
 
-    *out = (guchar *)wmem_alloc(NULL, out_len);
+    *out = (unsigned char *)wmem_alloc(NULL, out_len);
     err = hkdf_expand(md, secret->data, secret->data_len, info->data, info->len, *out, out_len);
-    g_byte_array_free(info, TRUE);
+    g_byte_array_free(info, true);
 
     if (err) {
         ssl_debug_printf("%s failed  %d: %s\n", G_STRFUNC, md, gcry_strerror(err));
         wmem_free(NULL, *out);
         *out = NULL;
-        return FALSE;
+        return false;
     }
 
-    return TRUE;
+    return true;
 }
 
-gboolean
+bool
 tls13_hkdf_expand_label(int md, const StringInfo *secret,
                         const char *label_prefix, const char *label,
-                        guint16 out_len, guchar **out)
+                        uint16_t out_len, unsigned char **out)
 {
     return tls13_hkdf_expand_label_context(md, secret, label_prefix, label, NULL, 0, out_len, out);
 }
+
+static bool
+tls13_derive_secret(int md, const StringInfo *secret,
+                    const char *label_prefix, const char *label,
+                    const uint8_t *context, unsigned context_length,
+                    uint16_t out_len, unsigned char **out)
+{
+    SSL_MD  mc;
+    uint8_t context_hash[DIGEST_MAX_SIZE];
+    unsigned hash_len;
+
+    if (ssl_md_init(&mc, md) != 0)
+        return false;
+    ssl_md_update(&mc, context, context_length);
+    ssl_md_final(&mc, context_hash, &hash_len);
+    ssl_md_cleanup(&mc);
+
+    return tls13_hkdf_expand_label_context(md, secret, label_prefix, label, context_hash, hash_len, out_len, out);
+}
+
 /* HMAC and the Pseudorandom function }}} */
 
 /* Record Decompression (after decryption) {{{ */
-#ifdef HAVE_ZLIB
+#ifdef USE_ZLIB_OR_ZLIBNG
 /* memory allocation functions for zlib initialization */
 static void* ssl_zalloc(void* opaque _U_, unsigned int no, unsigned int size)
 {
@@ -3022,22 +3740,22 @@ static void ssl_zfree(void* opaque _U_, void* addr)
 {
     g_free(addr);
 }
-#endif
+#endif /* USE_ZLIB_OR_ZLIBNG */
 
 static SslDecompress*
-ssl_create_decompressor(gint compression)
+ssl_create_decompressor(int compression)
 {
     SslDecompress *decomp;
-#ifdef HAVE_ZLIB
+#ifdef USE_ZLIB_OR_ZLIBNG
     int err;
 #endif
 
     if (compression == 0) return NULL;
     ssl_debug_printf("ssl_create_decompressor: compression method %d\n", compression);
-    decomp = (SslDecompress *)wmem_alloc(wmem_file_scope(), sizeof(SslDecompress));
+    decomp = wmem_new(wmem_file_scope(), SslDecompress);
     decomp->compression = compression;
     switch (decomp->compression) {
-#ifdef HAVE_ZLIB
+#ifdef USE_ZLIB_OR_ZLIBNG
         case 1:  /* DEFLATE */
             decomp->istream.zalloc = ssl_zalloc;
             decomp->istream.zfree = ssl_zfree;
@@ -3046,13 +3764,13 @@ ssl_create_decompressor(gint compression)
             decomp->istream.next_out = Z_NULL;
             decomp->istream.avail_in = 0;
             decomp->istream.avail_out = 0;
-            err = inflateInit(&decomp->istream);
+            err = ZLIB_PREFIX(inflateInit)(&decomp->istream);
             if (err != Z_OK) {
                 ssl_debug_printf("ssl_create_decompressor: inflateInit_() failed - %d\n", err);
                 return NULL;
             }
             break;
-#endif
+#endif /* USE_ZLIB_OR_ZLIBNG */
         default:
             ssl_debug_printf("ssl_create_decompressor: unsupported compression method %d\n", decomp->compression);
             return NULL;
@@ -3060,11 +3778,11 @@ ssl_create_decompressor(gint compression)
     return decomp;
 }
 
-#ifdef HAVE_ZLIB
+#ifdef USE_ZLIB_OR_ZLIBNG
 static int
-ssl_decompress_record(SslDecompress* decomp, const guchar* in, guint inl, StringInfo* out_str, guint* outl)
+ssl_decompress_record(SslDecompress* decomp, const unsigned char* in, unsigned inl, StringInfo* out_str, unsigned* outl)
 {
-    gint err;
+    int err;
 
     switch (decomp->compression) {
         case 1:  /* DEFLATE */
@@ -3083,7 +3801,7 @@ DIAG_ON(cast-qual)
             decomp->istream.next_out = out_str->data;
             decomp->istream.avail_out = out_str->data_len;
             if (inl > 0)
-                err = inflate(&decomp->istream, Z_SYNC_FLUSH);
+                err = ZLIB_PREFIX(inflate)(&decomp->istream, Z_SYNC_FLUSH);
             if (err != Z_OK) {
                 ssl_debug_printf("ssl_decompress_record: inflate() failed - %d\n", err);
                 return -1;
@@ -3096,14 +3814,14 @@ DIAG_ON(cast-qual)
     }
     return 0;
 }
-#else
+#else /* USE_ZLIB_OR_ZLIBNG */
 int
-ssl_decompress_record(SslDecompress* decomp _U_, const guchar* in _U_, guint inl _U_, StringInfo* out_str _U_, guint* outl _U_)
+ssl_decompress_record(SslDecompress* decomp _U_, const unsigned char* in _U_, unsigned inl _U_, StringInfo* out_str _U_, unsigned* outl _U_)
 {
     ssl_debug_printf("ssl_decompress_record: unsupported compression method %d\n", decomp->compression);
     return -1;
 }
-#endif
+#endif /* USE_ZLIB_OR_ZLIBNG */
 /* Record Decompression (after decryption) }}} */
 
 /* Create a new structure to store decrypted chunks. {{{ */
@@ -3112,7 +3830,7 @@ ssl_create_flow(void)
 {
   SslFlow *flow;
 
-  flow = (SslFlow *)wmem_alloc(wmem_file_scope(), sizeof(SslFlow));
+  flow = wmem_new(wmem_file_scope(), SslFlow);
   flow->byte_seq = 0;
   flow->flags = 0;
   flow->multisegment_pdus = wmem_tree_new(wmem_file_scope());
@@ -3122,38 +3840,38 @@ ssl_create_flow(void)
 
 /* Use the negotiated security parameters for decryption. {{{ */
 void
-ssl_change_cipher(SslDecryptSession *ssl_session, gboolean server)
+ssl_change_cipher(SslDecryptSession *ssl_session, bool server)
 {
-    ssl_debug_printf("ssl_change_cipher %s\n", (server)?"SERVER":"CLIENT");
-    if (server) {
-        ssl_session->server = ssl_session->server_new;
-        ssl_session->server_new = NULL;
-    } else {
-        ssl_session->client = ssl_session->client_new;
-        ssl_session->client_new = NULL;
+    SslDecoder **new_decoder = server ? &ssl_session->server_new : &ssl_session->client_new;
+    SslDecoder **dest = server ? &ssl_session->server : &ssl_session->client;
+    ssl_debug_printf("ssl_change_cipher %s%s\n", server ? "SERVER" : "CLIENT",
+            *new_decoder ? "" : " (No decoder found - retransmission?)");
+    if (*new_decoder) {
+        *dest = *new_decoder;
+        *new_decoder = NULL;
     }
 }
 /* }}} */
 
 /* Init cipher state given some security parameters. {{{ */
-static gboolean
+static bool
 ssl_decoder_destroy_cb(wmem_allocator_t *, wmem_cb_event_t, void *);
 
 static SslDecoder*
-ssl_create_decoder(const SslCipherSuite *cipher_suite, gint cipher_algo,
-        gint compression, guint8 *mk, guint8 *sk, guint8 *iv, guint iv_length)
+ssl_create_decoder(const SslCipherSuite *cipher_suite, int cipher_algo,
+        int compression, uint8_t *mk, uint8_t *sk, uint8_t *sn_key, uint8_t *iv, unsigned iv_length)
 {
     SslDecoder *dec;
     ssl_cipher_mode_t mode = cipher_suite->mode;
 
-    dec = (SslDecoder *)wmem_alloc0(wmem_file_scope(), sizeof(SslDecoder));
+    dec = wmem_new0(wmem_file_scope(), SslDecoder);
     /* init mac buffer: mac storage is embedded into decoder struct to save a
      memory allocation and waste samo more memory*/
     dec->cipher_suite=cipher_suite;
     dec->compression = compression;
     if ((mode == MODE_STREAM && mk != NULL) || mode == MODE_CBC) {
         // AEAD ciphers use no MAC key, but stream and block ciphers do. Note
-        // the special case for NULL ciphers, even if there is insufficieny
+        // the special case for NULL ciphers, even if there is insufficiency
         // keying material (including MAC key), we will can still create
         // decoders since "decryption" is easy for such ciphers.
         dec->mac_key.data = dec->_mac_key_or_write_iv;
@@ -3174,101 +3892,68 @@ ssl_create_decoder(const SslCipherSuite *cipher_suite, gint cipher_algo,
         return NULL;
     }
 
+    if (cipher_suite->enc != ENC_NULL && sn_key != NULL) {
+        if (cipher_suite->enc == ENC_AES || cipher_suite->enc == ENC_AES256) {
+            mode = MODE_ECB;
+        } else if (cipher_suite->enc == ENC_CHACHA20) {
+            mode = MODE_STREAM;
+        } else {
+            ssl_debug_printf("not supported encryption algorithm for DTLSv1.3\n");
+            return NULL;
+        }
+
+        if (ssl_cipher_init(&dec->sn_evp, cipher_algo, sn_key, NULL, mode) < 0) {
+            ssl_debug_printf("%s: can't create cipher id:%d mode:%d for seq number decryption\n", G_STRFUNC,
+               cipher_algo, MODE_ECB);
+            ssl_cipher_cleanup(&dec->evp);
+            dec->evp = NULL;
+            return NULL;
+        }
+    } else {
+        dec->sn_evp = NULL;
+    }
+
+    dec->dtls13_aad.data = NULL;
+    dec->dtls13_aad.data_len = 0;
     ssl_debug_printf("decoder initialized (digest len %d)\n", ssl_cipher_suite_dig(cipher_suite)->len);
     return dec;
 }
 
-static gboolean
+static bool
 ssl_decoder_destroy_cb(wmem_allocator_t *allocator _U_, wmem_cb_event_t event _U_, void *user_data)
 {
     SslDecoder *dec = (SslDecoder *) user_data;
 
     if (dec->evp)
         ssl_cipher_cleanup(&dec->evp);
+    if (dec->sn_evp)
+      ssl_cipher_cleanup(&dec->sn_evp);
 
-#ifdef HAVE_ZLIB
+#ifdef USE_ZLIB_OR_ZLIBNG
     if (dec->decomp != NULL && dec->decomp->compression == 1 /* DEFLATE */)
-        inflateEnd(&dec->decomp->istream);
+        ZLIB_PREFIX(inflateEnd)(&dec->decomp->istream);
 #endif
 
-    return FALSE;
-}
-
-static gboolean
-tls13_cipher_destroy_cb(wmem_allocator_t *allocator _U_, wmem_cb_event_t event _U_, void *user_data)
-{
-    tls13_cipher *cipher = (tls13_cipher *) user_data;
-
-    gcry_cipher_close(cipher->hd);
-
-    return FALSE;
-}
-
-tls13_cipher *
-tls13_cipher_create(const char *label_prefix, int cipher_algo, int cipher_mode, int hash_algo, const StringInfo *secret, const gchar **error)
-{
-    tls13_cipher       *cipher = NULL;
-    guchar             *write_key = NULL, *write_iv = NULL;
-    guint               key_length, iv_length;
-    gcry_cipher_hd_t    hd = NULL;
-    gcry_error_t        err;
-
-    /*
-     * Calculate traffic keys based on RFC 8446 Section 7.
-     */
-    key_length = (guint) gcry_cipher_get_algo_keylen(cipher_algo);
-    iv_length = TLS13_AEAD_NONCE_LENGTH;
-
-    if (!tls13_hkdf_expand_label(hash_algo, secret, label_prefix, "key", key_length, &write_key)) {
-        *error = "Key expansion (key) failed";
-        return NULL;
-    }
-    if (!tls13_hkdf_expand_label(hash_algo, secret, label_prefix, "iv", iv_length, &write_iv)) {
-        *error = "Key expansion (IV) failed";
-        goto end;
-    }
-
-    err = gcry_cipher_open(&hd, cipher_algo, cipher_mode, 0);
-    if (err) {
-        *error = wmem_strdup_printf(wmem_packet_scope(), "Decryption (initialization) failed: %s", gcry_strerror(err));
-        goto end;
-    }
-    err = gcry_cipher_setkey(hd, write_key, key_length);
-    if (err) {
-        *error = wmem_strdup_printf(wmem_packet_scope(), "Decryption (setkey) failed: %s", gcry_strerror(err));
-        gcry_cipher_close(hd);
-        goto end;
-    }
-
-    cipher = wmem_new(wmem_file_scope(), tls13_cipher);
-    wmem_register_callback(wmem_file_scope(), tls13_cipher_destroy_cb, cipher);
-    cipher->hd = hd;
-    memcpy(cipher->iv, write_iv, iv_length);
-    *error = NULL;
-
-end:
-    wmem_free(NULL, write_key);
-    wmem_free(NULL, write_iv);
-    return cipher;
+    return false;
 }
 /* }}} */
 
 /* (Pre-)master secrets calculations {{{ */
 #ifdef HAVE_LIBGNUTLS
-static int
+static bool
 ssl_decrypt_pre_master_secret(SslDecryptSession *ssl_session,
                               StringInfo *encrypted_pre_master,
                               GHashTable *key_hash);
 #endif /* HAVE_LIBGNUTLS */
 
-static gboolean
+static bool
 ssl_restore_master_key(SslDecryptSession *ssl, const char *label,
-                       gboolean is_pre_master, GHashTable *ht, StringInfo *key);
+                       bool is_pre_master, GHashTable *ht, StringInfo *key);
 
-gboolean
+bool
 ssl_generate_pre_master_secret(SslDecryptSession *ssl_session,
-                               guint32 length, tvbuff_t *tvb, guint32 offset,
-                               const gchar *ssl_psk,
+                               uint32_t length, tvbuff_t *tvb, uint32_t offset,
+                               const char *ssl_psk, packet_info *pinfo,
 #ifdef HAVE_LIBGNUTLS
                                GHashTable *key_hash,
 #endif
@@ -3281,49 +3966,34 @@ ssl_generate_pre_master_secret(SslDecryptSession *ssl_session,
         (SSL_CIPHER|SSL_CLIENT_RANDOM|SSL_SERVER_RANDOM|SSL_VERSION)) {
         ssl_debug_printf("%s: not enough data to generate key (required state %X)\n", G_STRFUNC,
                          (SSL_CIPHER|SSL_CLIENT_RANDOM|SSL_SERVER_RANDOM|SSL_VERSION));
-        return FALSE;
+        return false;
     }
 
     if (ssl_session->session.version == TLSV1DOT3_VERSION) {
         ssl_debug_printf("%s: detected TLS 1.3 which has no pre-master secrets\n", G_STRFUNC);
-        return FALSE;
+        return false;
     }
 
     /* check to see if the PMS was provided to us*/
-    if (ssl_restore_master_key(ssl_session, "Unencrypted pre-master secret", TRUE,
+    if (ssl_restore_master_key(ssl_session, "Unencrypted pre-master secret", true,
            mk_map->pms, &ssl_session->client_random)) {
-        return TRUE;
+        return true;
     }
 
     if (ssl_session->cipher_suite->kex == KEX_PSK)
     {
         /* calculate pre master secret*/
         StringInfo pre_master_secret;
-        guint psk_len, pre_master_len;
+        unsigned psk_len, pre_master_len;
 
-        if (!ssl_psk || (ssl_psk[0] == 0)) {
-            ssl_debug_printf("%s: can't find pre-shared-key\n", G_STRFUNC);
-            return FALSE;
+        if (!tls_load_psk(ssl_session, ssl_psk)) {
+            return false;
         }
-
-        /* convert hex string into char*/
-        if (!from_hex(&ssl_session->psk, ssl_psk, strlen(ssl_psk))) {
-            ssl_debug_printf("%s: ssl.psk/dtls.psk contains invalid hex\n",
-                             G_STRFUNC);
-            return FALSE;
-        }
-
         psk_len = ssl_session->psk.data_len;
-        if (psk_len >= (2 << 15)) {
-            ssl_debug_printf("%s: ssl.psk/dtls.psk must not be larger than 2^15 - 1\n",
-                             G_STRFUNC);
-            return FALSE;
-        }
-
 
         pre_master_len = psk_len * 2 + 4;
 
-        pre_master_secret.data = (guchar *)wmem_alloc(wmem_file_scope(), pre_master_len);
+        pre_master_secret.data = (unsigned char *)wmem_alloc(wmem_file_scope(), pre_master_len);
         pre_master_secret.data_len = pre_master_len;
         /* 2 bytes psk_len*/
         pre_master_secret.data[0] = psk_len >> 8;
@@ -3345,11 +4015,11 @@ ssl_generate_pre_master_secret(SslDecryptSession *ssl_session,
            case we're renegotiating */
         ssl_session->state &= ~(SSL_MASTER_SECRET|SSL_HAVE_SESSION_KEY);
         ssl_session->state |= SSL_PRE_MASTER_SECRET;
-        return TRUE;
+        return true;
     }
     else
     {
-        guint encrlen, skip;
+        unsigned encrlen, skip;
         encrlen = length;
         skip = 0;
 
@@ -3362,7 +4032,8 @@ ssl_generate_pre_master_secret(SslDecryptSession *ssl_session,
             ssl_session->session.version == TLSV1DOT1_VERSION ||
             ssl_session->session.version == TLSV1DOT2_VERSION ||
             ssl_session->session.version == DTLSV1DOT0_VERSION ||
-            ssl_session->session.version == DTLSV1DOT2_VERSION))
+            ssl_session->session.version == DTLSV1DOT2_VERSION ||
+            ssl_session->session.version == TLCPV1_VERSION ))
         {
             encrlen  = tvb_get_ntohs(tvb, offset);
             skip = 2;
@@ -3370,7 +4041,7 @@ ssl_generate_pre_master_secret(SslDecryptSession *ssl_session,
             {
                 ssl_debug_printf("%s: wrong encrypted length (%d max %d)\n",
                                  G_STRFUNC, encrlen, length);
-                return FALSE;
+                return false;
             }
         }
         /* the valid lower bound is higher than 8, but it is sufficient for the
@@ -3378,11 +4049,11 @@ ssl_generate_pre_master_secret(SslDecryptSession *ssl_session,
         if (encrlen < 8) {
             ssl_debug_printf("%s: invalid encrypted pre-master key length %d\n",
                              G_STRFUNC, encrlen);
-            return FALSE;
+            return false;
         }
 
         StringInfo encrypted_pre_master = {
-            .data = (guchar *)tvb_memdup(wmem_packet_scope(), tvb, offset + skip, encrlen),
+            .data = (unsigned char *)tvb_memdup(pinfo->pool, tvb, offset + skip, encrlen),
             .data_len = encrlen,
         };
 
@@ -3390,7 +4061,7 @@ ssl_generate_pre_master_secret(SslDecryptSession *ssl_session,
         /* Try to lookup an appropriate RSA private key to decrypt the Encrypted Pre-Master Secret. */
         if (ssl_session->cert_key_id) {
             if (ssl_decrypt_pre_master_secret(ssl_session, &encrypted_pre_master, key_hash))
-                return TRUE;
+                return true;
 
             ssl_debug_printf("%s: can't decrypt pre-master secret\n",
                              G_STRFUNC);
@@ -3401,10 +4072,10 @@ ssl_generate_pre_master_secret(SslDecryptSession *ssl_session,
          * ssl key logfile stores only the first 8 bytes, so truncate it */
         encrypted_pre_master.data_len = 8;
         if (ssl_restore_master_key(ssl_session, "Encrypted pre-master secret",
-            TRUE, mk_map->pre_master, &encrypted_pre_master))
-            return TRUE;
+            true, mk_map->pre_master, &encrypted_pre_master))
+            return true;
     }
-    return FALSE;
+    return false;
 }
 
 /* Used for (D)TLS 1.2 and earlier versions (not with TLS 1.3). */
@@ -3412,25 +4083,25 @@ int
 ssl_generate_keyring_material(SslDecryptSession*ssl_session)
 {
     StringInfo  key_block = { NULL, 0 };
-    guint8      _iv_c[MAX_BLOCK_SIZE],_iv_s[MAX_BLOCK_SIZE];
-    guint8      _key_c[MAX_KEY_SIZE],_key_s[MAX_KEY_SIZE];
-    gint        needed;
-    gint        cipher_algo = -1;   /* special value (-1) for NULL encryption */
-    guint       encr_key_len, write_iv_len = 0;
-    gboolean    is_export_cipher;
-    guint8     *ptr, *c_iv = NULL, *s_iv = NULL;
-    guint8     *c_wk = NULL, *s_wk = NULL, *c_mk = NULL, *s_mk = NULL;
+    uint8_t     _iv_c[MAX_BLOCK_SIZE],_iv_s[MAX_BLOCK_SIZE];
+    uint8_t     _key_c[MAX_KEY_SIZE],_key_s[MAX_KEY_SIZE];
+    int         needed;
+    int         cipher_algo = -1;   /* special value (-1) for NULL encryption */
+    unsigned    encr_key_len, write_iv_len = 0;
+    bool        is_export_cipher;
+    uint8_t    *ptr, *c_iv = NULL, *s_iv = NULL;
+    uint8_t    *c_wk = NULL, *s_wk = NULL, *c_mk = NULL, *s_mk = NULL;
     const SslCipherSuite *cipher_suite = ssl_session->cipher_suite;
 
-    /* TLS 1.3 is handled directly in tls13_change_key. */
-    if (ssl_session->session.version == TLSV1DOT3_VERSION) {
+    /* (D)TLS 1.3 is handled directly in tls13_change_key. */
+    if (ssl_session->session.version == TLSV1DOT3_VERSION || ssl_session->session.version == DTLSV1DOT3_VERSION) {
         ssl_debug_printf("%s: detected TLS 1.3. Should not have been called!\n", G_STRFUNC);
         return -1;
     }
 
-    /* check for enough info to proced */
-    guint need_all = SSL_CIPHER|SSL_CLIENT_RANDOM|SSL_SERVER_RANDOM|SSL_VERSION;
-    guint need_any = SSL_MASTER_SECRET | SSL_PRE_MASTER_SECRET;
+    /* check for enough info to proceed */
+    unsigned need_all = SSL_CIPHER|SSL_CLIENT_RANDOM|SSL_SERVER_RANDOM|SSL_VERSION;
+    unsigned need_any = SSL_MASTER_SECRET | SSL_PRE_MASTER_SECRET;
     if (((ssl_session->state & need_all) != need_all) || ((ssl_session->state & need_any) == 0)) {
         ssl_debug_printf("ssl_generate_keyring_material not enough data to generate key "
                          "(0x%02X required 0x%02X or 0x%02X)\n", ssl_session->state,
@@ -3452,7 +4123,7 @@ ssl_generate_keyring_material(SslDecryptSession*ssl_session)
     if (!(ssl_session->state & SSL_MASTER_SECRET)) {
         if ((ssl_session->state & SSL_EXTENDED_MASTER_SECRET_MASK) == SSL_EXTENDED_MASTER_SECRET_MASK) {
             StringInfo handshake_hashed_data;
-            gint ret;
+            int ret;
 
             handshake_hashed_data.data = NULL;
             handshake_hashed_data.data_len = 0;
@@ -3466,6 +4137,7 @@ ssl_generate_keyring_material(SslDecryptSession*ssl_session)
             case TLSV1DOT1_VERSION:
             case DTLSV1DOT0_VERSION:
             case DTLSV1DOT0_OPENSSL_VERSION:
+            case TLCPV1_VERSION:
                 ret = tls_handshake_hash(ssl_session, &handshake_hashed_data);
                 break;
             default:
@@ -3512,14 +4184,14 @@ ssl_generate_keyring_material(SslDecryptSession*ssl_session)
         }
         ssl_print_string("master secret",&ssl_session->master_secret);
 
-        /* the pre-master secret has been 'consumend' so we must clear it now */
+        /* the pre-master secret has been 'consumed' so we must clear it now */
         ssl_session->state &= ~SSL_PRE_MASTER_SECRET;
         ssl_session->state |= SSL_MASTER_SECRET;
     }
 
     /* Find the Libgcrypt cipher algorithm for the given SSL cipher suite ID */
     if (cipher_suite->enc != ENC_NULL) {
-        const char *cipher_name = ciphers[cipher_suite->enc-0x30];
+        const char *cipher_name = ciphers[cipher_suite->enc-ENC_START];
         ssl_debug_printf("%s CIPHER: %s\n", G_STRFUNC, cipher_name);
         cipher_algo = ssl_get_cipher_by_name(cipher_name);
         if (cipher_algo == 0) {
@@ -3532,11 +4204,11 @@ ssl_generate_keyring_material(SslDecryptSession*ssl_session)
     encr_key_len = ssl_get_cipher_export_keymat_size(cipher_suite->number);
     is_export_cipher = encr_key_len > 0;
     if (!is_export_cipher && cipher_suite->enc != ENC_NULL) {
-        encr_key_len = (guint)gcry_cipher_get_algo_keylen(cipher_algo);
+        encr_key_len = (unsigned)gcry_cipher_get_algo_keylen(cipher_algo);
     }
 
     if (cipher_suite->mode == MODE_CBC) {
-        write_iv_len = (guint)gcry_cipher_get_algo_blklen(cipher_algo);
+        write_iv_len = (unsigned)gcry_cipher_get_algo_blklen(cipher_algo);
     } else if (cipher_suite->mode == MODE_GCM || cipher_suite->mode == MODE_CCM || cipher_suite->mode == MODE_CCM_8) {
         /* account for a four-byte salt for client and server side (from
          * client_write_IV and server_write_IV), see GCMNonce (RFC 5288) */
@@ -3551,7 +4223,7 @@ ssl_generate_keyring_material(SslDecryptSession*ssl_session)
     needed += 2 * encr_key_len;                             /* encryption key */
     needed += 2 * write_iv_len;                             /* write IV */
 
-    key_block.data = (guchar *)g_malloc(needed);
+    key_block.data = (unsigned char *)g_malloc(needed);
     ssl_debug_printf("%s sess key generation\n", G_STRFUNC);
     if (!prf(ssl_session, &ssl_session->master_secret, "key expansion",
             &ssl_session->server_random,&ssl_session->client_random,
@@ -3595,17 +4267,21 @@ ssl_generate_keyring_material(SslDecryptSession*ssl_session)
                 iv_s.data = _iv_s;
 
                 ssl_debug_printf("%s ssl3_generate_export_iv\n", G_STRFUNC);
-                ssl3_generate_export_iv(&ssl_session->client_random,
-                        &ssl_session->server_random, &iv_c, write_iv_len);
+                if (!ssl3_generate_export_iv(&ssl_session->client_random,
+                             &ssl_session->server_random, &iv_c, write_iv_len)) {
+                    goto fail;
+                }
                 ssl_debug_printf("%s ssl3_generate_export_iv(2)\n", G_STRFUNC);
-                ssl3_generate_export_iv(&ssl_session->server_random,
-                        &ssl_session->client_random, &iv_s, write_iv_len);
+                if (!ssl3_generate_export_iv(&ssl_session->server_random,
+                             &ssl_session->client_random, &iv_s, write_iv_len)) {
+                    goto fail;
+                }
             }
             else{
-                guint8 _iv_block[MAX_BLOCK_SIZE * 2];
+                uint8_t _iv_block[MAX_BLOCK_SIZE * 2];
                 StringInfo iv_block;
                 StringInfo key_null;
-                guint8 _key_null;
+                uint8_t _key_null;
 
                 key_null.data = &_key_null;
                 key_null.data_len = 0;
@@ -3634,7 +4310,8 @@ ssl_generate_keyring_material(SslDecryptSession*ssl_session)
             SSL_MD5_CTX md5;
             ssl_debug_printf("%s MD5(client_random)\n", G_STRFUNC);
 
-            ssl_md5_init(&md5);
+            if (ssl_md5_init(&md5) != 0)
+                goto fail;
             ssl_md5_update(&md5,c_wk,encr_key_len);
             ssl_md5_update(&md5,ssl_session->client_random.data,
                 ssl_session->client_random.data_len);
@@ -3644,7 +4321,8 @@ ssl_generate_keyring_material(SslDecryptSession*ssl_session)
             ssl_md5_cleanup(&md5);
             c_wk=_key_c;
 
-            ssl_md5_init(&md5);
+            if (ssl_md5_init(&md5) != 0)
+                goto fail;
             ssl_debug_printf("%s MD5(server_random)\n", G_STRFUNC);
             ssl_md5_update(&md5,s_wk,encr_key_len);
             ssl_md5_update(&md5,ssl_session->server_random.data,
@@ -3700,15 +4378,15 @@ ssl_generate_keyring_material(SslDecryptSession*ssl_session)
 create_decoders:
     /* create both client and server ciphers*/
     ssl_debug_printf("%s ssl_create_decoder(client)\n", G_STRFUNC);
-    ssl_session->client_new = ssl_create_decoder(cipher_suite, cipher_algo, ssl_session->session.compression, c_mk, c_wk, c_iv, write_iv_len);
+    ssl_session->client_new = ssl_create_decoder(cipher_suite, cipher_algo, ssl_session->session.compression, c_mk, c_wk, NULL, c_iv, write_iv_len);
     if (!ssl_session->client_new) {
         ssl_debug_printf("%s can't init client decoder\n", G_STRFUNC);
         goto fail;
     }
     ssl_debug_printf("%s ssl_create_decoder(server)\n", G_STRFUNC);
-    ssl_session->server_new = ssl_create_decoder(cipher_suite, cipher_algo, ssl_session->session.compression, s_mk, s_wk, s_iv, write_iv_len);
+    ssl_session->server_new = ssl_create_decoder(cipher_suite, cipher_algo, ssl_session->session.compression, s_mk, s_wk, NULL, s_iv, write_iv_len);
     if (!ssl_session->server_new) {
-        ssl_debug_printf("%s can't init client decoder\n", G_STRFUNC);
+        ssl_debug_printf("%s can't init server decoder\n", G_STRFUNC);
         goto fail;
     }
 
@@ -3716,7 +4394,7 @@ create_decoders:
     ssl_session->client_new->flow = ssl_session->client ? ssl_session->client->flow : ssl_create_flow();
     ssl_session->server_new->flow = ssl_session->server ? ssl_session->server->flow : ssl_create_flow();
 
-    ssl_debug_printf("%s: client seq %" G_GUINT64_FORMAT ", server seq %" G_GUINT64_FORMAT "\n",
+    ssl_debug_printf("%s: client seq %" PRIu64 ", server seq %" PRIu64 "\n",
         G_STRFUNC, ssl_session->client_new->seq, ssl_session->server_new->seq);
     g_free(key_block.data);
     ssl_session->state |= SSL_HAVE_SESSION_KEY;
@@ -3728,69 +4406,80 @@ fail:
 }
 
 /* Generated the key material based on the given secret. */
-gboolean
-tls13_generate_keys(SslDecryptSession *ssl_session, const StringInfo *secret, gboolean is_from_server)
+bool
+tls13_generate_keys(SslDecryptSession *ssl_session, const StringInfo *secret, bool is_from_server)
 {
-    gboolean    success = FALSE;
-    guchar     *write_key = NULL, *write_iv = NULL;
+    bool        success = false;
+    unsigned char     *write_key = NULL, *write_iv = NULL;
+    unsigned char     *sn_key = NULL;
     SslDecoder *decoder;
-    guint       key_length, iv_length;
+    unsigned    key_length, iv_length;
     int         hash_algo;
     const SslCipherSuite *cipher_suite = ssl_session->cipher_suite;
     int         cipher_algo;
 
-    if (ssl_session->session.version != TLSV1DOT3_VERSION) {
+    if ((ssl_session->session.version != TLSV1DOT3_VERSION) && (ssl_session->session.version != DTLSV1DOT3_VERSION)) {
         ssl_debug_printf("%s only usable for TLS 1.3, not %#x!\n", G_STRFUNC,
                 ssl_session->session.version);
-        return FALSE;
+        return false;
     }
 
     if (cipher_suite == NULL) {
         ssl_debug_printf("%s Unknown cipher\n", G_STRFUNC);
-        return FALSE;
+        return false;
     }
 
     if (cipher_suite->kex != KEX_TLS13) {
         ssl_debug_printf("%s Invalid cipher suite 0x%04x spotted!\n", G_STRFUNC, cipher_suite->number);
-        return FALSE;
+        return false;
     }
 
     /* Find the Libgcrypt cipher algorithm for the given SSL cipher suite ID */
-    const char *cipher_name = ciphers[cipher_suite->enc-0x30];
+    const char *cipher_name = ciphers[cipher_suite->enc-ENC_START];
     ssl_debug_printf("%s CIPHER: %s\n", G_STRFUNC, cipher_name);
     cipher_algo = ssl_get_cipher_by_name(cipher_name);
     if (cipher_algo == 0) {
         ssl_debug_printf("%s can't find cipher %s\n", G_STRFUNC, cipher_name);
-        return FALSE;
+        return false;
     }
 
     const char *hash_name = ssl_cipher_suite_dig(cipher_suite)->name;
     hash_algo = ssl_get_digest_by_name(hash_name);
     if (!hash_algo) {
         ssl_debug_printf("%s can't find hash function %s\n", G_STRFUNC, hash_name);
-        return FALSE;
+        return false;
     }
 
-    key_length = (guint) gcry_cipher_get_algo_keylen(cipher_algo);
+    key_length = (unsigned) gcry_cipher_get_algo_keylen(cipher_algo);
     /* AES-GCM/AES-CCM/Poly1305-ChaCha20 all have N_MIN=N_MAX = 12. */
     iv_length = 12;
     ssl_debug_printf("%s key_length %u iv_length %u\n", G_STRFUNC, key_length, iv_length);
 
-    const char *label_prefix = tls13_hkdf_label_prefix(ssl_session->session.tls13_draft_version);
+    const char *label_prefix = tls13_hkdf_label_prefix(ssl_session);
     if (!tls13_hkdf_expand_label(hash_algo, secret, label_prefix, "key", key_length, &write_key)) {
         ssl_debug_printf("%s write_key expansion failed\n", G_STRFUNC);
-        return FALSE;
+        return false;
     }
     if (!tls13_hkdf_expand_label(hash_algo, secret, label_prefix, "iv", iv_length, &write_iv)) {
         ssl_debug_printf("%s write_iv expansion failed\n", G_STRFUNC);
         goto end;
     }
 
+    if (ssl_session->session.version == DTLSV1DOT3_VERSION) {
+        if (!tls13_hkdf_expand_label(hash_algo, secret, label_prefix, "sn", key_length, &sn_key)) {
+            ssl_debug_printf("%s sn_key expansion failed\n", G_STRFUNC);
+            goto end;
+        }
+    }
+
     ssl_print_data(is_from_server ? "Server Write Key" : "Client Write Key", write_key, key_length);
     ssl_print_data(is_from_server ? "Server Write IV" : "Client Write IV", write_iv, iv_length);
+    if (ssl_session->session.version == DTLSV1DOT3_VERSION) {
+        ssl_print_data(is_from_server ? "Server Write SN" : "Client Write SN", sn_key, key_length);
+    }
 
     ssl_debug_printf("%s ssl_create_decoder(%s)\n", G_STRFUNC, is_from_server ? "server" : "client");
-    decoder = ssl_create_decoder(cipher_suite, cipher_algo, 0, NULL, write_key, write_iv, iv_length);
+    decoder = ssl_create_decoder(cipher_suite, cipher_algo, 0, NULL, write_key, sn_key, write_iv, iv_length);
     if (!decoder) {
         ssl_debug_printf("%s can't init %s decoder\n", G_STRFUNC, is_from_server ? "server" : "client");
         goto end;
@@ -3807,25 +4496,27 @@ tls13_generate_keys(SslDecryptSession *ssl_session, const StringInfo *secret, gb
     }
     ssl_debug_printf("%s %s ready using cipher suite 0x%04x (cipher %s hash %s)\n", G_STRFUNC,
                      is_from_server ? "Server" : "Client", cipher_suite->number, cipher_name, hash_name);
-    success = TRUE;
+    success = true;
 
 end:
     wmem_free(NULL, write_key);
     wmem_free(NULL, write_iv);
+    if (sn_key)
+        wmem_free(NULL, sn_key);
     return success;
 }
 /* (Pre-)master secrets calculations }}} */
 
 #ifdef HAVE_LIBGNUTLS
 /* Decrypt RSA pre-master secret using RSA private key. {{{ */
-static gboolean
+static bool
 ssl_decrypt_pre_master_secret(SslDecryptSession *ssl_session,
     StringInfo *encrypted_pre_master, GHashTable *key_hash)
 {
     int ret;
 
     if (!encrypted_pre_master)
-        return FALSE;
+        return false;
 
     if (KEX_IS_DH(ssl_session->cipher_suite->kex)) {
         ssl_debug_printf("%s: session uses Diffie-Hellman key exchange "
@@ -3834,11 +4525,11 @@ ssl_decrypt_pre_master_secret(SslDecryptSession *ssl_session,
                          G_STRFUNC, ssl_session->session.cipher,
                          val_to_str_ext_const(ssl_session->session.cipher,
                              &ssl_31_ciphersuite_ext, "unknown"));
-        return FALSE;
+        return false;
     } else if (ssl_session->cipher_suite->kex != KEX_RSA) {
          ssl_debug_printf("%s key exchange %d different from KEX_RSA (%d)\n",
                           G_STRFUNC, ssl_session->cipher_suite->kex, KEX_RSA);
-        return FALSE;
+        return false;
     }
 
     gnutls_privkey_t pk = (gnutls_privkey_t)g_hash_table_lookup(key_hash, ssl_session->cert_key_id);
@@ -3849,34 +4540,40 @@ ssl_decrypt_pre_master_secret(SslDecryptSession *ssl_session,
     gnutls_datum_t pms = { 0 };
     if (pk) {
         // Try to decrypt using the RSA keys table from (D)TLS preferences.
-        ret = gnutls_privkey_decrypt_data(pk, 0, &epms, &pms);
+        char *err = NULL;
+        gcry_sexp_t private_key = rsa_abstract_privkey_to_sexp(pk, &err);
+        if (!private_key) {
+            ssl_debug_printf("%s: decryption failed: Can't export private key: %s", G_STRFUNC, err);
+            g_free(err);
+            return false;
+        }
+
+        pms.size = (int)rsa_decrypt(encrypted_pre_master->data_len, encrypted_pre_master->data, &pms.data, private_key, "pkcs1", &err);
+        rsa_private_key_free(private_key);
+        if (pms.size == 0) {
+            ssl_debug_printf("%s: decryption failed: %s\n", G_STRFUNC, err);
+            g_free(err);
+            return false;
+        }
     } else {
         // Try to decrypt using a hardware token.
         ret = secrets_rsa_decrypt(ssl_session->cert_key_id, epms.data, epms.size, &pms.data, &pms.size);
-    }
-    if (ret < 0) {
-        ssl_debug_printf("%s: decryption failed: %d (%s)\n", G_STRFUNC, ret, gnutls_strerror(ret));
-        return FALSE;
+        if (ret < 0) {
+            ssl_debug_printf("%s: decryption failed: %d (%s)\n", G_STRFUNC, ret, gnutls_strerror(ret));
+            return false;
+        }
     }
 
     if (pms.size != 48) {
         ssl_debug_printf("%s wrong pre_master_secret length (%d, expected %d)\n",
                          G_STRFUNC, pms.size, 48);
-        if (pk) {
-            gnutls_free(pms.data);
-        } else {
-            g_free(pms.data);
-        }
-        return FALSE;
+        g_free(pms.data);
+        return false;
     }
 
-    ssl_session->pre_master_secret.data = (guint8 *)wmem_memdup(wmem_file_scope(), pms.data, 48);
+    ssl_session->pre_master_secret.data = (uint8_t *)wmem_memdup(wmem_file_scope(), pms.data, 48);
     ssl_session->pre_master_secret.data_len = 48;
-    if (pk) {
-        gnutls_free(pms.data);
-    } else {
-        g_free(pms.data);
-    }
+    g_free(pms.data);
     ssl_print_string("pre master secret", &ssl_session->pre_master_secret);
 
     /* Remove the master secret if it was there.
@@ -3884,31 +4581,33 @@ ssl_decrypt_pre_master_secret(SslDecryptSession *ssl_session,
        case we're renegotiating */
     ssl_session->state &= ~(SSL_MASTER_SECRET|SSL_HAVE_SESSION_KEY);
     ssl_session->state |= SSL_PRE_MASTER_SECRET;
-    return TRUE;
+    return true;
 } /* }}} */
 #endif /* HAVE_LIBGNUTLS */
 
 /* Decryption integrity check {{{ */
 
-static gint
-tls_check_mac(SslDecoder*decoder, gint ct, gint ver, guint8* data,
-        guint32 datalen, guint8* mac)
+static int
+tls_check_mac(SslDecoder*decoder, int ct, int ver, uint8_t* data,
+        uint32_t datalen, uint8_t* mac)
 {
     SSL_HMAC hm;
-    gint     md;
-    guint32  len;
-    guint8   buf[DIGEST_MAX_SIZE];
-    gint16   temp;
+    int      md;
+    uint32_t len;
+    uint8_t  buf[DIGEST_MAX_SIZE];
+    int16_t  temp;
 
     md=ssl_get_digest_by_name(ssl_cipher_suite_dig(decoder->cipher_suite)->name);
     ssl_debug_printf("tls_check_mac mac type:%s md %d\n",
         ssl_cipher_suite_dig(decoder->cipher_suite)->name, md);
 
-    if (ssl_hmac_init(&hm,decoder->mac_key.data,decoder->mac_key.data_len,md) != 0)
+    if (ssl_hmac_init(&hm,md) != 0)
+        return -1;
+    if (ssl_hmac_setkey(&hm,decoder->mac_key.data,decoder->mac_key.data_len) != 0)
         return -1;
 
     /* hash sequence number */
-    phton64(buf, decoder->seq);
+    phtonu64(buf, decoder->seq);
 
     decoder->seq++;
 
@@ -3919,12 +4618,12 @@ tls_check_mac(SslDecoder*decoder, gint ct, gint ver, guint8* data,
     ssl_hmac_update(&hm,buf,1);
 
     /* hash version,data length and data*/
-    /* *((gint16*)buf) = g_htons(ver); */
+    /* *((int16_t*)buf) = g_htons(ver); */
     temp = g_htons(ver);
     memcpy(buf, &temp, 2);
     ssl_hmac_update(&hm,buf,2);
 
-    /* *((gint16*)buf) = g_htons(datalen); */
+    /* *((int16_t*)buf) = g_htons(datalen); */
     temp = g_htons(datalen);
     memcpy(buf, &temp, 2);
     ssl_hmac_update(&hm,buf,2);
@@ -3942,19 +4641,19 @@ tls_check_mac(SslDecoder*decoder, gint ct, gint ver, guint8* data,
 }
 
 static int
-ssl3_check_mac(SslDecoder*decoder,int ct,guint8* data,
-        guint32 datalen, guint8* mac)
+ssl3_check_mac(SslDecoder*decoder,int ct,uint8_t* data,
+        uint32_t datalen, uint8_t* mac)
 {
     SSL_MD  mc;
-    gint    md;
-    guint32 len;
-    guint8  buf[64],dgst[20];
-    gint    pad_ct;
-    gint16  temp;
+    int     md;
+    uint32_t len;
+    uint8_t buf[64],dgst[20];
+    int     pad_ct;
+    int16_t temp;
 
     pad_ct=(decoder->cipher_suite->dig==DIG_SHA)?40:48;
 
-    /* get cipher used for digest comptuation */
+    /* get cipher used for digest computation */
     md=ssl_get_digest_by_name(ssl_cipher_suite_dig(decoder->cipher_suite)->name);
     if (ssl_md_init(&mc,md) !=0)
         return -1;
@@ -3967,7 +4666,7 @@ ssl3_check_mac(SslDecoder*decoder,int ct,guint8* data,
     ssl_md_update(&mc,buf,pad_ct);
 
     /* hash sequence number */
-    phton64(buf, decoder->seq);
+    phtonu64(buf, decoder->seq);
     decoder->seq++;
     ssl_md_update(&mc,buf,8);
 
@@ -3976,7 +4675,7 @@ ssl3_check_mac(SslDecoder*decoder,int ct,guint8* data,
     ssl_md_update(&mc,buf,1);
 
     /* hash data length in network byte order and data*/
-    /* *((gint16* )buf) = g_htons(datalen); */
+    /* *((int16_t* )buf) = g_htons(datalen); */
     temp = g_htons(datalen);
     memcpy(buf, &temp, 2);
     ssl_md_update(&mc,buf,2);
@@ -3984,9 +4683,7 @@ ssl3_check_mac(SslDecoder*decoder,int ct,guint8* data,
 
     /* get partial digest */
     ssl_md_final(&mc,dgst,&len);
-    ssl_md_cleanup(&mc);
-
-    ssl_md_init(&mc,md);
+    ssl_md_reset(&mc);
 
     /* hash mac key */
     ssl_md_update(&mc,decoder->mac_key.data,decoder->mac_key.data_len);
@@ -4002,46 +4699,89 @@ ssl3_check_mac(SslDecoder*decoder,int ct,guint8* data,
     if(memcmp(mac,dgst,len))
         return -1;
 
-    return(0);
+    return 0;
 }
 
-static gint
-dtls_check_mac(SslDecoder*decoder, gint ct,int ver, guint8* data,
-        guint32 datalen, guint8* mac)
+static int
+dtls_check_mac(SslDecryptSession *ssl, SslDecoder*decoder, int ct, uint8_t* data,
+        uint32_t datalen, uint8_t* mac, const unsigned char *cid, uint8_t cidl)
 {
     SSL_HMAC hm;
-    gint     md;
-    guint32  len;
-    guint8   buf[DIGEST_MAX_SIZE];
-    gint16   temp;
+    int      md;
+    uint32_t len;
+    uint8_t  buf[DIGEST_MAX_SIZE];
+    int16_t  temp;
+
+    int ver = ssl->session.version;
+    bool is_cid = ((ct == SSL_ID_TLS12_CID) && (ver == DTLSV1DOT2_VERSION));
 
     md=ssl_get_digest_by_name(ssl_cipher_suite_dig(decoder->cipher_suite)->name);
     ssl_debug_printf("dtls_check_mac mac type:%s md %d\n",
         ssl_cipher_suite_dig(decoder->cipher_suite)->name, md);
 
-    if (ssl_hmac_init(&hm,decoder->mac_key.data,decoder->mac_key.data_len,md) != 0)
+    if (ssl_hmac_init(&hm,md) != 0)
         return -1;
-    ssl_debug_printf("dtls_check_mac seq: %" G_GUINT64_FORMAT " epoch: %d\n",decoder->seq,decoder->epoch);
-    /* hash sequence number */
-    phton64(buf, decoder->seq);
-    buf[0]=decoder->epoch>>8;
-    buf[1]=(guint8)decoder->epoch;
+    if (ssl_hmac_setkey(&hm,decoder->mac_key.data,decoder->mac_key.data_len) != 0)
+        return -1;
 
-    ssl_hmac_update(&hm,buf,8);
+    ssl_debug_printf("dtls_check_mac seq: %" PRIu64 " epoch: %d\n",decoder->seq,decoder->epoch);
 
-    /* hash content type */
-    buf[0]=ct;
-    ssl_hmac_update(&hm,buf,1);
+    if (is_cid && !ssl->session.deprecated_cid) {
+        /* hash seq num placeholder */
+        memset(buf,0xFF,8);
+        ssl_hmac_update(&hm,buf,8);
 
-    /* hash version,data length and data */
-    temp = g_htons(ver);
-    memcpy(buf, &temp, 2);
-    ssl_hmac_update(&hm,buf,2);
+        /* hash content type + cid length + content type */
+        buf[0]=ct;
+        buf[1]=cidl;
+        buf[2]=ct;
+        ssl_hmac_update(&hm,buf,3);
 
+        /* hash version */
+        temp = g_htons(ver);
+        memcpy(buf, &temp, 2);
+        ssl_hmac_update(&hm,buf,2);
+
+        /* hash sequence number */
+        phtonu64(buf, decoder->seq);
+        buf[0]=decoder->epoch>>8;
+        buf[1]=(uint8_t)decoder->epoch;
+        ssl_hmac_update(&hm,buf,8);
+
+        /* hash cid */
+        ssl_hmac_update(&hm,cid,cidl);
+    } else {
+        /* hash sequence number */
+        phtonu64(buf, decoder->seq);
+        buf[0]=decoder->epoch>>8;
+        buf[1]=(uint8_t)decoder->epoch;
+        ssl_hmac_update(&hm,buf,8);
+
+        /* hash content type */
+        buf[0]=ct;
+        ssl_hmac_update(&hm,buf,1);
+
+        /* hash version */
+        temp = g_htons(ver);
+        memcpy(buf, &temp, 2);
+        ssl_hmac_update(&hm,buf,2);
+
+        if (is_cid && ssl->session.deprecated_cid) {
+            /* hash cid */
+            ssl_hmac_update(&hm,cid,cidl);
+
+            /* hash cid length */
+            buf[0] = cidl;
+            ssl_hmac_update(&hm,buf,1);
+        }
+    }
+
+    /* data length and data */
     temp = g_htons(datalen);
     memcpy(buf, &temp, 2);
     ssl_hmac_update(&hm,buf,2);
     ssl_hmac_update(&hm,data,datalen);
+
     /* get digest and digest len */
     len = sizeof(buf);
     ssl_hmac_final(&hm,buf,&len);
@@ -4050,24 +4790,18 @@ dtls_check_mac(SslDecoder*decoder, gint ct,int ver, guint8* data,
     if(memcmp(mac,buf,len))
         return -1;
 
-    return(0);
+    return 0;
 }
 /* Decryption integrity check }}} */
 
 
-static gboolean
-tls_decrypt_aead_record(SslDecryptSession *ssl, SslDecoder *decoder,
-#ifdef HAVE_LIBGCRYPT_AEAD
-        guint8 ct, guint16 record_version,
-#else
-        guint8 ct _U_, guint16 record_version _U_,
-#endif
-        gboolean ignore_mac_failed
-#ifndef HAVE_LIBGCRYPT_AEAD
-        _U_
-#endif
-        ,
-        const guchar *in, guint16 inl, StringInfo *out_str, guint *outl)
+static bool
+tls_decrypt_aead_record(wmem_allocator_t* allocator, SslDecryptSession *ssl, SslDecoder *decoder,
+        uint8_t ct, uint16_t record_version,
+        bool ignore_mac_failed,
+        const unsigned char *in, uint16_t inl,
+        const unsigned char *cid, uint8_t cidl,
+        StringInfo *out_str, unsigned *outl)
 {
     /* RFC 5246 (TLS 1.2) 6.2.3.3 defines the TLSCipherText.fragment as:
      * GenericAEADCipher: { nonce_explicit, [content] }
@@ -4075,20 +4809,19 @@ tls_decrypt_aead_record(SslDecryptSession *ssl, SslDecoder *decoder,
      * With AES GCM/CCM, "[content]" is actually the concatenation of the
      * ciphertext and authentication tag.
      */
-    const guint16   version = ssl->session.version;
-    const gboolean  is_v12 = version == TLSV1DOT2_VERSION || version == DTLSV1DOT2_VERSION;
+    const uint16_t  version = ssl->session.version;
+    const bool      is_v12 = version == TLSV1DOT2_VERSION || version == DTLSV1DOT2_VERSION || version == TLCPV1_VERSION;
     gcry_error_t    err;
-    const guchar   *explicit_nonce = NULL, *ciphertext;
-    guint           ciphertext_len, auth_tag_len;
-    guchar          nonce[12];
+    const unsigned char   *explicit_nonce = NULL, *ciphertext;
+    unsigned        ciphertext_len, auth_tag_len;
+    unsigned char   nonce[12];
     const ssl_cipher_mode_t cipher_mode = decoder->cipher_suite->mode;
-#ifdef HAVE_LIBGCRYPT_AEAD
-    const guint8    draft_version = ssl->session.tls13_draft_version;
-    const guchar   *auth_tag_wire;
-    guchar          auth_tag_calc[16];
-#else
-    guchar          nonce_with_counter[16] = { 0 };
-#endif
+    const bool      is_cid = ct == SSL_ID_TLS12_CID && version == DTLSV1DOT2_VERSION;
+    const uint8_t   draft_version = ssl->session.tls13_draft_version;
+    const unsigned char   *auth_tag_wire;
+    unsigned char   auth_tag_calc[16];
+    unsigned char  *aad = NULL;
+    unsigned        aad_len = 0;
 
     switch (cipher_mode) {
     case MODE_GCM:
@@ -4101,7 +4834,7 @@ tls_decrypt_aead_record(SslDecryptSession *ssl, SslDecoder *decoder,
         break;
     default:
         ssl_debug_printf("%s unsupported cipher!\n", G_STRFUNC);
-        return FALSE;
+        return false;
     }
 
     /* Parse input into explicit nonce (TLS 1.2 only), ciphertext and tag. */
@@ -4109,25 +4842,23 @@ tls_decrypt_aead_record(SslDecryptSession *ssl, SslDecoder *decoder,
         if (inl < EXPLICIT_NONCE_LEN + auth_tag_len) {
             ssl_debug_printf("%s input %d is too small for explicit nonce %d and auth tag %d\n",
                     G_STRFUNC, inl, EXPLICIT_NONCE_LEN, auth_tag_len);
-            return FALSE;
+            return false;
         }
         explicit_nonce = in;
         ciphertext = explicit_nonce + EXPLICIT_NONCE_LEN;
         ciphertext_len = inl - EXPLICIT_NONCE_LEN - auth_tag_len;
-    } else if (version == TLSV1DOT3_VERSION || cipher_mode == MODE_POLY1305) {
+    } else if (version == TLSV1DOT3_VERSION || version == DTLSV1DOT3_VERSION || cipher_mode == MODE_POLY1305) {
         if (inl < auth_tag_len) {
             ssl_debug_printf("%s input %d has no space for auth tag %d\n", G_STRFUNC, inl, auth_tag_len);
-            return FALSE;
+            return false;
         }
         ciphertext = in;
         ciphertext_len = inl - auth_tag_len;
     } else {
         ssl_debug_printf("%s Unexpected TLS version %#x\n", G_STRFUNC, version);
-        return FALSE;
+        return false;
     }
-#ifdef HAVE_LIBGCRYPT_AEAD
     auth_tag_wire = ciphertext + ciphertext_len;
-#endif
 
     /*
      * Nonce construction is version-specific. Note that AEAD_CHACHA20_POLY1305
@@ -4139,99 +4870,98 @@ tls_decrypt_aead_record(SslDecryptSession *ssl, SslDecoder *decoder,
         memcpy(nonce, decoder->write_iv.data, IMPLICIT_NONCE_LEN);
         memcpy(nonce + IMPLICIT_NONCE_LEN, explicit_nonce, EXPLICIT_NONCE_LEN);
 
-#ifndef HAVE_LIBGCRYPT_AEAD
-        if (cipher_mode == MODE_GCM) {
-            /* NIST SP 800-38D, sect. 7.2 says that the 32-bit counter part starts
-             * at 1, and gets incremented before passing to the block cipher. */
-            memcpy(nonce_with_counter, nonce, IMPLICIT_NONCE_LEN + EXPLICIT_NONCE_LEN);
-            nonce_with_counter[IMPLICIT_NONCE_LEN + EXPLICIT_NONCE_LEN + 3] = 2;
-        } else if (cipher_mode == MODE_CCM || cipher_mode == MODE_CCM_8) {
-            /* The nonce for CCM and GCM are the same, but the nonce is used as input
-             * in the CCM algorithm described in RFC 3610. The nonce generated here is
-             * the one from RFC 3610 sect 2.3. Encryption. */
-            /* Flags: (L-1) ; L = 16 - 1 - nonceSize */
-            nonce_with_counter[0] = 3 - 1;
-            memcpy(nonce_with_counter + 1, nonce, IMPLICIT_NONCE_LEN + EXPLICIT_NONCE_LEN);
-            /* struct { opaque salt[4]; opaque nonce_explicit[8] } CCMNonce (RFC 6655) */
-            nonce_with_counter[IMPLICIT_NONCE_LEN + EXPLICIT_NONCE_LEN + 3] = 1;
-        } else {
-            g_assert_not_reached();
-        }
-#endif
-    } else if (version == TLSV1DOT3_VERSION || cipher_mode == MODE_POLY1305) {
+    } else if (version == TLSV1DOT3_VERSION || version == DTLSV1DOT3_VERSION ||  cipher_mode == MODE_POLY1305) {
         /*
          * Technically the nonce length must be at least 8 bytes, but for
          * AES-GCM, AES-CCM and Poly1305-ChaCha20 the nonce length is exact 12.
          */
-        const guint nonce_len = 12;
+        const unsigned nonce_len = 12;
         DISSECTOR_ASSERT(decoder->write_iv.data_len == nonce_len);
         memcpy(nonce, decoder->write_iv.data, decoder->write_iv.data_len);
         /* Sequence number is left-padded with zeroes and XORed with write_iv */
-        phton64(nonce + nonce_len - 8, pntoh64(nonce + nonce_len - 8) ^ decoder->seq);
-        ssl_debug_printf("%s seq %" G_GUINT64_FORMAT "\n", G_STRFUNC, decoder->seq);
+        phtonu64(nonce + nonce_len - 8, pntohu64(nonce + nonce_len - 8) ^ decoder->seq);
+        ssl_debug_printf("%s seq %" PRIu64 "\n", G_STRFUNC, decoder->seq);
     }
 
     /* Set nonce and additional authentication data */
-#ifdef HAVE_LIBGCRYPT_AEAD
     gcry_cipher_reset(decoder->evp);
     ssl_print_data("nonce", nonce, 12);
     err = gcry_cipher_setiv(decoder->evp, nonce, 12);
     if (err) {
         ssl_debug_printf("%s failed to set nonce: %s\n", G_STRFUNC, gcry_strerror(err));
-        return FALSE;
+        return false;
+    }
+
+    /* (D)TLS 1.2 needs specific AAD, TLS 1.3 (before -25) uses empty AAD. */
+    if (is_cid) { /* if connection ID */
+        if (ssl->session.deprecated_cid) {
+            aad_len = 14 + cidl;
+            aad = wmem_alloc(allocator, aad_len);
+            phtonu64(aad, decoder->seq);         /* record sequence number */
+            phtonu16(aad, decoder->epoch);       /* DTLS 1.2 includes epoch. */
+            aad[8] = ct;                        /* TLSCompressed.type */
+            phtonu16(aad + 9, record_version);   /* TLSCompressed.version */
+            memcpy(aad + 11, cid, cidl);        /* cid */
+            aad[11 + cidl] = cidl;              /* cid_length */
+            phtonu16(aad + 12 + cidl, ciphertext_len);  /* TLSCompressed.length */
+        } else {
+            aad_len = 23 + cidl;
+            aad = wmem_alloc(allocator, aad_len);
+            memset(aad, 0xFF, 8);               /* seq_num_placeholder */
+            aad[8] = ct;                        /* TLSCompressed.type */
+            aad[9] = cidl;                      /* cid_length */
+            aad[10] = ct;                       /* TLSCompressed.type */
+            phtonu16(aad + 11, record_version);  /* TLSCompressed.version */
+            phtonu64(aad + 13, decoder->seq);    /* record sequence number */
+            phtonu16(aad + 13, decoder->epoch);  /* DTLS 1.2 includes epoch. */
+            memcpy(aad + 21, cid, cidl);        /* cid */
+            phtonu16(aad + 21 + cidl, ciphertext_len);  /* TLSCompressed.length */
+        }
+    } else if (is_v12) {
+        aad_len = 13;
+        aad = wmem_alloc(allocator, aad_len);
+        phtonu64(aad, decoder->seq);         /* record sequence number */
+        if (version == DTLSV1DOT2_VERSION) {
+            phtonu16(aad, decoder->epoch);   /* DTLS 1.2 includes epoch. */
+        }
+        aad[8] = ct;                        /* TLSCompressed.type */
+        phtonu16(aad + 9, record_version);   /* TLSCompressed.version */
+        phtonu16(aad + 11, ciphertext_len);  /* TLSCompressed.length */
+    } else if (version == DTLSV1DOT3_VERSION) {
+        aad_len = decoder->dtls13_aad.data_len;
+        aad = decoder->dtls13_aad.data;
+    } else if (draft_version >= 25 || draft_version == 0) {
+        aad_len = 5;
+        aad = wmem_alloc(allocator, aad_len);
+        aad[0] = ct;                        /* TLSCiphertext.opaque_type (23) */
+        phtonu16(aad + 1, record_version);   /* TLSCiphertext.legacy_record_version (0x0303) */
+        phtonu16(aad + 3, inl);              /* TLSCiphertext.length */
     }
 
     if (decoder->cipher_suite->mode == MODE_CCM || decoder->cipher_suite->mode == MODE_CCM_8) {
         /* size of plaintext, additional authenticated data and auth tag. */
-        guint64 lengths[3] = { ciphertext_len, is_v12 ? 13 : 0, auth_tag_len };
+        uint64_t lengths[3] = { ciphertext_len, aad_len, auth_tag_len };
+
         gcry_cipher_ctl(decoder->evp, GCRYCTL_SET_CCM_LENGTHS, lengths, sizeof(lengths));
     }
 
-    /* (D)TLS 1.2 needs specific AAD, TLS 1.3 (before -25) uses empty AAD. */
-    if (is_v12) {
-        guchar aad[13];
-        phton64(aad, decoder->seq);         /* record sequence number */
-        if (version == DTLSV1DOT2_VERSION) {
-            phton16(aad, decoder->epoch);   /* DTLS 1.2 includes epoch. */
-        }
-        aad[8] = ct;                        /* TLSCompressed.type */
-        phton16(aad + 9, record_version);   /* TLSCompressed.version */
-        phton16(aad + 11, ciphertext_len);  /* TLSCompressed.length */
-        ssl_print_data("AAD", aad, sizeof(aad));
-        err = gcry_cipher_authenticate(decoder->evp, aad, sizeof(aad));
+    if (aad && aad_len > 0) {
+        ssl_print_data("AAD", aad, aad_len);
+        err = gcry_cipher_authenticate(decoder->evp, aad, aad_len);
         if (err) {
             ssl_debug_printf("%s failed to set AAD: %s\n", G_STRFUNC, gcry_strerror(err));
-            return FALSE;
-        }
-    } else if (draft_version >= 25 || draft_version == 0) {
-        guchar aad[5];
-        aad[0] = ct;                        /* TLSCiphertext.opaque_type (23) */
-        phton16(aad + 1, record_version);   /* TLSCiphertext.legacy_record_version (0x0303) */
-        phton16(aad + 3, inl);              /* TLSCiphertext.length */
-        ssl_print_data("AAD", aad, sizeof(aad));
-        err = gcry_cipher_authenticate(decoder->evp, aad, sizeof(aad));
-        if (err) {
-            ssl_debug_printf("%s failed to set AAD: %s\n", G_STRFUNC, gcry_strerror(err));
-            return FALSE;
+            return false;
         }
     }
-#else
-    err = gcry_cipher_setctr(decoder->evp, nonce_with_counter, 16);
-    if (err) {
-        ssl_debug_printf("%s failed: failed to set CTR: %s\n", G_STRFUNC, gcry_strerror(err));
-        return FALSE;
-    }
-#endif
 
     /* Decrypt now that nonce and AAD are set. */
     err = gcry_cipher_decrypt(decoder->evp, out_str->data, out_str->data_len, ciphertext, ciphertext_len);
     if (err) {
         ssl_debug_printf("%s decrypt failed: %s\n", G_STRFUNC, gcry_strerror(err));
-        return FALSE;
+        return false;
     }
 
     /* Check authentication tag for authenticity (replaces MAC) */
-#ifdef HAVE_LIBGCRYPT_AEAD
     err = gcry_cipher_gettag(decoder->evp, auth_tag_calc, auth_tag_len);
     if (err == 0 && !memcmp(auth_tag_calc, auth_tag_wire, auth_tag_len)) {
         ssl_print_data("auth_tag(OK)", auth_tag_calc, auth_tag_len);
@@ -4246,42 +4976,41 @@ tls_decrypt_aead_record(SslDecryptSession *ssl, SslDecoder *decoder,
         if (ignore_mac_failed) {
             ssl_debug_printf("%s: auth check failed, but ignored for troubleshooting ;-)\n", G_STRFUNC);
         } else {
-            return FALSE;
+            return false;
         }
     }
-#else
-    ssl_debug_printf("Libgcrypt is older than 1.6, unable to verify auth tag!\n");
-#endif
 
     /*
-     * Increment the (implicit) sequence number for TLS 1.2/1.3. This is done
+     * Increment the (implicit) sequence number for TLS 1.2/1.3 and TLCP 1.1. This is done
      * after successful authentication to ensure that early data is skipped when
      * CLIENT_EARLY_TRAFFIC_SECRET keys are unavailable.
      */
-    if (version == TLSV1DOT2_VERSION || version == TLSV1DOT3_VERSION) {
+    if (version == TLSV1DOT2_VERSION || version == TLSV1DOT3_VERSION || version == TLCPV1_VERSION) {
         decoder->seq++;
     }
 
     ssl_print_data("Plaintext", out_str->data, ciphertext_len);
     *outl = ciphertext_len;
-    return TRUE;
+    return true;
 }
 
 /* Record decryption glue based on security parameters {{{ */
 /* Assume that we are called only for a non-NULL decoder which also means that
  * we have a non-NULL decoder->cipher_suite. */
 int
-ssl_decrypt_record(SslDecryptSession *ssl, SslDecoder *decoder, guint8 ct, guint16 record_version,
-        gboolean ignore_mac_failed,
-        const guchar *in, guint16 inl, StringInfo *comp_str, StringInfo *out_str, guint *outl)
+ssl_decrypt_record(wmem_allocator_t* allocator, SslDecryptSession *ssl, SslDecoder *decoder, uint8_t ct, uint16_t record_version,
+        bool ignore_mac_failed,
+        const unsigned char *in, uint16_t inl, const unsigned char *cid, uint8_t cidl,
+        StringInfo *comp_str, StringInfo *out_str, unsigned *outl)
 {
-    guint   pad, worklen, uncomplen, maclen, mac_fraglen = 0;
-    guint8 *mac = NULL, *mac_frag = NULL;
+    unsigned   pad, worklen, uncomplen, maclen, mac_fraglen = 0;
+    uint8_t *mac = NULL, *mac_frag = NULL;
 
     ssl_debug_printf("ssl_decrypt_record ciphertext len %d\n", inl);
     ssl_print_data("Ciphertext",in, inl);
 
-    if ((ssl->session.version == TLSV1DOT3_VERSION) != (decoder->cipher_suite->kex == KEX_TLS13)) {
+    if (((ssl->session.version == TLSV1DOT3_VERSION || ssl->session.version == DTLSV1DOT3_VERSION))
+            != (decoder->cipher_suite->kex == KEX_TLS13)) {
         ssl_debug_printf("%s Invalid cipher suite for the protocol version!\n", G_STRFUNC);
         return -1;
     }
@@ -4300,9 +5029,10 @@ ssl_decrypt_record(SslDecryptSession *ssl, SslDecoder *decoder, guint8 ct, guint
         decoder->cipher_suite->mode == MODE_CCM ||
         decoder->cipher_suite->mode == MODE_CCM_8 ||
         decoder->cipher_suite->mode == MODE_POLY1305 ||
-        ssl->session.version == TLSV1DOT3_VERSION) {
+        ssl->session.version == TLSV1DOT3_VERSION ||
+        ssl->session.version == DTLSV1DOT3_VERSION) {
 
-        if (!tls_decrypt_aead_record(ssl, decoder, ct, record_version, ignore_mac_failed, in, inl, out_str, &worklen)) {
+        if (!tls_decrypt_aead_record(allocator, ssl, decoder, ct, record_version, ignore_mac_failed, in, inl, cid, cidl, out_str, &worklen)) {
             /* decryption failed */
             return -1;
         }
@@ -4324,14 +5054,16 @@ ssl_decrypt_record(SslDecryptSession *ssl, SslDecoder *decoder, guint8 ct, guint
 
     /* (TLS 1.1 and later, DTLS) Extract explicit IV for GenericBlockCipher */
     if (decoder->cipher_suite->mode == MODE_CBC) {
-        guint blocksize = 0;
+        unsigned blocksize = 0;
 
         switch (ssl->session.version) {
         case TLSV1DOT1_VERSION:
         case TLSV1DOT2_VERSION:
         case DTLSV1DOT0_VERSION:
         case DTLSV1DOT2_VERSION:
+        case DTLSV1DOT3_VERSION:
         case DTLSV1DOT0_OPENSSL_VERSION:
+        case TLCPV1_VERSION:
             blocksize = ssl_get_cipher_blocksize(decoder->cipher_suite);
             if (inl < blocksize) {
                 ssl_debug_printf("ssl_decrypt_record failed: input %d has no space for IV %d\n",
@@ -4364,8 +5096,8 @@ ssl_decrypt_record(SslDecryptSession *ssl, SslDecoder *decoder, guint8 ct, guint
                 return -1;
             }
             inl -= maclen;
-            mac = (guint8 *)in + inl;
-            mac_frag = (guint8 *)in - blocksize;
+            mac = (uint8_t *)in + inl;
+            mac_frag = (uint8_t *)in - blocksize;
             mac_fraglen = blocksize + inl;
         }
     }
@@ -4422,11 +5154,12 @@ ssl_decrypt_record(SslDecryptSession *ssl, SslDecoder *decoder, guint8 ct, guint
             decoder->cipher_suite->enc == ENC_NULL &&
             !(ssl->state & SSL_MASTER_SECRET)) {
         ssl_debug_printf("MAC check skipped due to missing keys\n");
+        decoder->seq++; // Increment this for display
         goto skip_mac;
     }
 
     /* Now check the MAC */
-    ssl_debug_printf("checking mac (len %d, version %X, ct %d seq %" G_GUINT64_FORMAT ")\n",
+    ssl_debug_printf("checking mac (len %d, version %X, ct %d seq %" PRIu64 ")\n",
         worklen, ssl->session.version, ct, decoder->seq);
     if(ssl->session.version==SSLV3_VERSION){
         if(ssl3_check_mac(decoder,ct,mac_frag,mac_fraglen,mac) < 0) {
@@ -4442,7 +5175,7 @@ ssl_decrypt_record(SslDecryptSession *ssl, SslDecoder *decoder, guint8 ct, guint
             ssl_debug_printf("ssl_decrypt_record: mac ok\n");
         }
     }
-    else if(ssl->session.version==TLSV1_VERSION || ssl->session.version==TLSV1DOT1_VERSION || ssl->session.version==TLSV1DOT2_VERSION){
+    else if(ssl->session.version==TLSV1_VERSION || ssl->session.version==TLSV1DOT1_VERSION || ssl->session.version==TLSV1DOT2_VERSION || ssl->session.version==TLCPV1_VERSION){
         if(tls_check_mac(decoder,ct,ssl->session.version,mac_frag,mac_fraglen,mac)< 0) {
             if(ignore_mac_failed) {
                 ssl_debug_printf("ssl_decrypt_record: mac failed, but ignored for troubleshooting ;-)\n");
@@ -4460,7 +5193,7 @@ ssl_decrypt_record(SslDecryptSession *ssl, SslDecoder *decoder, guint8 ct, guint
         ssl->session.version==DTLSV1DOT2_VERSION ||
         ssl->session.version==DTLSV1DOT0_OPENSSL_VERSION){
         /* Try rfc-compliant mac first, and if failed, try old openssl's non-rfc-compliant mac */
-        if(dtls_check_mac(decoder,ct,ssl->session.version,mac_frag,mac_fraglen,mac)>= 0) {
+        if(dtls_check_mac(ssl,decoder,ct,mac_frag,mac_fraglen,mac,cid,cidl)>= 0) {
             ssl_debug_printf("ssl_decrypt_record: mac ok\n");
         }
         else if(tls_check_mac(decoder,ct,TLSV1_VERSION,mac_frag,mac_fraglen,mac)>= 0) {
@@ -4502,7 +5235,7 @@ skip_mac:
 /* RSA private key file processing {{{ */
 static void
 ssl_find_private_key_by_pubkey(SslDecryptSession *ssl,
-                               gnutls_datum_t *subjectPublicKeyInfo)
+                               const gnutls_datum_t *subjectPublicKeyInfo)
 {
     gnutls_pubkey_t pubkey = NULL;
     cert_key_id_t key_id;
@@ -4560,20 +5293,72 @@ end:
 
 /*--- Start of dissector-related code below ---*/
 
+/* This is not a "protocol" but ensures that this gets called during
+ * the handoff stage. */
+void proto_reg_handoff_tls_utils(void);
+
+static dissector_handle_t base_tls_handle;
+static dissector_handle_t dtls_handle;
+
+void
+proto_reg_handoff_tls_utils(void)
+{
+    base_tls_handle = find_dissector("tls");
+    dtls_handle = find_dissector("dtls");
+}
+
+/* Look up an existing SslDecryptSession without creating one. Returns NULL if
+ * no session exists. */
+SslDecryptSession *
+tls_get_session(conversation_t *conversation, int proto_ssl, uint8_t curr_layer_num)
+{
+    void       *conv_data;
+    wmem_map_t *session_map;
+
+    if (!conversation)
+        return NULL;
+
+    conv_data = conversation_get_proto_data(conversation, proto_ssl);
+    if (conv_data == NULL)
+        return NULL;
+
+    session_map = (wmem_map_t *)conv_data;
+
+    return (SslDecryptSession *)wmem_map_lookup(session_map,
+                GUINT_TO_POINTER((unsigned)curr_layer_num));
+
+}
+
 /* get ssl data for this session. if no ssl data is found allocate a new one*/
 SslDecryptSession *
-ssl_get_session(conversation_t *conversation, dissector_handle_t tls_handle)
+ssl_get_session(conversation_t *conversation, dissector_handle_t tls_handle, uint8_t curr_layer_num)
 {
     void               *conv_data;
     SslDecryptSession  *ssl_session;
     int                 proto_ssl;
+    wmem_map_t         *session_map;
 
+    /* Note proto_ssl is tls for either the main tls_handle or the
+     * tls13_handshake handle used by QUIC. */
     proto_ssl = dissector_handle_get_protocol_index(tls_handle);
     conv_data = conversation_get_proto_data(conversation, proto_ssl);
-    if (conv_data != NULL)
-        return (SslDecryptSession *)conv_data;
 
-    /* no previous SSL conversation info, initialize it. */
+    /* For nested TLS support, we store a wmem map of sessions indexed by layer number.
+     * Using wmem_file_scope ensures the map is freed when the capture file is closed,
+     * preventing memory leaks on capture reload. */
+    if (conv_data != NULL) {
+        session_map = (wmem_map_t *)conv_data;
+        ssl_session = (SslDecryptSession *)wmem_map_lookup(session_map, GUINT_TO_POINTER((unsigned)curr_layer_num));
+        if (ssl_session != NULL) {
+            return ssl_session;
+        }
+    } else {
+        /* Create a new wmem map to store sessions by layer number */
+        session_map = wmem_map_new(wmem_file_scope(), g_direct_hash, g_direct_equal);
+        conversation_add_proto_data(conversation, proto_ssl, session_map);
+    }
+
+    /* no previous SSL conversation info for this layer, initialize it. */
     ssl_session = wmem_new0(wmem_file_scope(), SslDecryptSession);
 
     /* data_len is the part that is meaningful, not the allocated length */
@@ -4595,24 +5380,53 @@ ssl_get_session(conversation_t *conversation, dissector_handle_t tls_handle)
     ssl_session->app_data_segment.data_len = 0;
     ssl_session->handshake_data.data=NULL;
     ssl_session->handshake_data.data_len=0;
+    ssl_session->ech_transcript.data=NULL;
+    ssl_session->ech_transcript.data_len=0;
 
     /* Initialize parameters which are not necessary specific to decryption. */
     ssl_session->session.version = SSL_VER_UNKNOWN;
     clear_address(&ssl_session->session.srv_addr);
     ssl_session->session.srv_ptype = PT_NONE;
     ssl_session->session.srv_port = 0;
+    ssl_session->session.dtls13_current_epoch[0] = ssl_session->session.dtls13_current_epoch[1] = 0;
+    ssl_session->session.dtls13_next_seq_num[0] = ssl_session->session.dtls13_next_seq_num[1] = 0;
+    ssl_session->session.client_random.data_len = 0;
+    ssl_session->session.client_random.data = ssl_session->session._client_random;
+    memset(ssl_session->session.ech_confirmation, 0, sizeof(ssl_session->session.ech_confirmation));
+    memset(ssl_session->session.hrr_ech_confirmation, 0, sizeof(ssl_session->session.hrr_ech_confirmation));
+    memset(ssl_session->session.first_ech_auth_tag, 0, sizeof(ssl_session->session.first_ech_auth_tag));
+    ssl_session->session.ech = false;
+    ssl_session->session.hrr_ech_declined = false;
+    ssl_session->session.first_ch_ech_frame = 0;
 
-    conversation_add_proto_data(conversation, proto_ssl, ssl_session);
+    /* We want to increment the stream count for the normal tls handle and
+     * dtls handle, but presumably not for the tls13_handshake handle used
+     * by QUIC (it has its own Follow Stream handling, and the QUIC stream
+     * doesn't get sent to the TLS follow tap.)
+     */
+    if (tls_handle == base_tls_handle) {
+        ssl_session->session.stream = tls_increment_stream_count();
+    } else if (tls_handle == dtls_handle) {
+        ssl_session->session.stream = dtls_increment_stream_count();
+    }
+
+    /* Store the session in the wmem map indexed by layer number */
+    wmem_map_insert(session_map, GUINT_TO_POINTER((unsigned)curr_layer_num), ssl_session);
+
     return ssl_session;
 }
 
-/* Resets the decryption parameters for the next decoder. */
-static void ssl_reset_session(SslSession *session, SslDecryptSession *ssl, gboolean is_client)
+void ssl_reset_session(SslSession *session, SslDecryptSession *ssl, bool is_client)
 {
+    /* TLS 1.3 forbids renegotiation (and the version cannot change upon
+     * renegotiation, in particular TLS 1.3 MUST NOT be [re]negotiated if a
+     * prior version was negotiated.) However, we can get here in valid TLS
+     * 1.3 for ClientHello or ServerHello following a HelloRetryRequest.
+     */
     if (ssl) {
         /* Ensure that secrets are not restored using stale identifiers. Split
          * between client and server in case the packets somehow got out of order. */
-        gint clear_flags = SSL_HAVE_SESSION_KEY | SSL_MASTER_SECRET | SSL_PRE_MASTER_SECRET;
+        int clear_flags = SSL_HAVE_SESSION_KEY | SSL_MASTER_SECRET | SSL_PRE_MASTER_SECRET;
 
         if (is_client) {
             clear_flags |= SSL_CLIENT_EXTENDED_MASTER_SECRET;
@@ -4620,7 +5434,19 @@ static void ssl_reset_session(SslSession *session, SslDecryptSession *ssl, gbool
             ssl->session_ticket.data_len = 0;
             ssl->master_secret.data_len = 0;
             ssl->client_random.data_len = 0;
-            ssl->has_early_data = FALSE;
+            ssl->has_early_data = false;
+            if (ssl->handshake_data.data_len > 0) {
+                // The EMS handshake hash starts with at the Client Hello,
+                // ensure that any messages before it are forgotten.
+                wmem_free(wmem_file_scope(), ssl->handshake_data.data);
+                ssl->handshake_data.data = NULL;
+                ssl->handshake_data.data_len = 0;
+            }
+            if (ssl->ech_transcript.data_len > 0 && !(ssl->state & SSL_HELLO_RETRY_REQUEST)) {
+                wmem_free(wmem_file_scope(), ssl->ech_transcript.data);
+                ssl->ech_transcript.data = NULL;
+                ssl->ech_transcript.data_len = 0;
+            }
         } else {
             clear_flags |= SSL_SERVER_EXTENDED_MASTER_SECRET | SSL_NEW_SESSION_TICKET;
             ssl->server_random.data_len = 0;
@@ -4628,7 +5454,11 @@ static void ssl_reset_session(SslSession *session, SslDecryptSession *ssl, gbool
 #ifdef HAVE_LIBGNUTLS
             ssl->cert_key_id = NULL;
 #endif
-            ssl->psk.data_len = 0;
+            ssl->has_psk = false;
+            ssl->has_key_share = false;
+            // There is no point in clearing the PSK when resetting the session,
+            // we only store one global PSK in the prefs.
+            //ssl->psk.data_len = 0;
         }
 
         if (ssl->state & clear_flags) {
@@ -4647,6 +5477,8 @@ static void ssl_reset_session(SslSession *session, SslDecryptSession *ssl, gbool
         session->server_cert_type = 0;
         /* session->is_session_resumed is already handled in the ServerHello dissection. */
     }
+    session->dtls13_next_seq_num[0] = session->dtls13_next_seq_num[1] = 0;
+    session->dtls13_current_epoch[0] = session->dtls13_current_epoch[1] = 0;
 }
 
 void
@@ -4657,29 +5489,43 @@ tls_set_appdata_dissector(dissector_handle_t tls_handle, packet_info *pinfo,
     SslSession      *session;
 
     /* Ignore if the TLS or other dissector is disabled. */
+    /* XXX - find_dissector still works if a dissector is disabled,
+     * this would be if the dissector isn't registered at all or the
+     * caller is calling this with explicit NULL. */
     if (!tls_handle || !app_handle)
         return;
 
+    int             proto = dissector_handle_get_protocol_index(tls_handle);
+    uint8_t         curr_layer_num = p_get_proto_depth(pinfo, proto);
+
     conversation = find_or_create_conversation(pinfo);
-    session = &ssl_get_session(conversation, tls_handle)->session;
+    session = &ssl_get_session(conversation, tls_handle, curr_layer_num)->session;
     session->app_handle = app_handle;
 }
 
-static guint32
+static uint32_t
 ssl_starttls(dissector_handle_t tls_handle, packet_info *pinfo,
-                 dissector_handle_t app_handle, guint32 last_nontls_frame)
+                 dissector_handle_t app_handle, uint32_t last_nontls_frame)
 {
+
     conversation_t  *conversation;
     SslSession      *session;
 
     /* Ignore if the TLS dissector is disabled. */
+    /* XXX - find_dissector still works if a dissector is disabled,
+     * this would be if the dissector isn't registered at all (or the
+     * caller has an error.) */
     if (!tls_handle)
         return 0;
+
+    int             proto = dissector_handle_get_protocol_index(tls_handle);
+    uint8_t         curr_layer_num = p_get_proto_depth(pinfo, proto);
+
     /* The caller should always pass a valid handle to its own dissector. */
     DISSECTOR_ASSERT(app_handle);
 
     conversation = find_or_create_conversation(pinfo);
-    session = &ssl_get_session(conversation, tls_handle)->session;
+    session = &ssl_get_session(conversation, tls_handle, curr_layer_num)->session;
 
     ssl_debug_printf("%s: old frame %d, app_handle=%p (%s)\n", G_STRFUNC,
                      session->last_nontls_frame,
@@ -4704,14 +5550,14 @@ ssl_starttls(dissector_handle_t tls_handle, packet_info *pinfo,
 }
 
 /* ssl_starttls_ack: mark future frames as encrypted. */
-guint32
+uint32_t
 ssl_starttls_ack(dissector_handle_t tls_handle, packet_info *pinfo,
                  dissector_handle_t app_handle)
 {
     return ssl_starttls(tls_handle, pinfo, app_handle, pinfo->num);
 }
 
-guint32
+uint32_t
 ssl_starttls_post_ack(dissector_handle_t tls_handle, packet_info *pinfo,
                  dissector_handle_t app_handle)
 {
@@ -4724,12 +5570,15 @@ ssl_find_appdata_dissector(const char *name)
     /* Accept 'http' for backwards compatibility and sanity. */
     if (!strcmp(name, "http"))
         name = "http-over-tls";
+    /* XXX - Should this check to see if the dissector is actually added for
+     * Decode As in the appropriate table?
+     */
     return find_dissector(name);
 }
 
 /* Functions for TLS/DTLS sessions and RSA private keys hashtables. {{{ */
-static gint
-ssl_equal (gconstpointer v, gconstpointer v2)
+static int
+ssl_equal (const void *v, const void *v2)
 {
     const StringInfo *val1;
     const StringInfo *val2;
@@ -4743,33 +5592,19 @@ ssl_equal (gconstpointer v, gconstpointer v2)
     return 0;
 }
 
-static guint
-ssl_hash  (gconstpointer v)
+static unsigned
+ssl_hash(const void *v)
 {
-    guint l,hash;
     const StringInfo* id;
-    const guint* cur;
-    hash = 0;
     id = (const StringInfo*) v;
 
-    /*  id and id->data are mallocated in ssl_save_master_key().  As such 'data'
-     *  should be aligned for any kind of access (for example as a guint as
-     *  is done below).  The intermediate void* cast is to prevent "cast
-     *  increases required alignment of target type" warnings on CPUs (such
-     *  as SPARCs) that do not allow misaligned memory accesses.
-     */
-    cur = (const guint*)(void*) id->data;
-
-    for (l=4; (l < id->data_len); l+=4, cur++)
-        hash = hash ^ (*cur);
-
-    return hash;
+    return wmem_strong_hash(id->data, id->data_len);
 }
 /* Functions for TLS/DTLS sessions and RSA private keys hashtables. }}} */
 
 /* Handling of association between tls/dtls ports and clear text protocol. {{{ */
 void
-ssl_association_add(const char* dissector_table_name, dissector_handle_t main_handle, dissector_handle_t subdissector_handle, guint port, gboolean tcp)
+ssl_association_add(const char* dissector_table_name, dissector_handle_t main_handle, dissector_handle_t subdissector_handle, unsigned port, bool tcp)
 {
     DISSECTOR_ASSERT(main_handle);
     DISSECTOR_ASSERT(subdissector_handle);
@@ -4791,7 +5626,7 @@ ssl_association_add(const char* dissector_table_name, dissector_handle_t main_ha
 }
 
 void
-ssl_association_remove(const char* dissector_table_name, dissector_handle_t main_handle, dissector_handle_t subdissector_handle, guint port, gboolean tcp)
+ssl_association_remove(const char* dissector_table_name, dissector_handle_t main_handle, dissector_handle_t subdissector_handle, unsigned port, bool tcp)
 {
     ssl_debug_printf("ssl_association_remove removing %s %u - handle %p\n",
                      tcp?"TCP":"UDP", port, (void *)subdissector_handle);
@@ -4806,7 +5641,7 @@ ssl_association_remove(const char* dissector_table_name, dissector_handle_t main
 }
 
 void
-ssl_set_server(SslSession *session, address *addr, port_type ptype, guint32 port)
+ssl_set_server(SslSession *session, address *addr, port_type ptype, uint32_t port)
 {
     copy_address_wmem(wmem_file_scope(), &session->srv_addr, addr);
     session->srv_ptype = ptype;
@@ -4814,15 +5649,15 @@ ssl_set_server(SslSession *session, address *addr, port_type ptype, guint32 port
 }
 
 int
-ssl_packet_from_server(SslSession *session, dissector_table_t table, packet_info *pinfo)
+ssl_packet_from_server(SslSession *session, dissector_table_t table, const packet_info *pinfo)
 {
-    gint ret;
-    if (session->srv_addr.type != AT_NONE) {
+    int ret;
+    if (session && session->srv_addr.type != AT_NONE) {
         ret = (session->srv_ptype == pinfo->ptype) &&
-              (session->srv_port == pinfo->srcport) &&
-              addresses_equal(&session->srv_addr, &pinfo->src);
+              (session->srv_port == PINFO_SRCPORT(pinfo)) &&
+              addresses_equal(&session->srv_addr, PINFO_SRC(pinfo));
     } else {
-        ret = (dissector_get_uint_handle(table, pinfo->srcport) != 0);
+        ret = (dissector_get_uint_handle(table, PINFO_SRCPORT(pinfo)) != 0);
     }
 
     ssl_debug_printf("packet_from_server: is from server - %s\n", (ret)?"TRUE":"FALSE");
@@ -4833,13 +5668,21 @@ ssl_packet_from_server(SslSession *session, dissector_table_t table, packet_info
 
 /* Links SSL records with the real packet data. {{{ */
 SslPacketInfo *
-tls_add_packet_info(gint proto, packet_info *pinfo, guint8 curr_layer_num_ssl)
+tls_add_packet_info(int proto, packet_info *pinfo, uint8_t curr_layer_num_ssl)
 {
     SslPacketInfo *pi = (SslPacketInfo *)p_get_proto_data(wmem_file_scope(), pinfo, proto, curr_layer_num_ssl);
     if (!pi) {
         pi = wmem_new0(wmem_file_scope(), SslPacketInfo);
-        pi->srcport = pinfo->srcport;
-        pi->destport = pinfo->destport;
+        pi->srcport = PINFO_SRCPORT(pinfo);
+        pi->destport = PINFO_DESTPORT(pinfo);
+        conversation_t *conv = find_or_create_conversation_strat(pinfo);
+        SslDecryptSession *ssl_session = tls_get_session(conv, proto, curr_layer_num_ssl);
+        if (ssl_session) {
+            /* This can also be called by the QUIC TLS1.3 handshake only
+             * dissector. That is not associated with a session, or a stream,
+             * and doesn't need the information for Follow or Decode As. */
+            pi->stream = ssl_session->session.stream;
+        }
         p_add_proto_data(wmem_file_scope(), pinfo, proto, curr_layer_num_ssl, pi);
     }
 
@@ -4853,32 +5696,40 @@ tls_add_packet_info(gint proto, packet_info *pinfo, guint8 curr_layer_num_ssl)
  *
  * @param proto The protocol identifier (proto_ssl or proto_dtls).
  * @param pinfo The packet where the record originates from.
- * @param data Decrypted data to store in the record.
- * @param data_len Length of decrypted record data.
+ * @param plain_data Decrypted plaintext to store in the record.
+ * @param plain_data_len Total length of the plaintext.
+ * @param content_len Length of the plaintext section corresponding to the record content.
  * @param record_id The identifier for this record within the current packet.
  * @param flow Information about sequence numbers, etc.
  * @param type TLS Content Type (such as handshake or application_data).
  * @param curr_layer_num_ssl The layer identifier for this TLS session.
  */
 void
-ssl_add_record_info(gint proto, packet_info *pinfo, const guchar *data, gint data_len, gint record_id, SslFlow *flow, ContentType type, guint8 curr_layer_num_ssl)
+ssl_add_record_info(int proto, packet_info *pinfo,
+                    const unsigned char *plain_data, int plain_data_len, int content_len,
+                    int record_id, SslFlow *flow, ContentType type, uint8_t curr_layer_num_ssl,
+                    uint64_t record_seq)
 {
     SslRecordInfo* rec, **prec;
     SslPacketInfo *pi = tls_add_packet_info(proto, pinfo, curr_layer_num_ssl);
 
+    ws_assert(content_len <= plain_data_len);
+
     rec = wmem_new(wmem_file_scope(), SslRecordInfo);
-    rec->plain_data = (guchar *)wmem_memdup(wmem_file_scope(), data, data_len);
-    rec->data_len = data_len;
+    rec->plain_data = (unsigned char *)wmem_memdup(wmem_file_scope(), plain_data, plain_data_len);
+    rec->plain_data_len = plain_data_len;
+    rec->content_len = content_len;
     rec->id = record_id;
     rec->type = type;
     rec->next = NULL;
+    rec->record_seq = record_seq;
 
     if (flow && type == SSL_ID_APP_DATA) {
         rec->seq = flow->byte_seq;
         rec->flow = flow;
-        flow->byte_seq += data_len;
+        flow->byte_seq += content_len;
         ssl_debug_printf("%s stored decrypted record seq=%d nxtseq=%d flow=%p\n",
-                         G_STRFUNC, rec->seq, rec->seq + data_len, (void*)flow);
+                         G_STRFUNC, rec->seq, rec->seq + content_len, (void*)flow);
     }
 
     /* Remember decrypted records. */
@@ -4889,7 +5740,7 @@ ssl_add_record_info(gint proto, packet_info *pinfo, const guchar *data, gint dat
 
 /* search in packet data for the specified id; return a newly created tvb for the associated data */
 tvbuff_t*
-ssl_get_record_info(tvbuff_t *parent_tvb, int proto, packet_info *pinfo, gint record_id, guint8 curr_layer_num_ssl, SslRecordInfo **matched_record)
+ssl_get_record_info(tvbuff_t *parent_tvb, int proto, packet_info *pinfo, int record_id, uint8_t curr_layer_num_ssl, SslRecordInfo **matched_record)
 {
     SslRecordInfo* rec;
     SslPacketInfo* pi;
@@ -4902,7 +5753,7 @@ ssl_get_record_info(tvbuff_t *parent_tvb, int proto, packet_info *pinfo, gint re
         if (rec->id == record_id) {
             *matched_record = rec;
             /* link new real_data_tvb with a parent tvb so it is freed when frame dissection is complete */
-            return tvb_new_child_real_data(parent_tvb, rec->plain_data, rec->data_len, rec->data_len);
+            return tvb_new_child_real_data(parent_tvb, rec->plain_data, rec->plain_data_len, rec->plain_data_len);
         }
 
     return NULL;
@@ -4926,6 +5777,12 @@ ssl_common_init(ssl_master_key_map_t *mk_map,
     mk_map->tls13_server_appdata = g_hash_table_new(ssl_hash, ssl_equal);
     mk_map->tls13_early_exporter = g_hash_table_new(ssl_hash, ssl_equal);
     mk_map->tls13_exporter = g_hash_table_new(ssl_hash, ssl_equal);
+
+    mk_map->ech_secret = g_hash_table_new(ssl_hash, ssl_equal);
+    mk_map->ech_config = g_hash_table_new(ssl_hash, ssl_equal);
+
+    mk_map->used_crandom = g_hash_table_new(ssl_hash, ssl_equal);
+
     ssl_data_alloc(decrypted_data, 32);
     ssl_data_alloc(compressed_data, 32);
 }
@@ -4947,6 +5804,11 @@ ssl_common_cleanup(ssl_master_key_map_t *mk_map, FILE **ssl_keylog_file,
     g_hash_table_destroy(mk_map->tls13_early_exporter);
     g_hash_table_destroy(mk_map->tls13_exporter);
 
+    g_hash_table_destroy(mk_map->ech_secret);
+    g_hash_table_destroy(mk_map->ech_config);
+
+    g_hash_table_destroy(mk_map->used_crandom);
+
     g_free(decrypted_data->data);
     g_free(compressed_data->data);
 
@@ -4963,24 +5825,24 @@ ssl_common_cleanup(ssl_master_key_map_t *mk_map, FILE **ssl_keylog_file,
 #if defined(HAVE_LIBGNUTLS)
 /* Load a single RSA key file item from preferences. {{{ */
 void
-ssl_parse_key_list(const ssldecrypt_assoc_t *uats, GHashTable *key_hash, const char* dissector_table_name, dissector_handle_t main_handle, gboolean tcp)
+ssl_parse_key_list(const ssldecrypt_assoc_t *uats, GHashTable *key_hash, const char* dissector_table_name, dissector_handle_t main_handle, bool tcp)
 {
     gnutls_x509_privkey_t x509_priv_key;
     gnutls_privkey_t   priv_key = NULL;
     FILE*              fp     = NULL;
     int                ret;
     size_t             key_id_len = 20;
-    guchar            *key_id = NULL;
+    unsigned char     *key_id = NULL;
     char              *err = NULL;
     dissector_handle_t handle;
     /* try to load keys file first */
     fp = ws_fopen(uats->keyfile, "rb");
     if (!fp) {
-        report_open_failure(uats->keyfile, errno, FALSE);
+        report_open_failure(uats->keyfile, errno, false);
         return;
     }
 
-    if ((gint)strlen(uats->password) == 0) {
+    if ((int)strlen(uats->password) == 0) {
         x509_priv_key = rsa_load_pem_key(fp, &err);
     } else {
         x509_priv_key = rsa_load_pkcs12(fp, uats->password, &err);
@@ -5012,7 +5874,7 @@ ssl_parse_key_list(const ssldecrypt_assoc_t *uats, GHashTable *key_hash, const c
         goto end;
     }
 
-    key_id = (guchar *) g_malloc0(key_id_len);
+    key_id = (unsigned char *) g_malloc0(key_id_len);
     ret = gnutls_x509_privkey_get_key_id(x509_priv_key, 0, key_id, &key_id_len);
     if (ret < 0) {
         report_failure("Can't calculate public key ID for %s: %s",
@@ -5034,7 +5896,7 @@ ssl_parse_key_list(const ssldecrypt_assoc_t *uats, GHashTable *key_hash, const c
     handle = ssl_find_appdata_dissector(uats->protocol);
     if (handle) {
         /* Port to subprotocol mapping */
-        guint16 port = 0;
+        uint16_t port = 0;
         if (ws_strtou16(uats->port, NULL, &port)) {
             if (port > 0) {
                 ssl_debug_printf("ssl_init port '%d' filename '%s' password(only for p12 file) '%s'\n",
@@ -5076,8 +5938,6 @@ ssl_save_master_key(const char *label, GHashTable *ht, StringInfo *key,
         return;
     }
 
-    /* ssl_hash() depends on session_ticket->data being aligned for guint access
-     * so be careful in changing how it is allocated. */
     ht_key = ssl_data_clone(key);
     master_secret = ssl_data_clone(mk);
     g_hash_table_insert(ht, ht_key, master_secret);
@@ -5088,23 +5948,23 @@ ssl_save_master_key(const char *label, GHashTable *ht, StringInfo *key,
 }
 
 /** restore a (pre-)master secret given some key in the cache */
-static gboolean
+static bool
 ssl_restore_master_key(SslDecryptSession *ssl, const char *label,
-                       gboolean is_pre_master, GHashTable *ht, StringInfo *key)
+                       bool is_pre_master, GHashTable *ht, StringInfo *key)
 {
     StringInfo *ms;
 
     if (key->data_len == 0) {
         ssl_debug_printf("%s can't restore %smaster secret using an empty %s\n",
                          G_STRFUNC, is_pre_master ? "pre-" : "", label);
-        return FALSE;
+        return false;
     }
 
     ms = (StringInfo *)g_hash_table_lookup(ht, key);
     if (!ms) {
         ssl_debug_printf("%s can't find %smaster secret by %s\n", G_STRFUNC,
                          is_pre_master ? "pre-" : "", label);
-        return FALSE;
+        return false;
     }
 
     /* (pre)master secret found, clear knowledge of other keys and set it in the
@@ -5114,7 +5974,7 @@ ssl_restore_master_key(SslDecryptSession *ssl, const char *label,
     if (is_pre_master) {
         /* unlike master secret, pre-master secret has a variable size (48 for
          * RSA, varying for PSK) and is therefore not statically allocated */
-        ssl->pre_master_secret.data = (guchar *) wmem_alloc(wmem_file_scope(),
+        ssl->pre_master_secret.data = (unsigned char *) wmem_alloc(wmem_file_scope(),
                                                             ms->data_len);
         ssl_data_set(&ssl->pre_master_secret, ms->data, ms->data_len);
         ssl->state |= SSL_PRE_MASTER_SECRET;
@@ -5126,7 +5986,7 @@ ssl_restore_master_key(SslDecryptSession *ssl, const char *label,
                      is_pre_master ? "pre-" : "", label);
     ssl_print_string(label, key);
     ssl_print_string("(pre-)master secret", ms);
-    return TRUE;
+    return true;
 }
 /* Store/load a known (pre-)master secret from/for this SSL session. }}} */
 
@@ -5155,12 +6015,12 @@ ssl_finalize_decryption(SslDecryptSession *ssl, ssl_master_key_map_t *mk_map)
      * from pre-master secret). If missing, try to pick a master key from cache
      * (an earlier packet in the capture or key logfile). */
     if (!(ssl->state & (SSL_MASTER_SECRET | SSL_PRE_MASTER_SECRET)) &&
-        !ssl_restore_master_key(ssl, "Session ID", FALSE,
+        !ssl_restore_master_key(ssl, "Session ID", false,
                                 mk_map->session, &ssl->session_id) &&
         (!ssl->session.is_session_resumed ||
-         !ssl_restore_master_key(ssl, "Session Ticket", FALSE,
+         !ssl_restore_master_key(ssl, "Session Ticket", false,
                                  mk_map->tickets, &ssl->session_ticket)) &&
-        !ssl_restore_master_key(ssl, "Client Random", FALSE,
+        !ssl_restore_master_key(ssl, "Client Random", false,
                                 mk_map->crandom, &ssl->client_random)) {
         if (ssl->cipher_suite->enc != ENC_NULL) {
             /* how unfortunate, the master secret could not be found */
@@ -5189,15 +6049,104 @@ ssl_finalize_decryption(SslDecryptSession *ssl, ssl_master_key_map_t *mk_map)
     }
 } /* }}} */
 
+static StringInfo*
+tls13_load_secret_from_psk(SslDecryptSession *tls, bool is_from_server,
+                           TLSRecordType type)
+{
+    /* XXX - In addition to an out-of-bound PSK, we could also save the
+     * PSK from a NewSessionTicket; we would also need to compute the
+     * resumption_master_secret.  */
+    if (tls->psk.data_len == 0)
+        return NULL;
+
+    /* We SHOULD associate each PSK with a hash algorithm (e.g., use
+     * a UAT instead of a single global PSK string preference, preferably
+     * following RFC 9258.) Failing that, RFC 8864 4.2.1 and 9258 say SHA-256
+     * SHOULD be used. We will try the negotiated hash algorithm regardless
+     * with the PSK, but fall back to SHA-256 for the Early Secret, since
+     * that's before the Server Hello completes negotiation.
+     */
+    const SslDigestAlgo *dig = ssl_cipher_suite_dig(tls->cipher_suite);
+    if (type == TLS_SECRET_0RTT_APP && dig == &digests[DIG_NA - DIG_MD5]) {
+        dig = &digests[DIG_SHA256 - DIG_MD5];
+        ssl_debug_printf("%s assuming PSK hash function is %s\n", G_STRFUNC, dig->name);
+    }
+
+    int hash_algo = ssl_get_digest_by_name(dig->name);
+    if (!hash_algo) {
+        ssl_debug_printf("%s can't find hash function %s\n", G_STRFUNC, dig->name);
+        return NULL;
+    }
+
+    /* We can re-use this to store the Pseudo Random Key for each epoch. */
+    uint8_t prk[DIGEST_MAX_SIZE];
+    StringInfo prk_string = { prk, dig->len };
+    uint8_t *derived_secret;
+
+    uint8_t zeroes[DIGEST_MAX_SIZE];
+    memset(zeroes, 0, dig->len);
+
+    StringInfo *secret = NULL;
+    const char *label;
+
+    /* PRK = Early Secret */
+    hkdf_extract(hash_algo, zeroes, dig->len, tls->psk.data, tls->psk.data_len, prk);
+
+    if (type == TLS_SECRET_0RTT_APP) {
+        DISSECTOR_ASSERT(!is_from_server);
+        label = "c e traffic";
+    } else {
+        if (!tls13_derive_secret(hash_algo, &prk_string, tls13_hkdf_label_prefix(tls),
+                            "derived", NULL, 0, dig->len, &derived_secret))
+            return NULL;
+
+        /* PRK = Handshake Secret [assume no (EC)DHE.] */
+        hkdf_extract(hash_algo, derived_secret, dig->len, zeroes, dig->len, prk);
+        wmem_free(NULL, derived_secret);
+
+        if (type == TLS_SECRET_HANDSHAKE) {
+            label = is_from_server ? "s hs traffic" : "c hs traffic";
+        } else {
+            if (!tls13_derive_secret(hash_algo, &prk_string, tls13_hkdf_label_prefix(tls),
+                                "derived", NULL, 0, dig->len, &derived_secret))
+                return NULL;
+
+            /* PRK = Master Secret */
+            hkdf_extract(hash_algo, derived_secret, dig->len, zeroes, dig->len, prk);
+            wmem_free(NULL, derived_secret);
+
+            label = is_from_server ? "s ap traffic" : "c ap traffic";
+        }
+    }
+
+    /* XXX - If Encrypted Client Hello was accepted (do client/server pairs
+     * support ECHO with psk_ke?) then we should use ech_transcript instead
+     * of handshake_data. Perhaps we should consolidate some of that handling,
+     * though note that we would have to keep both transcripts around after
+     * the ClientHello until the ServerHello indicated whether ECHO was
+     * accepted or not. */
+    if (!tls13_derive_secret(hash_algo, &prk_string,
+                        tls13_hkdf_label_prefix(tls), label,
+                        tls->handshake_data.data, tls->handshake_data.data_len,
+                        dig->len, &derived_secret))
+        return NULL;
+
+    secret = wmem_new(wmem_file_scope(), StringInfo);
+    secret->data = wmem_memdup(wmem_file_scope(), derived_secret, dig->len);
+    secret->data_len = dig->len;
+    wmem_free(NULL, derived_secret);
+    return secret;
+}
+
 /* Load the traffic key secret from the keylog file. */
 StringInfo *
 tls13_load_secret(SslDecryptSession *ssl, ssl_master_key_map_t *mk_map,
-                  gboolean is_from_server, TLSRecordType type)
+                  bool is_from_server, TLSRecordType type)
 {
     GHashTable *key_map;
     const char *label;
 
-    if (ssl->session.version != TLSV1DOT3_VERSION) {
+    if (ssl->session.version != TLSV1DOT3_VERSION && ssl->session.version != DTLSV1DOT3_VERSION) {
         ssl_debug_printf("%s TLS version %#x is not 1.3\n", G_STRFUNC, ssl->session.version);
         return NULL;
     }
@@ -5233,7 +6182,7 @@ tls13_load_secret(SslDecryptSession *ssl, ssl_master_key_map_t *mk_map,
         }
         break;
     default:
-        g_assert_not_reached();
+        ws_assert_not_reached();
     }
 
     /* Transitioning to new keys, mark old ones as unusable. */
@@ -5241,6 +6190,14 @@ tls13_load_secret(SslDecryptSession *ssl, ssl_master_key_map_t *mk_map,
     ssl->state &= ~(SSL_MASTER_SECRET | SSL_PRE_MASTER_SECRET | SSL_HAVE_SESSION_KEY);
 
     StringInfo *secret = (StringInfo *)g_hash_table_lookup(key_map, &ssl->client_random);
+    if (!secret) {
+        secret = tls13_load_secret_from_psk(ssl, is_from_server, type);
+        if (secret) {
+            ssl_debug_printf("%s Calculated TLS 1.3 traffic secret from PSK.\n", G_STRFUNC);
+            /* Doing this allows us to save the secret as a DSB in a pcapng. */
+            g_hash_table_insert(key_map, ssl_data_clone(&ssl->client_random), secret);
+        }
+    }
     if (!secret) {
         ssl_debug_printf("%s Cannot find %s, decryption impossible\n", G_STRFUNC, label);
         /* Disable decryption, the keys are invalid. */
@@ -5262,7 +6219,7 @@ tls13_load_secret(SslDecryptSession *ssl, ssl_master_key_map_t *mk_map,
 /* Load the new key. */
 void
 tls13_change_key(SslDecryptSession *ssl, ssl_master_key_map_t *mk_map,
-                 gboolean is_from_server, TLSRecordType type)
+                 bool is_from_server, TLSRecordType type)
 {
     if (ssl->state & SSL_QUIC_RECORD_LAYER) {
         /*
@@ -5274,7 +6231,21 @@ tls13_change_key(SslDecryptSession *ssl, ssl_master_key_map_t *mk_map,
 
     StringInfo *secret = tls13_load_secret(ssl, mk_map, is_from_server, type);
     if (!secret) {
-        return;
+        if (type != TLS_SECRET_HANDSHAKE) {
+            return;
+        }
+        /*
+         * Workaround for when for some reason we don't have the handshake
+         * secret but do have the application traffic secret. (#20240)
+         * If we can't find the handshake secret, we'll never decrypt the
+         * Finished message, so we won't know when to change to the app
+         * traffic key, so we do so now.
+         */
+        type = TLS_SECRET_APP;
+        secret = tls13_load_secret(ssl, mk_map, is_from_server, type);
+        if (!secret) {
+            return;
+        }
     }
 
     if (tls13_generate_keys(ssl, secret, is_from_server)) {
@@ -5285,7 +6256,7 @@ tls13_change_key(SslDecryptSession *ssl, ssl_master_key_map_t *mk_map,
         SslDecoder *decoder = is_from_server ? ssl->server : ssl->client;
         StringInfo *app_secret = &decoder->app_traffic_secret;
         if (type == TLS_SECRET_APP) {
-            app_secret->data = (guchar *) wmem_realloc(wmem_file_scope(),
+            app_secret->data = (unsigned char *) wmem_realloc(wmem_file_scope(),
                                                        app_secret->data,
                                                        secret->data_len);
             ssl_data_set(app_secret, secret->data, secret->data_len);
@@ -5302,7 +6273,7 @@ tls13_change_key(SslDecryptSession *ssl, ssl_master_key_map_t *mk_map,
  * secret should have been set by tls13_change_key.
  */
 void
-tls13_key_update(SslDecryptSession *ssl, gboolean is_from_server)
+tls13_key_update(SslDecryptSession *ssl, bool is_from_server)
 {
     /* RFC 8446 Section 7.2:
      * application_traffic_secret_N+1 =
@@ -5314,7 +6285,7 @@ tls13_key_update(SslDecryptSession *ssl, gboolean is_from_server)
     const SslCipherSuite *cipher_suite = ssl->cipher_suite;
     SslDecoder *decoder = is_from_server ? ssl->server : ssl->client;
     StringInfo *app_secret = decoder ? &decoder->app_traffic_secret : NULL;
-    guint8 tls13_draft_version = ssl->session.tls13_draft_version;
+    uint8_t tls13_draft_version = ssl->session.tls13_draft_version;
 
     if (!cipher_suite || !app_secret || app_secret->data_len == 0) {
         ssl_debug_printf("%s Cannot perform Key Update due to missing info\n", G_STRFUNC);
@@ -5327,21 +6298,40 @@ tls13_key_update(SslDecryptSession *ssl, gboolean is_from_server)
      */
     const char *hash_name = ssl_cipher_suite_dig(cipher_suite)->name;
     int hash_algo = ssl_get_digest_by_name(hash_name);
-    const guint hash_len = app_secret->data_len;
-    guchar *new_secret;
+    const unsigned hash_len = app_secret->data_len;
+    unsigned char *new_secret;
     const char *label = "traffic upd";
     if (tls13_draft_version && tls13_draft_version < 20) {
         label = "application traffic secret";
     }
     if (!tls13_hkdf_expand_label(hash_algo, app_secret,
-                                 tls13_hkdf_label_prefix(tls13_draft_version),
+                                 tls13_hkdf_label_prefix(ssl),
                                  label, hash_len, &new_secret)) {
         ssl_debug_printf("%s traffic_secret_N+1 expansion failed\n", G_STRFUNC);
         return;
     }
     ssl_data_set(app_secret, new_secret, hash_len);
+    if (tls13_generate_keys(ssl, app_secret, is_from_server)) {
+        /*
+         * Remember the application traffic secret on the new decoder to
+         * support another Key Update.
+         */
+        decoder = is_from_server ? ssl->server : ssl->client;
+        app_secret = &decoder->app_traffic_secret;
+        app_secret->data = (unsigned char *) wmem_realloc(wmem_file_scope(),
+                                                   app_secret->data,
+                                                   hash_len);
+        ssl_data_set(app_secret, new_secret, hash_len);
+    }
     wmem_free(NULL, new_secret);
-    tls13_generate_keys(ssl, app_secret, is_from_server);
+}
+
+void
+tls_save_crandom(SslDecryptSession *ssl, ssl_master_key_map_t *mk_map)
+{
+    if (ssl && (ssl->state & SSL_CLIENT_RANDOM)) {
+        g_hash_table_add(mk_map->used_crandom, ssl_data_clone(&ssl->client_random));
+    }
 }
 
 /** SSL keylog file handling. {{{ */
@@ -5350,7 +6340,7 @@ static GRegex *
 ssl_compile_keyfile_regex(void)
 {
 #define OCTET "(?:[[:xdigit:]]{2})"
-    const gchar *pattern =
+    const char *pattern =
         "(?:"
         /* Matches Client Hellos having this Client Random */
         "PMS_CLIENT_RANDOM (?<client_random_pms>" OCTET "{32}) "
@@ -5368,15 +6358,17 @@ ssl_compile_keyfile_regex(void)
         ")(?<master_secret>" OCTET "{" G_STRINGIFY(SSL_MASTER_SECRET_LENGTH) "})"
         "|(?"
         /* TLS 1.3 Client Random to Derived Secrets mapping. */
-        /* Since draft-ietf-quic-tls-17 keys are the same as TLS 1.3.
-         * TODO remove this old format. */
-        ":(?:QUIC_)?CLIENT_EARLY_TRAFFIC_SECRET (?<client_early>" OCTET "{32})"
-        "|(?:QUIC_)?CLIENT_HANDSHAKE_TRAFFIC_SECRET (?<client_handshake>" OCTET "{32})"
-        "|(?:QUIC_)?SERVER_HANDSHAKE_TRAFFIC_SECRET (?<server_handshake>" OCTET "{32})"
-        "|(?:QUIC_)?CLIENT_TRAFFIC_SECRET_0 (?<client_appdata>" OCTET "{32})"
-        "|(?:QUIC_)?SERVER_TRAFFIC_SECRET_0 (?<server_appdata>" OCTET "{32})"
+        ":CLIENT_EARLY_TRAFFIC_SECRET (?<client_early>" OCTET "{32})"
+        "|CLIENT_HANDSHAKE_TRAFFIC_SECRET (?<client_handshake>" OCTET "{32})"
+        "|SERVER_HANDSHAKE_TRAFFIC_SECRET (?<server_handshake>" OCTET "{32})"
+        "|CLIENT_TRAFFIC_SECRET_0 (?<client_appdata>" OCTET "{32})"
+        "|SERVER_TRAFFIC_SECRET_0 (?<server_appdata>" OCTET "{32})"
         "|EARLY_EXPORTER_SECRET (?<early_exporter>" OCTET "{32})"
         "|EXPORTER_SECRET (?<exporter>" OCTET "{32})"
+        /* ECH. Secret length is defined by HPKE KEM Nsecret and can vary between 32 and 64 bytes */
+        /* These labels and their notation are specified in draft-ietf-tls-ech-keylogfile-01 */
+        "|ECH_SECRET (?<ech_secret>" OCTET "{32,64})"
+        "|ECH_CONFIG (?<ech_config>" OCTET "{22,})"
         ") (?<derived_secret>" OCTET "+)";
 #undef OCTET
     static GRegex *regex = NULL;
@@ -5403,7 +6395,7 @@ typedef struct ssl_master_key_match_group {
 } ssl_master_key_match_group_t;
 
 void
-tls_keylog_process_lines(const ssl_master_key_map_t *mk_map, const guint8 *data, guint datalen)
+tls_keylog_process_lines(const ssl_master_key_map_t *mk_map, const uint8_t *data, unsigned datalen)
 {
     ssl_master_key_match_group_t mk_groups[] = {
         { "encrypted_pmk",  mk_map->pre_master },
@@ -5418,6 +6410,8 @@ tls_keylog_process_lines(const ssl_master_key_map_t *mk_map, const guint8 *data,
         { "server_appdata",     mk_map->tls13_server_appdata },
         { "early_exporter",     mk_map->tls13_early_exporter },
         { "exporter",           mk_map->tls13_exporter },
+        { "ech_secret",         mk_map->ech_secret },
+        { "ech_config",         mk_map->ech_config },
     };
 
     /* The format of the file is a series of records with one of the following formats:
@@ -5467,13 +6461,13 @@ tls_keylog_process_lines(const ssl_master_key_map_t *mk_map, const guint8 *data,
     while (next_line && next_line < line_end) {
         const char *line = next_line;
         next_line = (const char *)memchr(line, '\n', line_end - line);
-        gssize linelen;
+        ssize_t linelen;
 
         if (next_line) {
             linelen = next_line - line;
             next_line++;    /* drop LF */
         } else {
-            linelen = (gssize)(line_end - line);
+            linelen = (ssize_t)(line_end - line);
         }
         if (linelen > 0 && line[linelen - 1] == '\r') {
             linelen--;      /* drop CR */
@@ -5482,7 +6476,7 @@ tls_keylog_process_lines(const ssl_master_key_map_t *mk_map, const guint8 *data,
         ssl_debug_printf("  checking keylog line: %.*s\n", (int)linelen, line);
         GMatchInfo *mi;
         if (g_regex_match_full(regex, line, linelen, 0, G_REGEX_MATCH_ANCHORED, &mi, NULL)) {
-            gchar *hex_key, *hex_pre_ms_or_ms;
+            char *hex_key, *hex_pre_ms_or_ms;
             StringInfo *key = wmem_new(wmem_file_scope(), StringInfo);
             StringInfo *pre_ms_or_ms = NULL;
             GHashTable *ht = NULL;
@@ -5524,7 +6518,7 @@ tls_keylog_process_lines(const ssl_master_key_map_t *mk_map, const guint8 *data,
 
             g_hash_table_insert(ht, key, pre_ms_or_ms);
 
-        } else {
+        } else if (linelen > 0 && line[0] != '#') {
             ssl_debug_printf("    unrecognized line\n");
         }
         /* always free match info even if there is no match. */
@@ -5533,7 +6527,7 @@ tls_keylog_process_lines(const ssl_master_key_map_t *mk_map, const guint8 *data,
 }
 
 void
-ssl_load_keyfile(const gchar *tls_keylog_filename, FILE **keylog_file,
+ssl_load_keyfile(const char *tls_keylog_filename, FILE **keylog_file,
                  const ssl_master_key_map_t *mk_map)
 {
     /* no need to try if no key log file is configured. */
@@ -5579,20 +6573,20 @@ ssl_load_keyfile(const gchar *tls_keylog_filename, FILE **keylog_file,
             }
             break;
         }
-        tls_keylog_process_lines(mk_map, (guint8 *)line, (int)strlen(line));
+        tls_keylog_process_lines(mk_map, (uint8_t *)line, (int)strlen(line));
     }
 }
 /** SSL keylog file handling. }}} */
 
 #ifdef SSL_DECRYPT_DEBUG /* {{{ */
 
-static FILE* ssl_debug_file=NULL;
+static FILE* ssl_debug_file;
 
 void
-ssl_set_debug(const gchar* name)
+ssl_set_debug(const char* name)
 {
-    static gint debug_file_must_be_closed;
-    gint        use_stderr;
+    static int debug_file_must_be_closed;
+    int         use_stderr;
 
     use_stderr                = name?(strcmp(name, SSL_DEBUG_USE_STDERR) == 0):0;
 
@@ -5612,7 +6606,6 @@ ssl_set_debug(const gchar* name)
         debug_file_must_be_closed = 0;
 
     ssl_debug_printf("Wireshark SSL debug log \n\n");
-    ssl_debug_printf("Wireshark version: %s\n", get_ws_vcs_version_info());
 #ifdef HAVE_LIBGNUTLS
     ssl_debug_printf("GnuTLS version:    %s\n", gnutls_check_version(NULL));
 #endif
@@ -5628,7 +6621,7 @@ ssl_debug_flush(void)
 }
 
 void
-ssl_debug_printf(const gchar* fmt, ...)
+ssl_debug_printf(const char* fmt, ...)
 {
     va_list ap;
 
@@ -5641,7 +6634,7 @@ ssl_debug_printf(const gchar* fmt, ...)
 }
 
 void
-ssl_print_data(const gchar* name, const guchar* data, size_t len)
+ssl_print_data(const char* name, const unsigned char* data, size_t len)
 {
     size_t i, j, k;
     if (!ssl_debug_file)
@@ -5655,7 +6648,7 @@ ssl_print_data(const gchar* name, const guchar* data, size_t len)
             fprintf(ssl_debug_file,"   ");
         fputc('|', ssl_debug_file);
         for (j=i, k=0; k<16 && j<len; ++j, ++k) {
-            guchar c = data[j];
+            unsigned char c = data[j];
             if (!g_ascii_isprint(c) || (c=='\t')) c = '.';
             fputc(c, ssl_debug_file);
         }
@@ -5666,7 +6659,7 @@ ssl_print_data(const gchar* name, const guchar* data, size_t len)
 }
 
 void
-ssl_print_string(const gchar* name, const StringInfo* data)
+ssl_print_string(const char* name, const StringInfo* data)
 {
     ssl_print_data(name, data->data, data->data_len);
 }
@@ -5675,56 +6668,56 @@ ssl_print_string(const gchar* name, const StringInfo* data)
 /* UAT preferences callbacks. {{{ */
 /* checks for SSL and DTLS UAT key list fields */
 
-gboolean
-ssldecrypt_uat_fld_ip_chk_cb(void* r _U_, const char* p _U_, guint len _U_, const void* u1 _U_, const void* u2 _U_, char** err)
+bool
+ssldecrypt_uat_fld_ip_chk_cb(void* r _U_, const char* p _U_, unsigned len _U_, const void* u1 _U_, const void* u2 _U_, char** err)
 {
     // This should be removed in favor of Decode As. Make it optional.
     *err = NULL;
-    return TRUE;
+    return true;
 }
 
-gboolean
-ssldecrypt_uat_fld_port_chk_cb(void* r _U_, const char* p, guint len _U_, const void* u1 _U_, const void* u2 _U_, char** err)
+bool
+ssldecrypt_uat_fld_port_chk_cb(void* r _U_, const char* p, unsigned len _U_, const void* u1 _U_, const void* u2 _U_, char** err)
 {
     if (!p || strlen(p) == 0u) {
         // This should be removed in favor of Decode As. Make it optional.
         *err = NULL;
-        return TRUE;
+        return true;
     }
 
     if (strcmp(p, "start_tls") != 0){
-        guint16 port;
+        uint16_t port;
         if (!ws_strtou16(p, NULL, &port)) {
             *err = g_strdup("Invalid port given.");
-            return FALSE;
+            return false;
         }
     }
 
     *err = NULL;
-    return TRUE;
+    return true;
 }
 
-gboolean
-ssldecrypt_uat_fld_fileopen_chk_cb(void* r _U_, const char* p, guint len _U_, const void* u1 _U_, const void* u2 _U_, char** err)
+bool
+ssldecrypt_uat_fld_fileopen_chk_cb(void* r _U_, const char* p, unsigned len _U_, const void* u1 _U_, const void* u2 _U_, char** err)
 {
     ws_statb64 st;
 
     if (!p || strlen(p) == 0u) {
         *err = g_strdup("No filename given.");
-        return FALSE;
+        return false;
     } else {
         if (ws_stat64(p, &st) != 0) {
-            *err = g_strdup_printf("File '%s' does not exist or access is denied.", p);
-            return FALSE;
+            *err = ws_strdup_printf("File '%s' does not exist or access is denied.", p);
+            return false;
         }
     }
 
     *err = NULL;
-    return TRUE;
+    return true;
 }
 
-gboolean
-ssldecrypt_uat_fld_password_chk_cb(void *r _U_, const char *p _U_, guint len _U_, const void *u1 _U_, const void *u2 _U_, char **err)
+bool
+ssldecrypt_uat_fld_password_chk_cb(void *r _U_, const char *p _U_, unsigned len _U_, const void *u1 _U_, const void *u2 _U_, char **err)
 {
 #if defined(HAVE_LIBGNUTLS)
     ssldecrypt_assoc_t*  f  = (ssldecrypt_assoc_t *)r;
@@ -5737,24 +6730,24 @@ ssldecrypt_uat_fld_password_chk_cb(void *r _U_, const char *p _U_, guint len _U_
             gnutls_x509_privkey_t priv_key = rsa_load_pkcs12(fp, p, &msg);
             if (!priv_key) {
                 fclose(fp);
-                *err = g_strdup_printf("Could not load PKCS#12 key file: %s", msg);
+                *err = ws_strdup_printf("Could not load PKCS#12 key file: %s", msg);
                 g_free(msg);
-                return FALSE;
+                return false;
             }
             g_free(msg);
             gnutls_x509_privkey_deinit(priv_key);
             fclose(fp);
         } else {
-            *err = g_strdup_printf("Leave this field blank if the keyfile is not PKCS#12.");
-            return FALSE;
+            *err = ws_strdup_printf("Leave this field blank if the keyfile is not PKCS#12.");
+            return false;
         }
     }
 
     *err = NULL;
-    return TRUE;
+    return true;
 #else
     *err = g_strdup("Cannot load key files, support is not compiled in.");
-    return FALSE;
+    return false;
 #endif
 }
 /* UAT preferences callbacks. }}} */
@@ -5764,7 +6757,7 @@ ssldecrypt_uat_fld_password_chk_cb(void *r _U_, const char *p _U_, guint len _U_
 
 typedef struct ssl_association_info_callback_data
 {
-    gchar *str;
+    char *str;
     const char *table_protocol;
 } ssl_association_info_callback_data_t;
 
@@ -5772,22 +6765,22 @@ typedef struct ssl_association_info_callback_data
  * callback function used by ssl_association_info() to traverse the SSL associations.
  */
 static void
-ssl_association_info_(const gchar *table _U_, gpointer handle, gpointer user_data)
+ssl_association_info_(const char *table _U_, void *handle, void *user_data)
 {
     ssl_association_info_callback_data_t* data = (ssl_association_info_callback_data_t*)user_data;
     const int l = (const int)strlen(data->str);
-    g_snprintf(data->str+l, SSL_ASSOC_MAX_LEN-l, "'%s' %s\n", dissector_handle_get_short_name((dissector_handle_t)handle), data->table_protocol);
+    snprintf(data->str+l, SSL_ASSOC_MAX_LEN-l, "'%s' (%s)\n", dissector_handle_get_dissector_name((dissector_handle_t)handle), dissector_handle_get_description((dissector_handle_t)handle));
 }
 
 /**
- * @return an information string on the SSL protocol associations. The string has ephemeral lifetime/scope.
+ * @return an information string on the SSL protocol associations. The string must be freed.
  */
-gchar*
+char*
 ssl_association_info(const char* dissector_table_name, const char* table_protocol)
 {
     ssl_association_info_callback_data_t data;
 
-    data.str = (gchar *)g_malloc0(SSL_ASSOC_MAX_LEN);
+    data.str = (char *)g_malloc0(SSL_ASSOC_MAX_LEN);
     data.table_protocol = table_protocol;
     dissector_table_foreach_handle(dissector_table_name, ssl_association_info_, &data);
     return data.str;
@@ -5797,17 +6790,23 @@ ssl_association_info(const char* dissector_table_name, const char* table_protoco
 /** Begin of code related to dissection of wire data. */
 
 /* Helpers for dissecting Variable-Length Vectors. {{{ */
-gboolean
+bool
 ssl_add_vector(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-               guint offset, guint offset_end, guint32 *ret_length,
-               int hf_length, guint32 min_value, guint32 max_value)
+               unsigned offset, unsigned offset_end, uint32_t *ret_length,
+               int hf_length, uint32_t min_value, uint32_t max_value)
 {
-    guint       veclen_size;
-    guint32     veclen_value;
+    unsigned    veclen_size;
+    uint32_t    veclen_value;
     proto_item *pi;
 
-    DISSECTOR_ASSERT(offset <= offset_end);
-    DISSECTOR_ASSERT(min_value <= max_value);
+    DISSECTOR_ASSERT_CMPUINT(min_value, <=, max_value);
+    if (offset > offset_end) {
+        expert_add_info_format(pinfo, tree, &hf->ei.malformed_buffer_too_small,
+                               "Vector offset is past buffer end offset (%u > %u)",
+                               offset, offset_end);
+        *ret_length = 0;
+        return false;   /* Cannot read length. */
+    }
 
     if (max_value > 0xffffff) {
         veclen_size = 4;
@@ -5825,7 +6824,7 @@ ssl_add_vector(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo, prot
                                      "No more room for vector of length %u",
                                      veclen_size);
         *ret_length = 0;
-        return FALSE;   /* Cannot read length. */
+        return false;   /* Cannot read length. */
     }
 
     pi = proto_tree_add_item_ret_uint(tree, hf_length, tvb, offset, veclen_size, ENC_BIG_ENDIAN, &veclen_value);
@@ -5846,53 +6845,53 @@ ssl_add_vector(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo, prot
                                "Vector length %u is too large, truncating it to %u",
                                veclen_value, offset_end - offset);
         *ret_length = offset_end - offset;
-        return FALSE;   /* Length is truncated to avoid overflow. */
+        return false;   /* Length is truncated to avoid overflow. */
     }
 
     *ret_length = veclen_value;
-    return TRUE;        /* Length is OK. */
+    return true;        /* Length is OK. */
 }
 
-gboolean
+bool
 ssl_end_vector(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-               guint offset, guint offset_end)
+               unsigned offset, unsigned offset_end)
 {
     if (offset < offset_end) {
-        guint trailing = offset_end - offset;
+        unsigned trailing = offset_end - offset;
         proto_tree_add_expert_format(tree, pinfo, &hf->ei.malformed_trailing_data,
                                      tvb, offset, trailing,
                                      "%u trailing byte%s unprocessed",
                                      trailing, plurality(trailing, " was", "s were"));
-        return FALSE;   /* unprocessed data warning */
+        return false;   /* unprocessed data warning */
     } else if (offset > offset_end) {
         /*
          * Returned offset runs past the end. This should not happen and is
          * possibly a dissector bug.
          */
-        guint excess = offset - offset_end;
+        unsigned excess = offset - offset_end;
         proto_tree_add_expert_format(tree, pinfo, &hf->ei.malformed_buffer_too_small,
                                      tvb, offset_end, excess,
                                      "Dissector processed too much data (%u byte%s)",
                                      excess, plurality(excess, "", "s"));
-        return FALSE;   /* overflow error */
+        return false;   /* overflow error */
     }
 
-    return TRUE;    /* OK, offset matches. */
+    return true;    /* OK, offset matches. */
 }
 /** }}} */
 
 
-static guint32
+static uint32_t
 ssl_dissect_digitally_signed(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                             proto_tree *tree, guint32 offset, guint32 offset_end,
-                             guint16 version, gint hf_sig_len, gint hf_sig);
+                             proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                             uint16_t version, int hf_sig_len, int hf_sig);
 
 /* change_cipher_spec(20) dissection */
 void
 ssl_dissect_change_cipher_spec(ssl_common_dissect_t *hf, tvbuff_t *tvb,
                                packet_info *pinfo, proto_tree *tree,
-                               guint32 offset, SslSession *session,
-                               gboolean is_from_server,
+                               uint32_t offset, SslSession *session,
+                               bool is_from_server,
                                const SslDecryptSession *ssl)
 {
     /*
@@ -5913,8 +6912,8 @@ ssl_dissect_change_cipher_spec(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     }
 
     /* Remember frame number of first CCS */
-    guint32 *ccs_frame = is_from_server ? &session->server_ccs_frame : &session->client_ccs_frame;
-    if (*ccs_frame == 0)
+    uint32_t *ccs_frame = is_from_server ? &session->server_ccs_frame : &session->client_ccs_frame;
+    if (*ccs_frame == 0 && !PINFO_FD_VISITED(pinfo))
         *ccs_frame = pinfo->num;
 
     /* Use heuristics to detect an abbreviated handshake, assume that missing
@@ -5949,14 +6948,18 @@ ssl_dissect_change_cipher_spec(ssl_common_dissect_t *hf, tvbuff_t *tvb,
 /* Dissects a SignatureScheme (TLS 1.3) or SignatureAndHashAlgorithm (TLS 1.2).
  * {{{ */
 static void
-tls_dissect_signature_algorithm(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tree, guint32 offset)
+tls_dissect_signature_algorithm(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tree, uint32_t offset, ja4_data_t *ja4_data)
 {
-    guint32     sighash, hashalg, sigalg;
+    uint32_t    sighash, hashalg, sigalg;
     proto_item *ti_sigalg;
     proto_tree *sigalg_tree;
 
     ti_sigalg = proto_tree_add_item_ret_uint(tree, hf->hf.hs_sig_hash_alg, tvb,
                                              offset, 2, ENC_BIG_ENDIAN, &sighash);
+    if (ja4_data && !IS_GREASE_TLS(sighash)) {
+        wmem_list_append(ja4_data->sighash_list, GUINT_TO_POINTER(sighash));
+    }
+
     sigalg_tree = proto_item_add_subtree(ti_sigalg, hf->ett.hs_sig_hash_alg);
 
     /* TLS 1.2: SignatureAndHashAlgorithm { hash, signature } */
@@ -5977,9 +6980,9 @@ tls_dissect_signature_algorithm(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_t
 /* dissect a list of hash algorithms, return the number of bytes dissected
    this is used for the signature algorithms extension and for the
    TLS1.2 certificate request. {{{ */
-static gint
+static int
 ssl_dissect_hash_alg_list(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tree,
-                          packet_info* pinfo, guint32 offset, guint32 offset_end)
+                          packet_info* pinfo, uint32_t offset, uint32_t offset_end, ja4_data_t *ja4_data)
 {
     /* https://tools.ietf.org/html/rfc5246#section-7.4.1.4.1
      *  struct {
@@ -5990,12 +6993,12 @@ ssl_dissect_hash_alg_list(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *t
      */
     proto_tree *subtree;
     proto_item *ti;
-    guint sh_alg_length;
-    guint32     next_offset;
+    unsigned sh_alg_length;
+    uint32_t    next_offset;
 
     /* SignatureAndHashAlgorithm supported_signature_algorithms<2..2^16-2> */
     if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &sh_alg_length,
-                        hf->hf.hs_sig_hash_alg_len, 2, G_MAXUINT16 - 1)) {
+                        hf->hf.hs_sig_hash_alg_len, 2, UINT16_MAX - 1)) {
         return offset_end;
     }
     offset += 2;
@@ -6007,7 +7010,7 @@ ssl_dissect_hash_alg_list(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *t
     subtree = proto_item_add_subtree(ti, hf->ett.hs_sig_hash_algs);
 
     while (offset + 2 <= next_offset) {
-        tls_dissect_signature_algorithm(hf, tvb, subtree, offset);
+        tls_dissect_signature_algorithm(hf, tvb, subtree, offset, ja4_data);
         offset += 2;
     }
 
@@ -6020,20 +7023,20 @@ ssl_dissect_hash_alg_list(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *t
 
 /* Dissection of DistinguishedName (for CertificateRequest and
  * certificate_authorities extension). {{{ */
-static guint32
+static uint32_t
 tls_dissect_certificate_authorities(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                                    proto_tree *tree, guint32 offset, guint32 offset_end)
+                                    proto_tree *tree, uint32_t offset, uint32_t offset_end)
 {
     proto_item *ti;
     proto_tree *subtree;
-    guint32     dnames_length, next_offset;
+    uint32_t    dnames_length, next_offset;
     asn1_ctx_t  asn1_ctx;
     int         dnames_count = 100; /* the maximum number of DNs to add to the tree */
 
     /* Note: minimum length is 0 for TLS 1.1/1.2 and 3 for earlier/later */
     /* DistinguishedName certificate_authorities<0..2^16-1> */
     if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &dnames_length,
-                        hf->hf.hs_dnames_len, 0, G_MAXUINT16)) {
+                        hf->hf.hs_dnames_len, 0, UINT16_MAX)) {
         return offset_end;
     }
     offset += 2;
@@ -6048,15 +7051,15 @@ tls_dissect_certificate_authorities(ssl_common_dissect_t *hf, tvbuff_t *tvb, pac
                 plurality(dnames_length, "", "s"));
         subtree = proto_item_add_subtree(ti, hf->ett.dnames);
 
-        asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
+        asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
 
         while (offset < next_offset) {
             /* get the length of the current certificate */
-            guint32 name_length;
+            uint32_t name_length;
 
             if (dnames_count-- == 0) {
                 /* stop adding to tree when the list is considered too large
-                 * https://bugs.wireshark.org/bugzilla/show_bug.cgi?id=16202
+                 * https://gitlab.com/wireshark/wireshark/-/issues/16202
                    Note: dnames_count must be set low enough not to hit the
                    limit set by PINFO_LAYER_MAX_RECURSION_DEPTH in packet.c
                  */
@@ -6068,12 +7071,12 @@ tls_dissect_certificate_authorities(ssl_common_dissect_t *hf, tvbuff_t *tvb, pac
 
             /* opaque DistinguishedName<1..2^16-1> */
             if (!ssl_add_vector(hf, tvb, pinfo, subtree, offset, next_offset, &name_length,
-                                hf->hf.hs_dname_len, 1, G_MAXUINT16)) {
+                                hf->hf.hs_dname_len, 1, UINT16_MAX)) {
                 return next_offset;
             }
             offset += 2;
 
-            dissect_x509if_DistinguishedName(FALSE, tvb, offset, &asn1_ctx,
+            dissect_x509if_DistinguishedName(false, tvb, offset, &asn1_ctx,
                                              subtree, hf->hf.hs_dname);
             offset += name_length;
         }
@@ -6083,19 +7086,141 @@ tls_dissect_certificate_authorities(ssl_common_dissect_t *hf, tvbuff_t *tvb, pac
 
 
 /** TLS Extensions (in Client Hello and Server Hello). {{{ */
-static gint
+static int
 ssl_dissect_hnd_hello_ext_sig_hash_algs(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                                        proto_tree *tree, packet_info* pinfo, guint32 offset, guint32 offset_end)
+                                        proto_tree *tree, packet_info* pinfo, uint32_t offset, uint32_t offset_end, ja4_data_t *ja4_data)
 {
-    return ssl_dissect_hash_alg_list(hf, tvb, tree, pinfo, offset, offset_end);
+    return ssl_dissect_hash_alg_list(hf, tvb, tree, pinfo, offset, offset_end, ja4_data);
 }
 
-static gint
+static int
+ssl_dissect_hnd_ext_delegated_credentials(ssl_common_dissect_t *hf, tvbuff_t *tvb,
+                                          proto_tree *tree, packet_info* pinfo, uint32_t offset, uint32_t offset_end, uint8_t hnd_type)
+{
+    if (hnd_type == SSL_HND_CLIENT_HELLO ||
+        hnd_type == SSL_HND_CERT_REQUEST) {
+        /*
+         *  struct {
+         *    SignatureScheme supported_signature_algorithm<2..2^16-2>;
+         *  } SignatureSchemeList;
+         */
+
+        return ssl_dissect_hash_alg_list(hf, tvb, tree, pinfo, offset, offset_end, NULL);
+    } else {
+        asn1_ctx_t asn1_ctx;
+        unsigned pubkey_length, sign_length;
+
+        /*
+         *  struct {
+         *    uint32 valid_time;
+         *    SignatureScheme expected_cert_verify_algorithm;
+         *    opaque ASN1_subjectPublicKeyInfo<1..2^24-1>;
+         *  } Credential;
+         *
+         *  struct {
+         *    Credential cred;
+         *    SignatureScheme algorithm;
+         *    opaque signature<0..2^16-1>;
+         *  } DelegatedCredential;
+         */
+
+        asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+
+        proto_tree_add_item(tree, hf->hf.hs_cred_valid_time, tvb, offset, 4, ENC_BIG_ENDIAN);
+        offset += 4;
+
+        tls_dissect_signature_algorithm(hf, tvb, tree, offset, NULL);
+        offset += 2;
+
+        if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &pubkey_length,
+                            hf->hf.hs_cred_pubkey_len, 1, G_MAXUINT24)) {
+            return offset_end;
+        }
+        offset += 3;
+        dissect_x509af_SubjectPublicKeyInfo(false, tvb, offset, &asn1_ctx, tree, hf->hf.hs_cred_pubkey);
+        offset += pubkey_length;
+
+        tls_dissect_signature_algorithm(hf, tvb, tree, offset, NULL);
+        offset += 2;
+
+        if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &sign_length,
+                            hf->hf.hs_cred_signature_len, 1, UINT16_MAX)) {
+            return offset_end;
+        }
+        offset += 2;
+        proto_tree_add_item(tree, hf->hf.hs_cred_signature,
+                            tvb, offset, sign_length, ENC_ASCII|ENC_NA);
+        offset += sign_length;
+
+        return offset;
+    }
+}
+
+static int
+ssl_dissect_hnd_hello_ext_alps(ssl_common_dissect_t *hf, tvbuff_t *tvb,
+                               packet_info *pinfo, proto_tree *tree,
+                               uint32_t offset, uint32_t offset_end,
+                               uint8_t hnd_type)
+{
+
+    /* https://datatracker.ietf.org/doc/html/draft-vvv-tls-alps-01#section-4 */
+
+    switch (hnd_type) {
+    case SSL_HND_CLIENT_HELLO: {
+        proto_tree *alps_tree;
+        proto_item *ti;
+        uint32_t    next_offset, alps_length, name_length;
+
+       /*
+        *  opaque ProtocolName<1..2^8-1>;
+        *  struct {
+        *      ProtocolName supported_protocols<2..2^16-1>
+        *  } ApplicationSettingsSupport;
+        */
+
+        if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &alps_length,
+                            hf->hf.hs_ext_alps_len, 2, UINT16_MAX)) {
+            return offset_end;
+        }
+        offset += 2;
+        next_offset = offset + alps_length;
+
+        ti = proto_tree_add_item(tree, hf->hf.hs_ext_alps_alpn_list,
+                                 tvb, offset, alps_length, ENC_NA);
+        alps_tree = proto_item_add_subtree(ti, hf->ett.hs_ext_alps);
+
+        /* Parse list (note missing check for end of vector, ssl_add_vector below
+         * ensures that data is always available.) */
+        while (offset < next_offset) {
+            if (!ssl_add_vector(hf, tvb, pinfo, alps_tree, offset, next_offset, &name_length,
+                                hf->hf.hs_ext_alps_alpn_str_len, 1, UINT8_MAX)) {
+                return next_offset;
+            }
+            offset++;
+
+            proto_tree_add_item(alps_tree, hf->hf.hs_ext_alps_alpn_str,
+                                tvb, offset, name_length, ENC_ASCII|ENC_NA);
+            offset += name_length;
+        }
+
+        return offset;
+    }
+    case SSL_HND_ENCRYPTED_EXTS:
+	/* Opaque blob */
+        proto_tree_add_item(tree, hf->hf.hs_ext_alps_settings,
+                            tvb, offset, offset_end - offset, ENC_ASCII|ENC_NA);
+        break;
+    }
+
+    return offset_end;
+}
+
+static int
 ssl_dissect_hnd_hello_ext_alpn(ssl_common_dissect_t *hf, tvbuff_t *tvb,
                                packet_info *pinfo, proto_tree *tree,
-                               guint32 offset, guint32 offset_end,
-                               guint8 hnd_type, SslSession *session,
-                               gboolean is_dtls)
+                               uint32_t offset, uint32_t offset_end,
+                               uint8_t hnd_type, SslSession *session,
+                               bool is_dtls, ja4_data_t *ja4_data)
 {
 
     /* https://tools.ietf.org/html/rfc7301#section-3.1
@@ -6106,12 +7231,12 @@ ssl_dissect_hnd_hello_ext_alpn(ssl_common_dissect_t *hf, tvbuff_t *tvb,
      */
     proto_tree *alpn_tree;
     proto_item *ti;
-    guint32     next_offset, alpn_length, name_length;
-    guint8     *proto_name = NULL;
+    uint32_t    next_offset, alpn_length, name_length;
+    const char *proto_name = NULL, *client_proto_name = NULL;
 
     /* ProtocolName protocol_name_list<2..2^16-1> */
     if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &alpn_length,
-                        hf->hf.hs_ext_alpn_len, 2, G_MAXUINT16)) {
+                        hf->hf.hs_ext_alpn_len, 2, UINT16_MAX)) {
         return offset_end;
     }
     offset += 2;
@@ -6126,19 +7251,33 @@ ssl_dissect_hnd_hello_ext_alpn(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     while (offset < next_offset) {
         /* opaque ProtocolName<1..2^8-1> */
         if (!ssl_add_vector(hf, tvb, pinfo, alpn_tree, offset, next_offset, &name_length,
-                            hf->hf.hs_ext_alpn_str_len, 1, G_MAXUINT8)) {
+                            hf->hf.hs_ext_alpn_str_len, 1, UINT8_MAX)) {
             return next_offset;
         }
         offset++;
 
         proto_tree_add_item(alpn_tree, hf->hf.hs_ext_alpn_str,
                             tvb, offset, name_length, ENC_ASCII|ENC_NA);
+        if (ja4_data && wmem_strbuf_get_len(ja4_data->alpn) == 0) {
+            const char alpn_first_char = (char)tvb_get_uint8(tvb,offset);
+            const char alpn_last_char = (char)tvb_get_uint8(tvb,offset + name_length - 1);
+            if ((g_ascii_isalnum(alpn_first_char)) && g_ascii_isalnum(alpn_last_char)) {
+                wmem_strbuf_append_printf(ja4_data->alpn, "%c%c", alpn_first_char, alpn_last_char);
+            }
+            else {
+                wmem_strbuf_append_printf(ja4_data->alpn, "%x%x",(alpn_first_char >> 4) & 0x0F,
+                    alpn_last_char & 0x0F);
+            }
+        }
         /* Remember first ALPN ProtocolName entry for server. */
         if (hnd_type == SSL_HND_SERVER_HELLO || hnd_type == SSL_HND_ENCRYPTED_EXTENSIONS) {
             /* '\0'-terminated string for dissector table match and prefix
              * comparison purposes. */
-            proto_name = tvb_get_string_enc(wmem_packet_scope(), tvb, offset,
+            proto_name = (char*)tvb_get_string_enc(pinfo->pool, tvb, offset,
                                             name_length, ENC_ASCII);
+        } else if (hnd_type == SSL_HND_CLIENT_HELLO) {
+            client_proto_name = (char*)tvb_get_string_enc(pinfo->pool, tvb, offset,
+                                                   name_length, ENC_ASCII);
         }
         offset += name_length;
     }
@@ -6148,7 +7287,8 @@ ssl_dissect_hnd_hello_ext_alpn(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     if (proto_name) {
         dissector_handle_t handle;
 
-        session->alpn_name = wmem_strdup(wmem_file_scope(), proto_name);
+        if (!PINFO_FD_VISITED(pinfo))
+            session->alpn_name = wmem_strdup(wmem_file_scope(), proto_name);
 
         if (is_dtls) {
             handle = dissector_get_string_handle(dtls_alpn_dissector_table,
@@ -6170,7 +7310,7 @@ ssl_dissect_hnd_hello_ext_alpn(ssl_common_dissect_t *hf, tvbuff_t *tvb,
                 }
             }
         }
-        if (handle != NULL) {
+        if (handle != NULL && !PINFO_FD_VISITED(pinfo)) {
             /* ProtocolName match, so set the App data dissector handle.
              * This may override protocols given via the UAT dialog, but
              * since the ALPN hint is precise, do it anyway. */
@@ -6180,15 +7320,19 @@ ssl_dissect_hnd_hello_ext_alpn(ssl_common_dissect_t *hf, tvbuff_t *tvb,
                              dissector_handle_get_dissector_name(handle));
             session->app_handle = handle;
         }
+    } else if (client_proto_name && !PINFO_FD_VISITED(pinfo)) {
+        // No current use for looking up the handle as the only consumer of this API is currently the QUIC dissector
+        // and it just needs the string since there are/were various HTTP/3 ALPNs to check for.
+        session->client_alpn_name = wmem_strdup(wmem_file_scope(), client_proto_name);
     }
 
     return offset;
 }
 
-static gint
+static int
 ssl_dissect_hnd_hello_ext_npn(ssl_common_dissect_t *hf, tvbuff_t *tvb,
                               packet_info *pinfo, proto_tree *tree,
-                              guint32 offset, guint32 offset_end)
+                              uint32_t offset, uint32_t offset_end)
 {
     /* https://tools.ietf.org/html/draft-agl-tls-nextprotoneg-04#page-3
      *   The "extension_data" field of a "next_protocol_negotiation" extension
@@ -6198,7 +7342,7 @@ ssl_dissect_hnd_hello_ext_npn(ssl_common_dissect_t *hf, tvbuff_t *tvb,
      *   length prefixed byte strings.  Implementations MUST ensure that the
      *   empty string is not included and that no byte strings are truncated.
      */
-    guint32     npn_length;
+    uint32_t    npn_length;
     proto_tree *npn_tree;
 
     /* List is optional, do not add tree if there are no entries. */
@@ -6211,7 +7355,7 @@ ssl_dissect_hnd_hello_ext_npn(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     while (offset < offset_end) {
         /* non-empty, 8-bit length prefixed strings means range 1..255 */
         if (!ssl_add_vector(hf, tvb, pinfo, npn_tree, offset, offset_end, &npn_length,
-                            hf->hf.hs_ext_npn_str_len, 1, G_MAXUINT8)) {
+                            hf->hf.hs_ext_npn_str_len, 1, UINT8_MAX)) {
             return offset_end;
         }
         offset++;
@@ -6224,10 +7368,10 @@ ssl_dissect_hnd_hello_ext_npn(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     return offset;
 }
 
-static gint
+static int
 ssl_dissect_hnd_hello_ext_reneg_info(ssl_common_dissect_t *hf, tvbuff_t *tvb,
                                      packet_info *pinfo, proto_tree *tree,
-                                     guint32 offset, guint32 offset_end)
+                                     uint32_t offset, uint32_t offset_end)
 {
     /* https://tools.ietf.org/html/rfc5746#section-3.2
      *  struct {
@@ -6236,7 +7380,7 @@ ssl_dissect_hnd_hello_ext_reneg_info(ssl_common_dissect_t *hf, tvbuff_t *tvb,
      *
      */
     proto_tree *reneg_info_tree;
-    guint32     reneg_info_length;
+    uint32_t    reneg_info_length;
 
     reneg_info_tree = proto_tree_add_subtree(tree, tvb, offset, offset_end - offset, hf->ett.hs_ext_reneg_info, NULL, "Renegotiation Info extension");
 
@@ -6255,9 +7399,10 @@ ssl_dissect_hnd_hello_ext_reneg_info(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     return offset;
 }
 
-static gint
+static int
 ssl_dissect_hnd_hello_ext_key_share_entry(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                                          proto_tree *tree, guint32 offset, guint32 offset_end)
+                                          proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                                          const char **group_name_out)
 {
    /* RFC 8446 Section 4.2.8
     *   struct {
@@ -6265,18 +7410,22 @@ ssl_dissect_hnd_hello_ext_key_share_entry(ssl_common_dissect_t *hf, tvbuff_t *tv
     *       opaque key_exchange<1..2^16-1>;
     *   } KeyShareEntry;
     */
-    guint32 key_exchange_length, group;
+    uint32_t key_exchange_length, group;
     proto_tree *ks_tree;
 
     ks_tree = proto_tree_add_subtree(tree, tvb, offset, 4, hf->ett.hs_ext_key_share_ks, NULL, "Key Share Entry");
 
     proto_tree_add_item_ret_uint(ks_tree, hf->hf.hs_ext_key_share_group, tvb, offset, 2, ENC_BIG_ENDIAN, &group);
     offset += 2;
-    proto_item_append_text(ks_tree, ": Group: %s", val_to_str(group, ssl_extension_curves, "Unknown (%u)"));
+    const char *group_name = val_to_str(pinfo->pool, group, ssl_extension_curves, "Unknown (%u)");
+    proto_item_append_text(ks_tree, ": Group: %s", group_name);
+    if (group_name_out) {
+        *group_name_out = !IS_GREASE_TLS(group) ? group_name : NULL;
+    }
 
     /* opaque key_exchange<1..2^16-1> */
     if (!ssl_add_vector(hf, tvb, pinfo, ks_tree, offset, offset_end, &key_exchange_length,
-                        hf->hf.hs_ext_key_share_key_exchange_length, 1, G_MAXUINT16)) {
+                        hf->hf.hs_ext_key_share_key_exchange_length, 1, UINT16_MAX)) {
         return offset_end;  /* Bad (possible truncated) length, skip to end of KeyShare extension. */
     }
     offset += 2;
@@ -6289,16 +7438,18 @@ ssl_dissect_hnd_hello_ext_key_share_entry(ssl_common_dissect_t *hf, tvbuff_t *tv
     return offset;
 }
 
-static gint
+static int
 ssl_dissect_hnd_hello_ext_key_share(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                                    proto_tree *tree, guint32 offset, guint32 offset_end,
-                                    guint8 hnd_type)
+                                    proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                                    uint8_t hnd_type, SslDecryptSession *ssl)
 {
     proto_tree *key_share_tree;
-    guint32 next_offset;
-    guint32 client_shares_length;
+    uint32_t next_offset;
+    uint32_t client_shares_length;
+    uint32_t group;
+    const char *group_name = NULL;
 
-    if (offset_end <= offset) {  /* Check if ext_len == 0 and "overflow" (offset + ext_len) > guint32) */
+    if (offset_end <= offset) {  /* Check if ext_len == 0 and "overflow" (offset + ext_len) > uint32_t) */
         return offset;
     }
 
@@ -6308,24 +7459,37 @@ ssl_dissect_hnd_hello_ext_key_share(ssl_common_dissect_t *hf, tvbuff_t *tvb, pac
         case SSL_HND_CLIENT_HELLO:
             /* KeyShareEntry client_shares<0..2^16-1> */
             if (!ssl_add_vector(hf, tvb, pinfo, key_share_tree, offset, offset_end, &client_shares_length,
-                                hf->hf.hs_ext_key_share_client_length, 0, G_MAXUINT16)) {
+                                hf->hf.hs_ext_key_share_client_length, 0, UINT16_MAX)) {
                 return offset_end;
             }
             offset += 2;
             next_offset = offset + client_shares_length;
+            const char *sep = " ";
             while (offset + 4 <= next_offset) { /* (NamedGroup (2 bytes), key_exchange (1 byte for length, 1 byte minimum data) */
-                offset = ssl_dissect_hnd_hello_ext_key_share_entry(hf, tvb, pinfo, key_share_tree, offset, next_offset);
+                offset = ssl_dissect_hnd_hello_ext_key_share_entry(hf, tvb, pinfo, key_share_tree, offset, next_offset, &group_name);
+                if (group_name) {
+                    proto_item_append_text(tree, "%s%s", sep, group_name);
+                    sep = ", ";
+                }
             }
             if (!ssl_end_vector(hf, tvb, pinfo, key_share_tree, offset, next_offset)) {
                 return next_offset;
             }
         break;
         case SSL_HND_SERVER_HELLO:
-            offset = ssl_dissect_hnd_hello_ext_key_share_entry(hf, tvb, pinfo, key_share_tree, offset, offset_end);
+            if (ssl) {
+                ssl->has_key_share = true;
+            }
+            offset = ssl_dissect_hnd_hello_ext_key_share_entry(hf, tvb, pinfo, key_share_tree, offset, offset_end, &group_name);
+            if (group_name) {
+                proto_item_append_text(tree, " %s", group_name);
+            }
         break;
         case SSL_HND_HELLO_RETRY_REQUEST:
-            proto_tree_add_item(key_share_tree, hf->hf.hs_ext_key_share_selected_group, tvb, offset, 2, ENC_BIG_ENDIAN );
+            proto_tree_add_item_ret_uint(key_share_tree, hf->hf.hs_ext_key_share_selected_group, tvb, offset, 2, ENC_BIG_ENDIAN, &group);
             offset += 2;
+            group_name = val_to_str(pinfo->pool, group, ssl_extension_curves, "Unknown (%u)");
+            proto_item_append_text(tree, " %s", group_name);
         break;
         default: /* no default */
         break;
@@ -6334,10 +7498,10 @@ ssl_dissect_hnd_hello_ext_key_share(ssl_common_dissect_t *hf, tvbuff_t *tvb, pac
     return offset;
 }
 
-static gint
+static int
 ssl_dissect_hnd_hello_ext_pre_shared_key(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                                         proto_tree *tree, guint32 offset, guint32 offset_end,
-                                         guint8 hnd_type)
+                                         proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                                         uint8_t hnd_type, SslDecryptSession *ssl)
 {
     /* RFC 8446 Section 4.2.11
      *  struct {
@@ -6362,25 +7526,25 @@ ssl_dissect_hnd_hello_ext_pre_shared_key(ssl_common_dissect_t *hf, tvbuff_t *tvb
 
     switch (hnd_type){
         case SSL_HND_CLIENT_HELLO: {
-            guint32 identities_length, identities_end, binders_length;
+            uint32_t identities_length, identities_end, binders_length;
 
             /* PskIdentity identities<7..2^16-1> */
             if (!ssl_add_vector(hf, tvb, pinfo, psk_tree, offset, offset_end, &identities_length,
-                                hf->hf.hs_ext_psk_identities_length, 7, G_MAXUINT16)) {
+                                hf->hf.hs_ext_psk_identities_length, 7, UINT16_MAX)) {
                 return offset_end;
             }
             offset += 2;
             identities_end = offset + identities_length;
 
             while (offset < identities_end) {
-                guint32 identity_length;
+                uint32_t identity_length;
                 proto_tree *identity_tree;
 
                 identity_tree = proto_tree_add_subtree(psk_tree, tvb, offset, 4, hf->ett.hs_ext_psk_identity, NULL, "PSK Identity (");
 
                 /* opaque identity<1..2^16-1> */
                 if (!ssl_add_vector(hf, tvb, pinfo, identity_tree, offset, identities_end, &identity_length,
-                                    hf->hf.hs_ext_psk_identity_identity_length, 1, G_MAXUINT16)) {
+                                    hf->hf.hs_ext_psk_identity_identity_length, 1, UINT16_MAX)) {
                     return identities_end;
                 }
                 offset += 2;
@@ -6400,16 +7564,44 @@ ssl_dissect_hnd_hello_ext_pre_shared_key(ssl_common_dissect_t *hf, tvbuff_t *tvb
 
             /* PskBinderEntry binders<33..2^16-1> */
             if (!ssl_add_vector(hf, tvb, pinfo, psk_tree, offset, offset_end, &binders_length,
-                                hf->hf.hs_ext_psk_binders_length, 33, G_MAXUINT16)) {
+                                hf->hf.hs_ext_psk_binders_length, 33, UINT16_MAX)) {
                 return offset_end;
             }
             offset += 2;
 
-            proto_tree_add_item(psk_tree, hf->hf.hs_ext_psk_binders, tvb, offset, binders_length, ENC_NA);
-            offset += binders_length;
+            proto_item *binders_item;
+            proto_tree *binders_tree;
+            binders_item = proto_tree_add_item(psk_tree, hf->hf.hs_ext_psk_binders, tvb, offset, binders_length, ENC_NA);
+            binders_tree = proto_item_add_subtree(binders_item, hf->ett.hs_ext_psk_binders);
+            uint32_t binders_end = offset + binders_length;
+            while (offset < binders_end) {
+                uint32_t binder_length;
+                proto_item *binder_item;
+                proto_tree *binder_tree;
+
+                binder_item = proto_tree_add_item(binders_tree, hf->hf.hs_ext_psk_binder, tvb, offset, 1, ENC_NA);
+                binder_tree = proto_item_add_subtree(binder_item, hf->ett.hs_ext_psk_binder);
+
+                /* opaque PskBinderEntry<32..255>; */
+                if (!ssl_add_vector(hf, tvb, pinfo, binder_tree, offset, binders_end, &binder_length,
+                                    hf->hf.hs_ext_psk_binder_binder_length, 32, 255)) {
+                    return binders_end;
+                }
+                offset += 1;
+                proto_item_append_text(binder_tree, " (length: %u)", binder_length);
+
+                proto_tree_add_item(binder_tree, hf->hf.hs_ext_psk_binder_binder, tvb, offset, binder_length, ENC_BIG_ENDIAN);
+                offset += binder_length;
+
+                proto_item_set_end(binder_item, tvb, offset);
+            }
         }
         break;
         case SSL_HND_SERVER_HELLO: {
+            if (ssl) {
+                ssl_debug_printf("%s found pre_shared_key extension\n", G_STRFUNC);
+                ssl->has_psk = true;
+            }
             proto_tree_add_item(psk_tree, hf->hf.hs_ext_psk_identity_selected, tvb, offset, 2, ENC_BIG_ENDIAN);
             offset += 2;
         }
@@ -6421,10 +7613,10 @@ ssl_dissect_hnd_hello_ext_pre_shared_key(ssl_common_dissect_t *hf, tvbuff_t *tvb
     return offset;
 }
 
-static guint32
+static uint32_t
 ssl_dissect_hnd_hello_ext_early_data(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo _U_,
-                                     proto_tree *tree, guint32 offset, guint32 offset_end _U_,
-                                     guint8 hnd_type, SslDecryptSession *ssl)
+                                     proto_tree *tree, uint32_t offset, uint32_t offset_end _U_,
+                                     uint8_t hnd_type, SslDecryptSession *ssl)
 {
     /* RFC 8446 Section 4.2.10
      *  struct {} Empty;
@@ -6441,7 +7633,7 @@ ssl_dissect_hnd_hello_ext_early_data(ssl_common_dissect_t *hf, tvbuff_t *tvb, pa
         /* Remember that early_data will follow the handshake. */
         if (ssl) {
             ssl_debug_printf("%s found early_data extension\n", G_STRFUNC);
-            ssl->has_early_data = TRUE;
+            ssl->has_early_data = true;
         }
         break;
     case SSL_HND_NEWSESSION_TICKET:
@@ -6454,10 +7646,61 @@ ssl_dissect_hnd_hello_ext_early_data(ssl_common_dissect_t *hf, tvbuff_t *tvb, pa
     return offset;
 }
 
-static gint
+static uint16_t
+tls_try_get_version(bool is_dtls, uint16_t version, uint8_t *draft_version)
+{
+    if (draft_version) {
+        *draft_version = 0;
+    }
+    if (!is_dtls) {
+        uint8_t tls13_draft = extract_tls13_draft_version(version);
+        if (tls13_draft != 0) {
+            /* This is TLS 1.3 (a draft version). */
+            if (draft_version) {
+                *draft_version = tls13_draft;
+            }
+            version = TLSV1DOT3_VERSION;
+        }
+        if (version == 0xfb17 || version == 0xfb1a) {
+            /* Unofficial TLS 1.3 draft version for Facebook fizz. */
+            tls13_draft = (uint8_t)version;
+            if (draft_version) {
+                *draft_version = tls13_draft;
+            }
+            version = TLSV1DOT3_VERSION;
+        }
+    }
+
+    switch (version) {
+    case SSLV3_VERSION:
+    case TLSV1_VERSION:
+    case TLSV1DOT1_VERSION:
+    case TLSV1DOT2_VERSION:
+    case TLSV1DOT3_VERSION:
+    case TLCPV1_VERSION:
+        if (is_dtls)
+            return SSL_VER_UNKNOWN;
+        break;
+
+    case DTLSV1DOT0_VERSION:
+    case DTLSV1DOT0_OPENSSL_VERSION:
+    case DTLSV1DOT2_VERSION:
+    case DTLSV1DOT3_VERSION:
+        if (!is_dtls)
+            return SSL_VER_UNKNOWN;
+        break;
+
+    default: /* invalid version number */
+        return SSL_VER_UNKNOWN;
+    }
+
+    return version;
+}
+
+static int
 ssl_dissect_hnd_hello_ext_supported_versions(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                                             proto_tree *tree, guint32 offset, guint32 offset_end,
-                                             SslSession *session)
+                                             proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                                             SslSession *session, bool is_dtls, ja4_data_t *ja4_data)
 {
 
    /* RFC 8446 Section 4.2.1
@@ -6466,7 +7709,7 @@ ssl_dissect_hnd_hello_ext_supported_versions(ssl_common_dissect_t *hf, tvbuff_t 
     * } SupportedVersions;
     * Note that ServerHello and HelloRetryRequest are handled by the caller.
     */
-    guint32     versions_length, next_offset;
+    uint32_t    versions_length, next_offset;
     /* ProtocolVersion versions<2..254> */
     if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &versions_length,
                         hf->hf.hs_ext_supported_versions_len, 2, 254)) {
@@ -6475,14 +7718,43 @@ ssl_dissect_hnd_hello_ext_supported_versions(ssl_common_dissect_t *hf, tvbuff_t 
     offset++;
     next_offset = offset + versions_length;
 
-    guint version;
-    guint8 draft_version, max_draft_version = 0;
+    unsigned version;
+    unsigned current_version, lowest_version = SSL_VER_UNKNOWN;
+    uint8_t draft_version, max_draft_version = 0;
+    const char *sep = " ";
     while (offset + 2 <= next_offset) {
         proto_tree_add_item_ret_uint(tree, hf->hf.hs_ext_supported_version, tvb, offset, 2, ENC_BIG_ENDIAN, &version);
         offset += 2;
 
-        draft_version = extract_tls13_draft_version(version);
+        if (!IS_GREASE_TLS(version)) {
+            proto_item_append_text(tree, "%s%s", sep, val_to_str(pinfo->pool, version, ssl_versions, "Unknown (0x%04x)"));
+            sep = ", ";
+        }
+
+        current_version = tls_try_get_version(is_dtls, version, &draft_version);
+        if (session->version == SSL_VER_UNKNOWN) {
+            if (lowest_version == SSL_VER_UNKNOWN) {
+                lowest_version = current_version;
+            } else if (current_version != SSL_VER_UNKNOWN) {
+                if (!is_dtls) {
+                    lowest_version = MIN(lowest_version, current_version);
+                } else {
+                    lowest_version = MAX(lowest_version, current_version);
+                }
+            }
+        }
         max_draft_version = MAX(draft_version, max_draft_version);
+        if (ja4_data && !IS_GREASE_TLS(version)) {
+            /* The DTLS version numbers get mapped to "00" for unknown per
+             * JA4 spec, but if JA4 ever does support DTLS we'll probably
+             * need to take the MIN instead of MAX here for DTLS.
+             */
+            ja4_data->max_version = MAX(version, ja4_data->max_version);
+        }
+    }
+    if (session->version == SSL_VER_UNKNOWN && lowest_version != SSL_VER_UNKNOWN) {
+        col_set_str(pinfo->cinfo, COL_PROTOCOL,
+                    val_to_str_const(version, ssl_version_short_names, is_dtls ? "DTLS" : "TLS"));
     }
     if (!ssl_end_vector(hf, tvb, pinfo, tree, offset, next_offset)) {
         offset = next_offset;
@@ -6497,20 +7769,20 @@ ssl_dissect_hnd_hello_ext_supported_versions(ssl_common_dissect_t *hf, tvbuff_t 
     return offset;
 }
 
-static gint
+static int
 ssl_dissect_hnd_hello_ext_cookie(ssl_common_dissect_t *hf, tvbuff_t *tvb,
                                  packet_info *pinfo, proto_tree *tree,
-                                 guint32 offset, guint32 offset_end)
+                                 uint32_t offset, uint32_t offset_end)
 {
     /* RFC 8446 Section 4.2.2
      *  struct {
      *      opaque cookie<1..2^16-1>;
      *  } Cookie;
      */
-    guint32 cookie_length;
+    uint32_t cookie_length;
     /* opaque cookie<1..2^16-1> */
     if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &cookie_length,
-                        hf->hf.hs_ext_cookie_len, 1, G_MAXUINT16)) {
+                        hf->hf.hs_ext_cookie_len, 1, UINT16_MAX)) {
         return offset_end;
     }
     offset += 2;
@@ -6521,9 +7793,9 @@ ssl_dissect_hnd_hello_ext_cookie(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     return offset;
 }
 
-static gint
+static int
 ssl_dissect_hnd_hello_ext_psk_key_exchange_modes(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                                                 proto_tree *tree, guint32 offset, guint32 offset_end)
+                                                 proto_tree *tree, uint32_t offset, uint32_t offset_end)
 {
     /* RFC 8446 Section 4.2.9
      * enum { psk_ke(0), psk_dhe_ke(1), (255) } PskKeyExchangeMode;
@@ -6532,7 +7804,7 @@ ssl_dissect_hnd_hello_ext_psk_key_exchange_modes(ssl_common_dissect_t *hf, tvbuf
      *     PskKeyExchangeMode ke_modes<1..255>;
      * } PskKeyExchangeModes;
      */
-    guint32 ke_modes_length, next_offset;
+    uint32_t ke_modes_length, next_offset;
 
     /* PskKeyExchangeMode ke_modes<1..255> */
     if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &ke_modes_length,
@@ -6550,9 +7822,9 @@ ssl_dissect_hnd_hello_ext_psk_key_exchange_modes(ssl_common_dissect_t *hf, tvbuf
     return offset;
 }
 
-static guint32
+static uint32_t
 ssl_dissect_hnd_hello_ext_certificate_authorities(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                                                  proto_tree *tree, guint32 offset, guint32 offset_end)
+                                                  proto_tree *tree, uint32_t offset, uint32_t offset_end)
 {
     /* RFC 8446 Section 4.2.4
      *  opaque DistinguishedName<1..2^16-1>;
@@ -6563,9 +7835,9 @@ ssl_dissect_hnd_hello_ext_certificate_authorities(ssl_common_dissect_t *hf, tvbu
     return tls_dissect_certificate_authorities(hf, tvb, pinfo, tree, offset, offset_end);
 }
 
-static gint
+static int
 ssl_dissect_hnd_hello_ext_oid_filters(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                                      proto_tree *tree, guint32 offset, guint32 offset_end)
+                                      proto_tree *tree, uint32_t offset, uint32_t offset_end)
 {
     /* RFC 8446 Section 4.2.5
      *  struct {
@@ -6577,19 +7849,19 @@ ssl_dissect_hnd_hello_ext_oid_filters(ssl_common_dissect_t *hf, tvbuff_t *tvb, p
      *  } OIDFilterExtension;
      */
     proto_tree *subtree;
-    guint32     filters_length, oid_length, values_length, value_offset;
+    uint32_t    filters_length, oid_length, values_length, value_offset;
     asn1_ctx_t  asn1_ctx;
     const char *oid, *name;
 
     /* OIDFilter filters<0..2^16-1> */
     if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &filters_length,
-                        hf->hf.hs_ext_psk_ke_modes_length, 0, G_MAXUINT16)) {
+                        hf->hf.hs_ext_psk_ke_modes_length, 0, UINT16_MAX)) {
         return offset_end;
     }
     offset += 2;
     offset_end = offset + filters_length;
 
-    asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
+    asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
 
     while (offset < offset_end) {
         subtree = proto_tree_add_subtree(tree, tvb, offset, offset_end - offset,
@@ -6597,21 +7869,21 @@ ssl_dissect_hnd_hello_ext_oid_filters(ssl_common_dissect_t *hf, tvbuff_t *tvb, p
 
         /* opaque certificate_extension_oid<1..2^8-1> */
         if (!ssl_add_vector(hf, tvb, pinfo, subtree, offset, offset_end, &oid_length,
-                    hf->hf.hs_ext_oid_filters_oid_length, 1, G_MAXUINT8)) {
+                    hf->hf.hs_ext_oid_filters_oid_length, 1, UINT8_MAX)) {
             return offset_end;
         }
         offset++;
-        dissect_ber_object_identifier_str(FALSE, &asn1_ctx, subtree, tvb, offset,
+        dissect_ber_object_identifier_str(false, &asn1_ctx, subtree, tvb, offset,
                                           hf->hf.hs_ext_oid_filters_oid, &oid);
         offset += oid_length;
 
         /* Append OID to tree label */
-        name = oid_resolved_from_string(wmem_packet_scope(), oid);
+        name = oid_resolved_from_string(pinfo->pool, oid);
         proto_item_append_text(subtree, " (%s)", name ? name : oid);
 
         /* opaque certificate_extension_values<0..2^16-1> */
         if (!ssl_add_vector(hf, tvb, pinfo, subtree, offset, offset_end, &values_length,
-                    hf->hf.hs_ext_oid_filters_values_length, 0, G_MAXUINT16)) {
+                    hf->hf.hs_ext_oid_filters_values_length, 0, UINT16_MAX)) {
             return offset_end;
         }
         offset += 2;
@@ -6628,10 +7900,10 @@ ssl_dissect_hnd_hello_ext_oid_filters(ssl_common_dissect_t *hf, tvbuff_t *tvb, p
     return offset;
 }
 
-static gint
+static int
 ssl_dissect_hnd_hello_ext_server_name(ssl_common_dissect_t *hf, tvbuff_t *tvb,
                                       packet_info *pinfo, proto_tree *tree,
-                                      guint32 offset, guint32 offset_end)
+                                      uint32_t offset, uint32_t offset_end)
 {
     /* https://tools.ietf.org/html/rfc6066#section-3
      *
@@ -6653,7 +7925,7 @@ ssl_dissect_hnd_hello_ext_server_name(ssl_common_dissect_t *hf, tvbuff_t *tvb,
      *  } ServerNameList;
      */
     proto_tree *server_name_tree;
-    guint32     list_length, server_name_length, next_offset;
+    uint32_t    list_length, server_name_length, next_offset;
 
     /* The server SHALL include "server_name" extension with empty data. */
     if (offset == offset_end) {
@@ -6664,73 +7936,98 @@ ssl_dissect_hnd_hello_ext_server_name(ssl_common_dissect_t *hf, tvbuff_t *tvb,
 
     /* ServerName server_name_list<1..2^16-1> */
     if (!ssl_add_vector(hf, tvb, pinfo, server_name_tree, offset, offset_end, &list_length,
-                        hf->hf.hs_ext_server_name_list_len, 1, G_MAXUINT16)) {
+                        hf->hf.hs_ext_server_name_list_len, 1, UINT16_MAX)) {
         return offset_end;
     }
     offset += 2;
     next_offset = offset + list_length;
 
     while (offset < next_offset) {
-        proto_tree_add_item(server_name_tree, hf->hf.hs_ext_server_name_type,
-                            tvb, offset, 1, ENC_NA);
+        uint32_t name_type;
+        const char *server_name = NULL;
+        proto_tree_add_item_ret_uint(server_name_tree, hf->hf.hs_ext_server_name_type,
+                                     tvb, offset, 1, ENC_NA, &name_type);
         offset++;
 
         /* opaque HostName<1..2^16-1> */
         if (!ssl_add_vector(hf, tvb, pinfo, server_name_tree, offset, next_offset, &server_name_length,
-                           hf->hf.hs_ext_server_name_len, 1, G_MAXUINT16)) {
+                           hf->hf.hs_ext_server_name_len, 1, UINT16_MAX)) {
             return next_offset;
         }
         offset += 2;
 
-        proto_tree_add_item(server_name_tree, hf->hf.hs_ext_server_name,
-                            tvb, offset, server_name_length, ENC_ASCII|ENC_NA);
+        proto_tree_add_item_ret_string(server_name_tree, hf->hf.hs_ext_server_name,
+                                       tvb, offset, server_name_length, ENC_ASCII|ENC_NA,
+                                       pinfo->pool, (const uint8_t**)&server_name);
         offset += server_name_length;
+        // Each type must only occur once, so we don't check for duplicates.
+        if (name_type == 0) {
+            proto_item_append_text(tree, " name=%s", server_name);
+            col_append_fstr(pinfo->cinfo, COL_INFO, " (SNI=%s)", server_name);
+
+            if (gbl_resolv_flags.handshake_sni_addr_resolution) {
+                // Client Hello: Client (Src) -> Server (Dst)
+                switch (PINFO_DST(pinfo)->type) {
+                    case AT_IPv4:
+                        if (PINFO_DST(pinfo)->len == sizeof(uint32_t)) {
+                            /* The address may point to unaligned frame data. */
+                            uint32_t addr;
+                            memcpy(&addr, PINFO_DST(pinfo)->data, sizeof addr);
+                            add_ipv4_name(addr, server_name, false);
+                        }
+                        break;
+                    case AT_IPv6:
+                        if (PINFO_DST(pinfo)->len == sizeof(ws_in6_addr)) {
+                            add_ipv6_name(PINFO_DST(pinfo)->data, server_name, false);
+                        }
+                        break;
+                }
+            }
+        }
     }
     return offset;
 }
 
-static gint
+static int
 ssl_dissect_hnd_hello_ext_session_ticket(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                                      proto_tree *tree, guint32 offset, guint32 offset_end, guint8 hnd_type, SslDecryptSession *ssl)
+                                      proto_tree *tree, uint32_t offset, uint32_t offset_end, uint8_t hnd_type, SslDecryptSession *ssl)
 {
-    guint       ext_len = offset_end - offset;
+    unsigned    ext_len = offset_end - offset;
     if (hnd_type == SSL_HND_CLIENT_HELLO && ssl && ext_len != 0) {
         tvb_ensure_bytes_exist(tvb, offset, ext_len);
         /* Save the Session Ticket such that it can be used as identifier for
          * restoring a previous Master Secret (in ChangeCipherSpec) */
-        ssl->session_ticket.data = (guchar*)wmem_realloc(wmem_file_scope(),
+        ssl->session_ticket.data = (unsigned char*)wmem_realloc(wmem_file_scope(),
                                     ssl->session_ticket.data, ext_len);
         ssl->session_ticket.data_len = ext_len;
         tvb_memcpy(tvb,ssl->session_ticket.data, offset, ext_len);
     }
-    proto_tree_add_bytes_format(tree, hf->hf.hs_ext_data,
-                                tvb, offset, ext_len, NULL,
-                                "Data (%u byte%s)",
-                                ext_len, plurality(ext_len, "", "s"));
+    proto_tree_add_item(tree, hf->hf.hs_ext_session_ticket,
+                        tvb, offset, ext_len, ENC_NA);
     return offset + ext_len;
 }
 
-static gint
+static int
 ssl_dissect_hnd_hello_ext_cert_type(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                                    proto_tree *tree, guint32 offset, guint32 offset_end,
-                                    guint8 hnd_type, guint16 ext_type, SslSession *session)
+                                    proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                                    uint8_t hnd_type, uint16_t ext_type, SslSession *session)
 {
-    guint8      cert_list_length;
-    guint8      cert_type;
+    uint8_t     cert_list_length;
+    uint8_t     cert_type;
     proto_tree *cert_list_tree;
     proto_item *ti;
 
     switch(hnd_type){
     case SSL_HND_CLIENT_HELLO:
-        cert_list_length = tvb_get_guint8(tvb, offset);
+        cert_list_length = tvb_get_uint8(tvb, offset);
         proto_tree_add_item(tree, hf->hf.hs_ext_cert_types_len,
                             tvb, offset, 1, ENC_BIG_ENDIAN);
         offset += 1;
-        if (offset_end - offset != (guint32)cert_list_length)
+        if (offset_end - offset != (uint32_t)cert_list_length)
             return offset;
 
         ti = proto_tree_add_item(tree, hf->hf.hs_ext_cert_types, tvb, offset,
-                                 cert_list_length, cert_list_length);
+                                 cert_list_length, ENC_NA);
         proto_item_append_text(ti, " (%d)", cert_list_length);
 
         /* make this a subtree */
@@ -6747,7 +8044,7 @@ ssl_dissect_hnd_hello_ext_cert_type(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     case SSL_HND_SERVER_HELLO:
     case SSL_HND_ENCRYPTED_EXTENSIONS:
     case SSL_HND_CERTIFICATE:
-        cert_type = tvb_get_guint8(tvb, offset);
+        cert_type = tvb_get_uint8(tvb, offset);
         proto_tree_add_item(tree, hf->hf.hs_ext_cert_type, tvb, offset, 1, ENC_BIG_ENDIAN);
         offset += 1;
         if (ext_type == SSL_HND_HELLO_EXT_CERT_TYPE || ext_type == SSL_HND_HELLO_EXT_CLIENT_CERT_TYPE) {
@@ -6764,12 +8061,12 @@ ssl_dissect_hnd_hello_ext_cert_type(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     return offset;
 }
 
-static guint32
+static uint32_t
 ssl_dissect_hnd_hello_ext_compress_certificate(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                                                    proto_tree *tree, guint32 offset, guint32 offset_end,
-                                                    guint8 hnd_type, SslDecryptSession *ssl _U_)
+                                                    proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                                                    uint8_t hnd_type, SslDecryptSession *ssl _U_)
 {
-    guint32 compress_certificate_algorithms_length, next_offset;
+    uint32_t compress_certificate_algorithms_length, next_offset;
 
     /* https://tools.ietf.org/html/draft-ietf-tls-certificate-compression-03#section-3.0
      * enum {
@@ -6787,7 +8084,7 @@ ssl_dissect_hnd_hello_ext_compress_certificate(ssl_common_dissect_t *hf, tvbuff_
     case SSL_HND_CERT_REQUEST:
         /* CertificateCompressionAlgorithm algorithms<1..2^8-1>;*/
         if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &compress_certificate_algorithms_length,
-                            hf->hf.hs_ext_compress_certificate_algorithms_length, 1, G_MAXUINT8-1)) {
+                            hf->hf.hs_ext_compress_certificate_algorithms_length, 1, UINT8_MAX-1)) {
             return offset_end;
         }
         offset += 1;
@@ -6806,13 +8103,80 @@ ssl_dissect_hnd_hello_ext_compress_certificate(ssl_common_dissect_t *hf, tvbuff_
     return offset;
 }
 
-static guint32
-ssl_dissect_hnd_hello_ext_quic_transport_parameters(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                                                    proto_tree *tree, guint32 offset, guint32 offset_end,
-                                                    guint8 hnd_type _U_, SslDecryptSession *ssl _U_)
+static uint32_t
+ssl_dissect_hnd_hello_ext_token_binding(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
+                                        proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                                        uint8_t hnd_type, SslDecryptSession *ssl _U_)
 {
-    gboolean use_varint_encoding = TRUE;    // Whether this is draft -27 or newer.
-    guint32 next_offset;
+   uint32_t key_parameters_length, next_offset;
+   proto_item *p_ti;
+   proto_tree *p_tree;
+
+   /* RFC 8472
+    *
+    * struct {
+    *     uint8 major;
+    *     uint8 minor;
+    * } TB_ProtocolVersion;
+    *
+    * enum {
+    *     rsa2048_pkcs1.5(0), rsa2048_pss(1), ecdsap256(2), (255)
+    * } TokenBindingKeyParameters;
+    *
+    * struct {
+    *     TB_ProtocolVersion token_binding_version;
+    *     TokenBindingKeyParameters key_parameters_list<1..2^8-1>
+    * } TokenBindingParameters;
+    */
+
+    switch (hnd_type) {
+    case SSL_HND_CLIENT_HELLO:
+    case SSL_HND_SERVER_HELLO:
+        proto_tree_add_item(tree, hf->hf.hs_ext_token_binding_version_major, tvb, offset, 1, ENC_BIG_ENDIAN);
+        offset += 1;
+        proto_tree_add_item(tree, hf->hf.hs_ext_token_binding_version_minor, tvb, offset, 1, ENC_BIG_ENDIAN);
+        offset += 1;
+
+        if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &key_parameters_length,
+                            hf->hf.hs_ext_token_binding_key_parameters_length, 1, UINT8_MAX)) {
+            return offset_end;
+        }
+        offset += 1;
+        next_offset = offset + key_parameters_length;
+
+        p_ti = proto_tree_add_none_format(tree,
+                                          hf->hf.hs_ext_token_binding_key_parameters,
+                                          tvb, offset, key_parameters_length,
+                                          "Key parameters identifiers (%d identifier%s)",
+                                          key_parameters_length,
+                                          plurality(key_parameters_length, "", "s"));
+        p_tree = proto_item_add_subtree(p_ti, hf->ett.hs_ext_token_binding_key_parameters);
+
+        while (offset < next_offset) {
+            proto_tree_add_item(p_tree, hf->hf.hs_ext_token_binding_key_parameter,
+                                tvb, offset, 1, ENC_BIG_ENDIAN);
+            offset += 1;
+        }
+
+        if (!ssl_end_vector(hf, tvb, pinfo, p_tree, offset, next_offset)) {
+            offset = next_offset;
+        }
+
+        break;
+    default:
+        break;
+    }
+
+    return offset;
+}
+
+static uint32_t
+ssl_dissect_hnd_hello_ext_quic_transport_parameters(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
+                                                    proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                                                    uint8_t hnd_type, SslDecryptSession *ssl _U_)
+{
+    bool use_varint_encoding = true;    // Whether this is draft -27 or newer.
+    uint32_t next_offset;
 
     /* https://tools.ietf.org/html/draft-ietf-quic-transport-25#section-18
      *
@@ -6836,21 +8200,21 @@ ssl_dissect_hnd_hello_ext_quic_transport_parameters(ssl_common_dissect_t *hf, tv
      */
 
     if (offset_end - offset >= 6 &&
-            2 + (guint)tvb_get_ntohs(tvb, offset) == offset_end - offset &&
-            6 + (guint)tvb_get_ntohs(tvb, offset + 4) <= offset_end - offset) {
+            2 + (unsigned)tvb_get_ntohs(tvb, offset) == offset_end - offset &&
+            6 + (unsigned)tvb_get_ntohs(tvb, offset + 4) <= offset_end - offset) {
         // Assume encoding of Transport Parameters draft -26 or older with at
         // least one transport parameter that has a valid length.
-        use_varint_encoding = FALSE;
+        use_varint_encoding = false;
     }
 
     if (use_varint_encoding) {
         next_offset = offset_end;
     } else {
-        guint32 quic_length;
+        uint32_t quic_length;
         // Assume draft -26 or earlier.
         /* TransportParameter TransportParameters<0..2^16-1>; */
         if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &quic_length,
-                            hf->hf.hs_ext_quictp_len, 0, G_MAXUINT16)) {
+                            hf->hf.hs_ext_quictp_len, 0, UINT16_MAX)) {
             return offset_end;
         }
         offset += 2;
@@ -6858,28 +8222,28 @@ ssl_dissect_hnd_hello_ext_quic_transport_parameters(ssl_common_dissect_t *hf, tv
     }
 
     while (offset < next_offset) {
-        guint32 parameter_type;
-        guint32 parameter_length;
+        uint64_t parameter_type;     /* 62-bit space */
+        uint32_t parameter_length;
         proto_tree *parameter_tree;
-        guint32 parameter_end_offset;
-        guint64 value;
-        guint32 len = 0;
+        uint32_t parameter_end_offset;
+        uint64_t value;
+        uint32_t i;
+        unsigned len = 0;
 
-        parameter_tree = proto_tree_add_subtree(tree, tvb, offset, 4, hf->ett.hs_ext_quictp_parameter,
+        parameter_tree = proto_tree_add_subtree(tree, tvb, offset, 2, hf->ett.hs_ext_quictp_parameter,
                                                 NULL, "Parameter");
         /* TransportParameter ID and Length. */
         if (use_varint_encoding) {
-            guint64 parameter_type64, parameter_length64;
-            guint32 type_len = 0;
+            uint64_t parameter_length64;
+            unsigned type_len = 0;
 
             proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_type,
-                                           tvb, offset, -1, ENC_VARINT_QUIC, &parameter_type64, &type_len);
-            parameter_type = (guint32)parameter_type64;
+                                           tvb, offset, -1, ENC_VARINT_QUIC, &parameter_type, &type_len);
             offset += type_len;
 
             proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_len,
                                            tvb, offset, -1, ENC_VARINT_QUIC, &parameter_length64, &len);
-            parameter_length = (guint32)parameter_length64;
+            parameter_length = (uint32_t)parameter_length64;
             offset += len;
 
             proto_item_set_len(parameter_tree, type_len + len + parameter_length);
@@ -6891,7 +8255,7 @@ ssl_dissect_hnd_hello_ext_quic_transport_parameters(ssl_common_dissect_t *hf, tv
 
             /* opaque value<0..2^16-1> */
             if (!ssl_add_vector(hf, tvb, pinfo, parameter_tree, offset, next_offset, &parameter_length,
-                                hf->hf.hs_ext_quictp_parameter_len_old, 0, G_MAXUINT16)) {
+                                hf->hf.hs_ext_quictp_parameter_len_old, 0, UINT16_MAX)) {
                 return next_offset;
             }
             offset += 2;
@@ -6899,77 +8263,80 @@ ssl_dissect_hnd_hello_ext_quic_transport_parameters(ssl_common_dissect_t *hf, tv
             proto_item_set_len(parameter_tree, 4 + parameter_length);
         }
 
-        /* GREASE? https://tools.ietf.org/html/draft-ietf-quic-transport-27#section-18.1 */
-        if (((parameter_type - 27) % 31) == 0) {
+        if (IS_GREASE_QUIC(parameter_type)) {
             proto_item_append_text(parameter_tree, ": GREASE");
         } else {
-            proto_item_append_text(parameter_tree, ": %s", val_to_str(parameter_type, quic_transport_parameter_id, "Unknown"));
+            proto_item_append_text(parameter_tree, ": %s", val64_to_str_wmem(pinfo->pool, parameter_type, quic_transport_parameter_id, "Unknown 0x%04x"));
         }
 
         proto_item_append_text(parameter_tree, " (len=%u)", parameter_length);
         parameter_end_offset = offset + parameter_length;
 
-        proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_value,
-                            tvb, offset, parameter_length, ENC_NA);
+        /* Omit the value field if the parameter's length is 0. */
+        if (parameter_length != 0) {
+            proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_value,
+                                tvb, offset, parameter_length, ENC_NA);
+        }
 
         switch (parameter_type) {
-            case SSL_HND_QUIC_TP_ORIGINAL_CONNECTION_ID:
-                proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_ocid,
+            case SSL_HND_QUIC_TP_ORIGINAL_DESTINATION_CONNECTION_ID:
+                proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_original_destination_connection_id,
                                     tvb, offset, parameter_length, ENC_NA);
                 offset += parameter_length;
             break;
             case SSL_HND_QUIC_TP_MAX_IDLE_TIMEOUT:
                 proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_max_idle_timeout,
                                                tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
-                proto_item_append_text(parameter_tree, " %" G_GINT64_MODIFIER "u ms", value);
+                proto_item_append_text(parameter_tree, " %" PRIu64 " ms", value);
                 offset += len;
             break;
             case SSL_HND_QUIC_TP_STATELESS_RESET_TOKEN:
                 proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_stateless_reset_token,
                                     tvb, offset, 16, ENC_BIG_ENDIAN);
+                quic_add_stateless_reset_token(pinfo, tvb, offset, NULL);
                 offset += 16;
             break;
-            case SSL_HND_QUIC_TP_MAX_PACKET_SIZE:
-                proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_max_packet_size,
+            case SSL_HND_QUIC_TP_MAX_UDP_PAYLOAD_SIZE:
+                proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_max_udp_payload_size,
                                                tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
-                proto_item_append_text(parameter_tree, " %" G_GINT64_MODIFIER "u", value);
+                proto_item_append_text(parameter_tree, " %" PRIu64, value);
                 /*TODO display expert info about invalid value (< 1252 or >65527) ? */
                 offset += len;
             break;
             case SSL_HND_QUIC_TP_INITIAL_MAX_DATA:
                 proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_initial_max_data,
                                                tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
-                proto_item_append_text(parameter_tree, " %" G_GINT64_MODIFIER "u", value);
+                proto_item_append_text(parameter_tree, " %" PRIu64, value);
                 offset += len;
             break;
             case SSL_HND_QUIC_TP_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL:
                 proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_initial_max_stream_data_bidi_local,
                                                tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
-                proto_item_append_text(parameter_tree, " %" G_GINT64_MODIFIER "u", value);
+                proto_item_append_text(parameter_tree, " %" PRIu64, value);
                 offset += len;
             break;
             case SSL_HND_QUIC_TP_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE:
                 proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_initial_max_stream_data_bidi_remote,
                                                tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
-                proto_item_append_text(parameter_tree, " %" G_GINT64_MODIFIER "u", value);
+                proto_item_append_text(parameter_tree, " %" PRIu64, value);
                 offset += len;
             break;
             case SSL_HND_QUIC_TP_INITIAL_MAX_STREAM_DATA_UNI:
                 proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_initial_max_stream_data_uni,
                                                tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
-                proto_item_append_text(parameter_tree, " %" G_GINT64_MODIFIER "u", value);
+                proto_item_append_text(parameter_tree, " %" PRIu64, value);
                 offset += len;
             break;
             case SSL_HND_QUIC_TP_INITIAL_MAX_STREAMS_UNI:
                 proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_initial_max_streams_uni,
                                                tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
-                proto_item_append_text(parameter_tree, " %" G_GINT64_MODIFIER "u", value);
+                proto_item_append_text(parameter_tree, " %" PRIu64, value);
                 offset += len;
             break;
             case SSL_HND_QUIC_TP_INITIAL_MAX_STREAMS_BIDI:
                 proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_initial_max_streams_bidi,
                                                tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
-                proto_item_append_text(parameter_tree, " %" G_GINT64_MODIFIER "u", value);
+                proto_item_append_text(parameter_tree, " %" PRIu64, value);
                 offset += len;
             break;
             case SSL_HND_QUIC_TP_ACK_DELAY_EXPONENT:
@@ -6981,14 +8348,15 @@ ssl_dissect_hnd_hello_ext_quic_transport_parameters(ssl_common_dissect_t *hf, tv
             case SSL_HND_QUIC_TP_MAX_ACK_DELAY:
                 proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_max_ack_delay,
                                                tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
-                proto_item_append_text(parameter_tree, " %" G_GINT64_MODIFIER "u", value);
+                proto_item_append_text(parameter_tree, " %" PRIu64, value);
                 offset += len;
             break;
             case SSL_HND_QUIC_TP_DISABLE_ACTIVE_MIGRATION:
                 /* No Payload */
             break;
             case SSL_HND_QUIC_TP_PREFERRED_ADDRESS: {
-                guint32 connectionid_length;
+                uint32_t connectionid_length;
+                quic_cid_t cid;
 
                 proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_pa_ipv4address,
                                     tvb, offset, 4, ENC_BIG_ENDIAN);
@@ -7002,8 +8370,14 @@ ssl_dissect_hnd_hello_ext_quic_transport_parameters(ssl_common_dissect_t *hf, tv
                 proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_pa_ipv6port,
                                     tvb, offset, 2, ENC_BIG_ENDIAN);
                 offset += 2;
+                /* XXX - Should we add these addresses and ports as addresses that the client
+                 * is allowed / expected to migrate the server address to? Right now we don't
+                 * enforce that (see RFC 9000 Section 9, which implies that while the client
+                 * can migrate to whatever address it wants, it can only migrate the server
+                 * address to the Server's Preferred Address as in 9.6. Also Issue #20165.)
+                 */
 
-                if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &connectionid_length,
+                if (!ssl_add_vector(hf, tvb, pinfo, parameter_tree, offset, offset_end, &connectionid_length,
                                     hf->hf.hs_ext_quictp_parameter_pa_connectionid_length, 0, 20)) {
                     break;
                 }
@@ -7011,38 +8385,203 @@ ssl_dissect_hnd_hello_ext_quic_transport_parameters(ssl_common_dissect_t *hf, tv
 
                 proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_pa_connectionid,
                                     tvb, offset, connectionid_length, ENC_NA);
+                if (connectionid_length >= 1 && connectionid_length <= QUIC_MAX_CID_LENGTH) {
+                    cid.len = connectionid_length;
+                    // RFC 9000 5.1.1 "If the preferred_address transport
+                    // parameter is sent, the sequence number of the supplied
+                    // connection ID is 1."
+                    cid.seq_num = 1;
+                    // Multipath draft-07 "Also, the Path Identifier for the
+                    // connection ID specified in the "preferred address"
+                    // transport parameter is 0."
+                    cid.path_id = 0;
+                    tvb_memcpy(tvb, cid.cid, offset, connectionid_length);
+                    quic_add_connection(pinfo, &cid);
+                }
                 offset += connectionid_length;
 
                 proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_pa_statelessresettoken,
                                     tvb, offset, 16, ENC_NA);
+                if (connectionid_length >= 1 && connectionid_length <= QUIC_MAX_CID_LENGTH) {
+                    quic_add_stateless_reset_token(pinfo, tvb, offset, &cid);
+                }
                 offset += 16;
             }
             break;
             case SSL_HND_QUIC_TP_ACTIVE_CONNECTION_ID_LIMIT:
                 proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_active_connection_id_limit,
                                                tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
-                proto_item_append_text(parameter_tree, " %" G_GINT64_MODIFIER "u", value);
+                proto_item_append_text(parameter_tree, " %" PRIu64, value);
                 offset += len;
+            break;
+            case SSL_HND_QUIC_TP_INITIAL_SOURCE_CONNECTION_ID:
+                proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_initial_source_connection_id,
+                                    tvb, offset, parameter_length, ENC_NA);
+                offset += parameter_length;
+            break;
+            case SSL_HND_QUIC_TP_RETRY_SOURCE_CONNECTION_ID:
+                proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_retry_source_connection_id,
+                                    tvb, offset, parameter_length, ENC_NA);
+                offset += parameter_length;
             break;
             case SSL_HND_QUIC_TP_MAX_DATAGRAM_FRAME_SIZE:
                 proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_max_datagram_frame_size,
                                                tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
-                proto_item_append_text(parameter_tree, " %" G_GINT64_MODIFIER "u", value);
+                proto_item_append_text(parameter_tree, " %" PRIu64, value);
+                offset += len;
+            break;
+            case SSL_HND_QUIC_TP_CIBIR_ENCODING:
+                proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_cibir_encoding_length,
+                                               tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
+                proto_item_append_text(parameter_tree, " Length: %" PRIu64, value);
+                offset += len;
+                proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_cibir_encoding_offset,
+                                               tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
+                proto_item_append_text(parameter_tree, ", Offset: %" PRIu64, value);
                 offset += len;
             break;
             case SSL_HND_QUIC_TP_LOSS_BITS:
-                proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_loss_bits,
-                                    tvb, offset, 1, ENC_BIG_ENDIAN);
+                proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_loss_bits,
+                                               tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
+                if (len > 0) {
+                    quic_add_loss_bits(pinfo, value);
+                }
                 offset += 1;
             break;
+            case SSL_HND_QUIC_TP_ADDRESS_DISCOVERY:
+                proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_address_discovery,
+                                               tvb, offset, -1, ENC_VARINT_QUIC, NULL, &len);
+                offset += len;
+            break;
+            case SSL_HND_QUIC_TP_MIN_ACK_DELAY_OLD:
+            case SSL_HND_QUIC_TP_MIN_ACK_DELAY_DRAFT_V1:
+            case SSL_HND_QUIC_TP_MIN_ACK_DELAY_DRAFT05:
             case SSL_HND_QUIC_TP_MIN_ACK_DELAY:
                 proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_min_ack_delay,
                                                tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
-                proto_item_append_text(parameter_tree, " %" G_GINT64_MODIFIER "u", value);
+                proto_item_append_text(parameter_tree, " %" PRIu64, value);
                 offset += len;
+            break;
+            case SSL_HND_QUIC_TP_GOOGLE_USER_AGENT:
+                proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_google_user_agent_id,
+                                    tvb, offset, parameter_length, ENC_ASCII|ENC_NA);
+                offset += parameter_length;
+            break;
+            case SSL_HND_QUIC_TP_GOOGLE_KEY_UPDATE_NOT_YET_SUPPORTED:
+                proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_google_key_update_not_yet_supported,
+                                    tvb, offset, parameter_length, ENC_NA);
+                offset += parameter_length;
+            break;
+            case SSL_HND_QUIC_TP_GOOGLE_QUIC_VERSION:
+                proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_google_quic_version,
+                                    tvb, offset, 4, ENC_BIG_ENDIAN);
+                offset += 4;
+                if (hnd_type == SSL_HND_ENCRYPTED_EXTENSIONS) { /* From server */
+                    uint32_t versions_length;
+
+                    proto_tree_add_item_ret_uint(parameter_tree, hf->hf.hs_ext_quictp_parameter_google_supported_versions_length,
+                                                 tvb, offset, 1, ENC_NA, &versions_length);
+                    offset += 1;
+                    for (i = 0; i < versions_length / 4; i++) {
+                        quic_proto_tree_add_version(tvb, parameter_tree,
+                                                    hf->hf.hs_ext_quictp_parameter_google_supported_version, offset);
+                        offset += 4;
+                    }
+                }
+            break;
+            case SSL_HND_QUIC_TP_GOOGLE_INITIAL_RTT:
+                proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_google_initial_rtt,
+                                               tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
+                proto_item_append_text(parameter_tree, " %" PRIu64 " us", value);
+                offset += len;
+            break;
+            case SSL_HND_QUIC_TP_GOOGLE_SUPPORT_HANDSHAKE_DONE:
+                proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_google_support_handshake_done,
+                                    tvb, offset, parameter_length, ENC_NA);
+                offset += parameter_length;
+            break;
+            case SSL_HND_QUIC_TP_GOOGLE_QUIC_PARAMS:
+                /* This field was used for non-standard Google-specific parameters encoded as a
+                 * Google QUIC_CRYPTO CHLO and it has been replaced (version >= T051) by individual
+                 * parameters. Report it as a bytes blob... */
+                proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_google_quic_params,
+                                    tvb, offset, parameter_length, ENC_NA);
+                /* ... and try decoding it: not sure what the first 4 bytes are (but they seems to be always 0) */
+                proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_google_quic_params_unknown_field,
+                                    tvb, offset, 4, ENC_NA);
+                dissect_gquic_tags(tvb, pinfo, parameter_tree, offset + 4);
+                offset += parameter_length;
+            break;
+            case SSL_HND_QUIC_TP_GOOGLE_CONNECTION_OPTIONS:
+                proto_tree_add_item(parameter_tree, hf->hf.hs_ext_quictp_parameter_google_connection_options,
+                                    tvb, offset, parameter_length, ENC_NA);
+                offset += parameter_length;
             break;
             case SSL_HND_QUIC_TP_ENABLE_TIME_STAMP:
                 /* No Payload */
+            break;
+            case SSL_HND_QUIC_TP_ENABLE_TIME_STAMP_V2:
+                proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_enable_time_stamp_v2,
+                                               tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
+                offset += parameter_length;
+            break;
+            case SSL_HND_QUIC_TP_VERSION_INFORMATION_DRAFT:
+            case SSL_HND_QUIC_TP_VERSION_INFORMATION:
+                quic_proto_tree_add_version(tvb, parameter_tree,
+                                            hf->hf.hs_ext_quictp_parameter_chosen_version, offset);
+                offset += 4;
+                for (i = 4; i < parameter_length; i += 4) {
+                    quic_proto_tree_add_version(tvb, parameter_tree,
+                                                hf->hf.hs_ext_quictp_parameter_other_version, offset);
+                    offset += 4;
+                }
+            break;
+            case SSL_HND_QUIC_TP_GREASE_QUIC_BIT:
+                /* No Payload */
+                quic_add_grease_quic_bit(pinfo);
+            break;
+            case SSL_HND_QUIC_TP_FACEBOOK_PARTIAL_RELIABILITY:
+                proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_facebook_partial_reliability,
+                                               tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
+                offset += parameter_length;
+            break;
+            case SSL_HND_QUIC_TP_ENABLE_MULTIPATH_DRAFT04:
+                proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_enable_multipath,
+                                               tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
+                if (value == 1) {
+                    quic_add_multipath(pinfo, QUIC_MP_NO_PATH_ID);
+                }
+                offset += parameter_length;
+            break;
+            case SSL_HND_QUIC_TP_ENABLE_MULTIPATH_DRAFT05:
+            case SSL_HND_QUIC_TP_ENABLE_MULTIPATH:
+                /* No Payload */
+                quic_add_multipath(pinfo, QUIC_MP_NO_PATH_ID);
+            break;
+            case SSL_HND_QUIC_TP_INITIAL_MAX_PATHS:
+                proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_initial_max_paths,
+                                               tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
+                if (value > 1) {
+                    quic_add_multipath(pinfo, QUIC_MP_PATH_ID);
+                }
+                /* multipath draft-07: "The value of the initial_max_paths
+                 * parameter MUST be at least 2." TODO: Expert Info? */
+                offset += parameter_length;
+            break;
+            case SSL_HND_QUIC_TP_INITIAL_MAX_PATH_ID_DRAFT09:
+            case SSL_HND_QUIC_TP_INITIAL_MAX_PATH_ID_DRAFT11:
+            case SSL_HND_QUIC_TP_INITIAL_MAX_PATH_ID_DRAFT12:
+            case SSL_HND_QUIC_TP_INITIAL_MAX_PATH_ID_DRAFT13:
+            case SSL_HND_QUIC_TP_INITIAL_MAX_PATH_ID:
+                proto_tree_add_item_ret_varint(parameter_tree, hf->hf.hs_ext_quictp_parameter_initial_max_path_id,
+                                               tvb, offset, -1, ENC_VARINT_QUIC, &value, &len);
+                /* multipath draft-09 and later: "If an endpoint receives an
+                * initial_max_path_id transport parameter with value 0, the
+                * peer aims to enable the multipath extension without allowing
+                * extra paths immediately."
+                */
+                quic_add_multipath(pinfo, QUIC_MP_PATH_ID);
+                offset += parameter_length;
             break;
             default:
                 offset += parameter_length;
@@ -7059,19 +8598,21 @@ ssl_dissect_hnd_hello_ext_quic_transport_parameters(ssl_common_dissect_t *hf, tv
     return offset;
 }
 
-static gint
-ssl_dissect_hnd_hello_common(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                             proto_tree *tree, guint32 offset,
+typedef struct tls_ech_confirm {
+    tvbuff_t *confirm_tvb;
+    proto_item *parent_item;
+} tls_ech_confirm_t;
+
+static int
+ssl_dissect_hnd_hello_common(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
+                             proto_tree *tree, uint32_t offset,
                              SslSession *session, SslDecryptSession *ssl,
-                             gboolean from_server, gboolean is_hrr)
+                             bool from_server, bool is_hrr)
 {
-    guint8       sessid_length;
+    uint8_t      sessid_length;
     proto_tree  *rnd_tree;
     proto_tree  *ti_rnd;
-    guint8       draft_version = session->tls13_draft_version;
-
-    /* Prepare for renegotiation by resetting the state. */
-    ssl_reset_session(session, ssl, !from_server);
+    uint8_t      draft_version = session->tls13_draft_version;
 
     if (ssl) {
         StringInfo *rnd;
@@ -7089,11 +8630,20 @@ ssl_dissect_hnd_hello_common(ssl_common_dissect_t *hf, tvbuff_t *tvb,
             ssl->state |= SSL_CLIENT_RANDOM;
         ssl_debug_printf("%s found %s RANDOM -> state 0x%02X\n", G_STRFUNC,
                 from_server ? "SERVER" : "CLIENT", ssl->state);
+
+        if (is_hrr) {
+            ssl->state |= SSL_HELLO_RETRY_REQUEST;
+        }
+    }
+
+    if (!from_server && session->client_random.data_len == 0) {
+        session->client_random.data_len = 32;
+        tvb_memcpy(tvb, session->client_random.data, offset, 32);
     }
 
     ti_rnd = proto_tree_add_item(tree, hf->hf.hs_random, tvb, offset, 32, ENC_NA);
 
-    if (session->version != TLSV1DOT3_VERSION) { /* No time on first bytes random with TLS 1.3 */
+    if ((session->version != TLSV1DOT3_VERSION) && (session->version != DTLSV1DOT3_VERSION)) { /* No time on first bytes random with TLS 1.3 */
 
         rnd_tree = proto_item_add_subtree(ti_rnd, hf->ett.hs_random);
         /* show the time */
@@ -7108,6 +8658,22 @@ ssl_dissect_hnd_hello_common(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     } else {
         if (is_hrr) {
             proto_item_append_text(ti_rnd, " (HelloRetryRequest magic)");
+        } else if (from_server && (session->ech || (ssl && ssl->ech_transcript.data_len))) {
+            /* We can't calculate the transcript hash until we have the Cipher
+             * Suite, which comes later, so save this so we can show it in the
+             * tree on the first pass. */
+            tls_ech_confirm_t *ech_confirm = wmem_new(pinfo->pool, tls_ech_confirm_t);
+            ech_confirm->parent_item = ti_rnd;
+            ech_confirm->confirm_tvb = tvb_new_subset_length(tvb, offset + 24, 8);
+            /* We can use a hf id instead of a proto id (they're allocated from
+             * the same pool and the latter are just a subset of the former),
+             * which is convenient as we don't seem to store the proto id (TLS v
+             * DTLS) in ssl_common_dissect_t or anywhere else. Arguably it
+             * relies on undocumented behavior, though using it as the key too
+             * means that the chance of collision is ~zero even if behavior
+             * changes.
+             */
+            p_add_proto_data(pinfo->pool, pinfo, hf->hf.hs_ech_confirm, hf->hf.hs_ech_confirm, ech_confirm);
         }
 
         offset += 32;
@@ -7116,16 +8682,17 @@ ssl_dissect_hnd_hello_common(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     /* No Session ID with TLS 1.3 on Server Hello before draft -22 */
     if (from_server == 0 || !(session->version == TLSV1DOT3_VERSION && draft_version > 0 && draft_version < 22)) {
         /* show the session id (length followed by actual Session ID) */
-        sessid_length = tvb_get_guint8(tvb, offset);
+        sessid_length = tvb_get_uint8(tvb, offset);
         proto_tree_add_item(tree, hf->hf.hs_session_id_len,
                 tvb, offset, 1, ENC_BIG_ENDIAN);
         offset++;
 
         if (ssl) {
-            /* save the authorative SID for later use in ChangeCipherSpec.
+            /* save the authoritative SID for later use in ChangeCipherSpec.
              * (D)TLS restricts the SID to 32 chars, it does not make sense to
-             * save more, so ignore larger ones. */
-            if (from_server && sessid_length <= 32) {
+             * save more, so ignore larger ones. To support ECH, also save
+             * the SID from the ClientHelloOuter. */
+            if (sessid_length <= 32 && (from_server || sessid_length > 0)) {
                 tvb_memcpy(tvb, ssl->session_id.data, offset, sessid_length);
                 ssl->session_id.data_len = sessid_length;
             }
@@ -7140,10 +8707,10 @@ ssl_dissect_hnd_hello_common(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     return offset;
 }
 
-static gint
+static int
 ssl_dissect_hnd_hello_ext_status_request(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                                         proto_tree *tree, guint32 offset, guint32 offset_end,
-                                         gboolean has_length)
+                                         proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                                         bool has_length)
 {
     /* TLS 1.2/1.3 status_request Client Hello Extension.
      * TLS 1.2 status_request_v2 CertificateStatusRequestItemV2 type.
@@ -7166,9 +8733,9 @@ ssl_dissect_hnd_hello_ext_status_request(ssl_common_dissect_t *hf, tvbuff_t *tvb
      *  opaque ResponderID<1..2^16-1>;
      *  opaque Extensions<0..2^16-1>;
      */
-    guint    cert_status_type;
+    unsigned cert_status_type;
 
-    cert_status_type = tvb_get_guint8(tvb, offset);
+    cert_status_type = tvb_get_uint8(tvb, offset);
     proto_tree_add_item(tree, hf->hf.hs_ext_cert_status_type,
                         tvb, offset, 1, ENC_NA);
     offset++;
@@ -7183,12 +8750,12 @@ ssl_dissect_hnd_hello_ext_status_request(ssl_common_dissect_t *hf, tvbuff_t *tvb
     case SSL_HND_CERT_STATUS_TYPE_OCSP:
     case SSL_HND_CERT_STATUS_TYPE_OCSP_MULTI:
         {
-            guint32      responder_id_list_len;
-            guint32      request_extensions_len;
+            uint32_t     responder_id_list_len;
+            uint32_t     request_extensions_len;
 
             /* ResponderID responder_id_list<0..2^16-1> */
             if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &responder_id_list_len,
-                                hf->hf.hs_ext_cert_status_responder_id_list_len, 0, G_MAXUINT16)) {
+                                hf->hf.hs_ext_cert_status_responder_id_list_len, 0, UINT16_MAX)) {
                 return offset_end;
             }
             offset += 2;
@@ -7202,7 +8769,7 @@ ssl_dissect_hnd_hello_ext_status_request(ssl_common_dissect_t *hf, tvbuff_t *tvb
 
             /* opaque Extensions<0..2^16-1> */
             if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &request_extensions_len,
-                                hf->hf.hs_ext_cert_status_request_extensions_len, 0, G_MAXUINT16)) {
+                                hf->hf.hs_ext_cert_status_request_extensions_len, 0, UINT16_MAX)) {
                 return offset_end;
             }
             offset += 2;
@@ -7220,37 +8787,37 @@ ssl_dissect_hnd_hello_ext_status_request(ssl_common_dissect_t *hf, tvbuff_t *tvb
     return offset;
 }
 
-static guint
+static unsigned
 ssl_dissect_hnd_hello_ext_status_request_v2(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                                            proto_tree *tree, guint32 offset, guint32 offset_end)
+                                            proto_tree *tree, uint32_t offset, uint32_t offset_end)
 {
     /* https://tools.ietf.org/html/rfc6961#section-2.2
      *  struct {
      *    CertificateStatusRequestItemV2 certificate_status_req_list<1..2^16-1>;
      *  } CertificateStatusRequestListV2;
      */
-    guint32 req_list_length, next_offset;
+    uint32_t req_list_length, next_offset;
 
     /* CertificateStatusRequestItemV2 certificate_status_req_list<1..2^16-1> */
     if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &req_list_length,
-                        hf->hf.hs_ext_cert_status_request_list_len, 1, G_MAXUINT16)) {
+                        hf->hf.hs_ext_cert_status_request_list_len, 1, UINT16_MAX)) {
         return offset_end;
     }
     offset += 2;
     next_offset = offset + req_list_length;
 
     while (offset < next_offset) {
-        offset = ssl_dissect_hnd_hello_ext_status_request(hf, tvb, pinfo, tree, offset, next_offset, TRUE);
+        offset = ssl_dissect_hnd_hello_ext_status_request(hf, tvb, pinfo, tree, offset, next_offset, true);
     }
 
     return offset;
 }
 
-static guint32
+static uint32_t
 tls_dissect_ocsp_response(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-                          guint32 offset, guint32 offset_end)
+                          uint32_t offset, uint32_t offset_end)
 {
-    guint32     response_length;
+    uint32_t    response_length;
     proto_item *ocsp_resp;
     proto_tree *ocsp_resp_tree;
     asn1_ctx_t  asn1_ctx;
@@ -7267,17 +8834,17 @@ tls_dissect_ocsp_response(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *
     proto_item_set_text(ocsp_resp, "OCSP Response");
     ocsp_resp_tree = proto_item_add_subtree(ocsp_resp, hf->ett.ocsp_response);
     if (proto_is_protocol_enabled(find_protocol_by_id(proto_ocsp))) {
-        asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-        dissect_ocsp_OCSPResponse(FALSE, tvb, offset, &asn1_ctx, ocsp_resp_tree, -1);
+        asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+        dissect_ocsp_OCSPResponse(false, tvb, offset, &asn1_ctx, ocsp_resp_tree, -1);
     }
-    offset += response_length;;
+    offset += response_length;
 
     return offset;
 }
 
-guint32
+uint32_t
 tls_dissect_hnd_certificate_status(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                                   proto_tree *tree, guint32 offset, guint32 offset_end)
+                                   proto_tree *tree, uint32_t offset, uint32_t offset_end)
 {
     /* TLS 1.2 "CertificateStatus" handshake message.
      * TLS 1.3 "status_request" Certificate extension.
@@ -7293,7 +8860,7 @@ tls_dissect_hnd_certificate_status(ssl_common_dissect_t *hf, tvbuff_t *tvb, pack
      *    OCSPResponse ocsp_response_list<1..2^24-1>;
      *  } OCSPResponseList;                     // status_request_v2
      */
-    guint32     status_type, resp_list_length, next_offset;
+    uint32_t    status_type, resp_list_length, next_offset;
 
     proto_tree_add_item_ret_uint(tree, hf->hf.hs_ext_cert_status_type,
                                  tvb, offset, 1, ENC_BIG_ENDIAN, &status_type);
@@ -7322,9 +8889,10 @@ tls_dissect_hnd_certificate_status(ssl_common_dissect_t *hf, tvbuff_t *tvb, pack
     return offset;
 }
 
-static guint
+static unsigned
 ssl_dissect_hnd_hello_ext_supported_groups(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                                           proto_tree *tree, guint32 offset, guint32 offset_end)
+                                           proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                                           wmem_strbuf_t *ja3)
 {
     /* RFC 8446 Section 4.2.7
      *  enum { ..., (0xFFFF) } NamedGroup;
@@ -7335,13 +8903,14 @@ ssl_dissect_hnd_hello_ext_supported_groups(ssl_common_dissect_t *hf, tvbuff_t *t
      * NOTE: "NamedCurve" (RFC 4492) is renamed to "NamedGroup" (RFC 7919) and
      * the extension itself from "elliptic_curves" to "supported_groups".
      */
-    guint32     groups_length, next_offset;
+    uint32_t    groups_length, next_offset;
     proto_tree *groups_tree;
     proto_item *ti;
+    char       *ja3_dash = "";
 
     /* NamedGroup named_group_list<2..2^16-1> */
     if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &groups_length,
-                        hf->hf.hs_ext_supported_groups_len, 2, G_MAXUINT16)) {
+                        hf->hf.hs_ext_supported_groups_len, 2, UINT16_MAX)) {
         return offset_end;
     }
     offset += 2;
@@ -7357,10 +8926,20 @@ ssl_dissect_hnd_hello_ext_supported_groups(ssl_common_dissect_t *hf, tvbuff_t *t
     /* make this a subtree */
     groups_tree = proto_item_add_subtree(ti, hf->ett.hs_ext_groups);
 
+    if (ja3) {
+        wmem_strbuf_append_c(ja3, ',');
+    }
     /* loop over all groups */
-    while (offset + 2 <= offset_end) {
-        proto_tree_add_item(groups_tree, hf->hf.hs_ext_supported_group, tvb, offset, 2, ENC_BIG_ENDIAN);
+    while (offset + 2 <= next_offset) {
+        uint32_t    ext_supported_group;
+
+        proto_tree_add_item_ret_uint(groups_tree, hf->hf.hs_ext_supported_group, tvb, offset, 2,
+                                     ENC_BIG_ENDIAN, &ext_supported_group);
         offset += 2;
+        if (ja3 && !IS_GREASE_TLS(ext_supported_group)) {
+            wmem_strbuf_append_printf(ja3, "%s%i",ja3_dash, ext_supported_group);
+            ja3_dash = "-";
+        }
     }
     if (!ssl_end_vector(hf, tvb, pinfo, groups_tree, offset, next_offset)) {
         offset = next_offset;
@@ -7369,15 +8948,15 @@ ssl_dissect_hnd_hello_ext_supported_groups(ssl_common_dissect_t *hf, tvbuff_t *t
     return offset;
 }
 
-static gint
+static int
 ssl_dissect_hnd_hello_ext_ec_point_formats(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                                           proto_tree *tree, guint32 offset)
+                                           proto_tree *tree, uint32_t offset, wmem_strbuf_t *ja3)
 {
-    guint8      ecpf_length;
+    uint8_t     ecpf_length;
     proto_tree *ecpf_tree;
     proto_item *ti;
 
-    ecpf_length = tvb_get_guint8(tvb, offset);
+    ecpf_length = tvb_get_uint8(tvb, offset);
     proto_tree_add_item(tree, hf->hf.hs_ext_ec_point_formats_len,
         tvb, offset, 1, ENC_BIG_ENDIAN);
 
@@ -7391,20 +8970,56 @@ ssl_dissect_hnd_hello_ext_ec_point_formats(ssl_common_dissect_t *hf, tvbuff_t *t
     /* make this a subtree */
     ecpf_tree = proto_item_add_subtree(ti, hf->ett.hs_ext_curves_point_formats);
 
+    if (ja3) {
+        wmem_strbuf_append_c(ja3, ',');
+    }
+
     /* loop over all point formats */
     while (ecpf_length > 0)
     {
-        proto_tree_add_item(ecpf_tree, hf->hf.hs_ext_ec_point_format, tvb, offset, 1, ENC_BIG_ENDIAN);
+        uint32_t    ext_ec_point_format;
+
+        proto_tree_add_item_ret_uint(ecpf_tree, hf->hf.hs_ext_ec_point_format, tvb, offset, 1,
+                                     ENC_BIG_ENDIAN, &ext_ec_point_format);
         offset++;
         ecpf_length--;
+        if (ja3) {
+            wmem_strbuf_append_printf(ja3, "%i", ext_ec_point_format);
+            if (ecpf_length > 0) {
+                wmem_strbuf_append_c(ja3, '-');
+            }
+        }
     }
 
     return offset;
 }
 
-static guint32
+static int
+ssl_dissect_hnd_hello_ext_srp(ssl_common_dissect_t *hf, tvbuff_t *tvb,
+                               packet_info *pinfo, proto_tree *tree,
+                               uint32_t offset, uint32_t next_offset)
+{
+    /* https://tools.ietf.org/html/rfc5054#section-2.8.1
+     *  opaque srp_I<1..2^8-1>;
+     */
+    uint32_t username_len;
+
+    if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, next_offset, &username_len,
+                        hf->hf.hs_ext_srp_len, 1, UINT8_MAX)) {
+        return next_offset;
+    }
+    offset++;
+
+    proto_tree_add_item(tree, hf->hf.hs_ext_srp_username,
+                        tvb, offset, username_len, ENC_UTF_8|ENC_NA);
+    offset += username_len;
+
+    return offset;
+}
+
+static uint32_t
 tls_dissect_sct(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-                guint32 offset, guint32 offset_end, guint16 version)
+                uint32_t offset, uint32_t offset_end, uint16_t version)
 {
     /* https://tools.ietf.org/html/rfc6962#section-3.2
      *  enum { v1(0), (255) } Version;
@@ -7420,11 +9035,11 @@ tls_dissect_sct(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo, pro
      *      digitally-signed struct { ... };
      *  } SignedCertificateTimestamp;
      */
-    guint32     sct_version;
-    guint64     sct_timestamp_ms;
+    uint32_t    sct_version;
+    uint64_t    sct_timestamp_ms;
     nstime_t    sct_timestamp;
-    guint32     exts_len;
-    const gchar *log_name;
+    uint32_t    exts_len;
+    const char *log_name;
 
     proto_tree_add_item_ret_uint(tree, hf->hf.sct_sct_version, tvb, offset, 1, ENC_NA, &sct_version);
     offset++;
@@ -7433,7 +9048,7 @@ tls_dissect_sct(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo, pro
         return offset;
     }
     proto_tree_add_item(tree, hf->hf.sct_sct_logid, tvb, offset, 32, ENC_BIG_ENDIAN);
-    log_name = bytesval_to_str(tvb_get_ptr(tvb, offset, 32), 32, ct_logids, "Unknown Log");
+    log_name = bytesval_to_str_wmem(pinfo->pool, tvb_get_ptr(tvb, offset, 32), 32, ct_logids, "Unknown Log");
     proto_item_append_text(tree, " (%s)", log_name);
     offset += 32;
     sct_timestamp_ms = tvb_get_ntoh64(tvb, offset);
@@ -7443,7 +9058,7 @@ tls_dissect_sct(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo, pro
     offset += 8;
     /* opaque CtExtensions<0..2^16-1> */
     if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &exts_len,
-                        hf->hf.sct_sct_extensions_length, 0, G_MAXUINT16)) {
+                        hf->hf.sct_sct_extensions_length, 0, UINT16_MAX)) {
         return offset_end;
     }
     offset += 2;
@@ -7457,9 +9072,9 @@ tls_dissect_sct(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo, pro
     return offset;
 }
 
-guint32
+uint32_t
 tls_dissect_sct_list(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-                     guint32 offset, guint32 offset_end, guint16 version)
+                     uint32_t offset, uint32_t offset_end, uint16_t version)
 {
     /* https://tools.ietf.org/html/rfc6962#section-3.3
      *  opaque SerializedSCT<1..2^16-1>;
@@ -7467,12 +9082,12 @@ tls_dissect_sct_list(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo
      *      SerializedSCT sct_list <1..2^16-1>;
      *  } SignedCertificateTimestampList;
      */
-    guint32     list_length, sct_length, next_offset;
+    uint32_t    list_length, sct_length, next_offset;
     proto_tree *subtree;
 
     /* SerializedSCT sct_list <1..2^16-1> */
     if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &list_length,
-                        hf->hf.sct_scts_length, 1, G_MAXUINT16)) {
+                        hf->hf.sct_scts_length, 1, UINT16_MAX)) {
         return offset_end;
     }
     offset += 2;
@@ -7482,7 +9097,7 @@ tls_dissect_sct_list(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo
 
         /* opaque SerializedSCT<1..2^16-1> */
         if (!ssl_add_vector(hf, tvb, pinfo, subtree, offset, offset_end, &sct_length,
-                            hf->hf.sct_sct_length, 1, G_MAXUINT16)) {
+                            hf->hf.sct_sct_length, 1, UINT16_MAX)) {
             return offset_end;
         }
         offset += 2;
@@ -7497,12 +9112,552 @@ tls_dissect_sct_list(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo
     return offset;
 }
 
-static guint32
-ssl_dissect_hnd_hello_ext_esni(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                               proto_tree *tree, guint32 offset, guint32 offset_end,
-                               guint8 hnd_type, SslDecryptSession *ssl _U_)
+static int
+dissect_ech_hpke_cipher_suite(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo _U_,
+                              proto_tree *tree, uint32_t offset)
 {
-    guint32 record_digest_length, encrypted_sni_length;
+    uint32_t kdf_id, aead_id;
+    proto_item *cs_ti;
+    proto_tree *cs_tree;
+
+    cs_ti = proto_tree_add_item(tree, hf->hf.ech_hpke_keyconfig_cipher_suite,
+                                tvb, offset, 4, ENC_NA);
+    cs_tree = proto_item_add_subtree(cs_ti, hf->ett.ech_hpke_cipher_suite);
+
+    proto_tree_add_item_ret_uint(cs_tree, hf->hf.ech_hpke_keyconfig_cipher_suite_kdf_id,
+                                 tvb, offset, 2, ENC_BIG_ENDIAN, &kdf_id);
+    offset += 2;
+    proto_tree_add_item_ret_uint(cs_tree, hf->hf.ech_hpke_keyconfig_cipher_suite_aead_id,
+                                 tvb, offset, 2, ENC_BIG_ENDIAN, &aead_id);
+    offset += 2;
+
+    proto_item_append_text(cs_ti, ": %s/%s",
+                           val_to_str_const(kdf_id, kdf_id_type_vals, "Unknown"),
+                           val_to_str_const(aead_id, aead_id_type_vals, "Unknown"));
+    return offset;
+}
+
+static int
+dissect_ech_hpke_key_config(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
+                            proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                            uint32_t *config_id)
+{
+    uint32_t length, cipher_suite_length;
+    proto_item *kc_ti, *css_ti;
+    proto_tree *kc_tree, *css_tree;
+    uint32_t original_offset = offset, next_offset;
+
+    kc_ti = proto_tree_add_item(tree, hf->hf.ech_hpke_keyconfig,
+                                tvb, offset, -1, ENC_NA);
+    kc_tree = proto_item_add_subtree(kc_ti, hf->ett.ech_hpke_keyconfig);
+
+    proto_tree_add_item_ret_uint(kc_tree, hf->hf.ech_hpke_keyconfig_config_id,
+                                 tvb, offset, 1, ENC_BIG_ENDIAN, config_id);
+    offset += 1;
+    proto_tree_add_item(kc_tree, hf->hf.ech_hpke_keyconfig_kem_id,
+                        tvb, offset, 2, ENC_BIG_ENDIAN);
+    offset += 2;
+    proto_tree_add_item_ret_uint(kc_tree, hf->hf.ech_hpke_keyconfig_public_key_length,
+                                 tvb, offset, 2, ENC_BIG_ENDIAN, &length);
+    offset += 2;
+    proto_tree_add_item(kc_tree, hf->hf.ech_hpke_keyconfig_public_key,
+                        tvb, offset, length, ENC_NA);
+    offset += length;
+
+    /* HpkeSymmetricCipherSuite cipher_suites<4..2^16-4> */
+    if (!ssl_add_vector(hf, tvb, pinfo, kc_tree, offset, offset_end, &cipher_suite_length,
+                        hf->hf.ech_hpke_keyconfig_cipher_suites_length, 4, UINT16_MAX - 3)) {
+        return offset_end;
+    }
+    offset += 2;
+    next_offset = offset + cipher_suite_length;
+
+    css_ti = proto_tree_add_none_format(kc_tree,
+                                        hf->hf.ech_hpke_keyconfig_cipher_suites,
+                                        tvb, offset, cipher_suite_length,
+                                        "Cipher Suites (%d suite%s)",
+                                        cipher_suite_length / 4,
+                                        plurality(cipher_suite_length / 4, "", "s"));
+    css_tree = proto_item_add_subtree(css_ti, hf->ett.ech_hpke_cipher_suites);
+
+
+    while (offset + 4 <= next_offset) {
+        offset = dissect_ech_hpke_cipher_suite(hf, tvb, pinfo, css_tree, offset);
+    }
+
+    if (!ssl_end_vector(hf, tvb, pinfo, css_tree, offset, next_offset)) {
+        offset = next_offset;
+    }
+
+    proto_item_set_len(kc_ti, offset - original_offset);
+
+    return offset;
+}
+
+static int
+dissect_ech_echconfig_contents(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
+                               proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                               const uint8_t **public_name, uint32_t *config_id)
+{
+    uint32_t public_name_length, extensions_length, next_offset;
+
+    offset = dissect_ech_hpke_key_config(hf, tvb, pinfo, tree, offset, offset_end, config_id);
+    proto_tree_add_item(tree, hf->hf.ech_echconfigcontents_maximum_name_length,
+                        tvb, offset, 1, ENC_BIG_ENDIAN);
+    offset += 1;
+    proto_tree_add_item_ret_uint(tree, hf->hf.ech_echconfigcontents_public_name_length,
+                                 tvb, offset, 1, ENC_BIG_ENDIAN, &public_name_length);
+    offset += 1;
+    proto_tree_add_item_ret_string(tree, hf->hf.ech_echconfigcontents_public_name,
+                                   tvb, offset, public_name_length, ENC_ASCII, pinfo->pool, public_name);
+    offset += public_name_length;
+
+    /* Extension extensions<0..2^16-1>; */
+    if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &extensions_length,
+                        hf->hf.ech_echconfigcontents_extensions_length, 0, UINT16_MAX)) {
+        return offset_end;
+    }
+    offset += 2;
+    next_offset = offset + extensions_length;
+
+    if (extensions_length > 0) {
+        proto_tree_add_item(tree, hf->hf.ech_echconfigcontents_extensions,
+                            tvb, offset, extensions_length, ENC_NA);
+    }
+    offset += extensions_length;
+
+    if (!ssl_end_vector(hf, tvb, pinfo, tree, offset, next_offset)) {
+        offset = next_offset;
+    }
+
+    return offset;
+}
+
+static int
+dissect_ech_echconfig(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
+                      proto_tree *tree, uint32_t offset, uint32_t offset_end)
+{
+    uint32_t version, length;
+    proto_item *ech_ti;
+    proto_tree *ech_tree;
+    const uint8_t *public_name = NULL;
+    uint32_t config_id = 0;
+
+    ech_ti = proto_tree_add_item(tree, hf->hf.ech_echconfig, tvb, offset, -1, ENC_NA);
+    ech_tree = proto_item_add_subtree(ech_ti, hf->ett.ech_echconfig);
+
+    proto_tree_add_item_ret_uint(ech_tree, hf->hf.ech_echconfig_version,
+                                 tvb, offset, 2, ENC_BIG_ENDIAN, &version);
+    offset += 2;
+    proto_tree_add_item_ret_uint(ech_tree, hf->hf.ech_echconfig_length,
+                                 tvb, offset, 2, ENC_BIG_ENDIAN, &length);
+    offset += 2;
+
+    proto_item_set_len(ech_ti, 4 + length);
+
+    switch(version) {
+      case 0xfe0d:
+        dissect_ech_echconfig_contents(hf, tvb, pinfo, ech_tree, offset, MIN(offset_end, offset + length), &public_name, &config_id);
+        proto_item_append_text(ech_ti, ": id=%d %s", config_id, public_name);
+        break;
+
+      default:
+        expert_add_info_format(pinfo, ech_ti, &hf->ei.ech_echconfig_invalid_version, "Unsupported/unknown ECHConfig version 0x%x", version);
+    }
+
+    return 4 + length;
+}
+
+uint32_t
+ssl_dissect_ext_ech_echconfiglist(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
+                                  proto_tree *tree, uint32_t offset, uint32_t offset_end)
+{
+    uint32_t echconfiglist_length, next_offset;
+
+    /* ECHConfig ECHConfigList<1..2^16-1>; */
+    if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &echconfiglist_length,
+                        hf->hf.ech_echconfiglist_length, 1, UINT16_MAX)) {
+        return offset_end;
+    }
+    offset += 2;
+    next_offset = offset + echconfiglist_length;
+
+    while (offset < next_offset) {
+        offset += dissect_ech_echconfig(hf, tvb, pinfo, tree, offset, offset_end);
+    }
+
+    if (!ssl_end_vector(hf, tvb, pinfo, tree, offset, next_offset)) {
+        offset = next_offset;
+    }
+
+    return offset;
+}
+
+static uint32_t
+ssl_dissect_hnd_ech_outer_ext(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
+                              uint32_t offset, uint32_t offset_end)
+{
+    uint32_t     ext_length, next_offset;
+    proto_tree *ext_tree;
+    proto_item *ti;
+
+    if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &ext_length,
+                        hf->hf.hs_ext_ech_outer_ext_len, 2, UINT8_MAX)) {
+        return offset_end;
+    }
+    offset += 1;
+    next_offset = offset + ext_length;
+
+    ti = proto_tree_add_none_format(tree,
+                                    hf->hf.hs_ext_ech_outer_ext,
+                                    tvb, offset, ext_length,
+                                    "Outer Extensions (%d extension%s)",
+                                    ext_length / 2,
+                                    plurality(ext_length/2, "", "s"));
+
+    ext_tree = proto_item_add_subtree(ti, hf->ett.hs_ext);
+
+    while (offset + 2 <= next_offset) {
+        proto_tree_add_item(ext_tree, hf->hf.hs_ext_type, tvb, offset, 2, ENC_BIG_ENDIAN);
+        offset += 2;
+    }
+
+    if (!ssl_end_vector(hf, tvb, pinfo, ext_tree, offset, next_offset)) {
+        offset = next_offset;
+    }
+
+    return offset;
+}
+
+static uint32_t
+// NOLINTNEXTLINE(misc-no-recursion)
+ssl_dissect_hnd_hello_ext_ech(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
+                              proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                              uint8_t hnd_type, SslSession *session, SslDecryptSession *ssl, ssl_master_key_map_t *mk_map)
+{
+    uint32_t ch_type, length;
+    proto_item *ti, *payload_ti;
+    proto_tree *retry_tree, *payload_tree;
+    uint32_t hello_length = tvb_reported_length(tvb);
+
+    switch (hnd_type) {
+    case SSL_HND_CLIENT_HELLO:
+        /*
+         *  enum { outer(0), inner(1) } ECHClientHelloType;
+         *
+         *  struct {
+         *     ECHClientHelloType type;
+         *     select (ECHClientHello.type) {
+         *         case outer:
+         *             HpkeSymmetricCipherSuite cipher_suite;
+         *             uint8 config_id;
+         *             opaque enc<0..2^16-1>;
+         *             opaque payload<1..2^16-1>;
+         *         case inner:
+         *             Empty;
+         *     };
+         *  } ECHClientHello;
+         */
+
+        proto_tree_add_item_ret_uint(tree, hf->hf.ech_clienthello_type, tvb, offset, 1, ENC_BIG_ENDIAN, &ch_type);
+        offset += 1;
+        switch (ch_type) {
+        case 0: /* outer */
+            if (ssl && session->first_ch_ech_frame == 0) {
+                session->first_ch_ech_frame = pinfo->num;
+            }
+            offset = dissect_ech_hpke_cipher_suite(hf, tvb, pinfo, tree, offset);
+            uint16_t kdf_id = tvb_get_ntohs(tvb, offset - 4);
+            uint16_t aead_id = tvb_get_ntohs(tvb, offset - 2);
+
+            proto_tree_add_item(tree, hf->hf.ech_config_id, tvb, offset, 1, ENC_BIG_ENDIAN);
+            uint8_t config_id = tvb_get_uint8(tvb, offset);
+            offset += 1;
+            proto_tree_add_item_ret_uint(tree, hf->hf.ech_enc_length, tvb, offset, 2, ENC_BIG_ENDIAN, &length);
+            offset += 2;
+            proto_tree_add_item(tree, hf->hf.ech_enc, tvb, offset, length, ENC_NA);
+            offset += length;
+            proto_tree_add_item_ret_uint(tree, hf->hf.ech_payload_length, tvb, offset, 2, ENC_BIG_ENDIAN, &length);
+            offset += 2;
+            payload_ti = proto_tree_add_item(tree, hf->hf.ech_payload, tvb, offset, length, ENC_NA);
+            offset += length;
+
+            /* XXX - We could save the decrypted Client Hello instead of
+             * recalculating it every pass, similar to what is done with
+             * normal encrypted records. Normally there shouldn't be many
+             * ECH so it doesn't make much difference either way. */
+            if (!mk_map) {
+                break;
+            }
+            if (session->client_random.data_len == 0) {
+                ssl_debug_printf("%s missing Client Random\n", G_STRFUNC);
+                break;
+            }
+            StringInfo *ech_secret = (StringInfo *)g_hash_table_lookup(mk_map->ech_secret, &session->client_random);
+            StringInfo *ech_config = (StringInfo *)g_hash_table_lookup(mk_map->ech_config, &session->client_random);
+            if (!ech_secret || !ech_config) {
+                ssl_debug_printf("%s Cannot find ECH_SECRET or ECH_CONFIG, Encrypted Client Hello decryption impossible\n",
+                                 G_STRFUNC);
+                break;
+            }
+
+            if (hpke_hkdf_len(kdf_id) == 0) {
+                ssl_debug_printf("Unsupported KDF\n");
+                break;
+            }
+
+            if (hpke_aead_key_len(aead_id) == 0) {
+                ssl_debug_printf("Unsupported AEAD\n");
+                break;
+            }
+
+            size_t aead_nonce_len = hpke_aead_nonce_len(aead_id);
+
+            unsigned aead_auth_tag_len = hpke_aead_auth_tag_len(aead_id);
+            if (length < aead_auth_tag_len) {
+                ssl_debug_printf("Encrypted payload length %u < Cipher suite authentication tag length %u.\n", length, aead_auth_tag_len);
+                break;
+            }
+            unsigned decrypted_len = length - aead_auth_tag_len;
+
+            uint16_t version = pntohu16(ech_config->data);
+            if (version != SSL_HND_HELLO_EXT_ENCRYPTED_CLIENT_HELLO) {
+                ssl_debug_printf("Unexpected version in ECH Config\n");
+                break;
+            }
+            uint32_t ech_config_offset = 2;
+            if (pntohu16(&ech_config->data[ech_config_offset]) != ech_config->data_len - 4) {
+                ssl_debug_printf("Malformed ECH Config, invalid length\n");
+                break;
+            }
+            ech_config_offset += 2;
+            if (*(ech_config->data + ech_config_offset) != config_id) {
+                ssl_debug_printf("ECH Config version mismatch\n");
+                break;
+            }
+            ech_config_offset += 1;
+            uint16_t kem_id = pntohu16(&ech_config->data[ech_config_offset]);
+            uint8_t suite_id[HPKE_SUIT_ID_LEN];
+            hpke_suite_id(kem_id, kdf_id, aead_id, suite_id);
+            GByteArray *info = g_byte_array_new();
+            g_byte_array_append(info, (const uint8_t*)"tls ech", 8);
+            g_byte_array_append(info, ech_config->data, ech_config->data_len);
+            uint8_t key[AEAD_MAX_KEY_LENGTH];
+            uint8_t base_nonce[HPKE_AEAD_NONCE_LENGTH];
+            if (hpke_key_schedule(kdf_id, aead_id, ech_secret->data, ech_secret->data_len, suite_id, info->data, info->len, HPKE_MODE_BASE,
+                              key, base_nonce)) {
+                g_byte_array_free(info, TRUE);
+                break;
+            }
+            g_byte_array_free(info, TRUE);
+            gcry_cipher_hd_t cipher;
+            if (hpke_setup_aead(&cipher, aead_id, key) ||
+                hpke_set_nonce(cipher, !session->hrr_ech_declined && pinfo->num > session->first_ch_ech_frame, base_nonce, aead_nonce_len)) {
+                    gcry_cipher_close(cipher);
+                    break;
+            }
+            const uint8_t *payload = tvb_get_ptr(tvb, offset - length, length);
+            uint8_t *ech_aad = (uint8_t *)wmem_alloc(NULL, hello_length);
+            tvb_memcpy(tvb, ech_aad, 0, hello_length);
+            memset(ech_aad + offset - length, 0, length);
+            if (gcry_cipher_authenticate(cipher, ech_aad, hello_length)) {
+                gcry_cipher_close(cipher);
+                wmem_free(NULL, ech_aad);
+                break;
+            }
+            wmem_free(NULL, ech_aad);
+            uint8_t *ech_decrypted_data = (uint8_t *)wmem_alloc(pinfo->pool, decrypted_len);
+            if (gcry_cipher_decrypt(cipher, ech_decrypted_data, decrypted_len, payload, decrypted_len)) {
+                gcry_cipher_close(cipher);
+                break;
+            }
+            unsigned char *ech_auth_tag_calc = wmem_alloc0(pinfo->pool, aead_auth_tag_len);
+            if (gcry_cipher_gettag(cipher, ech_auth_tag_calc, aead_auth_tag_len)) {
+                gcry_cipher_close(cipher);
+                break;
+            }
+            if (ssl && !session->hrr_ech_declined && session->first_ch_ech_frame == pinfo->num)
+                memcpy(session->first_ech_auth_tag, ech_auth_tag_calc, aead_auth_tag_len);
+            gcry_cipher_close(cipher);
+            if (memcmp(pinfo->num > session->first_ch_ech_frame ? ech_auth_tag_calc : session->first_ech_auth_tag,
+                       payload + decrypted_len, aead_auth_tag_len)) {
+                ssl_debug_printf("%s ECH auth tag mismatch\n", G_STRFUNC);
+            } else {
+                payload_tree = proto_item_add_subtree(payload_ti, hf->ett.ech_decrypt);
+                tvbuff_t *ech_tvb = tvb_new_child_real_data(tvb, ech_decrypted_data, decrypted_len, decrypted_len);
+                add_new_data_source(pinfo, ech_tvb, "Client Hello Inner");
+                if (ssl) {
+                    /* Note the Outer Client Random for Inject TLS Secrets */
+                    tls_save_crandom(ssl, mk_map);
+
+                    tvb_memcpy(ech_tvb, ssl->client_random.data, 2, 32);
+                    if (ssl->ech_transcript.data_len > UINT32_MAX - 4 - hello_length) {
+                        /* This can't be a valid transcript; start over. */
+                        ssl_debug_printf("%s ECH transcript too long\n", G_STRFUNC);
+                        wmem_free(wmem_file_scope(), ssl->ech_transcript.data);
+                        ssl->ech_transcript.data = NULL;
+                        ssl->ech_transcript.data_len = 0;
+                    }
+                    uint32_t len_offset = ssl->ech_transcript.data_len;
+                    if (ssl->ech_transcript.data_len > 0)
+                        ssl->ech_transcript.data = (unsigned char*)wmem_realloc(wmem_file_scope(), ssl->ech_transcript.data,
+                                                                         ssl->ech_transcript.data_len + hello_length + 4);
+                    else
+                        ssl->ech_transcript.data = (unsigned char*)wmem_alloc(wmem_file_scope(), hello_length + 4);
+                    ssl->ech_transcript.data[ssl->ech_transcript.data_len] = SSL_HND_CLIENT_HELLO;
+                    ssl->ech_transcript.data[ssl->ech_transcript.data_len + 1] = 0;
+                    /* Copy ClientHelloInner up to the legacy_session_id field. */
+                    tvb_memcpy(ech_tvb, ssl->ech_transcript.data + ssl->ech_transcript.data_len + 4, 0, 34);
+                    ssl->ech_transcript.data_len += 38;
+                    /* Now copy the legacy_session_id field from ClientHelloOuter. */
+                    ssl->ech_transcript.data[ssl->ech_transcript.data_len] = ssl->session_id.data_len;
+                    ssl->ech_transcript.data_len++;
+                    memcpy(&ssl->ech_transcript.data[ssl->ech_transcript.data_len], ssl->session_id.data, ssl->session_id.data_len);
+                    ssl->ech_transcript.data_len += ssl->session_id.data_len;
+                    /* Skip past the legacy_session_id field in ClientHelloInner
+                     * (which should be the empty string, i.e. just a 0 size.) */
+                    uint32_t ech_offset = 35 + tvb_get_uint8(ech_tvb, 34);
+                    /* Copy the Cipher Suites from ClientHelloInner. */
+                    tvb_memcpy(ech_tvb, ssl->ech_transcript.data + ssl->ech_transcript.data_len, ech_offset,
+                               2 + tvb_get_ntohs(ech_tvb, ech_offset));
+                    ssl->ech_transcript.data_len += 2 + tvb_get_ntohs(ech_tvb, ech_offset);
+                    ech_offset += 2 + tvb_get_ntohs(ech_tvb, ech_offset);
+                    /* Copy the Compression Methods */
+                    tvb_memcpy(ech_tvb, ssl->ech_transcript.data + ssl->ech_transcript.data_len, ech_offset,
+                               1 + tvb_get_uint8(ech_tvb, ech_offset));
+                    ssl->ech_transcript.data_len += 1 + tvb_get_uint8(ech_tvb, ech_offset);
+                    ech_offset += 1 + tvb_get_uint8(ech_tvb, ech_offset);
+                    /* Now replace extensions in ech_outer_extensions with the
+                     * data from ClientHelloOuter. */
+                    uint32_t ech_extensions_len_offset = ssl->ech_transcript.data_len;
+                    ssl->ech_transcript.data_len += 2;
+                    uint32_t extensions_end = ech_offset + tvb_get_ntohs(ech_tvb, ech_offset) + 2;
+                    ech_offset += 2;
+                    bool ech_outer_extensions_found = false;
+                    while (extensions_end - ech_offset >= 4) {
+                        uint16_t ext_type = tvb_get_ntohs(ech_tvb, ech_offset);
+                        ech_offset += 2;
+                        uint16_t ext_len = tvb_get_ntohs(ech_tvb, ech_offset);
+                        ech_offset += 2;
+                        if (ext_type != SSL_HND_HELLO_EXT_ECH_OUTER_EXTENSIONS) {
+                            /* Copy this extension directly */
+                            tvb_memcpy(ech_tvb, ssl->ech_transcript.data + ssl->ech_transcript.data_len,
+                                       ech_offset - 4, 4 + ext_len);
+                            ssl->ech_transcript.data_len += 4 + ext_len;
+                            ech_offset += ext_len;
+                        } else if (ext_len > 0) {
+                            if (ech_outer_extensions_found) {
+                                ssl_debug_printf("Illegal parameter; only a single \"ech_outer_extensions\" extension is allowed\n");
+                                /* This could lead to a buffer overflow by
+                                 * making the post-copying ClientHelloInner
+                                 * longer than ClientHelloOuter and is
+                                 * illegal, so skip this and don't copy. */
+                                ech_offset += ext_len;
+                                continue;
+                            }
+                            ech_outer_extensions_found = true;
+                            unsigned num_ech_outer_extensions = tvb_get_uint8(ech_tvb, ech_offset);
+                            ech_offset += 1;
+                            uint32_t ech_outer_extensions_end = ech_offset + num_ech_outer_extensions;
+                            /* In ClientHelloOuter, skip past the legacy_session_id */
+                            uint32_t outer_offset = 35 + tvb_get_uint8(tvb, 34);
+                            /* Skip past Cipher Suites */
+                            outer_offset += tvb_get_ntohs(tvb, outer_offset) + 2;
+                            /* Skip past Compression Methods */
+                            outer_offset += tvb_get_uint8(tvb, outer_offset) + 3;
+                            /* Now at the start of ClientHelloOuter's extensions */
+                            while (ech_outer_extensions_end - ech_offset >= 2) {
+                                ext_type = tvb_get_ntohs(ech_tvb, ech_offset);
+                                if (ext_type == SSL_HND_HELLO_EXT_ENCRYPTED_CLIENT_HELLO) {
+                                    ssl_debug_printf("Illegal parameter; encrypted_client_hello cannot appear within ech_outer_extensions\n");
+                                    /* This could lead to a buffer overflow by
+                                     * making the post-copying ClientHelloInner
+                                     * longer than ClientHelloOuter and is
+                                     * illegal, so don't copy. */
+                                    break;
+                                }
+                                bool found = false;
+                                while (tvb_reported_length_remaining(tvb, outer_offset) >= 4) {
+                                    uint16_t outer_ext_type = tvb_get_ntohs(tvb, outer_offset);
+                                    uint16_t outer_ext_len = tvb_get_ntohs(tvb, outer_offset + 2);
+                                    if (ext_type == outer_ext_type) {
+                                        tvb_memcpy(tvb, ssl->ech_transcript.data + ssl->ech_transcript.data_len, outer_offset,
+                                                   4 + outer_ext_len);
+                                        ssl->ech_transcript.data_len += 4 + outer_ext_len;
+                                        outer_offset += 4 + outer_ext_len;
+                                        found = true;
+                                        break;
+                                    } else {
+                                        outer_offset += 4 + outer_ext_len;
+                                    }
+                                }
+                                if (!found) {
+                                    ssl_debug_printf("Extension %s was not found in ClientHelloOuter (possibly out of order or referenced more than once)\n", val_to_str(pinfo->pool, ext_type, tls_hello_extension_types, "unknown (0x%02x)"));
+                                }
+                                ech_offset += 2;
+                            }
+                        }
+                    }
+                    uint16_t ech_extensions_len = ssl->ech_transcript.data_len - ech_extensions_len_offset - 2;
+                    phtonu16(&ssl->ech_transcript.data[ech_extensions_len_offset], ech_extensions_len);
+                    phtonu16(&ssl->ech_transcript.data[len_offset + 2], ssl->ech_transcript.data_len - len_offset - 4);
+                }
+                uint32_t ech_padding_begin = (uint32_t)ssl_dissect_hnd_cli_hello(hf, ech_tvb, pinfo, payload_tree, 0, decrypted_len, session,
+                                                                               ssl, NULL, mk_map);
+                if (ech_padding_begin < decrypted_len) {
+                    proto_tree_add_item(payload_tree, hf->hf.ech_padding_data, ech_tvb, ech_padding_begin, decrypted_len - ech_padding_begin,
+                                        ENC_NA);
+                }
+            }
+
+            break;
+        case 1: /* inner */
+            break;
+        }
+        break;
+
+    case SSL_HND_ENCRYPTED_EXTENSIONS:
+        /*
+         * struct {
+         *     ECHConfigList retry_configs;
+         * } ECHEncryptedExtensions;
+         */
+
+        ti = proto_tree_add_item(tree, hf->hf.ech_retry_configs, tvb, offset, offset_end - offset, ENC_NA);
+        retry_tree = proto_item_add_subtree(ti, hf->ett.ech_retry_configs);
+        offset = ssl_dissect_ext_ech_echconfiglist(hf, tvb, pinfo, retry_tree, offset, offset_end);
+        break;
+
+    case SSL_HND_HELLO_RETRY_REQUEST:
+        /*
+         * struct {
+         *     opaque confirmation[8];
+         * } ECHHelloRetryRequest;
+         */
+
+        proto_tree_add_item(tree, hf->hf.ech_confirmation, tvb, offset, 8, ENC_NA);
+        if (session->ech) {
+            ti = proto_tree_add_bytes_with_length(tree, hf->hf.hs_ech_confirm_compute, tvb, offset, 0, session->hrr_ech_confirmation, 8);
+            proto_item_set_generated(ti);
+            if (tvb_memeql(tvb, offset, session->hrr_ech_confirmation, 8) != 0) {
+                expert_add_info(pinfo, ti, &hf->ei.ech_rejected);
+            } else {
+                expert_add_info(pinfo, ti, &hf->ei.ech_accepted);
+            }
+        }
+        offset += 8;
+        break;
+    }
+
+    return offset;
+}
+
+static uint32_t
+ssl_dissect_hnd_hello_ext_esni(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
+                               proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                               uint8_t hnd_type, SslDecryptSession *ssl _U_)
+{
+    uint32_t record_digest_length, encrypted_sni_length;
 
     switch (hnd_type) {
     case SSL_HND_CLIENT_HELLO:
@@ -7516,11 +9671,11 @@ ssl_dissect_hnd_hello_ext_esni(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_i
          */
         proto_tree_add_item(tree, hf->hf.esni_suite, tvb, offset, 2, ENC_BIG_ENDIAN);
         offset += 2;
-        offset = ssl_dissect_hnd_hello_ext_key_share_entry(hf, tvb, pinfo, tree, offset, offset_end);
+        offset = ssl_dissect_hnd_hello_ext_key_share_entry(hf, tvb, pinfo, tree, offset, offset_end, NULL);
 
         /* opaque record_digest<0..2^16-1> */
         if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &record_digest_length,
-                            hf->hf.esni_record_digest_length, 0, G_MAXUINT16)) {
+                            hf->hf.esni_record_digest_length, 0, UINT16_MAX)) {
             return offset_end;
         }
         offset += 2;
@@ -7531,7 +9686,7 @@ ssl_dissect_hnd_hello_ext_esni(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_i
 
         /* opaque encrypted_sni<0..2^16-1> */
         if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &encrypted_sni_length,
-                            hf->hf.esni_encrypted_sni_length, 0, G_MAXUINT16)) {
+                            hf->hf.esni_encrypted_sni_length, 0, UINT16_MAX)) {
             return offset_end;
         }
         offset += 2;
@@ -7551,9 +9706,181 @@ ssl_dissect_hnd_hello_ext_esni(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_i
 }
 /** TLS Extensions (in Client Hello and Server Hello). }}} */
 
+/* Connection ID dissection. {{{ */
+static uint32_t
+ssl_dissect_ext_connection_id(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
+                              proto_tree *tree, uint32_t offset, SslDecryptSession *ssl,
+                              uint8_t cidl, uint8_t **session_cid, uint8_t *session_cidl)
+{
+    /* keep track of the decrypt session only for the first pass */
+    if (cidl > 0 && !PINFO_FD_VISITED(pinfo)) {
+      tvb_ensure_bytes_exist(tvb, offset + 1, cidl);
+      *session_cidl = cidl;
+      *session_cid = (uint8_t*)wmem_alloc0(wmem_file_scope(), cidl);
+      tvb_memcpy(tvb, *session_cid, offset + 1, cidl);
+      if (ssl) {
+          ssl_add_session_by_cid(ssl);
+      }
+    }
+
+    proto_tree_add_item(tree, hf->hf.hs_ext_connection_id_length,
+                        tvb, offset, 1, ENC_NA);
+    offset++;
+
+    if (cidl > 0) {
+        proto_tree_add_item(tree, hf->hf.hs_ext_connection_id,
+                            tvb, offset, cidl, ENC_NA);
+        offset += cidl;
+    }
+
+    return offset;
+}
+
+static uint32_t
+ssl_dissect_hnd_hello_ext_connection_id(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
+                                        proto_tree *tree, uint32_t offset, uint8_t hnd_type,
+                                        SslSession *session, SslDecryptSession *ssl)
+{
+    uint8_t cidl = tvb_get_uint8(tvb, offset);
+
+    switch (hnd_type) {
+    case SSL_HND_CLIENT_HELLO:
+        session->client_cid_len_present = true;
+        return ssl_dissect_ext_connection_id(hf, tvb, pinfo, tree, offset, ssl,
+                                             cidl, &session->client_cid, &session->client_cid_len);
+    case SSL_HND_SERVER_HELLO:
+        session->server_cid_len_present = true;
+        return ssl_dissect_ext_connection_id(hf, tvb, pinfo, tree, offset, ssl,
+                                             cidl, &session->server_cid, &session->server_cid_len);
+    default:
+        return offset;
+    }
+} /* }}} */
+
+/* Trusted CA dissection. {{{ */
+static uint32_t
+ssl_dissect_hnd_hello_ext_trusted_ca_keys(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
+                                          uint32_t offset, uint32_t offset_end)
+{
+    proto_item *ti;
+    proto_tree *subtree;
+    uint32_t keys_length, next_offset;
+
+    /*
+     * struct {
+     *     TrustedAuthority trusted_authorities_list<0..2^16-1>;
+     * } TrustedAuthorities;
+     *
+     * struct {
+     *     IdentifierType identifier_type;
+     *     select (identifier_type) {
+     *         case pre_agreed: struct {};
+     *         case key_sha1_hash: SHA1Hash;
+     *         case x509_name: DistinguishedName;
+     *         case cert_sha1_hash: SHA1Hash;
+     *     } identifier;
+     * } TrustedAuthority;
+     *
+     * enum {
+     *     pre_agreed(0), key_sha1_hash(1), x509_name(2),
+     *     cert_sha1_hash(3), (255)
+     * } IdentifierType;
+     *
+     * opaque DistinguishedName<1..2^16-1>;
+     *
+     */
+
+
+    /* TrustedAuthority trusted_authorities_list<0..2^16-1> */
+    if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &keys_length, hf->hf.hs_ext_trusted_ca_keys_len,
+                        0, UINT16_MAX))
+    {
+        return offset_end;
+    }
+    offset += 2;
+    next_offset = offset + keys_length;
+
+    if (keys_length > 0)
+    {
+        ti = proto_tree_add_none_format(tree, hf->hf.hs_ext_trusted_ca_keys_list, tvb, offset, keys_length,
+                                        "Trusted CA keys (%d byte%s)", keys_length, plurality(keys_length, "", "s"));
+        subtree = proto_item_add_subtree(ti, hf->ett.hs_ext_trusted_ca_keys);
+
+        while (offset < next_offset)
+        {
+            uint32_t identifier_type;
+            proto_tree *trusted_key_tree;
+            proto_item *trusted_key_item;
+            asn1_ctx_t  asn1_ctx;
+            uint32_t key_len = 0;
+
+            identifier_type = tvb_get_uint8(tvb, offset);
+
+            // Use 0 as length for now as we'll only know the size when we decode the identifier
+            trusted_key_item = proto_tree_add_none_format(subtree, hf->hf.hs_ext_trusted_ca_key, tvb,
+                                                          offset, 0, "Trusted CA Key");
+            trusted_key_tree = proto_item_add_subtree(trusted_key_item, hf->ett.hs_ext_trusted_ca_key);
+
+            proto_tree_add_uint(trusted_key_tree, hf->hf.hs_ext_trusted_ca_key_type, tvb,
+                                offset, 1, identifier_type);
+            offset++;
+
+            /*
+             * enum {
+             *       pre_agreed(0), key_sha1_hash(1), x509_name(2),
+             *       cert_sha1_hash(3), (255)
+             *   } IdentifierType;
+             */
+            switch (identifier_type)
+            {
+                case 0:
+                    key_len = 0;
+                    break;
+                case 2:
+                    asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+
+                    uint32_t name_length;
+                    /* opaque DistinguishedName<1..2^16-1> */
+                    if (!ssl_add_vector(hf, tvb, pinfo, trusted_key_tree, offset, next_offset, &name_length,
+                                        hf->hf.hs_ext_trusted_ca_key_dname_len, 1, UINT16_MAX)) {
+                        return next_offset;
+                    }
+                    offset += 2;
+
+                    dissect_x509if_DistinguishedName(false, tvb, offset, &asn1_ctx,
+                                                     trusted_key_tree, hf->hf.hs_ext_trusted_ca_key_dname);
+                    offset += name_length;
+                    break;
+                case 1:
+                case 3:
+                    key_len = 20;
+                    /* opaque SHA1Hash[20]; */
+                    proto_tree_add_item(trusted_key_tree, hf->hf.hs_ext_trusted_ca_key_hash, tvb,
+                                        offset, 20, ENC_NA);
+                    break;
+
+                default:
+                    key_len = 0;
+                    /*TODO display expert info about unknown ? */
+                    break;
+            }
+            proto_item_set_len(trusted_key_item, 1 + key_len);
+            offset += key_len;
+        }
+    }
+
+    if (!ssl_end_vector(hf, tvb, pinfo, tree, offset, next_offset))
+    {
+        offset = next_offset;
+    }
+
+    return offset;
+} /* }}} */
+
+
 /* Whether the Content and Handshake Types are valid; handle Protocol Version. {{{ */
-gboolean
-ssl_is_valid_content_type(guint8 type)
+bool
+ssl_is_valid_content_type(uint8_t type)
 {
     switch ((ContentType) type) {
     case SSL_ID_CHG_CIPHER_SPEC:
@@ -7561,13 +9888,15 @@ ssl_is_valid_content_type(guint8 type)
     case SSL_ID_HANDSHAKE:
     case SSL_ID_APP_DATA:
     case SSL_ID_HEARTBEAT:
-        return TRUE;
+    case SSL_ID_TLS12_CID:
+    case SSL_ID_DTLS13_ACK:
+        return true;
     }
-    return FALSE;
+    return false;
 }
 
-gboolean
-ssl_is_valid_handshake_type(guint8 hs_type, gboolean is_dtls)
+bool
+ssl_is_valid_handshake_type(uint8_t hs_type, bool is_dtls)
 {
     switch ((HandshakeType) hs_type) {
     case SSL_HND_HELLO_VERIFY_REQUEST:
@@ -7594,14 +9923,16 @@ ssl_is_valid_handshake_type(guint8 hs_type, gboolean is_dtls)
     case SSL_HND_KEY_UPDATE:
     case SSL_HND_COMPRESSED_CERTIFICATE:
     case SSL_HND_ENCRYPTED_EXTS:
-        return TRUE;
+        return true;
+    case SSL_HND_MESSAGE_HASH:
+        return false;
     }
-    return FALSE;
+    return false;
 }
 
-static gboolean
-ssl_is_authoritative_version_message(guint8 content_type, guint8 handshake_type,
-                                     gboolean is_dtls)
+static bool
+ssl_is_authoritative_version_message(uint8_t content_type, uint8_t handshake_type,
+                                     bool is_dtls)
 {
     /* Consider all valid Handshake messages (except for Client Hello) and
      * all other valid record types (other than Handshake) */
@@ -7615,17 +9946,18 @@ ssl_is_authoritative_version_message(guint8 content_type, guint8 handshake_type,
 /**
  * Scan a Server Hello handshake message for the negotiated version. For TLS 1.3
  * draft 22 and newer, it also checks whether it is a HelloRetryRequest.
+ * Returns true if the supported_versions extension was found, false if not.
  */
-void
-tls_scan_server_hello(tvbuff_t *tvb, guint32 offset, guint32 offset_end,
-                      guint16 *server_version, gboolean *is_hrr)
+bool
+tls_scan_server_hello(tvbuff_t *tvb, uint32_t offset, uint32_t offset_end,
+                      uint16_t *server_version, bool *is_hrr)
 {
     /* SHA256("HelloRetryRequest") */
-    static const guint8 tls13_hrr_random_magic[] = {
+    static const uint8_t tls13_hrr_random_magic[] = {
         0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
         0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c
     };
-    guint8  session_id_length;
+    uint8_t session_id_length;
 
     *server_version = tvb_get_ntohs(tvb, offset);
 
@@ -7634,77 +9966,121 @@ tls_scan_server_hello(tvbuff_t *tvb, guint32 offset, guint32 offset_end,
      * 2 + 32 + 1 = 35 (version, random, session id length)
      * 2 + 1 + 2 = 5 (cipher suite, compression method, extensions length)
      * 2 + 2 + 2 = 6 (ext type, ext len, version)
+     *
+     * We only check for the [legacy_]version field to be [D]TLS 1.2; if it's 1.3,
+     * there's a separate expert info warning for that.
      */
-    if (*server_version == TLSV1DOT2_VERSION && offset_end - offset >= 46) {
+    if ((*server_version == TLSV1DOT2_VERSION || *server_version == DTLSV1DOT2_VERSION) && offset_end - offset >= 46) {
         offset += 2;
-        *is_hrr = tvb_memeql(tvb, offset, tls13_hrr_random_magic, sizeof(tls13_hrr_random_magic)) == 0;
+        if (is_hrr) {
+            *is_hrr = tvb_memeql(tvb, offset, tls13_hrr_random_magic, sizeof(tls13_hrr_random_magic)) == 0;
+        }
         offset += 32;
-        session_id_length = tvb_get_guint8(tvb, offset);
+        session_id_length = tvb_get_uint8(tvb, offset);
         offset++;
         if (offset_end - offset < session_id_length + 5u) {
-            return;
+            return false;
         }
         offset += session_id_length + 5;
 
         while (offset_end - offset >= 6) {
-            guint16 ext_type = tvb_get_ntohs(tvb, offset);
-            guint16 ext_len = tvb_get_ntohs(tvb, offset + 2);
+            uint16_t ext_type = tvb_get_ntohs(tvb, offset);
+            uint16_t ext_len = tvb_get_ntohs(tvb, offset + 2);
             if (offset_end - offset < 4u + ext_len) {
                 break;  /* not enough data for type, length and data */
             }
-            if (ext_type == SSL_HND_HELLO_EXT_SUPPORTED_VERSIONS && ext_len == 2) {
-                *server_version = tvb_get_ntohs(tvb, offset + 4);
-                return;
+            if (ext_type == SSL_HND_HELLO_EXT_SUPPORTED_VERSIONS) {
+                if (ext_len == 2) {
+                    *server_version = tvb_get_ntohs(tvb, offset + 4);
+                }
+                return true;
             }
             offset += 4 + ext_len;
         }
     } else {
-        *is_hrr = FALSE;
+        if (is_hrr) {
+            *is_hrr = false;
+        }
     }
+    return false;
 }
 
+/**
+ * Scan a Client Hello handshake message to see if the supported_versions
+ * extension is found, in which case the version field is legacy_version.
+ */
+static bool
+tls_scan_client_hello(tvbuff_t *tvb, uint32_t offset, uint32_t offset_end)
+{
+    uint8_t session_id_length;
+
+    uint16_t client_version = tvb_get_ntohs(tvb, offset);
+
+    /*
+     * Try to look for supported_versions extension. Minimum length:
+     * 2 + 32 + 1 = 35 (version, random, session id length)
+     * 2 + 2 + 1 + 2 = 5 (cipher suite, compression method, extensions length)
+     * 2 + 2 + 2 = 6 (ext type, ext len, version)
+     *
+     * We only check for the [legacy_]version field to be [D]TLS 1.2; if it's 1.3,
+     * there's a separate expert info warning for that.
+     */
+    if ((client_version == TLSV1DOT2_VERSION || client_version == DTLSV1DOT2_VERSION) && offset_end - offset >= 46) {
+        offset += 2;
+        offset += 32;
+        session_id_length = tvb_get_uint8(tvb, offset);
+        offset++;
+        if (offset_end - offset < session_id_length + 2u) {
+            return false;
+        }
+        offset += session_id_length;
+        if (client_version == DTLSV1DOT2_VERSION) {
+            uint8_t cookie_length = tvb_get_uint8(tvb, offset);
+            offset++;
+            if (offset_end - offset < cookie_length + 2u) {
+                return false;
+            }
+        }
+        uint16_t cipher_suites_length = tvb_get_ntohs(tvb, offset);
+        offset += 2;
+        if (offset_end - offset < cipher_suites_length + 1u) {
+            return false;
+        }
+        offset += cipher_suites_length;
+        uint8_t compression_methods_length = tvb_get_uint8(tvb, offset);
+        offset++;
+        if (offset_end - offset < compression_methods_length + 2u) {
+            return false;
+        }
+        offset += compression_methods_length + 2;
+
+        while (offset_end - offset >= 6) {
+            uint16_t ext_type = tvb_get_ntohs(tvb, offset);
+            uint16_t ext_len = tvb_get_ntohs(tvb, offset + 2);
+            if (offset_end - offset < 4u + ext_len) {
+                break;  /* not enough data for type, length and data */
+            }
+            if (ext_type == SSL_HND_HELLO_EXT_SUPPORTED_VERSIONS) {
+                return true;
+            }
+            offset += 4 + ext_len;
+        }
+    }
+    return false;
+}
 void
 ssl_try_set_version(SslSession *session, SslDecryptSession *ssl,
-                    guint8 content_type, guint8 handshake_type,
-                    gboolean is_dtls, guint16 version)
+                    uint8_t content_type, uint8_t handshake_type,
+                    bool is_dtls, uint16_t version)
 {
-    guint8 tls13_draft = 0;
+    uint8_t tls13_draft = 0;
 
     if (!ssl_is_authoritative_version_message(content_type, handshake_type,
                 is_dtls))
         return;
 
-    if (handshake_type == SSL_HND_SERVER_HELLO) {
-        tls13_draft = extract_tls13_draft_version(version);
-        if (tls13_draft != 0) {
-            /* This is TLS 1.3 (a draft version). */
-            version = TLSV1DOT3_VERSION;
-        }
-        if (version == 0xfb17 || version == 0xfb1a) {
-            /* Unofficial TLS 1.3 draft version for Facebook fizz. */
-            tls13_draft = (guint8)version;
-            version = TLSV1DOT3_VERSION;
-        }
-    }
-
-    switch (version) {
-    case SSLV3_VERSION:
-    case TLSV1_VERSION:
-    case TLSV1DOT1_VERSION:
-    case TLSV1DOT2_VERSION:
-    case TLSV1DOT3_VERSION:
-        if (is_dtls)
-            return;
-        break;
-
-    case DTLSV1DOT0_VERSION:
-    case DTLSV1DOT0_OPENSSL_VERSION:
-    case DTLSV1DOT2_VERSION:
-        if (!is_dtls)
-            return;
-        break;
-
-    default: /* invalid version number */
+    version = tls_try_get_version(is_dtls, version, &tls13_draft);
+    if (version == SSL_VER_UNKNOWN) {
         return;
     }
 
@@ -7719,10 +10095,10 @@ ssl_try_set_version(SslSession *session, SslDecryptSession *ssl,
 void
 ssl_check_record_length(ssl_common_dissect_t *hf, packet_info *pinfo,
                         ContentType content_type,
-                        guint record_length, proto_item *length_pi,
-                        guint16 version, tvbuff_t *decrypted_tvb)
+                        unsigned record_length, proto_item *length_pi,
+                        uint16_t version, tvbuff_t *decrypted_tvb)
 {
-    guint max_expansion;
+    unsigned max_expansion;
     if (version == TLSV1DOT3_VERSION) {
         /* TLS 1.3: Max length is 2^14 + 256 */
         max_expansion = 256;
@@ -7757,7 +10133,7 @@ ssl_check_record_length(ssl_common_dissect_t *hf, packet_info *pinfo,
 }
 
 static void
-ssl_set_cipher(SslDecryptSession *ssl, guint16 cipher)
+ssl_set_cipher(SslDecryptSession *ssl, uint16_t cipher)
 {
     /* store selected cipher suite for decryption */
     ssl->session.cipher = cipher;
@@ -7787,16 +10163,26 @@ ssl_set_cipher(SslDecryptSession *ssl, guint16 cipher)
 
 
 /* Client Hello and Server Hello dissections. {{{ */
-static gint
+static int
+ja4_compare_uint16(const void *a, const void *b)
+{
+    uint16_t va = *(const uint16_t *)a;
+    uint16_t vb = *(const uint16_t *)b;
+    return (va > vb) - (va < vb);
+}
+
+static int
 ssl_dissect_hnd_extension(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tree,
-                          packet_info* pinfo, guint32 offset, guint32 offset_end, guint8 hnd_type,
+                          packet_info* pinfo, uint32_t offset, uint32_t offset_end, uint8_t hnd_type,
                           SslSession *session, SslDecryptSession *ssl,
-                          gboolean is_dtls);
-void
+                          bool is_dtls, wmem_strbuf_t *ja3, ja4_data_t *ja4_data,
+                          ssl_master_key_map_t *mk_map);
+int
+// NOLINTNEXTLINE(misc-no-recursion)
 ssl_dissect_hnd_cli_hello(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                          packet_info *pinfo, proto_tree *tree, guint32 offset,
-                          guint32 offset_end, SslSession *session,
-                          SslDecryptSession *ssl, dtls_hfs_t *dtls_hfs)
+                          packet_info *pinfo, proto_tree *tree, uint32_t offset,
+                          uint32_t offset_end, SslSession *session,
+                          SslDecryptSession *ssl, dtls_hfs_t *dtls_hfs, ssl_master_key_map_t *mk_map)
 {
     /* struct {
      *     ProtocolVersion client_version;
@@ -7810,84 +10196,144 @@ ssl_dissect_hnd_cli_hello(ssl_common_dissect_t *hf, tvbuff_t *tvb,
      */
     proto_item *ti;
     proto_tree *cs_tree;
-    guint32     cipher_suite_length;
-    guint32     compression_methods_length;
-    guint8      compression_method;
-    guint32     next_offset;
+    uint32_t    client_version;
+    uint32_t    cipher_suite_length;
+    uint32_t    compression_methods_length;
+    uint8_t     compression_method;
+    uint32_t    next_offset;
+    uint32_t    initial_offset = offset;
+    wmem_strbuf_t *ja3 = wmem_strbuf_new(pinfo->pool, "");
+    char       *ja3_hash;
+    char       *ja3_dash = "";
+    char       *ja4, *ja4_r, *ja4_hash, *ja4_b, *ja4_c;
+    ja4_data_t  ja4_data;
+    wmem_strbuf_t *ja4_a  = wmem_strbuf_new(pinfo->pool, "");
+    wmem_strbuf_t *ja4_br = wmem_strbuf_new(pinfo->pool, "");
+    wmem_strbuf_t *ja4_cr = wmem_strbuf_new(pinfo->pool, "");
+    wmem_list_frame_t *curr_entry;
+
+    DISSECTOR_ASSERT_CMPINT(initial_offset, <=, offset_end);
+    tvbuff_t   *hello_tvb = tvb_new_subset_length(tvb, initial_offset, offset_end - initial_offset);
+    offset = 0;
+    offset_end = tvb_reported_length(hello_tvb);
+
+    ja4_data.max_version = 0;
+    ja4_data.server_name_present = false;
+    ja4_data.num_cipher_suites = 0;
+    ja4_data.num_extensions = 0;
+    ja4_data.alpn = wmem_strbuf_new(pinfo->pool, "");
+    ja4_data.cipher_array = wmem_array_new(pinfo->pool, sizeof(uint16_t));
+    ja4_data.extension_array = wmem_array_new(pinfo->pool, sizeof(uint16_t));
+    ja4_data.sighash_list = wmem_list_new(pinfo->pool);
 
     /* show the client version */
-    proto_tree_add_item(tree, hf->hf.hs_client_version, tvb,
-                        offset, 2, ENC_BIG_ENDIAN);
+    ti = proto_tree_add_item_ret_uint(tree, hf->hf.hs_client_version, hello_tvb,
+                                      offset, 2, ENC_BIG_ENDIAN,
+                                      &client_version);
+    if (tls_scan_client_hello(hello_tvb, offset, offset_end)) {
+        expert_add_info(pinfo, ti, &hf->ei.legacy_version);
+    }
     offset += 2;
+    wmem_strbuf_append_printf(ja3, "%i,", client_version);
 
-    /* dissect fields that are also present in ClientHello */
-    offset = ssl_dissect_hnd_hello_common(hf, tvb, tree, offset, session, ssl, FALSE, FALSE);
+    /*
+     * Is it version 1.3?
+     * If so, that's an error; TLS and DTLS 1.3 Client Hellos claim
+     * to be TLS 1.2, and mention 1.3 in an extension.  See RFC 8446
+     * section 4.1.2 "Client Hello" and RFC 9147 Section 5.3 "Client
+     * Hello".
+     */
+    if (dtls_hfs != NULL) {
+        if (client_version  == DTLSV1DOT3_VERSION) {
+            /* Don't do that. */
+            expert_add_info(pinfo, ti, &hf->ei.client_version_error);
+        }
+    } else {
+        if (client_version == TLSV1DOT3_VERSION) {
+            /* Don't do that. */
+            expert_add_info(pinfo, ti, &hf->ei.client_version_error);
+        }
+    }
+
+    /* dissect fields that are present in both ClientHello and ServerHello */
+    offset = ssl_dissect_hnd_hello_common(hf, hello_tvb, pinfo, tree, offset, session, ssl, false, false);
 
     /* fields specific for DTLS (cookie_len, cookie) */
     if (dtls_hfs != NULL) {
-        guint32 cookie_length;
+        uint32_t cookie_length;
         /* opaque cookie<0..32> (for DTLS only) */
-        if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &cookie_length,
+        if (!ssl_add_vector(hf, hello_tvb, pinfo, tree, offset, offset_end, &cookie_length,
                             dtls_hfs->hf_dtls_handshake_cookie_len, 0, 32)) {
-            return;
+            return offset;
         }
         offset++;
         if (cookie_length > 0) {
             proto_tree_add_item(tree, dtls_hfs->hf_dtls_handshake_cookie,
-                                tvb, offset, cookie_length, ENC_NA);
+                                hello_tvb, offset, cookie_length, ENC_NA);
             offset += cookie_length;
         }
     }
 
     /* CipherSuite cipher_suites<2..2^16-1> */
-    if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &cipher_suite_length,
-                        hf->hf.hs_cipher_suites_len, 2, G_MAXUINT16)) {
-        return;
+    if (!ssl_add_vector(hf, hello_tvb, pinfo, tree, offset, offset_end, &cipher_suite_length,
+                        hf->hf.hs_cipher_suites_len, 2, UINT16_MAX)) {
+        return offset;
     }
     offset += 2;
     next_offset = offset + cipher_suite_length;
     ti = proto_tree_add_none_format(tree,
                                     hf->hf.hs_cipher_suites,
-                                    tvb, offset, cipher_suite_length,
+                                    hello_tvb, offset, cipher_suite_length,
                                     "Cipher Suites (%d suite%s)",
                                     cipher_suite_length / 2,
                                     plurality(cipher_suite_length/2, "", "s"));
     cs_tree = proto_item_add_subtree(ti, hf->ett.cipher_suites);
     while (offset + 2 <= next_offset) {
-        proto_tree_add_item(cs_tree, hf->hf.hs_cipher_suite, tvb, offset, 2, ENC_BIG_ENDIAN);
+        uint32_t    cipher_suite;
+
+        proto_tree_add_item_ret_uint(cs_tree, hf->hf.hs_cipher_suite, hello_tvb, offset, 2,
+                                     ENC_BIG_ENDIAN, &cipher_suite);
         offset += 2;
+        if (!IS_GREASE_TLS(cipher_suite)) {
+            wmem_strbuf_append_printf(ja3, "%s%i",ja3_dash, cipher_suite);
+            ja3_dash = "-";
+            ja4_data.num_cipher_suites += 1;
+            uint16_t cs16 = (uint16_t)cipher_suite;
+            wmem_array_append_one(ja4_data.cipher_array, cs16);
+        }
     }
-    if (!ssl_end_vector(hf, tvb, pinfo, cs_tree, offset, next_offset)) {
+    wmem_strbuf_append_c(ja3, ',');
+    if (!ssl_end_vector(hf, hello_tvb, pinfo, cs_tree, offset, next_offset)) {
         offset = next_offset;
     }
 
     /* CompressionMethod compression_methods<1..2^8-1> */
-    if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &compression_methods_length,
-                        hf->hf.hs_comp_methods_len, 1, G_MAXUINT8)) {
-        return;
+    if (!ssl_add_vector(hf, hello_tvb, pinfo, tree, offset, offset_end, &compression_methods_length,
+                        hf->hf.hs_comp_methods_len, 1, UINT8_MAX)) {
+        return offset;
     }
     offset++;
     next_offset = offset + compression_methods_length;
     ti = proto_tree_add_none_format(tree,
                                     hf->hf.hs_comp_methods,
-                                    tvb, offset, compression_methods_length,
+                                    hello_tvb, offset, compression_methods_length,
                                     "Compression Methods (%u method%s)",
                                     compression_methods_length,
                                     plurality(compression_methods_length,
                                       "", "s"));
     cs_tree = proto_item_add_subtree(ti, hf->ett.comp_methods);
     while (offset < next_offset) {
-        compression_method = tvb_get_guint8(tvb, offset);
+        compression_method = tvb_get_uint8(hello_tvb, offset);
         /* TODO: make reserved/private comp meth. fields selectable */
         if (compression_method < 64)
             proto_tree_add_uint(cs_tree, hf->hf.hs_comp_method,
-                                tvb, offset, 1, compression_method);
-        else if (compression_method > 63 && compression_method < 193)
-            proto_tree_add_uint_format_value(cs_tree, hf->hf.hs_comp_method, tvb, offset, 1,
+                                hello_tvb, offset, 1, compression_method);
+        else if (compression_method < 193)
+            proto_tree_add_uint_format_value(cs_tree, hf->hf.hs_comp_method, hello_tvb, offset, 1,
                                 compression_method, "Reserved - to be assigned by IANA (%u)",
                                 compression_method);
         else
-            proto_tree_add_uint_format_value(cs_tree, hf->hf.hs_comp_method, tvb, offset, 1,
+            proto_tree_add_uint_format_value(cs_tree, hf->hf.hs_comp_method, hello_tvb, offset, 1,
                                 compression_method, "Private use range (%u)",
                                 compression_method);
         offset++;
@@ -7895,17 +10341,228 @@ ssl_dissect_hnd_cli_hello(ssl_common_dissect_t *hf, tvbuff_t *tvb,
 
     /* SSL v3.0 has no extensions, so length field can indeed be missing. */
     if (offset < offset_end) {
-        ssl_dissect_hnd_extension(hf, tvb, tree, pinfo, offset,
-                                  offset_end, SSL_HND_CLIENT_HELLO,
-                                  session, ssl, dtls_hfs != NULL);
+        offset = ssl_dissect_hnd_extension(hf, hello_tvb, tree, pinfo, offset,
+                                           offset_end, SSL_HND_CLIENT_HELLO,
+                                           session, ssl, dtls_hfs != NULL, ja3, &ja4_data, mk_map);
+        if (ja4_data.max_version > 0) {
+            client_version = ja4_data.max_version;
+        }
+    } else {
+        wmem_strbuf_append_printf(ja3, ",,");
+    }
+
+    if (proto_is_frame_protocol(pinfo->layers,"tcp")) {
+        wmem_strbuf_append(ja4_a, "t");
+    } else if (proto_is_frame_protocol(pinfo->layers,"quic")) {
+        wmem_strbuf_append(ja4_a, "q");
+    } else if (proto_is_frame_protocol(pinfo->layers,"dtls")) {
+        wmem_strbuf_append(ja4_a, "d");
+    }
+    wmem_strbuf_append_printf(ja4_a, "%s", val_to_str_const(client_version, ssl_version_ja4_names, "00"));
+    wmem_strbuf_append_printf(ja4_a, "%s", ja4_data.server_name_present ? "d" : "i");
+    if (ja4_data.num_cipher_suites > 99) {
+        wmem_strbuf_append(ja4_a, "99");
+    } else {
+        wmem_strbuf_append_printf(ja4_a, "%02d", ja4_data.num_cipher_suites);
+    }
+    if (ja4_data.num_extensions > 99) {
+        wmem_strbuf_append(ja4_a, "99");
+    } else {
+        wmem_strbuf_append_printf(ja4_a, "%02d", ja4_data.num_extensions);
+    }
+    if (wmem_strbuf_get_len(ja4_data.alpn) > 0 ) {
+        wmem_strbuf_append_printf(ja4_a, "%s", wmem_strbuf_get_str(ja4_data.alpn));
+    } else {
+        wmem_strbuf_append(ja4_a, "00");
+    }
+
+    /* Sort once instead of inserting in sorted order (quadratic). */
+    wmem_array_sort(ja4_data.cipher_array, ja4_compare_uint16);
+    for (unsigned i = 0; i < wmem_array_get_count(ja4_data.cipher_array); i++) {
+        wmem_strbuf_append_printf(ja4_br, "%04x", *(uint16_t *)wmem_array_index(ja4_data.cipher_array, i));
+        if (i < wmem_array_get_count(ja4_data.cipher_array) - 1) {
+            wmem_strbuf_append(ja4_br, ",");
+        }
+    }
+
+    wmem_array_sort(ja4_data.extension_array, ja4_compare_uint16);
+    for (unsigned i = 0; i < wmem_array_get_count(ja4_data.extension_array); i++) {
+        wmem_strbuf_append_printf(ja4_cr, "%04x", *(uint16_t *)wmem_array_index(ja4_data.extension_array, i));
+        if (i < wmem_array_get_count(ja4_data.extension_array) - 1) {
+            wmem_strbuf_append(ja4_cr, ",");
+        }
+    }
+
+    if (wmem_list_count(ja4_data.sighash_list) > 0) {
+        wmem_strbuf_append(ja4_cr, "_");
+        curr_entry = wmem_list_head(ja4_data.sighash_list);
+        for (unsigned i = 0; i < wmem_list_count(ja4_data.sighash_list); i++) {
+            wmem_strbuf_append_printf(ja4_cr, "%04x", GPOINTER_TO_UINT(wmem_list_frame_data(curr_entry)));
+            if (i < wmem_list_count(ja4_data.sighash_list) - 1) {
+                wmem_strbuf_append(ja4_cr, ",");
+            }
+            curr_entry = wmem_list_frame_next(curr_entry);
+        }
+    }
+    if ( wmem_strbuf_get_len(ja4_br) == 0 ) {
+        ja4_hash = g_strdup("000000000000");
+    } else {
+        ja4_hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, wmem_strbuf_get_str(ja4_br),-1);
+    }
+    ja4_b = wmem_strndup(pinfo->pool, ja4_hash, 12);
+
+    g_free(ja4_hash);
+    if ( wmem_strbuf_get_len(ja4_cr) == 0 ) {
+        ja4_hash = g_strdup("000000000000");
+    } else {
+        ja4_hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, wmem_strbuf_get_str(ja4_cr),-1);
+    }
+    ja4_c = wmem_strndup(pinfo->pool, ja4_hash, 12);
+    g_free(ja4_hash);
+
+    ja4 = wmem_strdup_printf(pinfo->pool, "%s_%s_%s", wmem_strbuf_get_str(ja4_a), ja4_b, ja4_c);
+    ja4_r = wmem_strdup_printf(pinfo->pool, "%s_%s_%s", wmem_strbuf_get_str(ja4_a), wmem_strbuf_get_str(ja4_br), wmem_strbuf_get_str(ja4_cr));
+
+    ti = proto_tree_add_string(tree, hf->hf.hs_ja4, hello_tvb, offset, 0, ja4);
+    proto_item_set_generated(ti);
+    ti = proto_tree_add_string(tree, hf->hf.hs_ja4_r, hello_tvb, offset, 0, ja4_r);
+    proto_item_set_generated(ti);
+
+    ja3_hash = g_compute_checksum_for_string(G_CHECKSUM_MD5, wmem_strbuf_get_str(ja3),
+            wmem_strbuf_get_len(ja3));
+    ti = proto_tree_add_string(tree, hf->hf.hs_ja3_full, hello_tvb, offset, 0, wmem_strbuf_get_str(ja3));
+    proto_item_set_generated(ti);
+    ti = proto_tree_add_string(tree, hf->hf.hs_ja3_hash, hello_tvb, offset, 0, ja3_hash);
+    proto_item_set_generated(ti);
+    g_free(ja3_hash);
+    return initial_offset + offset;
+}
+
+static void
+tls_calculate_ech_handshake_hash(SslDecryptSession *ssl, tvbuff_t *tvb, uint32_t offset, uint32_t length, bool is_hrr)
+{
+    /* Note length here, unlike ssh_calculate_handshake_hash, does *not* include
+     * the 4 bytes for the handshake type and length fields themselves. */
+    if (ssl && ssl->ech_transcript.data_len > 0 && (ssl->state & SSL_CIPHER) && ssl->client_random.data_len > 0) {
+        /* RFC 9849 7.2 Backend Server */
+        /* Check that the entire message is present and find the confirmation
+         * before doing anything else, so that a truncated or malformed message
+         * doesn't throw an exception here (leaking the digest context and
+         * preventing the extensions from being dissected.) */
+        if (length < 34 || !tvb_bytes_exist(tvb, offset, length)) {
+            return;
+        }
+        if (ssl->ech_transcript.data_len > UINT32_MAX - 4 - length) {
+            ssl_debug_printf("%s ECH transcript too long\n", G_STRFUNC);
+            return;
+        }
+        /* The ServerHello confirmation is the last 8 bytes of the random. */
+        uint32_t confirmation_offset = offset + 26;
+        bool zero_confirmation = !is_hrr;
+        if (is_hrr) {
+            /* The HelloRetryRequest confirmation is in the extension. */
+            uint32_t hrr_offset = offset + 34;
+            uint32_t message_end = offset + length;
+            uint32_t extensions_end = hrr_offset;
+            if (message_end - hrr_offset >= 1) {
+                /* legacy_session_id_echo, cipher_suite, legacy_compression_method */
+                hrr_offset += tvb_get_uint8(tvb, hrr_offset) + 1 + 3;
+                if (hrr_offset <= message_end && message_end - hrr_offset >= 2) {
+                    extensions_end = hrr_offset + 2 + tvb_get_ntohs(tvb, hrr_offset);
+                    hrr_offset += 2;
+                    if (extensions_end > message_end) {
+                        extensions_end = message_end;
+                    }
+                }
+            }
+            while (hrr_offset <= extensions_end && extensions_end - hrr_offset >= 4) {
+                uint16_t ext_type = tvb_get_ntohs(tvb, hrr_offset);
+                uint16_t ext_len = tvb_get_ntohs(tvb, hrr_offset + 2);
+                if (ext_type == SSL_HND_HELLO_EXT_ENCRYPTED_CLIENT_HELLO && ext_len == 8 &&
+                    extensions_end - hrr_offset >= 12) {
+                    confirmation_offset = hrr_offset + 4;
+                    zero_confirmation = true;
+                    break;
+                }
+                hrr_offset += 4 + ext_len;
+            }
+        }
+        int hash_algo = ssl_get_digest_by_name(ssl_cipher_suite_dig(ssl->cipher_suite)->name);
+        SSL_MD mc;
+        if (hash_algo && ssl_md_init(&mc, hash_algo) == 0) {
+            unsigned char transcript_hash[DIGEST_MAX_SIZE];
+            unsigned char prk[DIGEST_MAX_SIZE];
+            unsigned char *ech_verify_out = NULL;
+            unsigned int  len;
+            const uint8_t *message = tvb_get_ptr(tvb, offset, length);
+            uint8_t prefix[4] = {SSL_HND_SERVER_HELLO, 0x00, 0x00, 0x00};
+            phtonu24(&prefix[1], length);
+            ssl_md_update(&mc, ssl->ech_transcript.data, ssl->ech_transcript.data_len);
+            if (is_hrr) {
+                /* RFC 8446 4.4.1 The Transcript Hash
+                 * Special synthetic handshake following a HelloRetryRequest */
+                ssl_md_final(&mc, transcript_hash, &len);
+                wmem_free(wmem_file_scope(), ssl->ech_transcript.data);
+                ssl->ech_transcript.data_len = 4 + len;
+                ssl->ech_transcript.data = (unsigned char*)wmem_alloc(wmem_file_scope(), 4 + len + 4 + length);
+                ssl->ech_transcript.data[0] = SSL_HND_MESSAGE_HASH;
+                ssl->ech_transcript.data[1] = 0;
+                ssl->ech_transcript.data[2] = 0;
+                ssl->ech_transcript.data[3] = len;
+                memcpy(ssl->ech_transcript.data + 4, transcript_hash, len);
+                ssl_md_reset(&mc);
+                ssl_md_update(&mc, ssl->ech_transcript.data, 4 + len);
+            } else {
+                ssl->ech_transcript.data = wmem_realloc(wmem_file_scope(), ssl->ech_transcript.data,
+                                                        ssl->ech_transcript.data_len + 4 + length);
+            }
+            memcpy(ssl->ech_transcript.data + ssl->ech_transcript.data_len, prefix, 4);
+            memcpy(ssl->ech_transcript.data + ssl->ech_transcript.data_len + 4, message, length);
+            ssl->ech_transcript.data_len += 4 + length;
+            /* The confirmation is calculated with the confirmation bytes
+             * set to zero. */
+            ssl_md_update(&mc, prefix, 4);
+            if (zero_confirmation) {
+                uint8_t zeros[8] = { 0 };
+                uint32_t confirmation_pos = confirmation_offset - offset;
+                ssl_md_update(&mc, message, confirmation_pos);
+                ssl_md_update(&mc, zeros, 8);
+                ssl_md_update(&mc, message + confirmation_pos + 8, length - confirmation_pos - 8);
+            } else {
+                ssl_md_update(&mc, message, length);
+            }
+            ssl_md_final(&mc, transcript_hash, &len);
+            ssl_md_cleanup(&mc);
+            hkdf_extract(hash_algo, NULL, 0, ssl->client_random.data, 32, prk);
+            StringInfo prk_string = {prk, len};
+            if (tls13_hkdf_expand_label_context(hash_algo, &prk_string, tls13_hkdf_label_prefix(ssl),
+                                            is_hrr ? "hrr ech accept confirmation" : "ech accept confirmation",
+                                            transcript_hash, len, 8, &ech_verify_out)) {
+                memcpy(is_hrr ? ssl->session.hrr_ech_confirmation : ssl->session.ech_confirmation, ech_verify_out, 8);
+                if (tvb_memeql(tvb, confirmation_offset, ech_verify_out, 8) == -1) {
+                    if (is_hrr) {
+                        ssl->session.hrr_ech_declined = true;
+                        ssl->session.first_ch_ech_frame = 0;
+                    }
+                    memcpy(ssl->client_random.data, ssl->session.client_random.data, ssl->session.client_random.data_len);
+                    ssl_print_data("Updated Client Random", ssl->client_random.data, 32);
+                }
+                wmem_free(NULL, ech_verify_out);
+            }
+            /* XXX - If ECH is accepted, then the ECH transcript should be used
+             * instead of the handshake_data for various purposes, like PSK KE.
+             * If declined, then we don't need the full transcript anymore.
+             */
+            ssl->session.ech = true;
+        }
     }
 }
 
 void
 ssl_dissect_hnd_srv_hello(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                          packet_info* pinfo, proto_tree *tree, guint32 offset, guint32 offset_end,
+                          packet_info* pinfo, proto_tree *tree, uint32_t offset, uint32_t offset_end,
                           SslSession *session, SslDecryptSession *ssl,
-                          gboolean is_dtls, gboolean is_hrr)
+                          bool is_dtls, bool is_hrr)
 {
     /* struct {
      *     ProtocolVersion server_version;
@@ -7916,7 +10573,13 @@ ssl_dissect_hnd_srv_hello(ssl_common_dissect_t *hf, tvbuff_t *tvb,
      *     Extension server_hello_extension_list<0..2^16-1>;
      * } ServerHello;
      */
-    guint8  draft_version = session->tls13_draft_version;
+    uint8_t draft_version = session->tls13_draft_version;
+    proto_item *ti;
+    uint32_t    server_version;
+    uint32_t    cipher_suite;
+    uint32_t    initial_offset = offset;
+    wmem_strbuf_t *ja3 = wmem_strbuf_new(pinfo->pool, "");
+    char       *ja3_hash;
 
     col_set_str(pinfo->cinfo, COL_PROTOCOL,
                 val_to_str_const(session->version, ssl_version_short_names, "SSL"));
@@ -7924,31 +10587,84 @@ ssl_dissect_hnd_srv_hello(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     /* Initially assume that the session is resumed. If this is not the case, a
      * ServerHelloDone will be observed before the ChangeCipherSpec message
      * which will reset this flag. */
-    session->is_session_resumed = TRUE;
+    session->is_session_resumed = true;
 
     /* show the server version */
-    proto_tree_add_item(tree, hf->hf.hs_server_version, tvb,
-                        offset, 2, ENC_BIG_ENDIAN);
-    offset += 2;
+    ti = proto_tree_add_item_ret_uint(tree, hf->hf.hs_server_version, tvb,
+                        offset, 2, ENC_BIG_ENDIAN, &server_version);
 
-    /* dissect fields that are also present in ClientHello */
-    offset = ssl_dissect_hnd_hello_common(hf, tvb, tree, offset, session, ssl, TRUE, is_hrr);
+    uint16_t supported_server_version;
+    if (tls_scan_server_hello(tvb, offset, offset_end, &supported_server_version, NULL)) {
+        expert_add_info(pinfo, ti, &hf->ei.legacy_version);
+    }
+    /*
+     * Is it version 1.3?
+     * If so, that's an error; TLS and DTLS 1.3 Server Hellos claim
+     * to be TLS 1.2, and mention 1.3 in an extension.  See RFC 8446
+     * section 4.1.3 "Server Hello" and RFC 9147 Section 5.4 "Server
+     * Hello".
+     */
+    if (is_dtls) {
+        if (server_version  == DTLSV1DOT3_VERSION) {
+            /* Don't do that. */
+            expert_add_info(pinfo, ti, &hf->ei.server_version_error);
+        }
+    } else {
+        if (server_version == TLSV1DOT3_VERSION) {
+            /* Don't do that. */
+            expert_add_info(pinfo, ti, &hf->ei.server_version_error);
+        }
+    }
+
+    offset += 2;
+    wmem_strbuf_append_printf(ja3, "%i", server_version);
+
+    /* dissect fields that are present in both ClientHello and ServerHello */
+    offset = ssl_dissect_hnd_hello_common(hf, tvb, pinfo, tree, offset, session, ssl, true, is_hrr);
 
     if (ssl) {
         /* store selected cipher suite for decryption */
         ssl_set_cipher(ssl, tvb_get_ntohs(tvb, offset));
+
+        /* XXX - If we previously had a HRR, we should check to make sure the
+         * Cipher Suite did not change (similar with the supported_versions ext.
+         * https://www.rfc-editor.org/rfc/rfc9846.html#name-hello-retry-request
+         */
     }
 
     /* now the server-selected cipher suite */
-    proto_tree_add_item(tree, hf->hf.hs_cipher_suite,
-                        tvb, offset, 2, ENC_BIG_ENDIAN);
+    proto_tree_add_item_ret_uint(tree, hf->hf.hs_cipher_suite,
+                        tvb, offset, 2, ENC_BIG_ENDIAN, &cipher_suite);
     offset += 2;
+    wmem_strbuf_append_printf(ja3, ",%i,", cipher_suite);
+
+    /* With the Cipher Suite, we can now calculate the ECH handshake hash.
+     * Do it now so we have it before the encrypted_client_hello extension
+     * in a HRR. */
+    tls_calculate_ech_handshake_hash(ssl, tvb, initial_offset, offset_end - initial_offset, is_hrr);
+
+    if (session->ech) {
+        tls_ech_confirm_t *ech_confirm = p_get_proto_data(pinfo->pool, pinfo, hf->hf.hs_ech_confirm, hf->hf.hs_ech_confirm);
+        if (ech_confirm) {
+            proto_tree *ech_confirm_tree = proto_item_add_subtree(ech_confirm->parent_item, hf->ett.hs_random);
+            proto_tree_add_item(ech_confirm_tree, hf->hf.hs_ech_confirm, ech_confirm->confirm_tvb, 0, 8, ENC_NA);
+            ti = proto_tree_add_bytes_with_length(ech_confirm_tree, hf->hf.hs_ech_confirm_compute,
+                                                  ech_confirm->confirm_tvb, 0, 0,
+                                                  session->ech_confirmation, 8);
+            proto_item_set_generated(ti);
+            if (tvb_memeql(ech_confirm->confirm_tvb, 0, session->ech_confirmation, 8)) {
+                expert_add_info(pinfo, ti, &hf->ei.ech_rejected);
+            } else {
+                expert_add_info(pinfo, ti, &hf->ei.ech_accepted);
+            }
+        }
+    }
 
     /* No compression with TLS 1.3 before draft -22 */
     if (!(session->version == TLSV1DOT3_VERSION && draft_version > 0 && draft_version < 22)) {
         if (ssl) {
             /* store selected compression method for decryption */
-            ssl->session.compression = tvb_get_guint8(tvb, offset);
+            ssl->session.compression = tvb_get_uint8(tvb, offset);
         }
         /* and the server-selected compression method */
         proto_tree_add_item(tree, hf->hf.hs_comp_method,
@@ -7958,20 +10674,28 @@ ssl_dissect_hnd_srv_hello(ssl_common_dissect_t *hf, tvbuff_t *tvb,
 
     /* SSL v3.0 has no extensions, so length field can indeed be missing. */
     if (offset < offset_end) {
-        ssl_dissect_hnd_extension(hf, tvb, tree, pinfo, offset,
-                                  offset_end,
-                                  is_hrr ? SSL_HND_HELLO_RETRY_REQUEST : SSL_HND_SERVER_HELLO,
-                                  session, ssl, is_dtls);
+        offset = ssl_dissect_hnd_extension(hf, tvb, tree, pinfo, offset,
+                                           offset_end,
+                                           is_hrr ? SSL_HND_HELLO_RETRY_REQUEST : SSL_HND_SERVER_HELLO,
+                                           session, ssl, is_dtls, ja3, NULL, NULL);
     }
+
+    ja3_hash = g_compute_checksum_for_string(G_CHECKSUM_MD5, wmem_strbuf_get_str(ja3),
+            wmem_strbuf_get_len(ja3));
+    ti = proto_tree_add_string(tree, hf->hf.hs_ja3s_full, tvb, offset, 0, wmem_strbuf_get_str(ja3));
+    proto_item_set_generated(ti);
+    ti = proto_tree_add_string(tree, hf->hf.hs_ja3s_hash, tvb, offset, 0, ja3_hash);
+    proto_item_set_generated(ti);
+    g_free(ja3_hash);
 }
 /* Client Hello and Server Hello dissections. }}} */
 
 /* New Session Ticket dissection. {{{ */
 void
 ssl_dissect_hnd_new_ses_ticket(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                               proto_tree *tree, guint32 offset, guint32 offset_end,
+                               proto_tree *tree, uint32_t offset, uint32_t offset_end,
                                SslSession *session, SslDecryptSession *ssl,
-                               gboolean is_dtls, GHashTable *session_hash)
+                               bool is_dtls, GHashTable *session_hash)
 {
     /* https://tools.ietf.org/html/rfc5077#section-3.3 (TLS >= 1.0):
      *  struct {
@@ -7990,10 +10714,10 @@ ssl_dissect_hnd_new_ses_ticket(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_i
      */
     proto_tree *subtree;
     proto_item *subitem;
-    guint32     ticket_len;
-    gboolean    is_tls13 = session->version == TLSV1DOT3_VERSION;
-    guchar      draft_version = session->tls13_draft_version;
-    guint32     lifetime_hint;
+    uint32_t    ticket_len;
+    bool        is_tls13 = session->version == TLSV1DOT3_VERSION || session->version == DTLSV1DOT3_VERSION;
+    unsigned char      draft_version = session->tls13_draft_version;
+    uint32_t    lifetime_hint;
 
     subtree = proto_tree_add_subtree(tree, tvb, offset, offset_end - offset,
                                      hf->ett.session_ticket, NULL,
@@ -8005,7 +10729,7 @@ ssl_dissect_hnd_new_ses_ticket(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_i
     offset += 4;
 
     if (lifetime_hint >= 60) {
-        gchar *time_str = unsigned_time_secs_to_str(wmem_packet_scope(), lifetime_hint);
+        char *time_str = unsigned_time_secs_to_str(pinfo->pool, lifetime_hint);
         proto_item_append_text(subitem, " (%s)", time_str);
     }
 
@@ -8018,7 +10742,7 @@ ssl_dissect_hnd_new_ses_ticket(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_i
 
         /* for TLS 1.3: ticket_nonce (coming with Draft 21)*/
         if (draft_version == 0 || draft_version >= 21) {
-            guint32 ticket_nonce_len;
+            uint32_t ticket_nonce_len;
 
             if (!ssl_add_vector(hf, tvb, pinfo, subtree, offset, offset_end, &ticket_nonce_len,
                                 hf->hf.hs_session_ticket_nonce_len, 0, 255)) {
@@ -8034,7 +10758,7 @@ ssl_dissect_hnd_new_ses_ticket(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_i
 
     /* opaque ticket<0..2^16-1> (with TLS 1.3 the minimum is 1) */
     if (!ssl_add_vector(hf, tvb, pinfo, subtree, offset, offset_end, &ticket_len,
-                        hf->hf.hs_session_ticket_len, is_tls13 ? 1 : 0, G_MAXUINT16)) {
+                        hf->hf.hs_session_ticket_len, is_tls13 ? 1 : 0, UINT16_MAX)) {
         return;
     }
     offset += 2;
@@ -8044,8 +10768,16 @@ ssl_dissect_hnd_new_ses_ticket(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_i
                         tvb, offset, ticket_len, ENC_NA);
     /* save the session ticket to cache for ssl_finalize_decryption */
     if (ssl && !is_tls13) {
+        if (ssl->session.is_session_resumed) {
+            /* NewSessionTicket is received in ServerHello before ChangeCipherSpec
+             * (Abbreviated Handshake Using New Session Ticket).
+             * Restore the master key for this session ticket before saving
+             * it to the new session ticket. */
+            ssl_restore_master_key(ssl, "Session Ticket", false,
+                                   session_hash, &ssl->session_ticket);
+        }
         tvb_ensure_bytes_exist(tvb, offset, ticket_len);
-        ssl->session_ticket.data = (guchar*)wmem_realloc(wmem_file_scope(),
+        ssl->session_ticket.data = (unsigned char*)wmem_realloc(wmem_file_scope(),
                                     ssl->session_ticket.data, ticket_len);
         ssl->session_ticket.data_len = ticket_len;
         tvb_memcpy(tvb, ssl->session_ticket.data, offset, ticket_len);
@@ -8063,15 +10795,15 @@ ssl_dissect_hnd_new_ses_ticket(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_i
     if (is_tls13) {
         ssl_dissect_hnd_extension(hf, tvb, subtree, pinfo, offset,
                                   offset_end, SSL_HND_NEWSESSION_TICKET,
-                                  session, ssl, is_dtls);
+                                  session, ssl, is_dtls, NULL, NULL, NULL);
     }
 } /* }}} */
 
 void
 ssl_dissect_hnd_hello_retry_request(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                                    packet_info* pinfo, proto_tree *tree, guint32 offset, guint32 offset_end,
+                                    packet_info* pinfo, proto_tree *tree, uint32_t offset, uint32_t offset_end,
                                     SslSession *session, SslDecryptSession *ssl,
-                                    gboolean is_dtls)
+                                    bool is_dtls)
 {
     /* https://tools.ietf.org/html/draft-ietf-tls-tls13-19#section-4.1.4
      * struct {
@@ -8081,8 +10813,8 @@ ssl_dissect_hnd_hello_retry_request(ssl_common_dissect_t *hf, tvbuff_t *tvb,
      * } HelloRetryRequest;
      * Note: no longer used since draft -22
      */
-    guint32     version;
-    guint8      draft_version;
+    uint32_t    version;
+    uint8_t     draft_version;
 
     proto_tree_add_item_ret_uint(tree, hf->hf.hs_server_version, tvb,
                                  offset, 2, ENC_BIG_ENDIAN, &version);
@@ -8095,16 +10827,23 @@ ssl_dissect_hnd_hello_retry_request(ssl_common_dissect_t *hf, tvbuff_t *tvb,
         offset += 2;
     }
 
+    /* We assume that there's nothing out there that supports only TLS 1.3
+     * draft-22 but also Encrypted Client Hello, or else we should set the
+     * cipher suite and call tls_calculate_ech_handshake_hash here. */
+    if (ssl) {
+        ssl->state |= SSL_HELLO_RETRY_REQUEST;
+    }
+
     ssl_dissect_hnd_extension(hf, tvb, tree, pinfo, offset,
                               offset_end, SSL_HND_HELLO_RETRY_REQUEST,
-                              session, ssl, is_dtls);
+                              session, ssl, is_dtls, NULL, NULL, NULL);
 }
 
 void
 ssl_dissect_hnd_encrypted_extensions(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                                     packet_info* pinfo, proto_tree *tree, guint32 offset, guint32 offset_end,
+                                     packet_info* pinfo, proto_tree *tree, uint32_t offset, uint32_t offset_end,
                                      SslSession *session, SslDecryptSession *ssl,
-                                     gboolean is_dtls)
+                                     bool is_dtls)
 {
     /* RFC 8446 Section 4.3.1
      * struct {
@@ -8113,15 +10852,15 @@ ssl_dissect_hnd_encrypted_extensions(ssl_common_dissect_t *hf, tvbuff_t *tvb,
      */
     ssl_dissect_hnd_extension(hf, tvb, tree, pinfo, offset,
                               offset_end, SSL_HND_ENCRYPTED_EXTENSIONS,
-                              session, ssl, is_dtls);
+                              session, ssl, is_dtls, NULL, NULL, NULL);
 }
 
 /* Certificate and Certificate Request dissections. {{{ */
 void
 ssl_dissect_hnd_cert(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tree,
-                     guint32 offset, guint32 offset_end, packet_info *pinfo,
+                     uint32_t offset, uint32_t offset_end, packet_info *pinfo,
                      SslSession *session, SslDecryptSession *ssl _U_,
-                     gboolean is_from_server, gboolean is_dtls)
+                     bool is_from_server, bool is_dtls)
 {
     /* opaque ASN.1Cert<1..2^24-1>;
      *
@@ -8160,12 +10899,12 @@ ssl_dissect_hnd_cert(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tree,
     asn1_ctx_t  asn1_ctx;
 #if defined(HAVE_LIBGNUTLS)
     gnutls_datum_t subjectPublicKeyInfo = { NULL, 0 };
+    unsigned    certificate_index = 0;
 #endif
-    guint32     next_offset, certificate_list_length, cert_length;
+    uint32_t    next_offset, certificate_list_length, cert_length;
     proto_tree *subtree = tree;
-    guint       certificate_index = 0;
 
-    asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
+    asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
 
     if ((is_from_server && session->server_cert_type == SSL_HND_CERT_TYPE_RAW_PUBLIC_KEY) ||
         (!is_from_server && session->client_cert_type == SSL_HND_CERT_TYPE_RAW_PUBLIC_KEY)) {
@@ -8181,10 +10920,10 @@ ssl_dissect_hnd_cert(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tree,
 #endif
 
     /* TLS 1.3: opaque certificate_request_context<0..2^8-1> */
-    if (session->version == TLSV1DOT3_VERSION) {
-        guint32 context_length;
+    if (session->version == TLSV1DOT3_VERSION || session->version == DTLSV1DOT3_VERSION) {
+        uint32_t context_length;
         if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &context_length,
-                            hf->hf.hs_certificate_request_context_length, 0, G_MAXUINT8)) {
+                            hf->hf.hs_certificate_request_context_length, 0, UINT8_MAX)) {
             return;
         }
         offset++;
@@ -8195,7 +10934,7 @@ ssl_dissect_hnd_cert(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tree,
         }
     }
 
-    if (session->version != TLSV1DOT3_VERSION && cert_type == CERT_RPK) {
+    if ((session->version != TLSV1DOT3_VERSION && session->version != DTLSV1DOT3_VERSION) && cert_type == CERT_RPK) {
         /* For RPK before TLS 1.3, the single RPK is stored directly without
          * another "certificate_list" field. */
         certificate_list_length = offset_end - offset;
@@ -8235,7 +10974,7 @@ ssl_dissect_hnd_cert(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tree,
             }
             offset += 3;
 
-            dissect_x509af_SubjectPublicKeyInfo(FALSE, tvb, offset, &asn1_ctx, subtree, hf->hf.hs_certificate);
+            dissect_x509af_SubjectPublicKeyInfo(false, tvb, offset, &asn1_ctx, subtree, hf->hf.hs_certificate);
             offset += cert_length;
             break;
         case CERT_X509:
@@ -8246,7 +10985,7 @@ ssl_dissect_hnd_cert(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tree,
             }
             offset += 3;
 
-            dissect_x509af_Certificate(FALSE, tvb, offset, &asn1_ctx, subtree, hf->hf.hs_certificate);
+            dissect_x509af_Certificate(false, tvb, offset, &asn1_ctx, subtree, hf->hf.hs_certificate);
 #if defined(HAVE_LIBGNUTLS)
             if (is_from_server && ssl && certificate_index == 0) {
                 ssl_find_private_key_by_pubkey(ssl, &subjectPublicKeyInfo);
@@ -8259,20 +10998,22 @@ ssl_dissect_hnd_cert(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tree,
         }
 
         /* TLS 1.3: Extension extensions<0..2^16-1> */
-        if (session->version == TLSV1DOT3_VERSION) {
+        if ((session->version == TLSV1DOT3_VERSION || session->version == DTLSV1DOT3_VERSION)) {
             offset = ssl_dissect_hnd_extension(hf, tvb, subtree, pinfo, offset,
                                                next_offset, SSL_HND_CERTIFICATE,
-                                               session, ssl, is_dtls);
+                                               session, ssl, is_dtls, NULL, NULL, NULL);
         }
 
+#if defined(HAVE_LIBGNUTLS)
         certificate_index++;
+#endif
     }
 }
 
 void
 ssl_dissect_hnd_cert_req(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                         proto_tree *tree, guint32 offset, guint32 offset_end,
-                         SslSession *session, gboolean is_dtls)
+                         proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                         SslSession *session, bool is_dtls)
 {
     /* From SSL 3.0 and up (note that since TLS 1.1 certificate_authorities can be empty):
      *    enum {
@@ -8338,21 +11079,21 @@ ssl_dissect_hnd_cert_req(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *p
      */
     proto_item *ti;
     proto_tree *subtree;
-    guint32     next_offset;
+    uint32_t    next_offset;
     asn1_ctx_t  asn1_ctx;
-    gboolean    is_tls13 = session->version == TLSV1DOT3_VERSION;
-    guchar      draft_version = session->tls13_draft_version;
+    bool        is_tls13 = (session->version == TLSV1DOT3_VERSION || session->version == DTLSV1DOT3_VERSION);
+    unsigned char      draft_version = session->tls13_draft_version;
 
     if (!tree)
         return;
 
-    asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
+    asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
 
     if (is_tls13) {
-        guint32 context_length;
+        uint32_t context_length;
         /* opaque certificate_request_context<0..2^8-1> */
         if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &context_length,
-                            hf->hf.hs_certificate_request_context_length, 0, G_MAXUINT8)) {
+                            hf->hf.hs_certificate_request_context_length, 0, UINT8_MAX)) {
             return;
         }
         offset++;
@@ -8362,10 +11103,10 @@ ssl_dissect_hnd_cert_req(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *p
             offset += context_length;
         }
     } else {
-        guint32 cert_types_count;
+        uint32_t cert_types_count;
         /* ClientCertificateType certificate_types<1..2^8-1> */
         if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &cert_types_count,
-                            hf->hf.hs_cert_types_count, 1, G_MAXUINT8)) {
+                            hf->hf.hs_cert_types_count, 1, UINT8_MAX)) {
             return;
         }
         offset++;
@@ -8387,7 +11128,7 @@ ssl_dissect_hnd_cert_req(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *p
 
     if (session->version == TLSV1DOT2_VERSION || session->version == DTLSV1DOT2_VERSION ||
             (is_tls13 && (draft_version > 0 && draft_version < 19))) {
-        offset = ssl_dissect_hash_alg_list(hf, tvb, tree, pinfo, offset, offset_end);
+        offset = ssl_dissect_hash_alg_list(hf, tvb, tree, pinfo, offset, offset_end, NULL);
     }
 
     if (is_tls13 && (draft_version == 0 || draft_version >= 19)) {
@@ -8398,7 +11139,7 @@ ssl_dissect_hnd_cert_req(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *p
          */
         ssl_dissect_hnd_extension(hf, tvb, tree, pinfo, offset,
                                   offset_end, SSL_HND_CERT_REQUEST,
-                                  session, NULL, is_dtls);
+                                  session, NULL, is_dtls, NULL, NULL, NULL);
     } else if (is_tls13 && draft_version <= 18) {
         /*
          * TLS 1.3 draft 18 and older: certificate_authorities and
@@ -8415,7 +11156,7 @@ ssl_dissect_hnd_cert_req(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *p
 
 void
 ssl_dissect_hnd_cli_cert_verify(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                                proto_tree *tree, guint32 offset, guint32 offset_end, guint16 version)
+                                proto_tree *tree, uint32_t offset, uint32_t offset_end, uint16_t version)
 {
     ssl_dissect_digitally_signed(hf, tvb, pinfo, tree, offset, offset_end, version,
                                  hf->hf.hs_client_cert_vrfy_sig_len,
@@ -8425,7 +11166,7 @@ ssl_dissect_hnd_cli_cert_verify(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_
 /* Finished dissection. {{{ */
 void
 ssl_dissect_hnd_finished(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                         proto_tree *tree, guint32 offset, guint32 offset_end,
+                         proto_tree *tree, uint32_t offset, uint32_t offset_end,
                          const SslSession *session, ssl_hfs_t *ssl_hfs)
 {
     /* For SSLv3:
@@ -8463,9 +11204,9 @@ ssl_dissect_hnd_finished(ssl_common_dissect_t *hf, tvbuff_t *tvb,
 
 /* RFC 6066 Certificate URL handshake message dissection. {{{ */
 void
-ssl_dissect_hnd_cert_url(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tree, guint32 offset)
+ssl_dissect_hnd_cert_url(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tree, uint32_t offset)
 {
-    guint16  url_hash_len;
+    uint32_t url_hash_len;
 
     /* enum {
      *     individual_certs(0), pkipath(1), (255)
@@ -8478,7 +11219,7 @@ ssl_dissect_hnd_cert_url(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tr
      *
      * struct {
      *     opaque url<1..2^16-1>;
-     *     unint8 padding;
+     *     uint8 padding;
      *     opaque SHA1Hash[20];
      * } URLAndHash;
      */
@@ -8491,10 +11232,11 @@ ssl_dissect_hnd_cert_url(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tr
     proto_tree_add_item(tree, hf->hf.hs_ext_cert_url_url_hash_list_len,
                         tvb, offset, 2, ENC_BIG_ENDIAN);
     offset += 2;
-    while (url_hash_len-- > 0) {
+    url_hash_len += offset;
+    while (offset < url_hash_len) {
         proto_item  *urlhash_item;
         proto_tree  *urlhash_tree;
-        guint16      url_len;
+        uint16_t     url_len;
 
         urlhash_item = proto_tree_add_item(tree, hf->hf.hs_ext_cert_url_item,
                                            tvb, offset, -1, ENC_NA);
@@ -8522,12 +11264,22 @@ ssl_dissect_hnd_cert_url(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tr
 
 void
 ssl_dissect_hnd_compress_certificate(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tree,
-                                      guint32 offset, guint32 offset_end, packet_info *pinfo,
-                                      SslSession *session _U_, SslDecryptSession *ssl _U_,
-                                      gboolean is_from_server _U_, gboolean is_dtls _U_)
+                                      uint32_t offset, uint32_t offset_end, packet_info *pinfo,
+                                      SslSession *session, SslDecryptSession *ssl,
+                                      bool is_from_server, bool is_dtls)
 {
-    guint32 compressed_certificate_message_length;
+    uint32_t algorithm, uncompressed_length;
+    uint32_t compressed_certificate_message_length;
+    tvbuff_t *uncompressed_tvb = NULL;
+    proto_item *ti;
     /*
+     * enum {
+     *     zlib(1),
+     *     brotli(2),
+     *     zstd(3),
+     *     (65535)
+     * } CertificateCompressionAlgorithm;
+     *
      * struct {
      *       CertificateCompressionAlgorithm algorithm;
      *       uint24 uncompressed_length;
@@ -8535,12 +11287,12 @@ ssl_dissect_hnd_compress_certificate(ssl_common_dissect_t *hf, tvbuff_t *tvb, pr
      * } CompressedCertificate;
      */
 
-    proto_tree_add_item(tree, hf->hf.hs_ext_compress_certificate_algorithm,
-                        tvb, offset, 2, ENC_BIG_ENDIAN);
+    proto_tree_add_item_ret_uint(tree, hf->hf.hs_ext_compress_certificate_algorithm,
+                                 tvb, offset, 2, ENC_BIG_ENDIAN, &algorithm);
     offset += 2;
 
-    proto_tree_add_item(tree, hf->hf.hs_ext_compress_certificate_uncompressed_length,
-                       tvb, offset, 3, ENC_BIG_ENDIAN);
+    proto_tree_add_item_ret_uint(tree, hf->hf.hs_ext_compress_certificate_uncompressed_length,
+                                 tvb, offset, 3, ENC_BIG_ENDIAN, &uncompressed_length);
     offset += 3;
 
     /* opaque compressed_certificate_message<1..2^24-1>; */
@@ -8550,51 +11302,103 @@ ssl_dissect_hnd_compress_certificate(ssl_common_dissect_t *hf, tvbuff_t *tvb, pr
     }
     offset += 3;
 
-    proto_tree_add_item(tree, hf->hf.hs_ext_compress_certificate_compressed_certificate_message,
-                        tvb, offset, compressed_certificate_message_length, ENC_NA);
+    ti = proto_tree_add_item(tree, hf->hf.hs_ext_compress_certificate_compressed_certificate_message,
+                             tvb, offset, compressed_certificate_message_length, ENC_NA);
 
-    /* TODO: Add Certificate decompression following algo... (Need to implement brotli too)*/
+    /* Certificate decompression following algorithm */
+    switch (algorithm) {
+    case 1: /* zlib */
+        uncompressed_tvb = tvb_child_uncompress_zlib(tvb, tvb, offset, compressed_certificate_message_length);
+        break;
+    case 2: /* brotli */
+        uncompressed_tvb = tvb_child_uncompress_brotli(tvb, tvb, offset, compressed_certificate_message_length);
+        break;
+    case 3: /* zstd */
+        uncompressed_tvb = tvb_child_uncompress_zstd(tvb, tvb, offset, compressed_certificate_message_length);
+        break;
+    }
+
+    if (uncompressed_tvb) {
+        proto_tree *uncompressed_tree;
+
+        if (uncompressed_length != tvb_captured_length(uncompressed_tvb)) {
+            proto_tree_add_expert_format(tree, pinfo, &hf->ei.decompression_error,
+                                         tvb, offset, offset_end - offset,
+                                         "Invalid uncompressed length %u (expected %u)",
+                                         tvb_captured_length(uncompressed_tvb),
+                                         uncompressed_length);
+        } else {
+            uncompressed_tree = proto_item_add_subtree(ti, hf->ett.uncompressed_certificates);
+            ssl_dissect_hnd_cert(hf, uncompressed_tvb, uncompressed_tree,
+                                 0, uncompressed_length, pinfo, session, ssl, is_from_server, is_dtls);
+            add_new_data_source(pinfo, uncompressed_tvb, "Uncompressed certificate(s)");
+        }
+    }
 }
 
 /* Dissection of TLS Extensions in Client Hello, Server Hello, etc. {{{ */
-static gint
+static int
+// NOLINTNEXTLINE(misc-no-recursion)
 ssl_dissect_hnd_extension(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tree,
-                          packet_info* pinfo, guint32 offset, guint32 offset_end, guint8 hnd_type,
+                          packet_info* pinfo, uint32_t offset, uint32_t offset_end, uint8_t hnd_type,
                           SslSession *session, SslDecryptSession *ssl,
-                          gboolean is_dtls)
+                          bool is_dtls, wmem_strbuf_t *ja3, ja4_data_t *ja4_data,
+                          ssl_master_key_map_t *mk_map)
 {
-    guint32     exts_len;
-    guint16     ext_type;
-    guint32     ext_len;
-    guint32     next_offset;
+    uint32_t    exts_len;
+    uint16_t    ext_type;
+    uint32_t    ext_len;
+    uint32_t    next_offset;
+    proto_item *ext_item;
     proto_tree *ext_tree;
-    gboolean    is_tls13 = session->version == TLSV1DOT3_VERSION;
+    bool        is_tls13 = session->version == TLSV1DOT3_VERSION;
+    wmem_strbuf_t *ja3_sg = wmem_strbuf_new(pinfo->pool, "");
+    wmem_strbuf_t *ja3_ecpf = wmem_strbuf_new(pinfo->pool, "");
+    char       *ja3_dash = "";
+    unsigned    supported_version;
 
     /* Extension extensions<0..2^16-2> (for TLS 1.3 HRR/CR min-length is 2) */
     if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &exts_len,
-                        hf->hf.hs_exts_len, 0, G_MAXUINT16)) {
+                        hf->hf.hs_exts_len, 0, UINT16_MAX)) {
         return offset_end;
     }
     offset += 2;
     offset_end = offset + exts_len;
 
+    if (ja4_data) {
+        ja4_data->num_extensions = 0;
+    }
     while (offset_end - offset >= 4)
     {
         ext_type = tvb_get_ntohs(tvb, offset);
         ext_len  = tvb_get_ntohs(tvb, offset + 2);
 
-        ext_tree = proto_tree_add_subtree_format(tree, tvb, offset, 4 + ext_len, hf->ett.hs_ext, NULL,
-                                  "Extension: %s (len=%u)", val_to_str(ext_type,
+        if (ja4_data && !IS_GREASE_TLS(ext_type)) {
+            ja4_data->num_extensions += 1;
+            if (ext_type != SSL_HND_HELLO_EXT_SERVER_NAME &&
+                ext_type != SSL_HND_HELLO_EXT_ALPN) {
+                uint16_t et16 = (uint16_t)ext_type;
+                wmem_array_append_one(ja4_data->extension_array, et16);
+            }
+        }
+
+        ext_item = proto_tree_add_none_format(tree, hf->hf.hs_ext, tvb, offset, 4 + ext_len,
+                                  "Extension: %s (len=%u)", val_to_str(pinfo->pool, ext_type,
                                             tls_hello_extension_types,
                                             "Unknown type %u"), ext_len);
+        ext_tree = proto_item_add_subtree(ext_item, hf->ett.hs_ext);
 
         proto_tree_add_uint(ext_tree, hf->hf.hs_ext_type,
                             tvb, offset, 2, ext_type);
         offset += 2;
+        if (ja3 && !IS_GREASE_TLS(ext_type)) {
+            wmem_strbuf_append_printf(ja3, "%s%i",ja3_dash, ext_type);
+            ja3_dash = "-";
+        }
 
         /* opaque extension_data<0..2^16-1> */
         if (!ssl_add_vector(hf, tvb, pinfo, ext_tree, offset, offset_end, &ext_len,
-                            hf->hf.hs_ext_len, 0, G_MAXUINT16)) {
+                            hf->hf.hs_ext_len, 0, UINT16_MAX)) {
             return offset_end;
         }
         offset += 2;
@@ -8602,7 +11406,12 @@ ssl_dissect_hnd_extension(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *t
 
         switch (ext_type) {
         case SSL_HND_HELLO_EXT_SERVER_NAME:
-            offset = ssl_dissect_hnd_hello_ext_server_name(hf, tvb, pinfo, ext_tree, offset, next_offset);
+            if (hnd_type == SSL_HND_CLIENT_HELLO) {
+                offset = ssl_dissect_hnd_hello_ext_server_name(hf, tvb, pinfo, ext_tree, offset, next_offset);
+                if (ja4_data) {
+                    ja4_data->server_name_present = true;
+                }
+            }
             break;
         case SSL_HND_HELLO_EXT_MAX_FRAGMENT_LENGTH:
             proto_tree_add_item(ext_tree, hf->hf.hs_ext_max_fragment_length, tvb, offset, 1, ENC_NA);
@@ -8610,7 +11419,7 @@ ssl_dissect_hnd_extension(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *t
             break;
         case SSL_HND_HELLO_EXT_STATUS_REQUEST:
             if (hnd_type == SSL_HND_CLIENT_HELLO) {
-                offset = ssl_dissect_hnd_hello_ext_status_request(hf, tvb, pinfo, ext_tree, offset, next_offset, FALSE);
+                offset = ssl_dissect_hnd_hello_ext_status_request(hf, tvb, pinfo, ext_tree, offset, next_offset, false);
             } else if (is_tls13 && hnd_type == SSL_HND_CERTIFICATE) {
                 offset = tls_dissect_hnd_certificate_status(hf, tvb, pinfo, ext_tree, offset, next_offset);
             }
@@ -8622,21 +11431,49 @@ ssl_dissect_hnd_extension(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *t
                                                          session);
             break;
         case SSL_HND_HELLO_EXT_SUPPORTED_GROUPS:
-            offset = ssl_dissect_hnd_hello_ext_supported_groups(hf, tvb, pinfo, ext_tree, offset, next_offset);
+            if (hnd_type == SSL_HND_CLIENT_HELLO) {
+                offset = ssl_dissect_hnd_hello_ext_supported_groups(hf, tvb, pinfo, ext_tree, offset,
+                        next_offset, ja3_sg);
+            } else {
+                offset = ssl_dissect_hnd_hello_ext_supported_groups(hf, tvb, pinfo, ext_tree, offset,
+                        next_offset, NULL);
+            }
             break;
         case SSL_HND_HELLO_EXT_EC_POINT_FORMATS:
-            offset = ssl_dissect_hnd_hello_ext_ec_point_formats(hf, tvb, ext_tree, offset);
+            if (hnd_type == SSL_HND_CLIENT_HELLO) {
+                offset = ssl_dissect_hnd_hello_ext_ec_point_formats(hf, tvb, ext_tree, offset, ja3_ecpf);
+            } else {
+                offset = ssl_dissect_hnd_hello_ext_ec_point_formats(hf, tvb, ext_tree, offset, NULL);
+            }
+            break;
+        case SSL_HND_HELLO_EXT_SRP:
+            offset = ssl_dissect_hnd_hello_ext_srp(hf, tvb, pinfo, ext_tree, offset, next_offset);
             break;
         case SSL_HND_HELLO_EXT_SIGNATURE_ALGORITHMS:
+            offset = ssl_dissect_hnd_hello_ext_sig_hash_algs(hf, tvb, ext_tree, pinfo, offset, next_offset, ja4_data);
+            break;
         case SSL_HND_HELLO_EXT_SIGNATURE_ALGORITHMS_CERT: /* since TLS 1.3 draft -23 */
-            offset = ssl_dissect_hnd_hello_ext_sig_hash_algs(hf, tvb, ext_tree, pinfo, offset, next_offset);
+            offset = ssl_dissect_hnd_hello_ext_sig_hash_algs(hf, tvb, ext_tree, pinfo, offset, next_offset, NULL);
+            break;
+        case SSL_HND_HELLO_EXT_DELEGATED_CREDENTIALS:
+            offset = ssl_dissect_hnd_ext_delegated_credentials(hf, tvb, ext_tree, pinfo, offset, next_offset, hnd_type);
             break;
         case SSL_HND_HELLO_EXT_USE_SRTP:
             if (is_dtls) {
-                offset = dtls_dissect_hnd_hello_ext_use_srtp(tvb, ext_tree, offset, next_offset);
+                if (hnd_type == SSL_HND_CLIENT_HELLO) {
+                    offset = dtls_dissect_hnd_hello_ext_use_srtp(pinfo, tvb, ext_tree, offset, next_offset, false);
+                } else if (hnd_type == SSL_HND_SERVER_HELLO) {
+                    offset = dtls_dissect_hnd_hello_ext_use_srtp(pinfo, tvb, ext_tree, offset, next_offset, true);
+                }
             } else {
                 // XXX expert info: This extension MUST only be used with DTLS, and not with TLS.
             }
+            break;
+        case SSL_HND_HELLO_EXT_ECH_OUTER_EXTENSIONS:
+            offset = ssl_dissect_hnd_ech_outer_ext(hf, tvb, pinfo, ext_tree, offset, next_offset);
+            break;
+        case SSL_HND_HELLO_EXT_ENCRYPTED_CLIENT_HELLO:
+            offset = ssl_dissect_hnd_hello_ext_ech(hf, tvb, pinfo, ext_tree, offset, next_offset, hnd_type, session, ssl, mk_map);
             break;
         case SSL_HND_HELLO_EXT_HEARTBEAT:
             proto_tree_add_item(ext_tree, hf->hf.hs_ext_heartbeat_mode,
@@ -8644,7 +11481,7 @@ ssl_dissect_hnd_extension(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *t
             offset++;
             break;
         case SSL_HND_HELLO_EXT_ALPN:
-            offset = ssl_dissect_hnd_hello_ext_alpn(hf, tvb, pinfo, ext_tree, offset, next_offset, hnd_type, session, is_dtls);
+            offset = ssl_dissect_hnd_hello_ext_alpn(hf, tvb, pinfo, ext_tree, offset, next_offset, hnd_type, session, is_dtls, ja4_data);
             break;
         case SSL_HND_HELLO_EXT_STATUS_REQUEST_V2:
             if (hnd_type == SSL_HND_CLIENT_HELLO)
@@ -8689,12 +11526,16 @@ ssl_dissect_hnd_extension(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *t
         case SSL_HND_HELLO_EXT_COMPRESS_CERTIFICATE:
             offset = ssl_dissect_hnd_hello_ext_compress_certificate(hf, tvb, pinfo, ext_tree, offset, next_offset, hnd_type, ssl);
             break;
+        case SSL_HND_HELLO_EXT_TOKEN_BINDING:
+            offset = ssl_dissect_hnd_hello_ext_token_binding(hf, tvb, pinfo, ext_tree, offset, next_offset, hnd_type, ssl);
+            break;
         case SSL_HND_HELLO_EXT_RECORD_SIZE_LIMIT:
             proto_tree_add_item(ext_tree, hf->hf.hs_ext_record_size_limit,
                                 tvb, offset, 2, ENC_BIG_ENDIAN);
             offset += 2;
             break;
         case SSL_HND_HELLO_EXT_QUIC_TRANSPORT_PARAMETERS:
+        case SSL_HND_HELLO_EXT_QUIC_TRANSPORT_PARAMETERS_V1:
             offset = ssl_dissect_hnd_hello_ext_quic_transport_parameters(hf, tvb, pinfo, ext_tree, offset, next_offset, hnd_type, ssl);
             break;
         case SSL_HND_HELLO_EXT_SESSION_TICKET_TLS:
@@ -8702,10 +11543,10 @@ ssl_dissect_hnd_extension(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *t
             break;
         case SSL_HND_HELLO_EXT_KEY_SHARE_OLD: /* used before TLS 1.3 draft -23 */
         case SSL_HND_HELLO_EXT_KEY_SHARE:
-            offset = ssl_dissect_hnd_hello_ext_key_share(hf, tvb, pinfo, ext_tree, offset, next_offset, hnd_type);
+            offset = ssl_dissect_hnd_hello_ext_key_share(hf, tvb, pinfo, ext_tree, offset, next_offset, hnd_type, ssl);
             break;
         case SSL_HND_HELLO_EXT_PRE_SHARED_KEY:
-            offset = ssl_dissect_hnd_hello_ext_pre_shared_key(hf, tvb, pinfo, ext_tree, offset, next_offset, hnd_type);
+            offset = ssl_dissect_hnd_hello_ext_pre_shared_key(hf, tvb, pinfo, ext_tree, offset, next_offset, hnd_type, ssl);
             break;
         case SSL_HND_HELLO_EXT_EARLY_DATA:
         case SSL_HND_HELLO_EXT_TICKET_EARLY_DATA_INFO:
@@ -8714,12 +11555,13 @@ ssl_dissect_hnd_extension(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *t
         case SSL_HND_HELLO_EXT_SUPPORTED_VERSIONS:
             switch (hnd_type) {
             case SSL_HND_CLIENT_HELLO:
-                offset = ssl_dissect_hnd_hello_ext_supported_versions(hf, tvb, pinfo, ext_tree, offset, next_offset, session);
+                offset = ssl_dissect_hnd_hello_ext_supported_versions(hf, tvb, pinfo, ext_tree, offset, next_offset, session, is_dtls, ja4_data);
                 break;
             case SSL_HND_SERVER_HELLO:
             case SSL_HND_HELLO_RETRY_REQUEST:
-                proto_tree_add_item(ext_tree, hf->hf.hs_ext_supported_version, tvb, offset, 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item_ret_uint(ext_tree, hf->hf.hs_ext_supported_version, tvb, offset, 2, ENC_BIG_ENDIAN, &supported_version);
                 offset += 2;
+                proto_item_append_text(ext_tree, " %s", val_to_str(pinfo->pool, supported_version, ssl_versions, "Unknown (0x%04x)"));
                 break;
             }
             break;
@@ -8740,11 +11582,26 @@ ssl_dissect_hnd_extension(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *t
         case SSL_HND_HELLO_EXT_NPN:
             offset = ssl_dissect_hnd_hello_ext_npn(hf, tvb, pinfo, ext_tree, offset, next_offset);
             break;
+        case SSL_HND_HELLO_EXT_ALPS_OLD:
+            offset = ssl_dissect_hnd_hello_ext_alps(hf, tvb, pinfo, ext_tree, offset, next_offset, hnd_type);
+            break;
+        case SSL_HND_HELLO_EXT_ALPS:
+            offset = ssl_dissect_hnd_hello_ext_alps(hf, tvb, pinfo, ext_tree, offset, next_offset, hnd_type);
+            break;
         case SSL_HND_HELLO_EXT_RENEGOTIATION_INFO:
             offset = ssl_dissect_hnd_hello_ext_reneg_info(hf, tvb, pinfo, ext_tree, offset, next_offset);
             break;
         case SSL_HND_HELLO_EXT_ENCRYPTED_SERVER_NAME:
             offset = ssl_dissect_hnd_hello_ext_esni(hf, tvb, pinfo, ext_tree, offset, next_offset, hnd_type, ssl);
+            break;
+        case SSL_HND_HELLO_EXT_CONNECTION_ID_DEPRECATED:
+            session->deprecated_cid = true;
+            /* FALLTHRU */
+        case SSL_HND_HELLO_EXT_CONNECTION_ID:
+            offset = ssl_dissect_hnd_hello_ext_connection_id(hf, tvb, pinfo, ext_tree, offset, hnd_type, session, ssl);
+            break;
+        case SSL_HND_HELLO_EXT_TRUSTED_CA_KEYS:
+                offset = ssl_dissect_hnd_hello_ext_trusted_ca_keys(hf, tvb, pinfo, ext_tree, offset, next_offset);
             break;
         default:
             proto_tree_add_item(ext_tree, hf->hf.hs_ext_data,
@@ -8756,6 +11613,21 @@ ssl_dissect_hnd_extension(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *t
         if (!ssl_end_vector(hf, tvb, pinfo, ext_tree, offset, next_offset)) {
             /* Dissection did not end at expected location, fix it. */
             offset = next_offset;
+        }
+    }
+
+    if (ja3) {
+        if (hnd_type == SSL_HND_CLIENT_HELLO) {
+            if(wmem_strbuf_get_len(ja3_sg) > 0) {
+                wmem_strbuf_append_printf(ja3, "%s", wmem_strbuf_get_str(ja3_sg));
+            } else {
+                wmem_strbuf_append_c(ja3, ',');
+            }
+            if(wmem_strbuf_get_len(ja3_ecpf) > 0) {
+                wmem_strbuf_append_printf(ja3, "%s", wmem_strbuf_get_str(ja3_ecpf));
+            } else {
+                wmem_strbuf_append_c(ja3, ',');
+            }
         }
     }
 
@@ -8772,17 +11644,17 @@ ssl_dissect_hnd_extension(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *t
 
 static void
 dissect_ssl3_hnd_cli_keyex_ecdh(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                                proto_tree *tree, guint32 offset,
-                                guint32 length)
+                                proto_tree *tree, uint32_t offset,
+                                uint32_t length)
 {
-    gint        point_len;
+    int         point_len;
     proto_tree *ssl_ecdh_tree;
 
     ssl_ecdh_tree = proto_tree_add_subtree(tree, tvb, offset, length,
                                   hf->ett.keyex_params, NULL, "EC Diffie-Hellman Client Params");
 
     /* point */
-    point_len = tvb_get_guint8(tvb, offset);
+    point_len = tvb_get_uint8(tvb, offset);
     proto_tree_add_item(ssl_ecdh_tree, hf->hf.hs_client_keyex_point_len, tvb,
                         offset, 1, ENC_BIG_ENDIAN);
     proto_tree_add_item(ssl_ecdh_tree, hf->hf.hs_client_keyex_point, tvb,
@@ -8790,10 +11662,10 @@ dissect_ssl3_hnd_cli_keyex_ecdh(ssl_common_dissect_t *hf, tvbuff_t *tvb,
 }
 
 static void
-dissect_ssl3_hnd_cli_keyex_dh(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                              proto_tree *tree, guint32 offset, guint32 length)
+dissect_ssl3_hnd_cli_keyex_dhe(ssl_common_dissect_t *hf, tvbuff_t *tvb,
+                               proto_tree *tree, uint32_t offset, uint32_t length)
 {
-    gint        yc_len;
+    int         yc_len;
     proto_tree *ssl_dh_tree;
 
     ssl_dh_tree = proto_tree_add_subtree(tree, tvb, offset, length,
@@ -8809,10 +11681,10 @@ dissect_ssl3_hnd_cli_keyex_dh(ssl_common_dissect_t *hf, tvbuff_t *tvb,
 
 static void
 dissect_ssl3_hnd_cli_keyex_rsa(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                               proto_tree *tree, guint32 offset,
-                               guint32 length, const SslSession *session)
+                               proto_tree *tree, uint32_t offset,
+                               uint32_t length, const SslSession *session)
 {
-    gint        epms_len;
+    int         epms_len;
     proto_tree *ssl_rsa_tree;
 
     ssl_rsa_tree = proto_tree_add_subtree(tree, tvb, offset, length,
@@ -8825,7 +11697,7 @@ dissect_ssl3_hnd_cli_keyex_rsa(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     case DTLSV1DOT0_OPENSSL_VERSION:
         /* OpenSSL pre-0.9.8f DTLS and pre-TLS quirk: 2-octet length vector is
          * not present. The handshake contents represents the EPMS, see:
-         * https://bugs.wireshark.org/bugzilla/show_bug.cgi?id=10222 */
+         * https://gitlab.com/wireshark/wireshark/-/issues/10222 */
         epms_len = length;
         break;
 
@@ -8842,14 +11714,14 @@ dissect_ssl3_hnd_cli_keyex_rsa(ssl_common_dissect_t *hf, tvbuff_t *tvb,
 }
 
 /* Used in PSK cipher suites */
-static void
+static uint32_t
 dissect_ssl3_hnd_cli_keyex_psk(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                               proto_tree *tree, guint32 offset, guint32 length)
+                               proto_tree *tree, uint32_t offset)
 {
-    guint        identity_len;
+    unsigned     identity_len;
     proto_tree *ssl_psk_tree;
 
-    ssl_psk_tree = proto_tree_add_subtree(tree, tvb, offset, length,
+    ssl_psk_tree = proto_tree_add_subtree(tree, tvb, offset, -1,
                                  hf->ett.keyex_params, NULL, "PSK Client Params");
     /* identity */
     identity_len = tvb_get_ntohs(tvb, offset);
@@ -8857,15 +11729,18 @@ dissect_ssl3_hnd_cli_keyex_psk(ssl_common_dissect_t *hf, tvbuff_t *tvb,
                         offset, 2, ENC_BIG_ENDIAN);
     proto_tree_add_item(ssl_psk_tree, hf->hf.hs_client_keyex_identity, tvb,
                         offset + 2, identity_len, ENC_NA);
+
+    proto_item_set_len(ssl_psk_tree, 2 + identity_len);
+    return 2 + identity_len;
 }
 
 /* Used in RSA PSK cipher suites */
 static void
 dissect_ssl3_hnd_cli_keyex_rsa_psk(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                                   proto_tree *tree, guint32 offset,
-                                   guint32 length)
+                                   proto_tree *tree, uint32_t offset,
+                                   uint32_t length)
 {
-    gint        identity_len, epms_len;
+    int         identity_len, epms_len;
     proto_tree *ssl_psk_tree;
 
     ssl_psk_tree = proto_tree_add_subtree(tree, tvb, offset, length,
@@ -8886,22 +11761,139 @@ dissect_ssl3_hnd_cli_keyex_rsa_psk(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     proto_tree_add_item(ssl_psk_tree, hf->hf.hs_client_keyex_epms, tvb,
                         offset + 2, epms_len, ENC_NA);
 }
+
+/* Used in Diffie-Hellman PSK cipher suites */
+static void
+dissect_ssl3_hnd_cli_keyex_dhe_psk(ssl_common_dissect_t *hf, tvbuff_t *tvb,
+                                   proto_tree *tree, uint32_t offset, uint32_t length)
+{
+    /*
+     *  struct {
+     *      select (KeyExchangeAlgorithm) {
+     *          case diffie_hellman_psk:
+     *              opaque psk_identity<0..2^16-1>;
+     *              ClientDiffieHellmanPublic public;
+     *      } exchange_keys;
+     *  } ClientKeyExchange;
+     */
+
+    uint32_t psk_len = dissect_ssl3_hnd_cli_keyex_psk(hf, tvb, tree, offset);
+    dissect_ssl3_hnd_cli_keyex_dhe(hf, tvb, tree, offset + psk_len, length - psk_len);
+}
+
+/* Used in EC Diffie-Hellman PSK cipher suites */
+static void
+dissect_ssl3_hnd_cli_keyex_ecdh_psk(ssl_common_dissect_t *hf, tvbuff_t *tvb,
+                                    proto_tree *tree, uint32_t offset, uint32_t length)
+{
+    /*
+     *  struct {
+     *      select (KeyExchangeAlgorithm) {
+     *          case ec_diffie_hellman_psk:
+     *              opaque psk_identity<0..2^16-1>;
+     *              ClientECDiffieHellmanPublic public;
+     *      } exchange_keys;
+     *  } ClientKeyExchange;
+     */
+
+    uint32_t psk_len = dissect_ssl3_hnd_cli_keyex_psk(hf, tvb, tree, offset);
+    dissect_ssl3_hnd_cli_keyex_ecdh(hf, tvb, tree, offset + psk_len, length - psk_len);
+}
+
+/* Used in EC J-PAKE cipher suites */
+static void
+dissect_ssl3_hnd_cli_keyex_ecjpake(ssl_common_dissect_t *hf, tvbuff_t *tvb,
+                                   proto_tree *tree, uint32_t offset,
+                                   uint32_t length)
+{
+    /*
+     *  struct {
+     *      ECPoint V;
+     *      opaque r<1..2^8-1>;
+     *  } ECSchnorrZKP;
+     *
+     *  struct {
+     *      ECPoint X;
+     *      ECSchnorrZKP zkp;
+     *  } ECJPAKEKeyKP;
+     *
+     *  struct {
+     *      ECJPAKEKeyKP ecjpake_key_kp;
+     *  } ClientECJPAKEParams;
+     *
+     *  select (KeyExchangeAlgorithm) {
+     *      case ecjpake:
+     *          ClientECJPAKEParams params;
+     *  } ClientKeyExchange;
+     */
+
+    int         point_len;
+    proto_tree *ssl_ecjpake_tree;
+
+    ssl_ecjpake_tree = proto_tree_add_subtree(tree, tvb, offset, length,
+                                              hf->ett.keyex_params, NULL,
+                                              "EC J-PAKE Client Params");
+
+    /* ECJPAKEKeyKP.X */
+    point_len = tvb_get_uint8(tvb, offset);
+    proto_tree_add_item(ssl_ecjpake_tree, hf->hf.hs_client_keyex_xc_len, tvb,
+                        offset, 1, ENC_BIG_ENDIAN);
+    proto_tree_add_item(ssl_ecjpake_tree, hf->hf.hs_client_keyex_xc, tvb,
+                        offset + 1, point_len, ENC_NA);
+    offset += 1 + point_len;
+
+    /* ECJPAKEKeyKP.zkp.V */
+    point_len = tvb_get_uint8(tvb, offset);
+    proto_tree_add_item(ssl_ecjpake_tree, hf->hf.hs_client_keyex_vc_len, tvb,
+                        offset, 1, ENC_BIG_ENDIAN);
+    proto_tree_add_item(ssl_ecjpake_tree, hf->hf.hs_client_keyex_vc, tvb,
+                        offset + 1, point_len, ENC_NA);
+    offset += 1 + point_len;
+
+    /* ECJPAKEKeyKP.zkp.r */
+    point_len = tvb_get_uint8(tvb, offset);
+    proto_tree_add_item(ssl_ecjpake_tree, hf->hf.hs_client_keyex_rc_len, tvb,
+                        offset, 1, ENC_BIG_ENDIAN);
+    proto_tree_add_item(ssl_ecjpake_tree, hf->hf.hs_client_keyex_rc, tvb,
+                        offset + 1, point_len, ENC_NA);
+}
+
+static void
+dissect_ssl3_hnd_cli_keyex_ecc_sm2(ssl_common_dissect_t *hf, tvbuff_t *tvb,
+                                   proto_tree *tree, uint32_t offset,
+                                   uint32_t length)
+{
+    int epms_len;
+    proto_tree *ssl_ecc_sm2_tree;
+
+    ssl_ecc_sm2_tree = proto_tree_add_subtree(tree, tvb, offset, length,
+                                              hf->ett.keyex_params, NULL,
+                                              "ECC-SM2 Encrypted PreMaster Secret");
+
+    epms_len = tvb_get_ntohs(tvb, offset);
+    proto_tree_add_item(ssl_ecc_sm2_tree, hf->hf.hs_client_keyex_epms_len, tvb,
+                        offset, 2, ENC_BIG_ENDIAN);
+    offset += 2;
+    proto_tree_add_item(ssl_ecc_sm2_tree, hf->hf.hs_client_keyex_epms, tvb,
+                        offset, epms_len, ENC_NA);
+}
 /* ClientKeyExchange algo-specific dissectors. }}} */
 
 
 /* Dissects DigitallySigned (see RFC 5246 4.7 Cryptographic Attributes). {{{ */
-static guint32
+static uint32_t
 ssl_dissect_digitally_signed(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                             proto_tree *tree, guint32 offset, guint32 offset_end,
-                             guint16 version, gint hf_sig_len, gint hf_sig)
+                             proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                             uint16_t version, int hf_sig_len, int hf_sig)
 {
-    guint32     sig_len;
+    uint32_t    sig_len;
 
     switch (version) {
     case TLSV1DOT2_VERSION:
     case DTLSV1DOT2_VERSION:
     case TLSV1DOT3_VERSION:
-        tls_dissect_signature_algorithm(hf, tvb, tree, offset);
+    case DTLSV1DOT3_VERSION:
+        tls_dissect_signature_algorithm(hf, tvb, tree, offset, NULL);
         offset += 2;
         break;
 
@@ -8911,7 +11903,7 @@ ssl_dissect_digitally_signed(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_inf
 
     /* Sig */
     if (!ssl_add_vector(hf, tvb, pinfo, tree, offset, offset_end, &sig_len,
-                        hf_sig_len, 0, G_MAXUINT16)) {
+                        hf_sig_len, 0, UINT16_MAX)) {
         return offset_end;
     }
     offset += 2;
@@ -8925,8 +11917,8 @@ ssl_dissect_digitally_signed(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_inf
 /* dissects signed_params inside a ServerKeyExchange for some keyex algos */
 static void
 dissect_ssl3_hnd_srv_keyex_sig(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                               proto_tree *tree, guint32 offset, guint32 offset_end,
-                               guint16 version)
+                               proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                               uint16_t version)
 {
     /*
      * TLSv1.2 (RFC 5246 sec 7.4.8)
@@ -8947,10 +11939,8 @@ dissect_ssl3_hnd_srv_keyex_sig(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_i
                                  hf->hf.hs_server_keyex_sig);
 }
 
-static void
-dissect_ssl3_hnd_srv_keyex_ecdh(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                                proto_tree *tree, guint32 offset, guint32 offset_end,
-                                guint16 version, gboolean anon)
+static uint32_t
+dissect_tls_ecparameters(ssl_common_dissect_t *hf, tvbuff_t *tvb, proto_tree *tree, uint32_t offset, uint32_t offset_end)
 {
     /*
      * RFC 4492 ECC cipher suites for TLS
@@ -8966,6 +11956,34 @@ dissect_ssl3_hnd_srv_keyex_ecdh(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_
      *              NamedCurve namedcurve;
      *      };
      *  } ECParameters;
+     */
+
+    int         curve_type;
+
+    /* ECParameters.curve_type */
+    curve_type = tvb_get_uint8(tvb, offset);
+    proto_tree_add_item(tree, hf->hf.hs_server_keyex_curve_type, tvb,
+                        offset, 1, ENC_BIG_ENDIAN);
+    offset++;
+
+    if (curve_type != 3)
+        return offset_end; /* only named_curves are supported */
+
+    /* case curve_type == named_curve; ECParameters.namedcurve */
+    proto_tree_add_item(tree, hf->hf.hs_server_keyex_named_curve, tvb,
+                        offset, 2, ENC_BIG_ENDIAN);
+    offset += 2;
+
+    return offset;
+}
+
+static void
+dissect_ssl3_hnd_srv_keyex_ecdh(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
+                                proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                                uint16_t version, bool anon)
+{
+    /*
+     * RFC 4492 ECC cipher suites for TLS
      *
      *  struct {
      *      opaque point <1..2^8-1>;
@@ -8983,28 +12001,18 @@ dissect_ssl3_hnd_srv_keyex_ecdh(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_
      *  } ServerKeyExchange;
      */
 
-    gint        curve_type;
-    gint        point_len;
+    int         point_len;
     proto_tree *ssl_ecdh_tree;
 
     ssl_ecdh_tree = proto_tree_add_subtree(tree, tvb, offset, offset_end - offset,
                                   hf->ett.keyex_params, NULL, "EC Diffie-Hellman Server Params");
 
-    /* ECParameters.curve_type */
-    curve_type = tvb_get_guint8(tvb, offset);
-    proto_tree_add_item(ssl_ecdh_tree, hf->hf.hs_server_keyex_curve_type, tvb,
-                        offset, 1, ENC_BIG_ENDIAN);
-    offset++;
-    if (curve_type != 3)
+    offset = dissect_tls_ecparameters(hf, tvb, ssl_ecdh_tree, offset, offset_end);
+    if (offset >= offset_end)
         return; /* only named_curves are supported */
 
-    /* case curve_type == named_curve; ECParameters.namedcurve */
-    proto_tree_add_item(ssl_ecdh_tree, hf->hf.hs_server_keyex_named_curve, tvb,
-                        offset, 2, ENC_BIG_ENDIAN);
-    offset += 2;
-
     /* ECPoint.point */
-    point_len = tvb_get_guint8(tvb, offset);
+    point_len = tvb_get_uint8(tvb, offset);
     proto_tree_add_item(ssl_ecdh_tree, hf->hf.hs_server_keyex_point_len, tvb,
                         offset, 1, ENC_BIG_ENDIAN);
     proto_tree_add_item(ssl_ecdh_tree, hf->hf.hs_server_keyex_point, tvb,
@@ -9019,10 +12027,10 @@ dissect_ssl3_hnd_srv_keyex_ecdh(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_
 
 static void
 dissect_ssl3_hnd_srv_keyex_dhe(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                               proto_tree *tree, guint32 offset, guint32 offset_end,
-                               guint16 version, gboolean anon)
+                               proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                               uint16_t version, bool anon)
 {
-    gint        p_len, g_len, ys_len;
+    int         p_len, g_len, ys_len;
     proto_tree *ssl_dh_tree;
 
     ssl_dh_tree = proto_tree_add_subtree(tree, tvb, offset, offset_end - offset,
@@ -9061,10 +12069,10 @@ dissect_ssl3_hnd_srv_keyex_dhe(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_i
 /* Only used in RSA-EXPORT cipher suites */
 static void
 dissect_ssl3_hnd_srv_keyex_rsa(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                               proto_tree *tree, guint32 offset, guint32 offset_end,
-                               guint16 version)
+                               proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                               uint16_t version)
 {
-    gint        modulus_len, exponent_len;
+    int         modulus_len, exponent_len;
     proto_tree *ssl_rsa_tree;
 
     ssl_rsa_tree = proto_tree_add_subtree(tree, tvb, offset, offset_end - offset,
@@ -9091,34 +12099,147 @@ dissect_ssl3_hnd_srv_keyex_rsa(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_i
 }
 
 /* Used in RSA PSK and PSK cipher suites */
-static void
+static uint32_t
 dissect_ssl3_hnd_srv_keyex_psk(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                               proto_tree *tree, guint32 offset, guint32 length)
+                               proto_tree *tree, uint32_t offset)
 {
-    guint        hint_len;
+    unsigned     hint_len;
     proto_tree *ssl_psk_tree;
 
-    hint_len = tvb_get_ntohs(tvb, offset);
-    if ((2 + hint_len) != length) {
-        /* Lengths don't line up (wasn't what we expected?) */
-        return;
-    }
-
-    ssl_psk_tree = proto_tree_add_subtree(tree, tvb, offset, length,
+    ssl_psk_tree = proto_tree_add_subtree(tree, tvb, offset, -1,
                                  hf->ett.keyex_params, NULL, "PSK Server Params");
 
     /* hint */
+    hint_len = tvb_get_ntohs(tvb, offset);
     proto_tree_add_item(ssl_psk_tree, hf->hf.hs_server_keyex_hint_len, tvb,
                         offset, 2, ENC_BIG_ENDIAN);
     proto_tree_add_item(ssl_psk_tree, hf->hf.hs_server_keyex_hint, tvb,
                         offset + 2, hint_len, ENC_NA);
+
+    proto_item_set_len(ssl_psk_tree, 2 + hint_len);
+    return 2 + hint_len;
+}
+
+/* Used in Diffie-Hellman PSK cipher suites */
+static void
+dissect_ssl3_hnd_srv_keyex_dhe_psk(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
+                                   proto_tree *tree, uint32_t offset, uint32_t offset_end)
+{
+    /*
+     *  struct {
+     *      select (KeyExchangeAlgorithm) {
+     *          case diffie_hellman_psk:
+     *              opaque psk_identity_hint<0..2^16-1>;
+     *              ServerDHParams params;
+     *      };
+     *  } ServerKeyExchange;
+     */
+
+    uint32_t psk_len = dissect_ssl3_hnd_srv_keyex_psk(hf, tvb, tree, offset);
+    dissect_ssl3_hnd_srv_keyex_dhe(hf, tvb, pinfo, tree, offset + psk_len, offset_end, 0, true);
+}
+
+/* Used in EC Diffie-Hellman PSK cipher suites */
+static void
+dissect_ssl3_hnd_srv_keyex_ecdh_psk(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
+                                    proto_tree *tree, uint32_t offset, uint32_t offset_end)
+{
+    /*
+     *  struct {
+     *      select (KeyExchangeAlgorithm) {
+     *          case ec_diffie_hellman_psk:
+     *              opaque psk_identity_hint<0..2^16-1>;
+     *              ServerECDHParams params;
+     *      };
+     *  } ServerKeyExchange;
+     */
+
+    uint32_t psk_len = dissect_ssl3_hnd_srv_keyex_psk(hf, tvb, tree, offset);
+    dissect_ssl3_hnd_srv_keyex_ecdh(hf, tvb, pinfo, tree, offset + psk_len, offset_end, 0, true);
+}
+
+/* Used in EC J-PAKE cipher suites */
+static void
+dissect_ssl3_hnd_srv_keyex_ecjpake(ssl_common_dissect_t *hf, tvbuff_t *tvb,
+                                   proto_tree *tree, uint32_t offset, uint32_t offset_end)
+{
+    /*
+     *  struct {
+     *      ECPoint V;
+     *      opaque r<1..2^8-1>;
+     *  } ECSchnorrZKP;
+     *
+     *  struct {
+     *      ECPoint X;
+     *      ECSchnorrZKP zkp;
+     *  } ECJPAKEKeyKP;
+     *
+     *  struct {
+     *      ECParameters curve_params;
+     *      ECJPAKEKeyKP ecjpake_key_kp;
+     *  } ServerECJPAKEParams;
+     *
+     *  select (KeyExchangeAlgorithm) {
+     *      case ecjpake:
+     *          ServerECJPAKEParams params;
+     *  } ServerKeyExchange;
+     */
+
+    int         point_len;
+    proto_tree *ssl_ecjpake_tree;
+
+    ssl_ecjpake_tree = proto_tree_add_subtree(tree, tvb, offset, offset_end - offset,
+                                              hf->ett.keyex_params, NULL,
+                                              "EC J-PAKE Server Params");
+
+    offset = dissect_tls_ecparameters(hf, tvb, ssl_ecjpake_tree, offset, offset_end);
+    if (offset >= offset_end)
+        return; /* only named_curves are supported */
+
+    /* ECJPAKEKeyKP.X */
+    point_len = tvb_get_uint8(tvb, offset);
+    proto_tree_add_item(ssl_ecjpake_tree, hf->hf.hs_server_keyex_xs_len, tvb,
+                        offset, 1, ENC_BIG_ENDIAN);
+    proto_tree_add_item(ssl_ecjpake_tree, hf->hf.hs_server_keyex_xs, tvb,
+                        offset + 1, point_len, ENC_NA);
+    offset += 1 + point_len;
+
+    /* ECJPAKEKeyKP.zkp.V */
+    point_len = tvb_get_uint8(tvb, offset);
+    proto_tree_add_item(ssl_ecjpake_tree, hf->hf.hs_server_keyex_vs_len, tvb,
+                        offset, 1, ENC_BIG_ENDIAN);
+    proto_tree_add_item(ssl_ecjpake_tree, hf->hf.hs_server_keyex_vs, tvb,
+                        offset + 1, point_len, ENC_NA);
+    offset += 1 + point_len;
+
+    /* ECJPAKEKeyKP.zkp.r */
+    point_len = tvb_get_uint8(tvb, offset);
+    proto_tree_add_item(ssl_ecjpake_tree, hf->hf.hs_server_keyex_rs_len, tvb,
+                        offset, 1, ENC_BIG_ENDIAN);
+    proto_tree_add_item(ssl_ecjpake_tree, hf->hf.hs_server_keyex_rs, tvb,
+                        offset + 1, point_len, ENC_NA);
+}
+
+/* Only used in ECC-SM2-EXPORT cipher suites */
+static void
+dissect_ssl3_hnd_srv_keyex_ecc_sm2(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
+                                   proto_tree *tree, uint32_t offset, uint32_t offset_end,
+                                   uint16_t version)
+{
+    proto_tree *ssl_ecc_sm2_tree;
+
+    ssl_ecc_sm2_tree = proto_tree_add_subtree(tree, tvb, offset, offset_end - offset,
+                                              hf->ett.keyex_params, NULL, "ECC-SM2-EXPORT Server Params");
+
+    /* Signature */
+    dissect_ssl3_hnd_srv_keyex_sig(hf, tvb, pinfo, ssl_ecc_sm2_tree, offset, offset_end, version);
 }
 /* ServerKeyExchange algo-specific dissectors. }}} */
 
 /* Client Key Exchange and Server Key Exchange handshake dissections. {{{ */
 void
 ssl_dissect_hnd_cli_keyex(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                          proto_tree *tree, guint32 offset, guint32 length,
+                          proto_tree *tree, uint32_t offset, uint32_t length,
                           const SslSession *session)
 {
     switch (ssl_get_keyex_alg(session->cipher)) {
@@ -9127,10 +12248,10 @@ ssl_dissect_hnd_cli_keyex(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     case KEX_DH_RSA:
     case KEX_DHE_DSS:
     case KEX_DHE_RSA:
-        dissect_ssl3_hnd_cli_keyex_dh(hf, tvb, tree, offset, length);
+        dissect_ssl3_hnd_cli_keyex_dhe(hf, tvb, tree, offset, length);
         break;
     case KEX_DHE_PSK: /* RFC 4279; diffie_hellman_psk: psk_identity, ClientDiffieHellmanPublic */
-        /* XXX: implement support for DHE_PSK */
+        dissect_ssl3_hnd_cli_keyex_dhe_psk(hf, tvb, tree, offset, length);
         break;
     case KEX_ECDH_ANON: /* RFC 4492; ec_diffie_hellman: ClientECDiffieHellmanPublic */
     case KEX_ECDH_ECDSA:
@@ -9140,13 +12261,17 @@ ssl_dissect_hnd_cli_keyex(ssl_common_dissect_t *hf, tvbuff_t *tvb,
         dissect_ssl3_hnd_cli_keyex_ecdh(hf, tvb, tree, offset, length);
         break;
     case KEX_ECDHE_PSK: /* RFC 5489; ec_diffie_hellman_psk: psk_identity, ClientECDiffieHellmanPublic */
-        /* XXX: implement support for ECDHE_PSK */
+        dissect_ssl3_hnd_cli_keyex_ecdh_psk(hf, tvb, tree, offset, length);
         break;
     case KEX_KRB5: /* RFC 2712; krb5: KerberosWrapper */
         /* XXX: implement support for KRB5 */
+        proto_tree_add_expert_format(tree, NULL, &hf->ei.hs_ciphersuite_undecoded,
+                                     tvb, offset, length,
+                               "Kerberos ciphersuites (RFC 2712) are not implemented, contact Wireshark"
+                               " developers if you want them to be supported");
         break;
     case KEX_PSK: /* RFC 4279; psk: psk_identity */
-        dissect_ssl3_hnd_cli_keyex_psk(hf, tvb, tree, offset, length);
+        dissect_ssl3_hnd_cli_keyex_psk(hf, tvb, tree, offset);
         break;
     case KEX_RSA: /* RFC 5246; rsa: EncryptedPreMasterSecret */
         dissect_ssl3_hnd_cli_keyex_rsa(hf, tvb, tree, offset, length, session);
@@ -9158,68 +12283,104 @@ ssl_dissect_hnd_cli_keyex(ssl_common_dissect_t *hf, tvbuff_t *tvb,
     case KEX_SRP_SHA_DSS:
     case KEX_SRP_SHA_RSA:
         /* XXX: implement support for SRP_SHA* */
+        proto_tree_add_expert_format(tree, NULL, &hf->ei.hs_ciphersuite_undecoded,
+                                     tvb, offset, length,
+                               "SRP_SHA ciphersuites (RFC 5054) are not implemented, contact Wireshark"
+                               " developers if you want them to be supported");
         break;
-    case KEX_ECJPAKE: /* https://datatracker.ietf.org/doc/draft-cragie-tls-ecjpake/ used in Thread Commissioning */
-        /* XXX: implement support for ECJPAKE */
+    case KEX_ECJPAKE: /* https://tools.ietf.org/html/draft-cragie-tls-ecjpake-01 used in Thread Commissioning */
+        dissect_ssl3_hnd_cli_keyex_ecjpake(hf, tvb, tree, offset, length);
+        break;
+    case KEX_ECC_SM2: /* GB/T 38636 */
+        dissect_ssl3_hnd_cli_keyex_ecc_sm2(hf, tvb, tree, offset, length);
         break;
     default:
-        /* XXX: add info message for not supported KEX algo */
+        if (session->cipher == 0) {
+            proto_tree_add_expert_format(tree, NULL, &hf->ei.hs_ciphersuite_undecoded,
+                                  tvb, offset, length,
+                                  "Cipher Suite not found");
+        } else {
+            proto_tree_add_expert_format(tree, NULL, &hf->ei.hs_ciphersuite_undecoded,
+                                  tvb, offset, length,
+                                  "Cipher Suite 0x%04x is not implemented, "
+                                  "contact Wireshark developers if you want this to be supported",
+                                  session->cipher);
+        }
         break;
     }
 }
 
 void
 ssl_dissect_hnd_srv_keyex(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *pinfo,
-                          proto_tree *tree, guint32 offset, guint32 offset_end,
+                          proto_tree *tree, uint32_t offset, uint32_t offset_end,
                           const SslSession *session)
 {
     switch (ssl_get_keyex_alg(session->cipher)) {
     case KEX_DH_ANON: /* RFC 5246; ServerDHParams */
-        dissect_ssl3_hnd_srv_keyex_dhe(hf, tvb, pinfo, tree, offset, offset_end, session->version, TRUE);
+        dissect_ssl3_hnd_srv_keyex_dhe(hf, tvb, pinfo, tree, offset, offset_end, session->version, true);
         break;
     case KEX_DH_DSS: /* RFC 5246; not allowed */
     case KEX_DH_RSA:
-        /* XXX: add error on not allowed KEX */
+        proto_tree_add_expert(tree, NULL, &hf->ei.hs_srv_keyex_illegal,
+                              tvb, offset, offset_end - offset);
         break;
     case KEX_DHE_DSS: /* RFC 5246; dhe_dss, dhe_rsa: ServerDHParams, Signature */
     case KEX_DHE_RSA:
-        dissect_ssl3_hnd_srv_keyex_dhe(hf, tvb, pinfo, tree, offset, offset_end, session->version, FALSE);
+        dissect_ssl3_hnd_srv_keyex_dhe(hf, tvb, pinfo, tree, offset, offset_end, session->version, false);
         break;
     case KEX_DHE_PSK: /* RFC 4279; diffie_hellman_psk: psk_identity_hint, ServerDHParams */
-        /* XXX: implement support for DHE_PSK */
+        dissect_ssl3_hnd_srv_keyex_dhe_psk(hf, tvb, pinfo, tree, offset, offset_end);
         break;
     case KEX_ECDH_ANON: /* RFC 4492; ec_diffie_hellman: ServerECDHParams (without signature for anon) */
-        dissect_ssl3_hnd_srv_keyex_ecdh(hf, tvb, pinfo, tree, offset, offset_end, session->version, TRUE);
+        dissect_ssl3_hnd_srv_keyex_ecdh(hf, tvb, pinfo, tree, offset, offset_end, session->version, true);
         break;
     case KEX_ECDHE_PSK: /* RFC 5489; psk_identity_hint, ServerECDHParams */
-        /* XXX: implement support for ECDHE_PSK */
+        dissect_ssl3_hnd_srv_keyex_ecdh_psk(hf, tvb, pinfo, tree, offset, offset_end);
         break;
     case KEX_ECDH_ECDSA: /* RFC 4492; ec_diffie_hellman: ServerECDHParams, Signature */
     case KEX_ECDH_RSA:
     case KEX_ECDHE_ECDSA:
     case KEX_ECDHE_RSA:
-        dissect_ssl3_hnd_srv_keyex_ecdh(hf, tvb, pinfo, tree, offset, offset_end, session->version, FALSE);
+        dissect_ssl3_hnd_srv_keyex_ecdh(hf, tvb, pinfo, tree, offset, offset_end, session->version, false);
         break;
     case KEX_KRB5: /* RFC 2712; not allowed */
-        /* XXX: add error on not allowed KEX */
+        proto_tree_add_expert(tree, NULL, &hf->ei.hs_srv_keyex_illegal,
+                              tvb, offset, offset_end - offset);
         break;
-    case KEX_PSK: /* RFC 4279; psk, rsa: psk_identity*/
+    case KEX_PSK: /* RFC 4279; psk, rsa: psk_identity */
     case KEX_RSA_PSK:
-        dissect_ssl3_hnd_srv_keyex_psk(hf, tvb, tree, offset, offset_end - offset);
+        dissect_ssl3_hnd_srv_keyex_psk(hf, tvb, tree, offset);
         break;
-    case KEX_RSA: /* only allowed if the public key in the server certificate is longer than 512 bits*/
+    case KEX_RSA: /* only allowed if the public key in the server certificate is longer than 512 bits */
         dissect_ssl3_hnd_srv_keyex_rsa(hf, tvb, pinfo, tree, offset, offset_end, session->version);
+        break;
+    case KEX_ECC_SM2: /* GB/T 38636 */
+        dissect_ssl3_hnd_srv_keyex_ecc_sm2(hf, tvb, pinfo, tree, offset, offset_end, session->version);
         break;
     case KEX_SRP_SHA: /* RFC 5054; srp: ServerSRPParams, Signature */
     case KEX_SRP_SHA_DSS:
     case KEX_SRP_SHA_RSA:
         /* XXX: implement support for SRP_SHA* */
+        proto_tree_add_expert_format(tree, NULL, &hf->ei.hs_ciphersuite_undecoded,
+                                     tvb, offset, offset_end - offset,
+                               "SRP_SHA ciphersuites (RFC 5054) are not implemented, contact Wireshark"
+                               " developers if you want them to be supported");
         break;
-    case KEX_ECJPAKE: /* https://datatracker.ietf.org/doc/draft-cragie-tls-ecjpake/ used in Thread Commissioning */
-        /* XXX: implement support for ECJPAKE */
+    case KEX_ECJPAKE: /* https://tools.ietf.org/html/draft-cragie-tls-ecjpake-01 used in Thread Commissioning */
+        dissect_ssl3_hnd_srv_keyex_ecjpake(hf, tvb, tree, offset, offset_end);
         break;
     default:
-        /* XXX: add info message for not supported KEX algo */
+        if (session->cipher == 0) {
+            proto_tree_add_expert_format(tree, NULL, &hf->ei.hs_ciphersuite_undecoded,
+                                  tvb, offset, offset_end - offset,
+                                  "Cipher Suite not found");
+        } else {
+            proto_tree_add_expert_format(tree, NULL, &hf->ei.hs_ciphersuite_undecoded,
+                                  tvb, offset, offset_end - offset,
+                                  "Cipher Suite 0x%04x is not implemented, "
+                                  "contact Wireshark developers if you want this to be supported",
+                                  session->cipher);
+        }
         break;
     }
 }
@@ -9227,7 +12388,7 @@ ssl_dissect_hnd_srv_keyex(ssl_common_dissect_t *hf, tvbuff_t *tvb, packet_info *
 
 void
 tls13_dissect_hnd_key_update(ssl_common_dissect_t *hf, tvbuff_t *tvb,
-                             proto_tree *tree, guint32 offset)
+                             proto_tree *tree, uint32_t offset)
 {
     /* RFC 8446 Section 4.6.3
      *  enum {
@@ -9246,7 +12407,7 @@ ssl_common_register_ssl_alpn_dissector_table(const char *name,
     const char *ui_name, const int proto)
 {
     ssl_alpn_dissector_table = register_dissector_table(name, ui_name,
-        proto, FT_STRING, FALSE);
+        proto, FT_STRING, STRING_CASE_SENSITIVE);
     register_dissector_table_alias(ssl_alpn_dissector_table, "ssl.handshake.extensions_alpn_str");
 }
 
@@ -9255,15 +12416,15 @@ ssl_common_register_dtls_alpn_dissector_table(const char *name,
     const char *ui_name, const int proto)
 {
     dtls_alpn_dissector_table = register_dissector_table(name, ui_name,
-        proto, FT_STRING, FALSE);
+        proto, FT_STRING, STRING_CASE_SENSITIVE);
     register_dissector_table_alias(ssl_alpn_dissector_table, "dtls.handshake.extensions_alpn_str");
 }
 
 void
-ssl_common_register_options(module_t *module, ssl_common_options_t *options, gboolean is_dtls)
+ssl_common_register_options(module_t *module, ssl_common_options_t *options, bool is_dtls)
 {
-        prefs_register_string_preference(module, "psk", "Pre-Shared-Key",
-             "Pre-Shared-Key as HEX string. Should be 0 to 16 bytes.",
+        prefs_register_string_preference(module, "psk", "Pre-Shared Key",
+             "Pre-Shared Key as HEX string. Should be 0 to 16 bytes.",
              &(options->psk));
 
         if (is_dtls) {
@@ -9291,21 +12452,104 @@ ssl_common_register_options(module_t *module, ssl_common_options_t *options, gbo
              "<CRAND> = The Client's random number from the ClientHello message\n"
              "\n"
              "(All fields are in hex notation)",
-             &(options->keylog_filename), FALSE);
+             &(options->keylog_filename), false);
 }
 
 void
-ssl_calculate_handshake_hash(SslDecryptSession *ssl_session, tvbuff_t *tvb, guint32 offset, guint32 length)
+ssl_calculate_handshake_hash(SslDecryptSession *ssl_session, tvbuff_t *tvb, uint32_t offset, uint32_t length, uint8_t msg_type, bool is_from_server)
 {
-    if (ssl_session && ssl_session->session.version != TLSV1DOT3_VERSION && !(ssl_session->state & SSL_MASTER_SECRET)) {
-        guint32 old_length = ssl_session->handshake_data.data_len;
-        ssl_debug_printf("Calculating hash with offset %d %d\n", offset, length);
-        ssl_session->handshake_data.data = (guchar *)wmem_realloc(wmem_file_scope(), ssl_session->handshake_data.data, old_length + length);
-        if (tvb) {
-            tvb_memcpy(tvb, ssl_session->handshake_data.data + old_length, offset, length);
-        } else {
-            memset(ssl_session->handshake_data.data + old_length, 0, length);
+    /* The handshake transcript can be used in [D]TLS 1.2 for the extended
+     * master secret of RFC 7627, and in [D]TLS 1.3 for computing the secrets,
+     * though the latter is only useful when pke_ke (PSK-only key exchange) is
+     * negotiated. */
+    if (!ssl_session)
+        return;
+
+    switch (ssl_session->session.version) {
+    /* The handshake message types used in the handshake hash are different
+     * in different versions. [D]TLS 1.3 tracks the messages up to the
+     * Finished, whereas 1.2 stops at the ClientKeyExchange. However, all start
+     * at the ClientHello and include the messages up to the ServerHello, at
+     * which point we know the version.
+     *
+     * XXX - However, DTLS 1.2 includes the DTLS-specific fragment info fields
+     * in its handshake transcript, whereas DTLS 1.3 does not (using the same
+     * format as TLS 1.3). We don't know at the point of the ClientHello which
+     * version will be used, so PSK only likely doesn't work for DTLS 1.3 yet.
+     *
+     * XXX - When the server responds with a HelloRetryRequest, for subsequent
+     * hashes (other than the first PSK Binder, see 4.2.11.2) ClientHello1 is
+     * replaced with a synthetic handshake message of type "message_hash",
+     * per RFC 8446 4.4.1. We aren't concerned with that now, as a HRR generally
+     * rules out PSK-only key exchange, which is what we calculate the hash for
+     * here. (The possible exception is when a server sends a HRR to reject
+     * early data but the server and client otherwise agree on psk_ke, if
+     * any client/server pairs support that.) We do support that in the context
+     * of computing the hash for Encrypted Client Hello; see elsewhere.
+     */
+    case TLSV1DOT3_VERSION:
+    case DTLSV1DOT3_VERSION:
+        /* In [D]TLS 1.3 only the following handshake messages are used in the
+         * handshake transcript. EndOfEarlyData and the Client Certificate,
+         * Certificate Verify, and Finished are used in deriving the
+         * resumption_master_secret but not the other secrets derived from
+         * the master secret (client or server app traffic secret, exporter
+         * secret). We don't yet support calculating a PSK to resume via
+         * the resumption_master_secret, so we simply stop the transcript
+         * with the server Finished. See RFC 8446 4.4.1 & 7.1 */
+        switch (msg_type) {
+        case SSL_HND_CLIENT_HELLO:
+        case SSL_HND_SERVER_HELLO:
+        case SSL_HND_HELLO_RETRY_REQUEST:
+        case SSL_HND_ENCRYPTED_EXTENSIONS:
+        case SSL_HND_CERT_REQUEST:
+            break;
+        case SSL_HND_CERTIFICATE:
+        case SSL_HND_CERT_VERIFY:
+        case SSL_HND_FINISHED:
+            if (!is_from_server)
+                return;
+            break;
+        case SSL_HND_END_OF_EARLY_DATA:
+        default:
+            return;
         }
+        break;
+    default:
+        /* In [D]TLS 1.2, the handshake hash for the Extended Master Secret
+         * (RFC 7627) is calculated up to and including ClientKeyExchange,
+         * but the keys are not retrieved until ChangeCipherSpec later. If
+         * mutual authentication is requested by the server, an intervening
+         * CertificateVerify message can be sent but is not to be included
+         * in the hash. */
+        if (msg_type == SSL_HND_CERT_VERIFY)
+            return;
+        if (ssl_session->state & SSL_MASTER_SECRET)
+            return;
+        break;
+    }
+
+    uint32_t old_length = ssl_session->handshake_data.data_len;
+    ssl_debug_printf("Calculating hash with offset %d %d\n", offset, length);
+    if (length > UINT32_MAX - old_length) {
+        /* This can't be a valid transcript; leave it as is. */
+        ssl_debug_printf("%s handshake transcript too long\n", G_STRFUNC);
+        return;
+    }
+    if (tvb) {
+        if (tvb_bytes_exist(tvb, offset, length)) {
+            ssl_session->handshake_data.data = (unsigned char *)wmem_realloc(wmem_file_scope(), ssl_session->handshake_data.data, old_length + length);
+            tvb_memcpy(tvb, ssl_session->handshake_data.data + old_length, offset, length);
+            ssl_session->handshake_data.data_len += length;
+        }
+    } else {
+        /* DTLS calculates the hash as if each handshake message had been
+         * sent as a single fragment (RFC 6347, section 4.2.6) and passes
+         * in a null tvbuff to add 3 bytes for a zero fragment offset.
+         */
+        DISSECTOR_ASSERT_CMPINT(length, <, 4);
+        ssl_session->handshake_data.data = (unsigned char *)wmem_realloc(wmem_file_scope(), ssl_session->handshake_data.data, old_length + length);
+        memset(ssl_session->handshake_data.data + old_length, 0, length);
         ssl_session->handshake_data.data_len += length;
     }
 }

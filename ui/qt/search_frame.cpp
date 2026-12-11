@@ -17,10 +17,19 @@
 #include <epan/strutil.h>
 
 #include <wsutil/utf8_entities.h>
+#include <wsutil/regex.h>
+#include "main_window.h"
+#include "main_application.h"
+#include "main_status_bar.h"
+#include "utils/qt_ui_utils.h"
+#include <ui/qt/utils/zoom_scaling.h>
 
-#include "wireshark_application.h"
 #include <QKeyEvent>
 #include <QCheckBox>
+#include <QApplication>
+#include <QSignalBlocker>
+#include <QCompleter>
+#include "in_packet_search.h"
 
 enum {
     in_packet_list_,
@@ -43,19 +52,62 @@ enum {
 
 SearchFrame::SearchFrame(QWidget *parent) :
     AccordionFrame(parent),
+    in_packet_search_(nullptr),
+    in_packet_debounce_timer_(new QTimer(this)),
     sf_ui_(new Ui::SearchFrame),
     cap_file_(nullptr),
-    regex_(nullptr)
+    regex_(nullptr),
+    packet_selected_(false),
+    selected_frame_(-1),
+    last_searched_frame_(-1),
+    saved_full_search_type_(-1)
 {
     sf_ui_->setupUi(this);
+    ZoomScaling::scaleSizeLimits(sf_ui_->findButton);
+    ZoomScaling::scaleSizeLimits(sf_ui_->cancelButton);
+    sf_ui_->searchLineEdit->setSyntaxState(SyntaxLineEdit::Invalid);
 
-#ifdef Q_OS_MAC
-    foreach (QWidget *w, findChildren<QWidget *>()) {
-        w->setAttribute(Qt::WA_MacSmallSize, true);
+    connect(sf_ui_->findButton, &QPushButton::clicked, this, &SearchFrame::executeSearch);
+    connect(sf_ui_->cancelButton, &QPushButton::clicked, this, &SearchFrame::cancelSearch);
+    connect(sf_ui_->searchLineEdit, &QLineEdit::returnPressed, this, &SearchFrame::executeSearch);
+
+    if (sf_ui_->searchLineEdit->completer()) {
+        connect(sf_ui_->searchLineEdit->completer(), QOverload<const QString &>::of(&QCompleter::activated),
+                [this](const QString &s){
+                    sf_ui_->searchLineEdit->setText(s);
+                    executeSearch();
+                });
     }
+
+#ifdef Q_OS_MACOS
+    ZoomScaling::scaleMacControlSizes(this);
 #endif
 
     applyRecentSearchSettings();
+
+    connect(qApp, &QApplication::focusChanged, this, &SearchFrame::onApplicationFocusChanged);
+    connect(sf_ui_->inPacketCheckBox, &QCheckBox::toggled, this, &SearchFrame::inPacketCheckBoxToggled);
+
+    full_search_type_tooltip_ = sf_ui_->searchTypeComboBox->toolTip();
+    in_packet_string_tooltip_ = tr("Search for a plain text string in the current packet details tree (e.g. My String).");
+    in_packet_regex_tooltip_ = tr("Search using a regular expression in the current packet details tree (e.g. colou?r).");
+
+    connect(sf_ui_->searchTypeComboBox, QOverload<int>::of(&QComboBox::highlighted),
+            this, &SearchFrame::updateSearchTypeToolTip);
+
+    sf_ui_->inPacketCheckBox->setToolTip(tr("Search the selected packet details tree"));
+
+    sf_ui_->searchLineEdit->installEventFilter(this);
+    sf_ui_->findButton->installEventFilter(this);
+    sf_ui_->inPacketCheckBox->installEventFilter(this);
+
+    /* Enter is handled in the search field event filter; don't auto-click Find. */
+    sf_ui_->findButton->setAutoDefault(false);
+
+    in_packet_debounce_timer_->setSingleShot(true);
+    in_packet_debounce_timer_->setInterval(50);
+    connect(in_packet_debounce_timer_, &QTimer::timeout,
+            this, &SearchFrame::executeInPacketSearch);
 
     updateWidgets();
 }
@@ -63,9 +115,90 @@ SearchFrame::SearchFrame(QWidget *parent) :
 SearchFrame::~SearchFrame()
 {
     if (regex_) {
-        g_regex_unref(regex_);
+        ws_regex_free(regex_);
     }
     delete sf_ui_;
+}
+
+QComboBox* SearchFrame::searchInComboBox() const
+{
+    return sf_ui_->searchInComboBox;
+}
+
+void SearchFrame::setInPacketSearch(InPacketSearch *search)
+{
+    in_packet_search_ = search;
+    if (in_packet_search_) {
+        connect(in_packet_search_, &InPacketSearch::matchesChanged,
+                this, &SearchFrame::updateWidgets, Qt::UniqueConnection);
+    }
+}
+
+void SearchFrame::setInPacketMode(bool enabled)
+{
+    if (enabled && !packet_selected_) {
+        return;
+    }
+    {
+        QSignalBlocker blocker(sf_ui_->inPacketCheckBox);
+        sf_ui_->inPacketCheckBox->setChecked(enabled);
+    }
+    inPacketCheckBoxToggled(enabled);
+}
+
+void SearchFrame::setSelectedFrames(const QList<int> &frames, bool single_selected)
+{
+    const int new_frame = (single_selected && frames.count() == 1) ? frames.at(0) : -1;
+    const bool frame_changed = (selected_frame_ != new_frame);
+    const bool selection_changed = (packet_selected_ != single_selected);
+
+    if (!frame_changed && !selection_changed) {
+        return;
+    }
+
+    packet_selected_ = single_selected;
+    selected_frame_ = new_frame;
+
+    if (!packet_selected_) {
+        selected_frame_ = -1;
+        last_searched_frame_ = -1;
+        if (sf_ui_->inPacketCheckBox->isChecked()) {
+            QSignalBlocker blocker(sf_ui_->inPacketCheckBox);
+            sf_ui_->inPacketCheckBox->setChecked(false);
+            inPacketCheckBoxToggled(false);
+        }
+        updateWidgets();
+        return;
+    }
+
+    if (frame_changed && sf_ui_->inPacketCheckBox->isChecked() && in_packet_search_) {
+        in_packet_debounce_timer_->stop();
+        in_packet_search_->clearMatches();
+        in_packet_last_pattern_.clear();
+        last_searched_frame_ = -1;
+        // Defer until ProtoTree::selectedFrameChanged has repopulated the model.
+        QTimer::singleShot(0, this, &SearchFrame::refreshInPacketSearchForSelectedFrame);
+    }
+
+    updateWidgets();
+}
+
+void SearchFrame::refreshInPacketSearchForSelectedFrame()
+{
+    if (!sf_ui_->inPacketCheckBox->isChecked() || !in_packet_search_ || selected_frame_ < 0) {
+        return;
+    }
+
+    if (!sf_ui_->searchLineEdit->text().trimmed().isEmpty()) {
+        executeInPacketSearch();
+    } else {
+        updateInPacketFindCounter();
+    }
+}
+
+bool SearchFrame::inPacketMode() const
+{
+    return sf_ui_->inPacketCheckBox->isChecked();
 }
 
 void SearchFrame::animatedShow()
@@ -79,31 +212,70 @@ void SearchFrame::findNext()
 {
     if (!cap_file_) return;
 
-    cap_file_->dir = SD_FORWARD;
+    if (sf_ui_->inPacketCheckBox->isChecked() && in_packet_search_) {
+        if (isHidden()) {
+            animatedShow();
+            return;
+        }
+        if (in_packet_search_->matchCount() == 0
+                || last_searched_frame_ != selected_frame_) {
+            if (!sf_ui_->searchLineEdit->text().trimmed().isEmpty()) {
+                executeInPacketSearch();
+                if (in_packet_search_->matchCount() == 0) {
+                    return;
+                }
+            } else {
+                return;
+            }
+        }
+        in_packet_search_->findNext();
+        return;
+    }
+
+    sf_ui_->dirCheckBox->setChecked(false);
     if (isHidden()) {
         animatedShow();
         return;
     }
-    on_findButton_clicked();
+    executeSearch();
 }
 
 void SearchFrame::findPrevious()
 {
     if (!cap_file_) return;
 
-    cap_file_->dir = SD_BACKWARD;
+    if (sf_ui_->inPacketCheckBox->isChecked() && in_packet_search_) {
+        if (isHidden()) {
+            animatedShow();
+            return;
+        }
+        if (in_packet_search_->matchCount() == 0
+                || last_searched_frame_ != selected_frame_) {
+            if (!sf_ui_->searchLineEdit->text().trimmed().isEmpty()) {
+                executeInPacketSearch();
+                if (in_packet_search_->matchCount() == 0) {
+                    return;
+                }
+            } else {
+                return;
+            }
+        }
+        in_packet_search_->findPrevious();
+        return;
+    }
+
+    sf_ui_->dirCheckBox->setChecked(true);
     if (isHidden()) {
         animatedShow();
         return;
     }
-    on_findButton_clicked();
+    executeSearch();
 }
 
 void SearchFrame::setFocus()
 {
     sf_ui_->searchLineEdit->setFocus();
     sf_ui_->searchLineEdit->selectAll();
-    cap_file_->dir = SD_FORWARD;
 }
 
 void SearchFrame::setCaptureFile(capture_file *cf)
@@ -115,6 +287,11 @@ void SearchFrame::setCaptureFile(capture_file *cf)
     updateWidgets();
 }
 
+void SearchFrame::refreshWidgets()
+{
+    updateWidgets();
+}
+
 void SearchFrame::findFrameWithFilter(QString &filter)
 {
     animatedShow();
@@ -122,16 +299,38 @@ void SearchFrame::findFrameWithFilter(QString &filter)
     sf_ui_->searchLineEdit->setCursorPosition(0);
     sf_ui_->searchTypeComboBox->setCurrentIndex(df_search_);
     updateWidgets();
-    on_findButton_clicked();
+    executeSearch();
+}
+
+bool SearchFrame::eventFilter(QObject *obj, QEvent *event)
+{
+    if (event->type() == QEvent::KeyPress
+            && sf_ui_->inPacketCheckBox->isChecked() && in_packet_search_) {
+        QKeyEvent *ke = static_cast<QKeyEvent *>(event);
+        if (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) {
+            if (obj == sf_ui_->searchLineEdit || obj == sf_ui_->findButton
+                    || obj == sf_ui_->inPacketCheckBox) {
+                advanceInPacketSearch(ke->modifiers() & Qt::ShiftModifier);
+                return true;
+            }
+        }
+    }
+    return AccordionFrame::eventFilter(obj, event);
 }
 
 void SearchFrame::keyPressEvent(QKeyEvent *event)
 {
+    if ((event->key() == Qt::Key_Enter || event->key() == Qt::Key_Return)
+            && sf_ui_->inPacketCheckBox->isChecked() && in_packet_search_) {
+        advanceInPacketSearch(event->modifiers() & Qt::ShiftModifier);
+        event->accept();
+        return;
+    }
     if (event->modifiers() == Qt::NoModifier) {
         if (event->key() == Qt::Key_Escape) {
-            on_cancelButton_clicked();
+            cancelSearch();
         } else if (event->key() == Qt::Key_Enter || event->key() == Qt::Key_Return) {
-            on_findButton_clicked();
+            executeSearch();
         }
     }
 
@@ -140,13 +339,16 @@ void SearchFrame::keyPressEvent(QKeyEvent *event)
 
 bool SearchFrame::regexCompile()
 {
-    int flags = (G_REGEX_OPTIMIZE);
+    unsigned flags = 0;
     if (!sf_ui_->caseCheckBox->isChecked()) {
-        flags |= G_REGEX_CASELESS;
+        flags |= WS_REGEX_CASELESS;
+    }
+    if (sf_ui_->dirCheckBox->isChecked()) {
+        flags |= WS_REGEX_ANCHORED;
     }
 
     if (regex_) {
-        g_regex_unref(regex_);
+        ws_regex_free(regex_);
     }
 
     if (sf_ui_->searchLineEdit->text().isEmpty()) {
@@ -154,12 +356,12 @@ bool SearchFrame::regexCompile()
         return false;
     }
 
-    GError *g_error = nullptr;
-    regex_ = g_regex_new(sf_ui_->searchLineEdit->text().toUtf8().constData(),
-                         (GRegexCompileFlags)flags, (GRegexMatchFlags) 0, &g_error);
-    if (g_error) {
-        regex_error_ = g_error->message;
-        g_error_free(g_error);
+    char *errmsg = nullptr;
+    regex_ = ws_regex_compile_ex(sf_ui_->searchLineEdit->text().toUtf8().constData(), -1,
+                         &errmsg, flags);
+
+    if (errmsg != nullptr) {
+        regex_error_ = errmsg;
     }
 
     return regex_ ? true : false;
@@ -220,6 +422,76 @@ void SearchFrame::applyRecentSearchSettings()
     sf_ui_->charEncodingComboBox->setCurrentIndex(char_encoding_idx);
     sf_ui_->caseCheckBox->setChecked(recent.gui_search_case_sensitive);
     sf_ui_->searchTypeComboBox->setCurrentIndex(search_type_idx);
+    sf_ui_->dirCheckBox->setChecked(recent.gui_search_reverse_dir);
+    sf_ui_->multipleCheckBox->setChecked(recent.gui_search_multiple_occurs);
+}
+
+int SearchFrame::searchTypeIndex() const
+{
+    const QComboBox *cb = sf_ui_->searchTypeComboBox;
+    const int idx = cb->currentIndex();
+    if (cb->count() == 2) {
+        return idx == 1 ? regex_search_ : string_search_;
+    }
+    return idx;
+}
+
+void SearchFrame::configureSearchTypeComboBox(bool in_packet_mode)
+{
+    QComboBox *cb = sf_ui_->searchTypeComboBox;
+    QSignalBlocker blocker(cb);
+
+    if (in_packet_mode) {
+        if (cb->count() != 2) {
+            saved_full_search_type_ = searchTypeIndex();
+        }
+        const int in_packet_type = (saved_full_search_type_ == regex_search_)
+                ? regex_search_ : string_search_;
+
+        cb->clear();
+        cb->addItem(tr("String"));
+        cb->setItemData(0, in_packet_string_tooltip_, Qt::ToolTipRole);
+        cb->addItem(tr("Regular Expression"));
+        cb->setItemData(1, in_packet_regex_tooltip_, Qt::ToolTipRole);
+        cb->setCurrentIndex(in_packet_type == regex_search_ ? 1 : 0);
+        updateSearchTypeToolTip(cb->currentIndex());
+        applySearchLineEditForSearchType(in_packet_type);
+    } else {
+        int restore_type = saved_full_search_type_;
+        if (restore_type < df_search_ || restore_type > regex_search_) {
+            restore_type = searchTypeIndex();
+            if (cb->count() == 2) {
+                restore_type = (cb->currentIndex() == 1) ? regex_search_ : string_search_;
+            }
+        }
+        saved_full_search_type_ = -1;
+
+        cb->clear();
+        cb->addItem(tr("Display filter"));
+        cb->addItem(tr("Hex value"));
+        cb->addItem(tr("String"));
+        cb->addItem(tr("Regular Expression"));
+        cb->setToolTip(full_search_type_tooltip_);
+        cb->setCurrentIndex(restore_type);
+        saveRecentSearchType(restore_type);
+        applySearchLineEditForSearchType(restore_type);
+    }
+}
+
+void SearchFrame::updateSearchTypeToolTip(int combo_index)
+{
+    if (sf_ui_->searchTypeComboBox->count() != 2) {
+        sf_ui_->searchTypeComboBox->setToolTip(full_search_type_tooltip_);
+        return;
+    }
+    if (combo_index < 0) {
+        combo_index = sf_ui_->searchTypeComboBox->currentIndex();
+    }
+    if (combo_index == 1) {
+        sf_ui_->searchTypeComboBox->setToolTip(in_packet_regex_tooltip_);
+    } else if (combo_index == 0) {
+        sf_ui_->searchTypeComboBox->setToolTip(in_packet_string_tooltip_);
+    }
 }
 
 void SearchFrame::updateWidgets()
@@ -231,10 +503,40 @@ void SearchFrame::updateWidgets()
         return;
     }
 
-    int search_type = sf_ui_->searchTypeComboBox->currentIndex();
+    int search_type = searchTypeIndex();
     sf_ui_->searchInComboBox->setEnabled(search_type == string_search_ || search_type == regex_search_);
     sf_ui_->caseCheckBox->setEnabled(search_type == string_search_ || search_type == regex_search_);
-    sf_ui_->charEncodingComboBox->setEnabled(search_type == string_search_);
+    // The encoding only is used when searching the raw Packet Bytes
+    // (otherwise all strings have already been converted to UTF-8)
+    sf_ui_->charEncodingComboBox->setEnabled(search_type == string_search_ && sf_ui_->searchInComboBox->currentIndex() == in_bytes_);
+
+    // We can search for multiple matches in the same frame if we're doing
+    // a Proto Tree search or a Frame Bytes search, but not a string/regex
+    // search in the Packet List, or a display filter search (since those
+    // don't highlight what fields / offsets caused the match.)
+    sf_ui_->multipleCheckBox->setEnabled((sf_ui_->searchInComboBox->isEnabled() && sf_ui_->searchInComboBox->currentIndex() != in_packet_list_) || search_type == hex_search_);
+
+    // In-packet search needs a dissected packet in the details tree.
+    sf_ui_->inPacketCheckBox->setEnabled(packet_selected_);
+
+    const bool in_packet_mode = sf_ui_->inPacketCheckBox->isChecked();
+    if (in_packet_mode) {
+        sf_ui_->searchInComboBox->setEnabled(false);
+        sf_ui_->charEncodingComboBox->setEnabled(false);
+        sf_ui_->multipleCheckBox->setEnabled(false);
+        sf_ui_->dirCheckBox->setEnabled(false);
+
+        updateInPacketSearchSyntax();
+        bool can_find = !sf_ui_->searchLineEdit->text().trimmed().isEmpty();
+        if (can_find && search_type == regex_search_) {
+            can_find = regexCompile();
+        }
+        sf_ui_->findButton->setEnabled(can_find);
+        updateInPacketFindCounter();
+        return;
+    }
+
+    sf_ui_->dirCheckBox->setEnabled(true);
 
     switch (search_type) {
     case df_search_:
@@ -244,7 +546,7 @@ void SearchFrame::updateWidgets()
         if (sf_ui_->searchLineEdit->text().isEmpty()) {
             sf_ui_->searchLineEdit->setSyntaxState(SyntaxLineEdit::Invalid);
         } else {
-            guint8 *bytes;
+            uint8_t *bytes;
             size_t nbytes;
             bytes = convert_string_to_hex(sf_ui_->searchLineEdit->text().toUtf8().constData(), &nbytes);
             if (bytes == nullptr)
@@ -279,6 +581,7 @@ void SearchFrame::updateWidgets()
     } else {
         sf_ui_->findButton->setEnabled(true);
     }
+    updateInPacketFindCounter();
 }
 
 void SearchFrame::on_searchInComboBox_currentIndexChanged(int idx)
@@ -296,6 +599,9 @@ void SearchFrame::on_searchInComboBox_currentIndexChanged(int idx)
     default:
         break;
     }
+
+    // We only search for multiple occurrences in packet list and bytes
+    updateWidgets();
 }
 
 void SearchFrame::on_charEncodingComboBox_currentIndexChanged(int idx)
@@ -319,11 +625,16 @@ void SearchFrame::on_caseCheckBox_toggled(bool checked)
 {
     recent.gui_search_case_sensitive = checked;
     regexCompile();
+    if (sf_ui_->inPacketCheckBox->isChecked() && in_packet_search_
+            && !sf_ui_->searchLineEdit->text().trimmed().isEmpty()) {
+        in_packet_debounce_timer_->start();
+    }
+    updateWidgets();
 }
 
-void SearchFrame::on_searchTypeComboBox_currentIndexChanged(int idx)
+void SearchFrame::saveRecentSearchType(int search_type)
 {
-    switch (idx) {
+    switch (search_type) {
     case df_search_:
         recent.gui_search_type = SEARCH_TYPE_DISPLAY_FILTER;
         break;
@@ -339,38 +650,96 @@ void SearchFrame::on_searchTypeComboBox_currentIndexChanged(int idx)
     default:
         break;
     }
+}
+
+void SearchFrame::applySearchLineEditForSearchType(int search_type)
+{
+    sf_ui_->searchLineEdit->allowCompletion(search_type == df_search_);
+
+    if (search_type == df_search_) {
+        sf_ui_->searchLineEdit->setPlaceholderText(DisplayFilterEdit::tr("Enter a display filter %1").arg(UTF8_HORIZONTAL_ELLIPSIS));
+        sf_ui_->searchLineEdit->checkFilter();
+    } else {
+        sf_ui_->searchLineEdit->setPlaceholderText(QString());
+        sf_ui_->searchLineEdit->setToolTip(QString());
+        mainApp->popStatus(MainApplication::FilterSyntax);
+    }
+}
+
+void SearchFrame::on_searchTypeComboBox_currentIndexChanged(int idx)
+{
+    const int search_type = searchTypeIndex();
+
+    if (!sf_ui_->inPacketCheckBox->isChecked()) {
+        saveRecentSearchType(search_type);
+    }
+
+    applySearchLineEditForSearchType(search_type);
+
+    if (sf_ui_->inPacketCheckBox->isChecked()) {
+        in_packet_last_pattern_.clear();
+        updateSearchTypeToolTip(idx);
+    }
 
     updateWidgets();
 }
 
 void SearchFrame::on_searchLineEdit_textChanged(const QString &)
 {
+    if (sf_ui_->inPacketCheckBox->isChecked() && in_packet_search_) {
+        const QString pattern = sf_ui_->searchLineEdit->text();
+        if (pattern.trimmed().isEmpty()) {
+            in_packet_debounce_timer_->stop();
+            in_packet_search_->clearMatches();
+            in_packet_last_pattern_.clear();
+            last_searched_frame_ = -1;
+        } else {
+            in_packet_debounce_timer_->start();
+        }
+    }
     updateWidgets();
 }
 
-void SearchFrame::on_findButton_clicked()
+void SearchFrame::on_dirCheckBox_toggled(bool checked)
 {
-    guint8 *bytes = nullptr;
-    size_t nbytes = 0;
-    char *string = nullptr;
-    dfilter_t *dfp = nullptr;
-    gboolean found_packet = FALSE;
-    QString err_string;
+    recent.gui_search_reverse_dir = checked;
+}
 
+void SearchFrame::on_multipleCheckBox_toggled(bool checked)
+{
+    recent.gui_search_multiple_occurs = checked;
+}
+
+void SearchFrame::executeSearch()
+{
     if (!cap_file_) {
         return;
     }
 
-    cap_file_->hex = FALSE;
-    cap_file_->string = FALSE;
-    cap_file_->case_type = FALSE;
-    cap_file_->regex = nullptr;
-    cap_file_->packet_data  = FALSE;
-    cap_file_->decode_data  = FALSE;
-    cap_file_->summary_data = FALSE;
-    cap_file_->scs_type = SCS_NARROW_AND_WIDE;
+    if (sf_ui_->inPacketCheckBox->isChecked()) {
+        advanceInPacketSearch(false);
+        return;
+    }
 
-    int search_type = sf_ui_->searchTypeComboBox->currentIndex();
+    uint8_t *bytes = nullptr;
+    size_t nbytes = 0;
+    char *string = nullptr;
+    dfilter_t *dfp = nullptr;
+    bool found_packet = false;
+    QString err_string;
+
+    cap_file_->hex = false;
+    cap_file_->string = false;
+    cap_file_->case_type = false;
+    cap_file_->regex = nullptr;
+    cap_file_->packet_data  = false;
+    cap_file_->decode_data  = false;
+    cap_file_->summary_data = false;
+    cap_file_->scs_type = SCS_NARROW_AND_WIDE;
+    cap_file_->dir = sf_ui_->dirCheckBox->isChecked() ? SD_BACKWARD : SD_FORWARD;
+    bool multiple_occurrences = sf_ui_->multipleCheckBox->isChecked();
+
+    int search_type = searchTypeIndex();
     switch (search_type) {
     case df_search_:
         if (!dfilter_compile(sf_ui_->searchLineEdit->text().toUtf8().constData(), &dfp, nullptr)) {
@@ -389,7 +758,7 @@ void SearchFrame::on_findButton_clicked()
             err_string = tr("That's not a valid hex string.");
             goto search_done;
         }
-        cap_file_->hex = TRUE;
+        cap_file_->hex = true;
         break;
     case string_search_:
     case regex_search_:
@@ -397,8 +766,8 @@ void SearchFrame::on_findButton_clicked()
             err_string = tr("You didn't specify any text for which to search.");
             goto search_done;
         }
-        cap_file_->string = TRUE;
-        cap_file_->case_type = sf_ui_->caseCheckBox->isChecked() ? FALSE : TRUE;
+        cap_file_->string = true;
+        cap_file_->case_type = sf_ui_->caseCheckBox->isChecked() ? false : true;
         cap_file_->regex = (search_type == regex_search_ ? regex_ : nullptr);
         switch (sf_ui_->charEncodingComboBox->currentIndex()) {
         case narrow_and_wide_chars_:
@@ -423,13 +792,13 @@ void SearchFrame::on_findButton_clicked()
 
     switch (sf_ui_->searchInComboBox->currentIndex()) {
     case in_packet_list_:
-        cap_file_->summary_data = TRUE;
+        cap_file_->summary_data = true;
         break;
     case in_proto_tree_:
-        cap_file_->decode_data  = TRUE;
+        cap_file_->decode_data  = true;
         break;
     case in_bytes_:
-        cap_file_->packet_data  = TRUE;
+        cap_file_->packet_data  = true;
         break;
     default:
         err_string = tr("No valid search area selected. Please report this to the development team.");
@@ -437,13 +806,13 @@ void SearchFrame::on_findButton_clicked()
     }
 
     g_free(cap_file_->sfilter);
-    cap_file_->sfilter = g_strdup(sf_ui_->searchLineEdit->text().toUtf8().constData());
-    wsApp->popStatus(WiresharkApplication::FileStatus);
-    wsApp->pushStatus(WiresharkApplication::FileStatus, tr("Searching for %1" UTF8_HORIZONTAL_ELLIPSIS).arg(sf_ui_->searchLineEdit->text()));
+    cap_file_->sfilter = qstring_strdup(sf_ui_->searchLineEdit->text());
+    mainApp->popStatus(MainApplication::FileStatus);
+    mainApp->pushStatus(MainApplication::FileStatus, tr("Searching for %1…").arg(sf_ui_->searchLineEdit->text()));
 
     if (cap_file_->hex) {
         /* Hex value in packet data */
-        found_packet = cf_find_packet_data(cap_file_, bytes, nbytes, cap_file_->dir);
+        found_packet = cf_find_packet_data(cap_file_, bytes, nbytes, cap_file_->dir, multiple_occurrences);
         g_free(bytes);
         if (!found_packet) {
             /* We didn't find a packet */
@@ -465,7 +834,7 @@ void SearchFrame::on_findButton_clicked()
             }
         } else if (cap_file_->decode_data) {
             /* String in the protocol tree headings */
-            found_packet = cf_find_packet_protocol_tree(cap_file_, string, cap_file_->dir);
+            found_packet = cf_find_packet_protocol_tree(cap_file_, string, cap_file_->dir, multiple_occurrences);
             g_free(string);
             if (!found_packet) {
                 err_string = tr("No packet contained that string in its dissected display.");
@@ -473,7 +842,7 @@ void SearchFrame::on_findButton_clicked()
             }
         } else if (cap_file_->packet_data && string) {
             /* String in the ASCII-converted packet data */
-            found_packet = cf_find_packet_data(cap_file_, (guint8 *) string, strlen(string), cap_file_->dir);
+            found_packet = cf_find_packet_data(cap_file_, (uint8_t *) string, strlen(string), cap_file_->dir, multiple_occurrences);
             g_free(string);
             if (!found_packet) {
                 err_string = tr("No packet contained that string in its converted data.");
@@ -482,7 +851,7 @@ void SearchFrame::on_findButton_clicked()
         }
     } else {
         /* Search via display filter */
-        found_packet = cf_find_packet_dfilter(cap_file_, dfp, cap_file_->dir);
+        found_packet = cf_find_packet_dfilter(cap_file_, dfp, cap_file_->dir, true);
         dfilter_free(dfp);
         if (!found_packet) {
             err_string = tr("No packet matched that filter.");
@@ -492,14 +861,204 @@ void SearchFrame::on_findButton_clicked()
     }
 
     search_done:
-    wsApp->popStatus(WiresharkApplication::FileStatus);
+    mainApp->popStatus(MainApplication::FileStatus);
     if (!err_string.isEmpty()) {
-        wsApp->pushStatus(WiresharkApplication::FilterSyntax, err_string);
+        mainApp->pushStatus(MainApplication::FilterSyntax, err_string);
     }
 }
 
-void SearchFrame::on_cancelButton_clicked()
+void SearchFrame::executeInPacketSearch()
 {
+    if (!in_packet_search_) {
+        return;
+    }
+
+    const int search_type = searchTypeIndex();
+    if (search_type != string_search_ && search_type != regex_search_) {
+        mainApp->pushStatus(MainApplication::FilterSyntax,
+                tr("Find in Packet supports string and regular expression search only."));
+        return;
+    }
+
+    const QString pattern = sf_ui_->searchLineEdit->text();
+    if (pattern.trimmed().isEmpty()) {
+        in_packet_search_->clearMatches();
+        in_packet_search_->setHighlightEnabled(true);
+        in_packet_last_pattern_.clear();
+        last_searched_frame_ = -1;
+        updateWidgets();
+        return;
+    }
+
+    if (search_type == regex_search_ && !regexCompile()) {
+        in_packet_search_->clearMatches();
+        last_searched_frame_ = -1;
+        mainApp->pushStatus(MainApplication::FilterSyntax, regex_error_);
+        updateWidgets();
+        return;
+    }
+
+    in_packet_search_->setHighlightEnabled(true);
+    const bool case_sensitive = sf_ui_->caseCheckBox->isChecked();
+    const bool use_regex = (search_type == regex_search_);
+    in_packet_search_->search(pattern, case_sensitive, use_regex);
+    in_packet_last_pattern_ = pattern;
+    last_searched_frame_ = selected_frame_;
+
+    updateWidgets();
+}
+
+void SearchFrame::advanceInPacketSearch(bool backward)
+{
+    if (!in_packet_search_) {
+        return;
+    }
+
+    const QString pattern = sf_ui_->searchLineEdit->text();
+    if (pattern != in_packet_last_pattern_ || last_searched_frame_ != selected_frame_) {
+        in_packet_debounce_timer_->stop();
+        if (pattern.trimmed().isEmpty()) {
+            updateWidgets();
+            return;
+        }
+        executeInPacketSearch();
+    }
+    if (in_packet_search_->matchCount() > 0) {
+        if (backward) {
+            in_packet_search_->findPrevious();
+        } else {
+            in_packet_search_->findNext();
+        }
+    }
+    sf_ui_->searchLineEdit->setFocus();
+}
+
+void SearchFrame::inPacketCheckBoxToggled(bool checked)
+{
+    if (checked && !packet_selected_) {
+        QSignalBlocker blocker(sf_ui_->inPacketCheckBox);
+        sf_ui_->inPacketCheckBox->setChecked(false);
+        return;
+    }
+
+    if (!checked) {
+        in_packet_debounce_timer_->stop();
+        configureSearchTypeComboBox(false);
+        if (in_packet_search_) {
+            in_packet_search_->setHighlightEnabled(false);
+            in_packet_search_->clearMatches();
+        }
+        in_packet_last_pattern_.clear();
+        last_searched_frame_ = -1;
+        updateWidgets();
+        return;
+    }
+
+    configureSearchTypeComboBox(true);
+    if (!in_packet_search_) {
+        updateWidgets();
+        return;
+    }
+
+    in_packet_search_->setHighlightEnabled(true);
+    if (!sf_ui_->searchLineEdit->text().trimmed().isEmpty()) {
+        executeInPacketSearch();
+    }
+    updateWidgets();
+    sf_ui_->searchLineEdit->setFocus();
+}
+
+void SearchFrame::updateInPacketSearchSyntax()
+{
+    const QString pattern = sf_ui_->searchLineEdit->text();
+    if (pattern.trimmed().isEmpty()) {
+        sf_ui_->searchLineEdit->setSyntaxState(SyntaxLineEdit::Invalid);
+        return;
+    }
+
+    const int search_type = searchTypeIndex();
+    if (search_type == regex_search_ && !regexCompile()) {
+        sf_ui_->searchLineEdit->setSyntaxState(SyntaxLineEdit::Invalid);
+        return;
+    }
+
+    sf_ui_->searchLineEdit->setSyntaxState(SyntaxLineEdit::Valid);
+}
+
+void SearchFrame::updateInPacketFindCounter()
+{
+    MainWindow *mw = mainApp->mainWindow();
+    if (!mw) {
+        return;
+    }
+    MainStatusBar *status_bar = mw->statusBar();
+    if (!status_bar) {
+        return;
+    }
+
+    auto clearFieldStatusSupplement = [status_bar]() {
+        status_bar->setFieldStatusSupplement(QString());
+        mainApp->popStatus(MainApplication::FilterSyntax);
+    };
+
+    if (!sf_ui_->inPacketCheckBox->isChecked() || !in_packet_search_) {
+        clearFieldStatusSupplement();
+        return;
+    }
+
+    const QString pattern = sf_ui_->searchLineEdit->text();
+    if (pattern.isEmpty()) {
+        clearFieldStatusSupplement();
+        return;
+    }
+
+    const int search_type = searchTypeIndex();
+    if (search_type == regex_search_ && !regexCompile()) {
+        clearFieldStatusSupplement();
+        return;
+    }
+
+    mainApp->popStatus(MainApplication::FilterSyntax);
+
+    if (in_packet_search_->isRegexInvalid()) {
+        status_bar->setFieldStatusSupplement(QString());
+    } else if (in_packet_search_->matchCount() == 0) {
+        const QString search_type_name = (search_type == regex_search_)
+                ? tr("Regular Expression") : tr("String");
+        status_bar->setFieldStatusSupplement(
+                tr("[no matches] %1").arg(tr("No %1 found.").arg(search_type_name)),
+                false);
+    } else {
+        status_bar->setFieldStatusSupplement(tr("[%1 of %2]")
+                .arg(in_packet_search_->currentMatchIndex() + 1)
+                .arg(in_packet_search_->matchCount()));
+    }
+}
+
+void SearchFrame::onApplicationFocusChanged(QWidget *old, QWidget *now)
+{
+    Q_UNUSED(old)
+    Q_UNUSED(now)
+    // Re-evaluate checkbox state when focus changes
+    updateWidgets();
+}
+
+void SearchFrame::cancelSearch()
+{
+    in_packet_debounce_timer_->stop();
+    if (in_packet_search_) {
+        in_packet_search_->setHighlightEnabled(false);
+        in_packet_search_->clearMatches();
+    }
+    in_packet_last_pattern_.clear();
+    last_searched_frame_ = -1;
+    if (sf_ui_->inPacketCheckBox->isChecked()) {
+        QSignalBlocker blocker(sf_ui_->inPacketCheckBox);
+        sf_ui_->inPacketCheckBox->setChecked(false);
+        configureSearchTypeComboBox(false);
+    }
+    updateWidgets();
+    mainApp->popStatus(MainApplication::FilterSyntax);
     animatedHide();
 }
 
@@ -511,6 +1070,12 @@ void SearchFrame::changeEvent(QEvent* event)
         {
         case QEvent::LanguageChange:
             sf_ui_->retranslateUi(this);
+            full_search_type_tooltip_ = sf_ui_->searchTypeComboBox->toolTip();
+            in_packet_string_tooltip_ = tr("Search for a plain text string/char in the current packet details tree (e.g. 'flag' or 'f').");
+            in_packet_regex_tooltip_ = tr("Search using a regular expression in the current packet details tree (e.g. 'd').");
+            sf_ui_->inPacketCheckBox->setToolTip(tr("Search the selected packet details tree"));
+            configureSearchTypeComboBox(sf_ui_->inPacketCheckBox->isChecked());
+            updateInPacketFindCounter();
             break;
         default:
             break;
@@ -518,16 +1083,3 @@ void SearchFrame::changeEvent(QEvent* event)
     }
     AccordionFrame::changeEvent(event);
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

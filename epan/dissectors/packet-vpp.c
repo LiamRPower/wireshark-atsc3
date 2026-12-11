@@ -17,41 +17,39 @@
 #include <epan/packet.h>
 #include <epan/expert.h>
 #include <epan/to_str.h>
-#include <epan/in_cksum.h>
-#include <epan/nlpid.h>
 #include <epan/etypes.h>
-#include <stdio.h>
-#include <wsutil/ws_printf.h>
+#include <wiretap/wtap.h>
+#include "packet-osi.h"
 
 void proto_register_vpp(void);
 void proto_reg_handoff_vpp(void);
 
-static int proto_vpp = -1;
-static int proto_vpp_metadata = -1;
-static int proto_vpp_opaque = -1;
-static int proto_vpp_opaque2 = -1;
-static int proto_vpp_trace = -1;
-static int hf_vpp_nodename = -1;
-static int hf_vpp_metadata = -1;
-static int hf_vpp_buffer_index = -1;
-static int hf_vpp_buffer_opaque = -1;
-static int hf_vpp_buffer_opaque2 = -1;
-static int hf_vpp_buffer_trace = -1;
-static int hf_vpp_major_version = -1;
-static int hf_vpp_minor_version = -1;
-static int hf_vpp_protocol_hint = -1;
+static int proto_vpp;
+static int proto_vpp_metadata;
+static int proto_vpp_opaque;
+static int proto_vpp_opaque2;
+static int proto_vpp_trace;
+static int hf_vpp_nodename;
+static int hf_vpp_metadata;
+static int hf_vpp_buffer_index;
+static int hf_vpp_buffer_opaque;
+static int hf_vpp_buffer_opaque2;
+static int hf_vpp_buffer_trace;
+static int hf_vpp_major_version;
+static int hf_vpp_minor_version;
+static int hf_vpp_protocol_hint;
 
 static expert_module_t* expert_vpp;
 
-static expert_field ei_vpp_major_version_error = EI_INIT;
-static expert_field ei_vpp_minor_version_error = EI_INIT;
-static expert_field ei_vpp_protocol_hint_error = EI_INIT;
+static expert_field ei_vpp_major_version_error;
+static expert_field ei_vpp_minor_version_error;
+static expert_field ei_vpp_protocol_hint_error;
 
-static gint ett_vpp = -1;
-static gint ett_vpp_opaque = -1;
-static gint ett_vpp_opaque2 = -1;
-static gint ett_vpp_metadata = -1;
-static gint ett_vpp_trace = -1;
+static int ett_vpp;
+static int ett_vpp_opaque;
+static int ett_vpp_opaque2;
+static int ett_vpp_metadata;
+static int ett_vpp_trace;
 
 static dissector_handle_t vpp_dissector_handle;
 static dissector_handle_t vpp_opaque_dissector_handle;
@@ -86,18 +84,17 @@ _(VLIB_NODE_PROTO_HINT_TCP, tcp)                        \
 _(VLIB_NODE_PROTO_HINT_UDP, udp)
 
 static void
-add_multi_line_string_to_tree(proto_tree *tree, tvbuff_t *tvb, gint start,
-                              gint len, int hf)
+add_multi_line_string_to_tree(proto_tree *tree, tvbuff_t *tvb, packet_info *pinfo,
+                              int start,
+                              int len, int hf)
 {
-    gint next;
-    int line_len;
-    int data_len;
+    unsigned next, line_len, data_len;
 
     while(len > 0) {
-        line_len = tvb_find_line_end(tvb, start, len, &next, FALSE);
+        tvb_find_line_end_length(tvb, start, len, &line_len, &next);
         data_len = next - start;
         proto_tree_add_string(tree, hf, tvb, start, data_len,
-                              tvb_format_stringzpad(tvb, start, line_len));
+                              tvb_format_stringzpad(pinfo->pool, tvb, start, line_len));
         start += data_len;
         len -= data_len;
     }
@@ -107,10 +104,10 @@ static int
 dissect_vpp_metadata(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                      void* data _U_)
 {
-    int offset = 0;
+    unsigned offset = 0;
     proto_item *ti;
     proto_tree *metadata_tree;
-    gint metadata_string_length;
+    int metadata_string_length;
 
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "VPP-Metadata");
     col_clear(pinfo->cinfo, COL_INFO);
@@ -121,7 +118,7 @@ dissect_vpp_metadata(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
     /* How long is the metadata string? */
     metadata_string_length = tvb_strsize(tvb, offset);
 
-    add_multi_line_string_to_tree(metadata_tree, tvb, 0,
+    add_multi_line_string_to_tree(metadata_tree, tvb, pinfo, 0,
                                   metadata_string_length,
                                   hf_vpp_metadata);
     return tvb_captured_length(tvb);
@@ -131,10 +128,10 @@ static int
 dissect_vpp_trace(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                   void* data _U_)
 {
-    int offset = 0;
+    unsigned offset = 0;
     proto_item *ti;
     proto_tree *trace_tree;
-    gint trace_string_length;
+    int trace_string_length;
 
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "VPP-Trace");
     col_clear(pinfo->cinfo, COL_INFO);
@@ -145,7 +142,7 @@ dissect_vpp_trace(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
     /* How long is the trace string? */
     trace_string_length = tvb_strsize(tvb, offset);
 
-    add_multi_line_string_to_tree(trace_tree, tvb, 0,
+    add_multi_line_string_to_tree(trace_tree, tvb, pinfo, 0,
                                   trace_string_length,
                                   hf_vpp_buffer_trace);
     return tvb_captured_length(tvb);
@@ -156,10 +153,10 @@ static int
 dissect_vpp_opaque(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                    void* data _U_)
 {
-    int offset = 0;
+    unsigned offset = 0;
     proto_item *ti;
     proto_tree *opaque_tree;
-    gint opaque_string_length;
+    int opaque_string_length;
 
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "VPP-Opaque");
     col_clear(pinfo->cinfo, COL_INFO);
@@ -168,7 +165,7 @@ dissect_vpp_opaque(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
     opaque_tree = proto_item_add_subtree(ti, ett_vpp_opaque);
 
     opaque_string_length = tvb_strsize(tvb, offset);
-    add_multi_line_string_to_tree(opaque_tree, tvb, 0, opaque_string_length,
+    add_multi_line_string_to_tree(opaque_tree, tvb, pinfo, 0, opaque_string_length,
                                   hf_vpp_buffer_opaque);
 
     return tvb_captured_length(tvb);
@@ -178,10 +175,10 @@ static int
 dissect_vpp_opaque2(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                     void* data _U_)
 {
-    int offset = 0;
+    unsigned offset = 0;
     proto_item *ti;
     proto_tree *opaque2_tree;
-    gint opaque2_string_length;
+    int opaque2_string_length;
 
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "VPP-Opaque2");
     col_clear(pinfo->cinfo, COL_INFO);
@@ -190,7 +187,7 @@ dissect_vpp_opaque2(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
     opaque2_tree = proto_item_add_subtree(ti, ett_vpp_opaque2);
 
     opaque2_string_length = tvb_strsize(tvb, offset);
-    add_multi_line_string_to_tree(opaque2_tree, tvb, 0, opaque2_string_length,
+    add_multi_line_string_to_tree(opaque2_tree, tvb, pinfo, 0, opaque2_string_length,
                                   hf_vpp_buffer_opaque2);
 
     return tvb_captured_length(tvb);
@@ -203,11 +200,11 @@ dissect_vpp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
     proto_item *ti;
     proto_tree *vpp_tree;
     tvbuff_t *metadata_tvb, *opaque_tvb, *opaque2_tvb, *eth_tvb, *trace_tvb;
-    int offset = 0;
-    guint8 major_version, minor_version, string_count, protocol_hint;
-    guint8 *name;
-    guint len;
-    guint8 maybe_protocol_id;
+    unsigned offset = 0;
+    uint8_t major_version, minor_version, string_count, protocol_hint;
+    char *name;
+    unsigned len;
+    uint8_t maybe_protocol_id;
     dissector_handle_t use_this_dissector;
 
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "VPP");
@@ -216,7 +213,7 @@ dissect_vpp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
     ti = proto_tree_add_item(tree, proto_vpp, tvb, offset, -1, ENC_NA);
     vpp_tree = proto_item_add_subtree(ti, ett_vpp);
 
-    major_version = tvb_get_guint8(tvb, offset);
+    major_version = tvb_get_uint8(tvb, offset);
     /* If the major version doesn't match, quit on the spot */
     if(major_version != VPP_MAJOR_VERSION) {
         proto_item *major_version_item;
@@ -231,7 +228,7 @@ dissect_vpp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
     }
     offset++;
 
-    minor_version = tvb_get_guint8(tvb, offset);
+    minor_version = tvb_get_uint8(tvb, offset);
     /* If the minor version doesn't match, make a note and try to continue */
     if(minor_version != VPP_MINOR_VERSION) {
         proto_item *minor_version_item;
@@ -246,7 +243,7 @@ dissect_vpp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
     offset++;
 
     /* Number of counted strings in this trace record */
-    string_count = tvb_get_guint8(tvb, offset);
+    string_count = tvb_get_uint8(tvb, offset);
     offset++;
 
     /*
@@ -254,7 +251,7 @@ dissect_vpp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
      * It will be a while before vpp sends useful hints for every
      * possible node, see heuristic below.
      */
-    protocol_hint = tvb_get_guint8(tvb, offset);
+    protocol_hint = tvb_get_uint8(tvb, offset);
 
     if(protocol_hint >= array_length(next_dissectors)) {
         proto_item *protocol_hint_item;
@@ -278,7 +275,7 @@ dissect_vpp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 
     /* Nodename */
     len = tvb_strsize(tvb, offset);
-    name = tvb_get_string_enc(wmem_packet_scope(), tvb, offset, len,
+    name = (char*)tvb_get_string_enc(pinfo->pool, tvb, offset, len,
                               ENC_ASCII);
     proto_tree_add_string(tree, hf_vpp_nodename, tvb, offset, len, name);
     offset += len;
@@ -320,7 +317,7 @@ dissect_vpp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
     /* See setup for hint == 0 below */
     use_this_dissector = next_dissectors [protocol_hint];
     if(protocol_hint == 0) {
-        maybe_protocol_id = tvb_get_guint8(tvb, offset);
+        maybe_protocol_id = tvb_get_uint8(tvb, offset);
 
         switch(maybe_protocol_id) {
         case IP4_TYPICAL_VERSION_LENGTH:
@@ -403,19 +400,19 @@ proto_register_vpp(void)
         },
     };
 
-    static gint *vpp_ett[] = {
+    static int *vpp_ett[] = {
         &ett_vpp,
     };
-    static gint *ett_metadata[] = {
+    static int *ett_metadata[] = {
         &ett_vpp_metadata,
     };
-    static gint *ett_opaque[] = {
+    static int *ett_opaque[] = {
         &ett_vpp_opaque,
     };
-    static gint *ett_opaque2[] = {
+    static int *ett_opaque2[] = {
         &ett_vpp_opaque2,
     };
-    static gint *ett_trace[] = {
+    static int *ett_trace[] = {
         &ett_vpp_trace,
     };
 

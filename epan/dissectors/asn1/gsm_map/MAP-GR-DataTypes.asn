@@ -1,10 +1,9 @@
--- Taken from 3GPP TS 29.002 V15.5.0 (2019-06)
---
---17.7.12	Group Call data types
- 
+-- 3GPP TS 29.002 V18.0.0 (2023-09)
+-- 17.7.12	Group Call data types
+
 MAP-GR-DataTypes {
    itu-t identified-organization (4) etsi (0) mobileDomain (0)
-   gsm-Network (1) modules (3) map-GR-DataTypes (23) version18 (18)}
+   gsm-Network (1) modules (3) map-GR-DataTypes (23) version21 (21)}
 
 DEFINITIONS
 
@@ -36,12 +35,12 @@ IMPORTS
 	AccessNetworkSignalInfo
 FROM MAP-CommonDataTypes {
    itu-t identified-organization (4) etsi (0) mobileDomain (0)
-   gsm-Network (1) modules (3) map-CommonDataTypes (18) version18 (18)}
+   gsm-Network (1) modules (3) map-CommonDataTypes (18) version21 (21)}
 
 	Ext-TeleserviceCode
 FROM MAP-TS-Code {
    itu-t identified-organization (4) etsi (0) mobileDomain (0)
-   gsm-Network (1) modules (3) map-TS-Code (19) version18 (18)}
+   gsm-Network (1) modules (3) map-TS-Code (19) version21 (21)}
 
 	Kc,
 	AdditionalInfo,
@@ -51,12 +50,12 @@ Long-GroupId,
 	Cksn
 FROM MAP-MS-DataTypes {
    itu-t identified-organization (4) etsi (0) mobileDomain (0)
-   gsm-Network (1) modules (3) map-MS-DataTypes (11) version18 (18)}
+   gsm-Network (1) modules (3) map-MS-DataTypes (11) version21 (21)}
 
 	ExtensionContainer
 FROM MAP-ExtensionDataTypes {
    itu-t identified-organization (4) etsi (0) mobileDomain (0)
-   gsm-Network (1) modules (3) map-ExtensionDataTypes (21) version18 (18)}
+   gsm-Network (1) modules (3) map-ExtensionDataTypes (21) version21 (21)}
 ;
 
 
@@ -72,7 +71,7 @@ PrepareGroupCallArg ::= SEQUENCE {
 	uplinkFree	[3] NULL	OPTIONAL,
 	extensionContainer	[4] ExtensionContainer	OPTIONAL,
 	...,
-	vstk		[5] VSTK	OPTIONAL,
+	vstk	[5] VSTK	OPTIONAL,
 	vstk-rand	[6] VSTK-RAND	OPTIONAL,
 	talkerChannelParameter	[7] NULL	OPTIONAL,
 	uplinkReplyIndicator	[8] NULL	OPTIONAL}
@@ -89,7 +88,7 @@ PrepareGroupCallRes ::= SEQUENCE {
 	...}
 
 SendGroupCallEndSignalArg ::= SEQUENCE {
-	imsi		IMSI		OPTIONAL,
+	imsi	IMSI	OPTIONAL,
 	extensionContainer	ExtensionContainer	OPTIONAL,
 	...,
 	talkerPriority	[0]TalkerPriority	OPTIONAL,
@@ -105,7 +104,7 @@ SendGroupCallEndSignalRes ::= SEQUENCE {
 	...}
 
 ForwardGroupCallSignallingArg ::= SEQUENCE {
-	imsi		IMSI		OPTIONAL,
+	imsi	IMSI	OPTIONAL,
 	uplinkRequestAck	[0] NULL	OPTIONAL,
 	uplinkReleaseIndication	[1] NULL	OPTIONAL,
 	uplinkRejectCommand	[2] NULL	OPTIONAL,
@@ -154,10 +153,10 @@ CipheringAlgorithm ::= OCTET STRING (SIZE (1))
 	-- 1000 0000	GSM A5/7
 
 StateAttributes ::= SEQUENCE {
-	downlinkAttached		[5] NULL	OPTIONAL,
-	uplinkAttached		[6] NULL	OPTIONAL,
-	dualCommunication		[7] NULL	OPTIONAL,
-	callOriginator		[8] NULL	OPTIONAL }
+	downlinkAttached	[5] NULL	OPTIONAL,
+	uplinkAttached	[6] NULL	OPTIONAL,
+	dualCommunication	[7] NULL	OPTIONAL,
+	callOriginator	[8] NULL	OPTIONAL }
 
 	-- Refers to 3GPP TS 44.068 for definitions of StateAttributes fields. 
 
@@ -167,16 +166,16 @@ SendGroupCallInfoArg ::= SEQUENCE {
 	groupId	Long-GroupId, 
 	teleservice	Ext-TeleserviceCode,
 	cellId	[0] GlobalCellId	OPTIONAL,
-	imsi		[1] IMSI	OPTIONAL,
-	tmsi		[2] TMSI	OPTIONAL,
+	imsi	[1] IMSI	OPTIONAL,
+	tmsi	[2] TMSI	OPTIONAL,
 	additionalInfo	[3] AdditionalInfo	OPTIONAL,
 	talkerPriority	[4] TalkerPriority	OPTIONAL,
-	cksn		[5] Cksn	OPTIONAL,
+	cksn	[5] Cksn	OPTIONAL,
 	extensionContainer	[6] ExtensionContainer	OPTIONAL,
 	... }
 
 RequestedInfo ::= ENUMERATED {
-	anchorMSC-AddressAndASCI-CallReference		(0),
+	anchorMSC-AddressAndASCI-CallReference	(0),
 	imsiAndAdditionalInfoAndAdditionalSubscription	(1),
 	... }
 --	exception handling:
@@ -186,12 +185,13 @@ RequestedInfo ::= ENUMERATED {
 SendGroupCallInfoRes ::= SEQUENCE {
 	anchorMSC-Address	[0] ISDN-AddressString	OPTIONAL,
 	asciCallReference	[1] ASCI-CallReference	OPTIONAL,
-	imsi		[2] IMSI	OPTIONAL,
+	imsi	[2] IMSI	OPTIONAL,
 	additionalInfo	[3] AdditionalInfo	OPTIONAL,
 	additionalSubscriptions	[4] AdditionalSubscriptions	OPTIONAL,
-	kc		[5] Kc	OPTIONAL,
+	kc	[5] Kc	OPTIONAL,
 	extensionContainer	[6] ExtensionContainer	OPTIONAL,
 	... }
 
 
 END
+

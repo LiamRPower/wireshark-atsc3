@@ -19,7 +19,6 @@
 #include <epan/capture_dissectors.h>
 #include <epan/addr_resolv.h>
 #include <epan/maxmind_db.h>
-#include <epan/ipproto.h>
 #include <epan/expert.h>
 #include <epan/ip_opts.h>
 #include <epan/prefs.h>
@@ -27,17 +26,15 @@
 #include <epan/conversation_filter.h>
 #include <epan/reassemble.h>
 #include <epan/etypes.h>
-#include <epan/ppptypes.h>
-#include <epan/llcsaps.h>
 #include <epan/aftypes.h>
-#include <epan/arcnet_pids.h>
 #include <epan/in_cksum.h>
-#include <epan/nlpid.h>
-#include <epan/ax25_pids.h>
 #include <epan/decode_as.h>
 #include <epan/proto_data.h>
-
-#include <wiretap/erf.h>
+#include <epan/exported_pdu.h>
+#include <epan/tfs.h>
+#include <epan/iana-info.h>
+#include <wsutil/array.h>
+#include <wiretap/erf_record.h>
 #include <wsutil/str_util.h>
 
 #include "packet-ip.h"
@@ -48,225 +45,255 @@
 #include "packet-vxlan.h"
 #include "packet-mpls.h"
 #include "packet-nsh.h"
+#include "packet-eth.h"
+#include "packet-osi.h"
+#include "packet-ppp.h"
+#include "packet-llc.h"
+#include "packet-arcnet.h"
+#include "packet-ax25.h"
+
 
 void proto_register_ip(void);
 void proto_reg_handoff_ip(void);
 
-static int ip_tap = -1;
+static int ip_tap;
+
+static int exported_pdu_tap;
 
 /* Decode the old IPv4 TOS field as the DiffServ DS Field (RFC2474/2475) */
-static gboolean g_ip_dscp_actif = TRUE;
+static bool g_ip_dscp_actif = true;
 
 /* Defragment fragmented IP datagrams */
-static gboolean ip_defragment = TRUE;
+static bool ip_defragment = true;
 
 /* Place IP summary in proto tree */
-static gboolean ip_summary_in_tree = TRUE;
+static bool ip_summary_in_tree = true;
 
 /* Perform IP checksum */
-static gboolean ip_check_checksum = FALSE;
+static bool ip_check_checksum;
 
 /* Assume TSO and correct zero-length IP packets */
-static gboolean ip_tso_supported = TRUE;
+static bool ip_tso_supported = true;
 
 /* Use heuristics to determine subdissector */
-static gboolean try_heuristic_first = FALSE;
-
-/* Look up addresses via mmdbresolve */
-static gboolean ip_use_geoip = TRUE;
+static bool try_heuristic_first;
 
 /* Interpret the reserved flag as security flag (RFC 3514) */
-static gboolean ip_security_flag = FALSE;
+static bool ip_security_flag;
 
-static int proto_ip = -1;
+/* Assign unique stream numbers to each IP conversation. This increases
+ * resource use (CPU and memory) because of having to lookup and create
+ * conversations.
+ */
+static bool ip_track_conv_id = true;
 
-static int proto_ip_option_eol = -1;
-static int proto_ip_option_nop = -1;
-static int proto_ip_option_security = -1;
-static int proto_ip_option_route = -1;
-static int proto_ip_option_timestamp = -1;
-static int proto_ip_option_ext_security = -1;
-static int proto_ip_option_cipso = -1;
-static int proto_ip_option_record_route = -1;
-static int proto_ip_option_sid = -1;
-static int proto_ip_option_source_route = -1;
-static int proto_ip_option_mtu_probe = -1;
-static int proto_ip_option_mtu_reply = -1;
-static int proto_ip_option_traceroute = -1;
-static int proto_ip_option_routeralert = -1;
-static int proto_ip_option_sdb = -1;
-static int proto_ip_option_qs = -1;
-static int hf_ip_version = -1;
-static int hf_ip_hdr_len = -1;
-static int hf_ip_dsfield = -1;
-static int hf_ip_dsfield_dscp = -1;
-static int hf_ip_dsfield_ecn = -1;
-static int hf_ip_tos = -1;
-static int hf_ip_tos_precedence = -1;
-static int hf_ip_tos_delay = -1;
-static int hf_ip_tos_throughput = -1;
-static int hf_ip_tos_reliability = -1;
-static int hf_ip_tos_cost = -1;
-static int hf_ip_len = -1;
-static int hf_ip_id = -1;
-static int hf_ip_dst = -1;
-static int hf_ip_dst_host = -1;
-static int hf_ip_src = -1;
-static int hf_ip_src_host = -1;
-static int hf_ip_addr = -1;
-static int hf_ip_host = -1;
-static int hf_ip_flags = -1;
-static int hf_ip_flags_sf = -1;
-static int hf_ip_flags_rf = -1;
-static int hf_ip_flags_df = -1;
-static int hf_ip_flags_mf = -1;
-static int hf_ip_frag_offset = -1;
-static int hf_ip_ttl = -1;
-static int hf_ip_proto = -1;
-static int hf_ip_checksum = -1;
-static int hf_ip_checksum_calculated = -1;
-static int hf_ip_checksum_status = -1;
+/* Aggregate subnets in Statistics Endpoints/Conversations Dialogs
+ * defaults to false to not impact resources
+ */
+static bool ip_conv_agg_flag = false;
+
+static int proto_ip;
+
+static int proto_ip_option_eol;
+static int proto_ip_option_nop;
+static int proto_ip_option_security;
+static int proto_ip_option_route;
+static int proto_ip_option_timestamp;
+static int proto_ip_option_ext_security;
+static int proto_ip_option_cipso;
+static int proto_ip_option_record_route;
+static int proto_ip_option_sid;
+static int proto_ip_option_source_route;
+static int proto_ip_option_mtu_probe;
+static int proto_ip_option_mtu_reply;
+static int proto_ip_option_traceroute;
+static int proto_ip_option_routeralert;
+static int proto_ip_option_sdb;
+static int proto_ip_option_qs;
+static int proto_ip_option_dsr;
+static int hf_ip_version;
+static int hf_ip_hdr_len;
+static int hf_ip_dsfield;
+static int hf_ip_dsfield_dscp;
+static int hf_ip_dsfield_ecn;
+static int hf_ip_tos;
+static int hf_ip_tos_precedence;
+static int hf_ip_tos_delay;
+static int hf_ip_tos_throughput;
+static int hf_ip_tos_reliability;
+static int hf_ip_tos_cost;
+static int hf_ip_tos_resvd;
+static int hf_ip_len;
+static int hf_ip_id;
+static int hf_ip_dst;
+static int hf_ip_dst_host;
+static int hf_ip_src;
+static int hf_ip_src_host;
+static int hf_ip_addr;
+static int hf_ip_host;
+static int hf_ip_flags;
+static int hf_ip_flags_sf;
+static int hf_ip_flags_rf;
+static int hf_ip_flags_df;
+static int hf_ip_flags_mf;
+static int hf_ip_frag_offset;
+static int hf_ip_ttl;
+static int hf_ip_proto;
+static int hf_ip_checksum;
+static int hf_ip_checksum_calculated;
+static int hf_ip_checksum_status;
+static int hf_ip_stream;
 
 /* IP option fields */
-static int hf_ip_opt_type = -1;
-static int hf_ip_opt_type_copy = -1;
-static int hf_ip_opt_type_class = -1;
-static int hf_ip_opt_type_number = -1;
-static int hf_ip_opt_len = -1;
-static int hf_ip_opt_ptr = -1;
-static int hf_ip_opt_sid = -1;
-static int hf_ip_opt_mtu = -1;
-static int hf_ip_opt_id_number = -1;
-static int hf_ip_opt_ohc = -1;
-static int hf_ip_opt_rhc = -1;
-static int hf_ip_opt_originator = -1;
-static int hf_ip_opt_ra = -1;
-static int hf_ip_opt_addr = -1;
-static int hf_ip_opt_padding = -1;
-static int hf_ip_opt_qs_func = -1;
-static int hf_ip_opt_qs_rate = -1;
-static int hf_ip_opt_qs_ttl = -1;
-static int hf_ip_opt_qs_ttl_diff = -1;
-static int hf_ip_opt_qs_unused = -1;
-static int hf_ip_opt_qs_nonce = -1;
-static int hf_ip_opt_qs_reserved = -1;
-static int hf_ip_opt_sec_rfc791_sec = -1;
-static int hf_ip_opt_sec_rfc791_comp = -1;
-static int hf_ip_opt_sec_rfc791_hr = -1;
-static int hf_ip_opt_sec_rfc791_tcc = -1;
-static int hf_ip_opt_sec_cl = -1;
-static int hf_ip_opt_sec_prot_auth_flags = -1;
-static int hf_ip_opt_sec_prot_auth_genser = -1;
-static int hf_ip_opt_sec_prot_auth_siop_esi = -1;
-static int hf_ip_opt_sec_prot_auth_sci = -1;
-static int hf_ip_opt_sec_prot_auth_nsa = -1;
-static int hf_ip_opt_sec_prot_auth_doe = -1;
-static int hf_ip_opt_sec_prot_auth_unassigned = -1;
-static int hf_ip_opt_sec_prot_auth_unassigned2 = -1;
-static int hf_ip_opt_sec_prot_auth_fti = -1;
-static int hf_ip_opt_ext_sec_add_sec_info_format_code = -1;
-static int hf_ip_opt_ext_sec_add_sec_info = -1;
-static int hf_ip_rec_rt = -1;
-static int hf_ip_rec_rt_host = -1;
-static int hf_ip_cur_rt = -1;
-static int hf_ip_cur_rt_host = -1;
-static int hf_ip_src_rt = -1;
-static int hf_ip_src_rt_host = -1;
-static int hf_ip_empty_rt = -1;
-static int hf_ip_empty_rt_host = -1;
-static int hf_ip_cipso_tag_type = -1;
+static int hf_ip_opt_type;
+static int hf_ip_opt_type_copy;
+static int hf_ip_opt_type_class;
+static int hf_ip_opt_type_number;
+static int hf_ip_opt_len;
+static int hf_ip_opt_data;
+static int hf_ip_opt_ptr;
+static int hf_ip_opt_sid;
+static int hf_ip_opt_mtu;
+static int hf_ip_opt_id_number;
+static int hf_ip_opt_ohc;
+static int hf_ip_opt_rhc;
+static int hf_ip_opt_originator;
+static int hf_ip_opt_ra;
+static int hf_ip_opt_addr;
+static int hf_ip_opt_padding;
+static int hf_ip_opt_qs_func;
+static int hf_ip_opt_qs_rate;
+static int hf_ip_opt_qs_ttl;
+static int hf_ip_opt_qs_ttl_diff;
+static int hf_ip_opt_qs_unused;
+static int hf_ip_opt_qs_nonce;
+static int hf_ip_opt_qs_reserved;
+static int hf_ip_opt_sec_rfc791_sec;
+static int hf_ip_opt_sec_rfc791_comp;
+static int hf_ip_opt_sec_rfc791_hr;
+static int hf_ip_opt_sec_rfc791_tcc;
+static int hf_ip_opt_sec_cl;
+static int hf_ip_opt_sec_prot_auth_flags;
+static int hf_ip_opt_sec_prot_auth_genser;
+static int hf_ip_opt_sec_prot_auth_siop_esi;
+static int hf_ip_opt_sec_prot_auth_sci;
+static int hf_ip_opt_sec_prot_auth_nsa;
+static int hf_ip_opt_sec_prot_auth_doe;
+static int hf_ip_opt_sec_prot_auth_unassigned;
+static int hf_ip_opt_sec_prot_auth_unassigned2;
+static int hf_ip_opt_sec_prot_auth_fti;
+static int hf_ip_opt_ext_sec_add_sec_info_format_code;
+static int hf_ip_opt_ext_sec_add_sec_info;
+static int hf_ip_opt_dsr_cilium_service_port;
+static int hf_ip_opt_dsr_cilium_service_ip;
+static int hf_ip_rec_rt;
+static int hf_ip_rec_rt_host;
+static int hf_ip_cur_rt;
+static int hf_ip_cur_rt_host;
+static int hf_ip_src_rt;
+static int hf_ip_src_rt_host;
+static int hf_ip_empty_rt;
+static int hf_ip_empty_rt_host;
+static int hf_ip_cipso_tag_type;
 
-static int hf_ip_fragments = -1;
-static int hf_ip_fragment = -1;
-static int hf_ip_fragment_overlap = -1;
-static int hf_ip_fragment_overlap_conflict = -1;
-static int hf_ip_fragment_multiple_tails = -1;
-static int hf_ip_fragment_too_long_fragment = -1;
-static int hf_ip_fragment_error = -1;
-static int hf_ip_fragment_count = -1;
-static int hf_ip_reassembled_in = -1;
-static int hf_ip_reassembled_length = -1;
-static int hf_ip_reassembled_data = -1;
+static int hf_ip_fragments;
+static int hf_ip_fragment;
+static int hf_ip_fragment_overlap;
+static int hf_ip_fragment_overlap_conflict;
+static int hf_ip_fragment_multiple_tails;
+static int hf_ip_fragment_too_long_fragment;
+static int hf_ip_fragment_error;
+static int hf_ip_fragment_count;
+static int hf_ip_reassembled_in;
+static int hf_ip_reassembled_length;
+static int hf_ip_reassembled_data;
 
 /* Generated from convert_proto_tree_add_text.pl */
-static int hf_ip_opt_flag = -1;
-static int hf_ip_opt_overflow = -1;
-static int hf_ip_cipso_tag_data = -1;
-static int hf_ip_cipso_sensitivity_level = -1;
-static int hf_ip_cipso_categories = -1;
-static int hf_ip_cipso_doi = -1;
-static int hf_ip_opt_time_stamp = -1;
-static int hf_ip_opt_time_stamp_addr = -1;
+static int hf_ip_opt_flag;
+static int hf_ip_opt_overflow;
+static int hf_ip_cipso_tag_data;
+static int hf_ip_cipso_sensitivity_level;
+static int hf_ip_cipso_categories;
+static int hf_ip_cipso_doi;
+static int hf_ip_opt_time_stamp;
+static int hf_ip_opt_time_stamp_addr;
 
-static int hf_geoip_country = -1;
-static int hf_geoip_country_iso = -1;
-static int hf_geoip_city = -1;
-static int hf_geoip_as_number = -1;
-static int hf_geoip_as_org = -1;
-static int hf_geoip_latitude = -1;
-static int hf_geoip_longitude = -1;
-static int hf_geoip_src_summary = -1;
-static int hf_geoip_src_country = -1;
-static int hf_geoip_src_country_iso = -1;
-static int hf_geoip_src_city = -1;
-static int hf_geoip_src_as_number = -1;
-static int hf_geoip_src_as_org = -1;
-static int hf_geoip_src_latitude = -1;
-static int hf_geoip_src_longitude = -1;
-static int hf_geoip_dst_summary = -1;
-static int hf_geoip_dst_country = -1;
-static int hf_geoip_dst_country_iso = -1;
-static int hf_geoip_dst_city = -1;
-static int hf_geoip_dst_as_number = -1;
-static int hf_geoip_dst_as_org = -1;
-static int hf_geoip_dst_latitude = -1;
-static int hf_geoip_dst_longitude = -1;
+static int hf_geoip_country;
+static int hf_geoip_country_iso;
+static int hf_geoip_city;
+static int hf_geoip_as_number;
+static int hf_geoip_as_org;
+static int hf_geoip_latitude;
+static int hf_geoip_longitude;
+static int hf_geoip_src_summary;
+static int hf_geoip_src_country;
+static int hf_geoip_src_country_iso;
+static int hf_geoip_src_city;
+static int hf_geoip_src_as_number;
+static int hf_geoip_src_as_org;
+static int hf_geoip_src_latitude;
+static int hf_geoip_src_longitude;
+static int hf_geoip_dst_summary;
+static int hf_geoip_dst_country;
+static int hf_geoip_dst_country_iso;
+static int hf_geoip_dst_city;
+static int hf_geoip_dst_as_number;
+static int hf_geoip_dst_as_org;
+static int hf_geoip_dst_latitude;
+static int hf_geoip_dst_longitude;
 
-static gint ett_ip = -1;
-static gint ett_ip_dsfield = -1;
-static gint ett_ip_tos = -1;
-static gint ett_ip_flags = -1;
-static gint ett_ip_options = -1;
-static gint ett_ip_option_eool = -1;
-static gint ett_ip_option_nop = -1;
-static gint ett_ip_option_sec = -1;
-static gint ett_ip_option_route = -1;
-static gint ett_ip_option_timestamp = -1;
-static gint ett_ip_option_ext_security = -1;
-static gint ett_ip_option_cipso = -1;
-static gint ett_ip_option_sid = -1;
-static gint ett_ip_option_mtu = -1;
-static gint ett_ip_option_tr = -1;
-static gint ett_ip_option_ra = -1;
-static gint ett_ip_option_sdb = -1;
-static gint ett_ip_option_qs = -1;
-static gint ett_ip_option_other = -1;
-static gint ett_ip_fragments = -1;
-static gint ett_ip_fragment  = -1;
-static gint ett_ip_opt_type = -1;
-static gint ett_ip_opt_sec_prot_auth_flags = -1;
-static gint ett_ip_unknown_opt = -1;
+static int ett_ip;
+static int ett_ip_dsfield;
+static int ett_ip_tos;
+static int ett_ip_flags;
+static int ett_ip_options;
+static int ett_ip_option_eool;
+static int ett_ip_option_nop;
+static int ett_ip_option_sec;
+static int ett_ip_option_route;
+static int ett_ip_option_timestamp;
+static int ett_ip_option_ext_security;
+static int ett_ip_option_cipso;
+static int ett_ip_option_sid;
+static int ett_ip_option_mtu;
+static int ett_ip_option_tr;
+static int ett_ip_option_ra;
+static int ett_ip_option_sdb;
+static int ett_ip_option_qs;
+static int ett_ip_option_dsr;
+static int ett_ip_option_other;
+static int ett_ip_fragments;
+static int ett_ip_fragment;
+static int ett_ip_opt_type;
+static int ett_ip_opt_sec_prot_auth_flags;
+static int ett_ip_unknown_opt;
 
-static expert_field ei_ip_opt_len_invalid = EI_INIT;
-static expert_field ei_ip_opt_sec_prot_auth_fti = EI_INIT;
-static expert_field ei_ip_extraneous_data = EI_INIT;
-static expert_field ei_ip_opt_ptr_before_address = EI_INIT;
-static expert_field ei_ip_opt_ptr_middle_address = EI_INIT;
-static expert_field ei_ip_subopt_too_long = EI_INIT;
-static expert_field ei_ip_nop = EI_INIT;
-static expert_field ei_ip_bogus_ip_length = EI_INIT;
-static expert_field ei_ip_evil_packet = EI_INIT;
-static expert_field ei_ip_checksum_bad = EI_INIT;
-static expert_field ei_ip_ttl_lncb = EI_INIT;
-static expert_field ei_ip_ttl_too_small = EI_INIT;
-static expert_field ei_ip_cipso_tag = EI_INIT;
-static expert_field ei_ip_bogus_ip_version = EI_INIT;
-static expert_field ei_ip_bogus_header_length = EI_INIT;
+static expert_field ei_ip_opt_len_invalid;
+static expert_field ei_ip_opt_deprecated;
+static expert_field ei_ip_opt_sec_prot_auth_fti;
+static expert_field ei_ip_extraneous_data;
+static expert_field ei_ip_opt_ptr_before_address;
+static expert_field ei_ip_opt_ptr_middle_address;
+static expert_field ei_ip_subopt_too_long;
+static expert_field ei_ip_nop;
+static expert_field ei_ip_bogus_ip_length;
+static expert_field ei_ip_zero_data_length;
+static expert_field ei_ip_evil_packet;
+static expert_field ei_ip_checksum_bad;
+static expert_field ei_ip_ttl_lncb;
+static expert_field ei_ip_ttl_too_small;
+static expert_field ei_ip_cipso_tag;
+static expert_field ei_ip_bogus_ip_version;
+static expert_field ei_ip_bogus_header_length;
+static expert_field ei_ip_reserved_bit_set;
 
 static dissector_handle_t ip_handle;
+static dissector_handle_t ipv4_handle;
 static dissector_table_t ip_option_table;
 
-static gint ett_geoip_info = -1;
+static int ett_geoip_info;
+
+static uint32_t ip_stream_count;
 
 static const fragment_items ip_frag_items = {
   &ett_ip_fragment,
@@ -347,6 +374,7 @@ const value_string ip_version_vals[] = {
 #define IPDSFIELD_DSCP_AF42     0x24
 #define IPDSFIELD_DSCP_AF43     0x26
 #define IPDSFIELD_DSCP_CS5      0x28
+#define IPDSFIELD_VOICE_ADMIT   0x2C
 #define IPDSFIELD_DSCP_EF       0x2E
 #define IPDSFIELD_DSCP_CS6      0x30
 #define IPDSFIELD_DSCP_CS7      0x38
@@ -360,6 +388,7 @@ const value_string ip_version_vals[] = {
 #define IPTOS_TOS_MASK          0x1E
 #define IPTOS_TOS(tos)          ((tos) & IPTOS_TOS_MASK)
 #define IPTOS_NONE              0x00
+#define IPTOS_RESERVED          0x01
 #define IPTOS_LOWCOST           0x02
 #define IPTOS_RELIABILITY       0x04
 #define IPTOS_THROUGHPUT        0x08
@@ -387,7 +416,8 @@ const value_string ip_version_vals[] = {
 #define IPOPT_RESERVED2         0x60
 
 /* REF: http://www.iana.org/assignments/ip-parameters */
-/* TODO: Not all of these are implemented. */
+/* TODO: Not all of these are implemented, especially those
+ * deprecated by RFC 6814. */
 #define IPOPT_EOOL      (0 |IPOPT_CONTROL)
 #define IPOPT_NOP       (1 |IPOPT_CONTROL)
 #define IPOPT_SEC       (2 |IPOPT_COPY|IPOPT_CONTROL)       /* RFC 791/1108 */
@@ -396,24 +426,25 @@ const value_string ip_version_vals[] = {
 #define IPOPT_ESEC      (5 |IPOPT_COPY|IPOPT_CONTROL)       /* RFC 1108 */
 #define IPOPT_CIPSO     (6 |IPOPT_COPY|IPOPT_CONTROL)       /* draft-ietf-cipso-ipsecurity-01 */
 #define IPOPT_RR        (7 |IPOPT_CONTROL)
-#define IPOPT_SID       (8 |IPOPT_COPY|IPOPT_CONTROL)
+#define IPOPT_SID       (8 |IPOPT_COPY|IPOPT_CONTROL)       /* Deprecated */
 #define IPOPT_SSR       (9 |IPOPT_COPY|IPOPT_CONTROL)
 #define IPOPT_ZSU       (10|IPOPT_CONTROL)                  /* Zsu */
 #define IPOPT_MTUP      (11|IPOPT_CONTROL)                  /* RFC 1063 */
 #define IPOPT_MTUR      (12|IPOPT_CONTROL)                  /* RFC 1063 */
 #define IPOPT_FINN      (13|IPOPT_COPY|IPOPT_MEASUREMENT)   /* Finn */
-#define IPOPT_VISA      (14|IPOPT_COPY|IPOPT_CONTROL)       /* Estrin */
-#define IPOPT_ENCODE    (15|IPOPT_CONTROL)                  /* VerSteeg */
+#define IPOPT_VISA      (14|IPOPT_COPY|IPOPT_CONTROL)       /* Estrin; Deprecated */
+#define IPOPT_ENCODE    (15|IPOPT_CONTROL)                  /* VerSteeg; Deprecated */
 #define IPOPT_IMITD     (16|IPOPT_COPY|IPOPT_CONTROL)       /* Lee */
-#define IPOPT_EIP       (17|IPOPT_COPY|IPOPT_CONTROL)       /* RFC 1385 */
-#define IPOPT_TR        (18|IPOPT_MEASUREMENT)              /* RFC 1393 */
-#define IPOPT_ADDEXT    (19|IPOPT_COPY|IPOPT_CONTROL)       /* Ullmann IPv7 */
+#define IPOPT_EIP       (17|IPOPT_COPY|IPOPT_CONTROL)       /* RFC 1385; Deprecated */
+#define IPOPT_TR        (18|IPOPT_MEASUREMENT)              /* RFC 1393; Deprecated */
+#define IPOPT_ADDEXT    (19|IPOPT_COPY|IPOPT_CONTROL)       /* Ullmann IPv7; Deprecated */
 #define IPOPT_RTRALT    (20|IPOPT_COPY|IPOPT_CONTROL)       /* RFC 2113 */
-#define IPOPT_SDB       (21|IPOPT_COPY|IPOPT_CONTROL)       /* RFC 1770 Graff */
+#define IPOPT_SDB       (21|IPOPT_COPY|IPOPT_CONTROL)       /* RFC 1770 Graff; Deprecated */
 #define IPOPT_UN        (22|IPOPT_COPY|IPOPT_CONTROL)       /* Released 18-Oct-2005 */
-#define IPOPT_DPS       (23|IPOPT_COPY|IPOPT_CONTROL)       /* Malis */
-#define IPOPT_UMP       (24|IPOPT_COPY|IPOPT_CONTROL)       /* Farinacci */
+#define IPOPT_DPS       (23|IPOPT_COPY|IPOPT_CONTROL)       /* Malis; Deprecated */
+#define IPOPT_UMP       (24|IPOPT_COPY|IPOPT_CONTROL)       /* Farinacci; Deprecated */
 #define IPOPT_QS        (25|IPOPT_CONTROL)                  /* RFC 4782 */
+#define IPOPT_DSR       (26|IPOPT_COPY)                     /* From Cilium for DSR https://github.com/cilium/cilium/blob/9acb306ce3003304c73394e2f9fe133253934213/bpf/lib/common.h#L612 */
 #define IPOPT_EXP       (30|IPOPT_CONTROL)                  /* RFC 4727 */
 
 
@@ -431,6 +462,7 @@ const value_string ip_version_vals[] = {
 #define IPOLEN_RA               4
 #define IPOLEN_SDB_MIN          6
 #define IPOLEN_QS               8
+#define IPOLEN_DSR              8
 #define IPOLEN_MAX              40
 
 #define IPSEC_RFC791_UNCLASSIFIED 0x0000
@@ -474,26 +506,34 @@ const value_string ip_version_vals[] = {
 #define IPLOCAL_NETWRK_CTRL_BLK_ANY_TTL         0x1000 /* larger than max ttl */
 #define IPLOCAL_NETWRK_CTRL_BLK_DEFAULT_TTL     0X01
 
-static void ip_prompt(packet_info *pinfo, gchar* result)
+static void ip_prompt(packet_info *pinfo, char* result)
 {
-    g_snprintf(result, MAX_DECODE_AS_PROMPT_LEN, "IP protocol %u as",
-        GPOINTER_TO_UINT(p_get_proto_data(pinfo->pool, pinfo, proto_ip, pinfo->curr_layer_num)));
+    ws_ip4* iph = (ws_ip4*)p_get_proto_data(pinfo->pool, pinfo, proto_ip, pinfo->curr_layer_num);
+    snprintf(result, MAX_DECODE_AS_PROMPT_LEN, "IP protocol %u as", iph->ip_proto);
 }
 
-static gpointer ip_value(packet_info *pinfo)
+static void *ip_value(packet_info *pinfo)
 {
-    return p_get_proto_data(pinfo->pool, pinfo, proto_ip, pinfo->curr_layer_num);
+    ws_ip4* iph = (ws_ip4*)p_get_proto_data(pinfo->pool, pinfo, proto_ip, pinfo->curr_layer_num);
+    return GUINT_TO_POINTER(iph->ip_proto);
 }
 
 static const char* ip_conv_get_filter_type(conv_item_t* conv, conv_filter_type_e filter)
 {
-    if ((filter == CONV_FT_SRC_ADDRESS) && (conv->src_address.type == AT_IPv4))
+    /* addr type is AT_STRINGZ for subnets, as it is a very flexible format
+     * XXX - create a new type when required, at this moment it's only used in
+     * conversation tables and is not justified. See #19481.
+     */
+    if ((filter == CONV_FT_SRC_ADDRESS) && ((conv->src_address.type == AT_IPv4) ||
+        (conv->src_address.type == AT_STRINGZ)))
         return "ip.src";
 
-    if ((filter == CONV_FT_DST_ADDRESS) && (conv->dst_address.type == AT_IPv4))
+    if ((filter == CONV_FT_DST_ADDRESS) && ((conv->dst_address.type == AT_IPv4) ||
+        (conv->dst_address.type == AT_STRINGZ)))
         return "ip.dst";
 
-    if ((filter == CONV_FT_ANY_ADDRESS) && (conv->src_address.type == AT_IPv4))
+    if ((filter == CONV_FT_ANY_ADDRESS) && ((conv->src_address.type == AT_IPv4) ||
+        (conv->src_address.type == AT_STRINGZ)))
         return "ip.addr";
 
     return CONV_FILTER_INVALID;
@@ -502,50 +542,72 @@ static const char* ip_conv_get_filter_type(conv_item_t* conv, conv_filter_type_e
 static ct_dissector_info_t ip_ct_dissector_info = {&ip_conv_get_filter_type};
 
 static tap_packet_status
-ip_conversation_packet(void *pct, packet_info *pinfo, epan_dissect_t *edt _U_, const void *vip)
+ip_conversation_packet(void *pct, packet_info *pinfo, epan_dissect_t *edt _U_, const void *vip, tap_flags_t flags)
 {
     conv_hash_t *hash = (conv_hash_t*) pct;
+    hash->flags = flags;
     const ws_ip4 *iph=(const ws_ip4 *)vip;
 
-    add_conversation_table_data(hash, &iph->ip_src, &iph->ip_dst, 0, 0, 1, pinfo->fd->pkt_len, &pinfo->rel_ts, &pinfo->abs_ts, &ip_ct_dissector_info, ENDPOINT_NONE);
+    /* Try aggregating into subnets if asked so,
+     * if no subnets are found it will still end in calling xxx_with_conv_id()
+     */
+    if (!ip_track_conv_id) {
+        add_conversation_table_data(hash, &iph->ip_src, &iph->ip_dst, 0, 0, 1, pinfo->fd->pkt_len,
+                                                 &pinfo->rel_ts, &pinfo->abs_ts, &ip_ct_dissector_info, CONVERSATION_IP);
+    } else if(ip_conv_agg_flag) {
+        add_conversation_table_data_ipv4_subnet(hash, &iph->ip_src, &iph->ip_dst, 0, 0, (conv_id_t)iph->ip_stream, 1, pinfo->fd->pkt_len,
+                                                &pinfo->rel_ts, &pinfo->abs_ts, &ip_ct_dissector_info, CONVERSATION_IP);
+    } else {
+        add_conversation_table_data_with_conv_id(hash, &iph->ip_src, &iph->ip_dst, 0, 0, (conv_id_t)iph->ip_stream, 1, pinfo->fd->pkt_len,
+                                                 &pinfo->rel_ts, &pinfo->abs_ts, &ip_ct_dissector_info, CONVERSATION_IP);
+    }
 
     return TAP_PACKET_REDRAW;
 }
 
-static const char* ip_host_get_filter_type(hostlist_talker_t* host, conv_filter_type_e filter)
+static const char* ip_endpoint_get_filter_type(endpoint_item_t* endpoint, conv_filter_type_e filter)
 {
-    if ((filter == CONV_FT_ANY_ADDRESS) && (host->myaddress.type == AT_IPv4))
+    /* subnets: handled similarly to ip_conv_get_filter_type() */
+    if ((filter == CONV_FT_ANY_ADDRESS) && ((endpoint->myaddress.type == AT_IPv4) ||
+        (endpoint->myaddress.type == AT_STRINGZ)))
         return "ip.addr";
 
     return CONV_FILTER_INVALID;
 }
 
-static hostlist_dissector_info_t ip_host_dissector_info = {&ip_host_get_filter_type};
+static et_dissector_info_t ip_endpoint_dissector_info = {&ip_endpoint_get_filter_type};
 
 static tap_packet_status
-ip_hostlist_packet(void *pit, packet_info *pinfo, epan_dissect_t *edt _U_, const void *vip)
+ip_endpoint_packet(void *pit, packet_info *pinfo, epan_dissect_t *edt _U_, const void *vip, tap_flags_t flags)
 {
     conv_hash_t *hash = (conv_hash_t*) pit;
+    hash->flags = flags;
     const ws_ip4 *iph=(const ws_ip4 *)vip;
 
     /* Take two "add" passes per packet, adding for each direction, ensures that all
     packets are counted properly (even if address is sending to itself)
-    XXX - this could probably be done more efficiently inside hostlist_table */
-    add_hostlist_table_data(hash, &iph->ip_src, 0, TRUE, 1, pinfo->fd->pkt_len, &ip_host_dissector_info, ENDPOINT_NONE);
-    add_hostlist_table_data(hash, &iph->ip_dst, 0, FALSE, 1, pinfo->fd->pkt_len, &ip_host_dissector_info, ENDPOINT_NONE);
+    XXX - this could probably be done more efficiently inside endpoint_table */
+    if(ip_conv_agg_flag) {
+        add_endpoint_table_data_ipv4_subnet(hash, &iph->ip_src, 0, true, 1, pinfo->fd->pkt_len, &ip_endpoint_dissector_info, ENDPOINT_NONE);
+        add_endpoint_table_data_ipv4_subnet(hash, &iph->ip_dst, 0, false, 1, pinfo->fd->pkt_len, &ip_endpoint_dissector_info, ENDPOINT_NONE);
+    }
+    else {
+        add_endpoint_table_data(hash, &iph->ip_src, 0, true, 1, pinfo->fd->pkt_len, &ip_endpoint_dissector_info, ENDPOINT_NONE);
+        add_endpoint_table_data(hash, &iph->ip_dst, 0, false, 1, pinfo->fd->pkt_len, &ip_endpoint_dissector_info, ENDPOINT_NONE);
+    }
     return TAP_PACKET_REDRAW;
 }
 
-static gboolean
-ip_filter_valid(packet_info *pinfo)
+static bool
+ip_filter_valid(packet_info *pinfo, void *user_data _U_)
 {
     return proto_is_frame_protocol(pinfo->layers, "ip");
 }
 
-static gchar*
-ip_build_filter(packet_info *pinfo)
+static char*
+ip_build_filter(packet_info *pinfo, void *user_data _U_)
 {
-    return g_strdup_printf("ip.addr eq %s and ip.addr eq %s",
+    return ws_strdup_printf("ip.addr eq %s and ip.addr eq %s",
                 address_to_str(pinfo->pool, &pinfo->net_src),
                 address_to_str(pinfo->pool, &pinfo->net_dst));
 }
@@ -555,22 +617,22 @@ ip_build_filter(packet_info *pinfo)
  */
 static reassembly_table ip_reassembly_table;
 
-static gboolean
-capture_ip(const guchar *pd, int offset, int len, capture_packet_info_t *cpinfo, const union wtap_pseudo_header *pseudo_header _U_) {
+static bool
+capture_ip(const unsigned char *pd, int offset, int len, capture_packet_info_t *cpinfo, const union wtap_pseudo_header *pseudo_header _U_) {
   if (!BYTES_ARE_IN_FRAME(offset, len, IPH_MIN_LEN))
-    return FALSE;
+    return false;
 
   capture_dissector_increment_count(cpinfo, proto_ip);
   return try_capture_dissector("ip.proto", pd[offset + 9], pd, offset+IPH_MIN_LEN, len, cpinfo, pseudo_header);
 }
 
 static void
-add_geoip_info_entry(proto_tree *tree, tvbuff_t *tvb, gint offset, ws_in4_addr ip, int isdst)
+add_geoip_info_entry(proto_tree *tree, packet_info *pinfo, tvbuff_t *tvb, int offset, ws_in4_addr ip, bool isdst)
 {
   const mmdb_lookup_t *lookup = maxmind_db_lookup_ipv4(&ip);
   if (!lookup->found) return;
 
-  wmem_strbuf_t *summary = wmem_strbuf_new(wmem_packet_scope(), "");
+  wmem_strbuf_t *summary = wmem_strbuf_new(pinfo->pool, "");
   if (lookup->city) {
     wmem_strbuf_append(summary, lookup->city);
   }
@@ -590,7 +652,7 @@ add_geoip_info_entry(proto_tree *tree, tvbuff_t *tvb, gint offset, ws_in4_addr i
     wmem_strbuf_append(summary, lookup->as_org);
   }
 
-  int addr_offset = offset + isdst ? IPH_DST : IPH_SRC;
+  int addr_offset = offset + (isdst ? IPH_DST : IPH_SRC);
   int dir_hf = isdst ? hf_geoip_dst_summary : hf_geoip_src_summary;
   proto_item *geoip_info_item = proto_tree_add_string(tree, dir_hf, tvb, addr_offset, 4, wmem_strbuf_finalize(summary));
   proto_item_set_generated(geoip_info_item);
@@ -656,11 +718,11 @@ add_geoip_info_entry(proto_tree *tree, tvbuff_t *tvb, gint offset, ws_in4_addr i
 }
 
 static void
-add_geoip_info(proto_tree *tree, tvbuff_t *tvb, gint offset, guint32 src32,
-               guint32 dst32)
+add_geoip_info(proto_tree *tree, packet_info *pinfo, tvbuff_t *tvb, int offset, uint32_t src32,
+               uint32_t dst32)
 {
-  add_geoip_info_entry(tree, tvb, offset, g_htonl(src32), FALSE);
-  add_geoip_info_entry(tree, tvb, offset, g_htonl(dst32), TRUE);
+  add_geoip_info_entry(tree, pinfo, tvb, offset, g_htonl(src32), false);
+  add_geoip_info_entry(tree, pinfo, tvb, offset, g_htonl(dst32), true);
 }
 
 const value_string ipopt_type_class_vals[] = {
@@ -698,6 +760,7 @@ const value_string ipopt_type_number_vals[] = {
   {IPOPT_DPS & IPOPT_NUMBER_MASK, "Dynamic Packet State"},
   {IPOPT_UMP & IPOPT_NUMBER_MASK, "Upstream Multicast Packet"},
   {IPOPT_QS & IPOPT_NUMBER_MASK, "Quick-Start"},
+  {IPOPT_DSR & IPOPT_NUMBER_MASK, "Cilium DSR"},
   {IPOPT_EXP & IPOPT_NUMBER_MASK, "RFC 3692-style experiment"},
   {0, NULL}
 };
@@ -716,7 +779,7 @@ dissect_ipopt_type(tvbuff_t *tvb, int offset, proto_tree *tree)
 }
 
 static proto_tree*
-ip_fixed_option_header(proto_tree* tree, packet_info *pinfo, tvbuff_t *tvb, int proto, int ett, proto_item** ti, guint len, guint optlen)
+ip_fixed_option_header(proto_tree* tree, packet_info *pinfo, tvbuff_t *tvb, int proto, int ett, proto_item** ti, unsigned len, unsigned optlen)
 {
   proto_tree *field_tree;
   proto_item *tf;
@@ -740,7 +803,7 @@ ip_fixed_option_header(proto_tree* tree, packet_info *pinfo, tvbuff_t *tvb, int 
 }
 
 static proto_tree*
-ip_var_option_header(proto_tree* tree, packet_info *pinfo, tvbuff_t *tvb, int proto, int ett, proto_item** ti, guint optlen)
+ip_var_option_header(proto_tree* tree, packet_info *pinfo, tvbuff_t *tvb, int proto, int ett, proto_item** ti, unsigned optlen)
 {
   proto_tree *field_tree;
   proto_item *tf;
@@ -799,7 +862,7 @@ static const true_false_string ip_opt_sec_prot_auth_fti_tfs = {
   "Final octet"
 };
 
-static const int *ip_opt_sec_prot_auth_fields_byte_1[] = {
+static int * const ip_opt_sec_prot_auth_fields_byte_1[] = {
   &hf_ip_opt_sec_prot_auth_genser,
   &hf_ip_opt_sec_prot_auth_siop_esi,
   &hf_ip_opt_sec_prot_auth_sci,
@@ -810,7 +873,7 @@ static const int *ip_opt_sec_prot_auth_fields_byte_1[] = {
   NULL
 };
 
-static const int *ip_opt_sec_prot_auth_fields_byte_n[] = {
+static int * const ip_opt_sec_prot_auth_fields_byte_n[] = {
   &hf_ip_opt_sec_prot_auth_unassigned2,
   &hf_ip_opt_sec_prot_auth_fti,
   NULL
@@ -820,9 +883,9 @@ dissect_ipopt_security(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void
 {
   proto_tree *field_tree;
   proto_item *tf;
-  guint      val;
-  guint      curr_offset = 2;
-  guint      optlen = tvb_reported_length(tvb);
+  unsigned   val;
+  unsigned   curr_offset = 2;
+  unsigned   optlen = tvb_reported_length(tvb);
 
   field_tree = ip_var_option_header(tree, pinfo, tvb, proto_ip_option_security, ett_ip_option_sec, &tf, optlen);
 
@@ -839,10 +902,10 @@ dissect_ipopt_security(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void
                           tvb, curr_offset, 2, ENC_BIG_ENDIAN);
       curr_offset += 2;
       proto_tree_add_item(field_tree, hf_ip_opt_sec_rfc791_hr,
-                          tvb, curr_offset, 2, ENC_ASCII|ENC_NA);
+                          tvb, curr_offset, 2, ENC_ASCII);
       curr_offset += 2;
       proto_tree_add_item(field_tree, hf_ip_opt_sec_rfc791_tcc,
-                          tvb, curr_offset, 3, ENC_ASCII|ENC_NA);
+                          tvb, curr_offset, 3, ENC_ASCII);
       return curr_offset;
     }
   }
@@ -853,17 +916,17 @@ dissect_ipopt_security(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void
   if (curr_offset >= optlen) {
     return curr_offset;
   }
-  val = tvb_get_guint8(tvb, curr_offset);
+  val = tvb_get_uint8(tvb, curr_offset);
   proto_tree_add_bitmask(field_tree, tvb, curr_offset, hf_ip_opt_sec_prot_auth_flags,
                          ett_ip_opt_sec_prot_auth_flags, ip_opt_sec_prot_auth_fields_byte_1,
                          ENC_BIG_ENDIAN);
   curr_offset++;
   while (val & 0x01) {
-    if ((val & 0x01) && (curr_offset == optlen)) {
+    if (curr_offset == optlen) {
       expert_add_info(pinfo, tf, &ei_ip_opt_sec_prot_auth_fti);
       break;
     }
-    val = tvb_get_guint8(tvb, curr_offset);
+    val = tvb_get_uint8(tvb, curr_offset);
     proto_tree_add_bitmask(field_tree, tvb, curr_offset, hf_ip_opt_sec_prot_auth_flags,
                            ett_ip_opt_sec_prot_auth_flags, ip_opt_sec_prot_auth_fields_byte_n,
                            ENC_BIG_ENDIAN);
@@ -881,9 +944,9 @@ dissect_ipopt_ext_security(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, 
 {
   proto_tree *field_tree;
   proto_item *tf;
-  guint      curr_offset = 2;
-  gint      remaining;
-  gint      optlen = tvb_reported_length(tvb);
+  unsigned   curr_offset = 2;
+  int       remaining;
+  int       optlen = tvb_reported_length(tvb);
 
   field_tree = ip_var_option_header(tree, pinfo, tvb, proto_ip_option_ext_security, ett_ip_option_ext_security, &tf, optlen);
 
@@ -924,8 +987,8 @@ dissect_ipopt_cipso(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
 {
   proto_tree *field_tree;
   proto_item *tf, *tag_item;
-  guint      tagtype, taglen;
-  gint       offset = 2,
+  unsigned   tagtype, taglen;
+  int        offset = 2,
              optlen = tvb_reported_length(tvb);
   int        offset_max = optlen;
 
@@ -936,11 +999,10 @@ dissect_ipopt_cipso(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
 
   /* loop through all of the tags in the CIPSO option */
   while (offset < offset_max) {
-    tagtype = tvb_get_guint8(tvb, offset);
-    tag_item = proto_tree_add_item(field_tree, hf_ip_cipso_tag_type, tvb, offset, 1, ENC_NA);
+    tag_item = proto_tree_add_item_ret_uint(field_tree, hf_ip_cipso_tag_type, tvb, offset, 1, ENC_NA, &tagtype);
 
     if ((offset + 1) < offset_max)
-      taglen = tvb_get_guint8(tvb, offset + 1);
+      taglen = tvb_get_uint8(tvb, offset + 1);
     else
       taglen = 1;
 
@@ -964,18 +1026,11 @@ dissect_ipopt_cipso(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
       offset += 1;
 
       if (taglen > 4) {
-        guint bit_spot = 0;
-        guint byte_spot = 0;
+        unsigned bit_spot;
+        unsigned byte_spot = 0;
         unsigned char bitmask;
-        char *cat_str;
-        char *cat_str_tmp = (char *)wmem_alloc(wmem_packet_scope(), USHRT_MAX_STRLEN);
-        size_t cat_str_len;
-        const guint8 *val_ptr = tvb_get_ptr(tvb, offset, taglen - 4);
-
-        /* this is just a guess regarding string size, but we grow it below
-         * if needed */
-        cat_str_len = 256;
-        cat_str = (char *)wmem_alloc0(wmem_packet_scope(), cat_str_len);
+        wmem_strbuf_t* cat_str_buf = wmem_strbuf_new(pinfo->pool, "");
+        const uint8_t *val_ptr = tvb_get_ptr(tvb, offset, taglen - 4);
 
         /* we checked the length above so the highest category value
          * possible here is 240 */
@@ -984,21 +1039,10 @@ dissect_ipopt_cipso(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
           bit_spot = 0;
           while (bit_spot < 8) {
             if (val_ptr[byte_spot] & bitmask) {
-              g_snprintf(cat_str_tmp, USHRT_MAX_STRLEN, "%u",
-                         byte_spot * 8 + bit_spot);
-              if (cat_str_len < (strlen(cat_str) + 2 + USHRT_MAX_STRLEN)) {
-                char *cat_str_new;
+              if (wmem_strbuf_get_len(cat_str_buf) > 0)
+                wmem_strbuf_append_c(cat_str_buf, ',');
 
-                while (cat_str_len < (strlen(cat_str) + 2 + USHRT_MAX_STRLEN))
-                  cat_str_len += cat_str_len;
-                cat_str_new = (char *)wmem_alloc(wmem_packet_scope(), cat_str_len);
-                g_strlcpy(cat_str_new, cat_str, cat_str_len);
-                cat_str_new[cat_str_len - 1] = '\0';
-                cat_str = cat_str_new;
-              }
-              if (cat_str[0] != '\0')
-                g_strlcat(cat_str, ",", cat_str_len);
-              g_strlcat(cat_str, cat_str_tmp, cat_str_len);
+              wmem_strbuf_append_printf(cat_str_buf, "%u", byte_spot * 8 + bit_spot);
             }
             bit_spot++;
             bitmask >>= 1;
@@ -1006,8 +1050,8 @@ dissect_ipopt_cipso(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
           byte_spot++;
         }
 
-        if (cat_str)
-          proto_tree_add_string(field_tree, hf_ip_cipso_categories, tvb, offset, taglen - 4, cat_str);
+        if (wmem_strbuf_get_len(cat_str_buf) > 0)
+          proto_tree_add_string(field_tree, hf_ip_cipso_categories, tvb, offset, taglen - 4, wmem_strbuf_get_str(cat_str_buf));
         else
           proto_tree_add_string(field_tree, hf_ip_cipso_categories, tvb, offset, taglen - 4, "ERROR PARSING CATEGORIES");
         offset += taglen - 4;
@@ -1030,19 +1074,17 @@ dissect_ipopt_cipso(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
 
       if (taglen > 4) {
         int offset_max_cat = offset + taglen - 4;
-        char *cat_str = (char *)wmem_alloc0(wmem_packet_scope(), USHRT_MAX_STRLEN * 15);
-        char *cat_str_tmp = (char *)wmem_alloc(wmem_packet_scope(), USHRT_MAX_STRLEN);
+        wmem_strbuf_t* cat_str_buf = wmem_strbuf_new(pinfo->pool, "");
 
         while ((offset + 2) <= offset_max_cat) {
-          g_snprintf(cat_str_tmp, USHRT_MAX_STRLEN, "%u",
-                     tvb_get_ntohs(tvb, offset));
+          if (wmem_strbuf_get_len(cat_str_buf) > 0)
+            wmem_strbuf_append_c(cat_str_buf, ',');
+
+          wmem_strbuf_append_printf(cat_str_buf, "%u", tvb_get_ntohs(tvb, offset));
           offset += 2;
-          if (cat_str[0] != '\0')
-            g_strlcat(cat_str, ",", USHRT_MAX_STRLEN * 15);
-          g_strlcat(cat_str, cat_str_tmp, USHRT_MAX_STRLEN * 15);
         }
 
-        proto_tree_add_string(field_tree, hf_ip_cipso_categories, tvb, offset - taglen + 4, taglen - 4, cat_str);
+        proto_tree_add_string(field_tree, hf_ip_cipso_categories, tvb, offset - taglen + 4, taglen - 4, wmem_strbuf_get_str(cat_str_buf));
       }
       break;
     case 5:
@@ -1061,10 +1103,9 @@ dissect_ipopt_cipso(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
       offset += 1;
 
       if (taglen > 4) {
-        guint16 cat_low, cat_high;
+        uint16_t cat_low, cat_high;
         int offset_max_cat = offset + taglen - 4;
-        char *cat_str = (char *)wmem_alloc0(wmem_packet_scope(), USHRT_MAX_STRLEN * 16);
-        char *cat_str_tmp = (char *)wmem_alloc(wmem_packet_scope(), USHRT_MAX_STRLEN * 2);
+        wmem_strbuf_t* cat_str_buf = wmem_strbuf_new(pinfo->pool, "");
 
         while ((offset + 2) <= offset_max_cat) {
           cat_high = tvb_get_ntohs(tvb, offset);
@@ -1075,18 +1116,16 @@ dissect_ipopt_cipso(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
             cat_low = 0;
             offset += 2;
           }
-          if (cat_low != cat_high)
-            g_snprintf(cat_str_tmp, USHRT_MAX_STRLEN * 2, "%u-%u",
-                       cat_high, cat_low);
-          else
-            g_snprintf(cat_str_tmp, USHRT_MAX_STRLEN * 2, "%u", cat_high);
+          if (wmem_strbuf_get_len(cat_str_buf) > 0)
+            wmem_strbuf_append_c(cat_str_buf, ',');
 
-          if (cat_str[0] != '\0')
-            g_strlcat(cat_str, ",", USHRT_MAX_STRLEN * 16);
-          g_strlcat(cat_str, cat_str_tmp, USHRT_MAX_STRLEN * 16);
+          if (cat_low != cat_high)
+            wmem_strbuf_append_printf(cat_str_buf, "%u-%u", cat_high, cat_low);
+          else
+            wmem_strbuf_append_printf(cat_str_buf, "%u", cat_high);
         }
 
-        proto_tree_add_string(field_tree, hf_ip_cipso_categories, tvb, offset - taglen + 4, taglen - 4, cat_str);
+        proto_tree_add_string(field_tree, hf_ip_cipso_categories, tvb, offset - taglen + 4, taglen - 4, wmem_strbuf_get_str(cat_str_buf));
       }
       break;
     case 6:
@@ -1114,7 +1153,7 @@ dissect_ipopt_cipso(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
     default:
       /* unknown tag - stop parsing this IPv4 option */
       if ((offset + 1) <= offset_max) {
-        taglen = tvb_get_guint8(tvb, offset + 1);
+        taglen = tvb_get_uint8(tvb, offset + 1);
         proto_item_append_text(tag_item, " (%u bytes)", taglen);
         return offset;
       }
@@ -1126,20 +1165,25 @@ dissect_ipopt_cipso(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
 }
 
 static void
-dissect_option_route(proto_tree *tree, tvbuff_t *tvb, int offset, int hf,
-                     int hf_host, gboolean next)
+dissect_option_route(proto_tree *tree, packet_info *pinfo, tvbuff_t *tvb, int offset, int hf,
+                     int hf_host, bool next)
 {
   proto_item *ti;
-  guint32 route;
+  uint32_t route;
 
   route = tvb_get_ipv4(tvb, offset);
   if (next)
     proto_tree_add_ipv4_format_value(tree, hf, tvb, offset, 4, route,
                                      "%s <- (next)",
-                                     tvb_ip_to_str(tvb, offset));
+                                     tvb_ip_to_str(pinfo->pool, tvb, offset));
   else
     proto_tree_add_ipv4(tree, hf, tvb, offset, 4, route);
-  ti = proto_tree_add_string(tree, hf_host, tvb, offset, 4, get_hostname(route));
+
+  if (!proto_field_is_referenced(tree, hf_host)) {
+    return;
+  }
+
+  ti = proto_tree_add_string(tree, hf_host, tvb, offset, 4, get_hostname_wmem(pinfo->pool, route));
   proto_item_set_generated(ti);
   proto_item_set_hidden(ti);
 }
@@ -1149,15 +1193,14 @@ dissect_ipopt_route(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int pro
 {
   proto_tree *field_tree;
   proto_item *tf;
-  guint8 len, ptr;
+  uint8_t len, ptr;
   int optoffset = 0;
-  gint       offset = 0,
+  int        offset = 0,
              optlen = tvb_reported_length(tvb);
 
   field_tree = ip_var_option_header(tree, pinfo, tvb, proto, ett_ip_option_route, &tf, optlen);
 
-  ptr = tvb_get_guint8(tvb, offset + 2);
-  tf = proto_tree_add_item(field_tree, hf_ip_opt_ptr, tvb, offset + 2, 1, ENC_NA);
+  tf = proto_tree_add_item_ret_uint8(field_tree, hf_ip_opt_ptr, tvb, offset + 2, 1, ENC_NA, &ptr);
   if ((ptr < (optlen_min + 1)) || (ptr & 3)) {
     if (ptr < (optlen_min + 1)) {
       expert_add_info(pinfo, tf, &ei_ip_opt_ptr_before_address);
@@ -1178,43 +1221,45 @@ dissect_ipopt_route(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int pro
 
     if (ptr > len) {
       /* This is a recorded route */
-      dissect_option_route(field_tree, tvb, offset + optoffset, hf_ip_rec_rt,
-                           hf_ip_rec_rt_host, FALSE);
+      dissect_option_route(field_tree, pinfo, tvb, offset + optoffset, hf_ip_rec_rt,
+                           hf_ip_rec_rt_host, false);
     } else if (optoffset == (len - 4)) {
-      /* This is the the destination */
+      /* This is the destination */
       proto_item *item;
-      guint32 addr;
+      uint32_t addr;
       const char *dst_host;
 
       addr = tvb_get_ipv4(tvb, offset + optoffset);
-      dst_host = get_hostname(addr);
       proto_tree_add_ipv4(field_tree, hf_ip_dst, tvb,
                           offset + optoffset, 4, addr);
       item = proto_tree_add_ipv4(field_tree, hf_ip_addr, tvb,
                                  offset + optoffset, 4, addr);
       proto_item_set_hidden(item);
-      item = proto_tree_add_string(field_tree, hf_ip_dst_host, tvb,
-                                   offset + optoffset, 4, dst_host);
-      proto_item_set_generated(item);
-      proto_item_set_hidden(item);
-      item = proto_tree_add_string(field_tree, hf_ip_host, tvb,
-                                   offset + optoffset, 4, dst_host);
-      proto_item_set_generated(item);
-      proto_item_set_hidden(item);
+      if (proto_field_is_referenced(field_tree, hf_ip_dst_host) || proto_field_is_referenced(field_tree, hf_ip_host)) {
+        dst_host = get_hostname_wmem(pinfo->pool, addr);
+        item = proto_tree_add_string(field_tree, hf_ip_dst_host, tvb,
+                                     offset + optoffset, 4, dst_host);
+        proto_item_set_generated(item);
+        proto_item_set_hidden(item);
+        item = proto_tree_add_string(field_tree, hf_ip_host, tvb,
+                                     offset + optoffset, 4, dst_host);
+        proto_item_set_generated(item);
+        proto_item_set_hidden(item);
+      }
     } else if ((optoffset + 1) < ptr) {
       /* This is also a recorded route */
-      dissect_option_route(field_tree, tvb, offset + optoffset, hf_ip_rec_rt,
-                           hf_ip_rec_rt_host, FALSE);
+      dissect_option_route(field_tree, pinfo, tvb, offset + optoffset, hf_ip_rec_rt,
+                           hf_ip_rec_rt_host, false);
     } else if ((optoffset + 1) == ptr) {
       /* This is the next source route.  TODO: Should we use separate hf's
        * for this, such as hf_ip_next_rt and hf_ip_next_rt_host and avoid
-       * having to pass TRUE/FALSE to dissect_option_route()? */
-      dissect_option_route(field_tree, tvb, offset + optoffset, hf_ip_src_rt,
-                           hf_ip_src_rt_host, TRUE);
+       * having to pass true/false to dissect_option_route()? */
+      dissect_option_route(field_tree, pinfo, tvb, offset + optoffset, hf_ip_src_rt,
+                           hf_ip_src_rt_host, true);
     } else {
       /* This must be a source route */
-      dissect_option_route(field_tree, tvb, offset + optoffset, hf_ip_src_rt,
-                           hf_ip_src_rt_host, FALSE);
+      dissect_option_route(field_tree, pinfo, tvb, offset + optoffset, hf_ip_src_rt,
+                           hf_ip_src_rt_host, false);
     }
   }
 
@@ -1239,15 +1284,14 @@ dissect_ipopt_record_route(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, 
 {
   proto_tree *field_tree;
   proto_item *tf;
-  guint8 len, ptr;
+  uint8_t len, ptr;
   int optoffset = 0;
-  gint       offset = 0,
+  int        offset = 0,
              optlen = tvb_reported_length(tvb);
 
   field_tree = ip_var_option_header(tree, pinfo, tvb, proto_ip_option_record_route, ett_ip_option_route, &tf, optlen);
 
-  ptr = tvb_get_guint8(tvb, offset + 2);
-  tf = proto_tree_add_item(field_tree, hf_ip_opt_ptr, tvb, offset + 2, 1, ENC_NA);
+  tf = proto_tree_add_item_ret_uint8(field_tree, hf_ip_opt_ptr, tvb, offset + 2, 1, ENC_NA, &ptr);
 
   if ((ptr < (IPOLEN_RR_MIN + 1)) || (ptr & 3)) {
     if (ptr < (IPOLEN_RR_MIN + 1)) {
@@ -1269,22 +1313,22 @@ dissect_ipopt_record_route(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, 
 
     if (ptr > len) {
       /* The recorded route data area is full. */
-      dissect_option_route(field_tree, tvb, offset + optoffset, hf_ip_rec_rt,
-                           hf_ip_rec_rt_host, FALSE);
+      dissect_option_route(field_tree, pinfo, tvb, offset + optoffset, hf_ip_rec_rt,
+                           hf_ip_rec_rt_host, false);
     } else if ((optoffset + 1) < ptr) {
       /* This is a recorded route */
-      dissect_option_route(field_tree, tvb, offset + optoffset, hf_ip_rec_rt,
-                           hf_ip_rec_rt_host, FALSE);
+      dissect_option_route(field_tree, pinfo, tvb, offset + optoffset, hf_ip_rec_rt,
+                           hf_ip_rec_rt_host, false);
     } else if ((optoffset + 1) == ptr) {
       /* This is the next available slot.  TODO: Should we use separate hf's
        * for this, such as hf_ip_next_rt and hf_ip_next_rt_host and avoid
-       * having to pass TRUE/FALSE to dissect_option_route()? */
-      dissect_option_route(field_tree, tvb, offset + optoffset, hf_ip_empty_rt,
-                           hf_ip_empty_rt_host, TRUE);
+       * having to pass true/false to dissect_option_route()? */
+      dissect_option_route(field_tree, pinfo, tvb, offset + optoffset, hf_ip_empty_rt,
+                           hf_ip_empty_rt_host, true);
     } else {
       /* This must be an available slot too. */
-      dissect_option_route(field_tree, tvb, offset + optoffset, hf_ip_empty_rt,
-                           hf_ip_empty_rt_host, FALSE);
+      dissect_option_route(field_tree, pinfo, tvb, offset + optoffset, hf_ip_empty_rt,
+                           hf_ip_empty_rt_host, false);
     }
   }
 
@@ -1299,6 +1343,7 @@ dissect_ipopt_sid(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * da
   proto_item *tf;
 
   field_tree = ip_fixed_option_header(tree, pinfo, tvb, proto_ip_option_sid, ett_ip_option_sid, &tf, IPOLEN_SID, tvb_reported_length(tvb));
+  expert_add_info(pinfo, tf, &ei_ip_opt_deprecated);
 
   proto_tree_add_item(field_tree, hf_ip_opt_sid, tvb, 2, 2, ENC_BIG_ENDIAN);
   return tvb_captured_length(tvb);
@@ -1335,9 +1380,10 @@ dissect_ipopt_tr(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * dat
 {
   proto_tree *field_tree;
   proto_item *tf;
-  gint       offset = 2;
+  int        offset = 2;
 
   field_tree = ip_fixed_option_header(tree, pinfo, tvb, proto_ip_option_traceroute, ett_ip_option_tr, &tf, IPOLEN_TR, tvb_reported_length(tvb));
+  expert_add_info(pinfo, tf, &ei_ip_opt_deprecated);
 
   proto_tree_add_item(field_tree, hf_ip_opt_id_number, tvb, offset, 2, ENC_BIG_ENDIAN);
   proto_tree_add_item(field_tree, hf_ip_opt_ohc, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
@@ -1360,8 +1406,8 @@ dissect_ipopt_timestamp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
   int        ptr;
   int        optoffset = 0;
   int        flg;
-  guint32 addr;
-  gint       offset = 0,
+  uint32_t addr;
+  int        offset = 0,
              optlen = tvb_reported_length(tvb);
 
   field_tree = ip_var_option_header(tree, pinfo, tvb, proto_ip_option_timestamp, ett_ip_option_timestamp, &tf, optlen);
@@ -1369,7 +1415,7 @@ dissect_ipopt_timestamp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
   optoffset += 2;   /* skip past type and length */
   optlen -= 2;      /* subtract size of type and length */
 
-  ptr = tvb_get_guint8(tvb, offset + optoffset);
+  ptr = tvb_get_uint8(tvb, offset + optoffset);
   proto_tree_add_uint_format_value(field_tree, hf_ip_opt_ptr, tvb, offset + optoffset, 1, ptr, "%d%s",
                       ptr, ((ptr == 1) ? " (header is full)" :
                       (ptr < 5) ? " (points before first address)" :
@@ -1378,7 +1424,7 @@ dissect_ipopt_timestamp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
   optlen--;
   ptr--;    /* ptr is 1-origin */
 
-  flg = tvb_get_guint8(tvb, offset + optoffset);
+  flg = tvb_get_uint8(tvb, offset + optoffset);
   proto_tree_add_item(field_tree, hf_ip_opt_overflow, tvb, offset + optoffset, 1, ENC_NA);
   flg &= 0xF;
   proto_tree_add_item(field_tree, hf_ip_opt_flag, tvb, offset + optoffset, 1, ENC_NA);
@@ -1392,8 +1438,10 @@ dissect_ipopt_timestamp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
         break;
       }
       addr = tvb_get_ipv4(tvb, offset + optoffset);
-      proto_tree_add_ipv4_format_value(field_tree, hf_ip_opt_time_stamp_addr, tvb, offset + optoffset, 4, addr,
-            "%s", ((addr == 0) ? "-" : get_hostname(addr)));
+      if (proto_field_is_referenced(field_tree, hf_ip_opt_time_stamp_addr)) {
+        proto_tree_add_ipv4_format_value(field_tree, hf_ip_opt_time_stamp_addr, tvb, offset + optoffset, 4, addr,
+              "%s", ((addr == 0) ? "-" : get_hostname_wmem(pinfo->pool, addr)));
+      }
       optoffset += 4;
       optlen -= 4;
 
@@ -1427,12 +1475,12 @@ dissect_ipopt_ra(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * dat
   /* Router-Alert, as defined by RFC2113 */
   proto_tree *field_tree;
   proto_item *tf;
-  guint32 value;
+  uint32_t value;
 
   field_tree = ip_fixed_option_header(tree, pinfo, tvb, proto_ip_option_routeralert, ett_ip_option_ra, &tf, IPOLEN_RA, tvb_reported_length(tvb));
 
   proto_tree_add_item_ret_uint(field_tree, hf_ip_opt_ra, tvb, 2, 2, ENC_BIG_ENDIAN, &value);
-  proto_item_append_text(tf, ": %s (%u)", rval_to_str(value, ra_rvals, "Unknown (%u)"), value);
+  proto_item_append_text(tf, ": %s (%u)", rval_to_str_wmem(pinfo->pool, value, ra_rvals, "Unknown (%u)"), value);
   return tvb_captured_length(tvb);
 }
 
@@ -1442,10 +1490,11 @@ dissect_ipopt_sdb(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * da
 {
   proto_tree *field_tree;
   proto_item *tf;
-  gint       offset = 0,
+  int        offset = 0,
              optlen = tvb_reported_length(tvb);
 
   field_tree = ip_var_option_header(tree, pinfo, tvb, proto_ip_option_sdb, ett_ip_option_sdb, &tf, optlen);
+  expert_add_info(pinfo, tf, &ei_ip_opt_deprecated);
 
   for (offset += 2, optlen -= 2; optlen >= 4; offset += 4, optlen -= 4)
     proto_tree_add_item(field_tree, hf_ip_opt_addr, tvb, offset, 4, ENC_BIG_ENDIAN);
@@ -1490,34 +1539,41 @@ dissect_ipopt_qs(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * dat
   proto_item *tf;
   proto_item *ti;
   ws_ip4 *iph = (ws_ip4 *)data;
-  gint       offset = 2;
+  int        offset = 2;
 
-  guint8 command = tvb_get_guint8(tvb, offset);
-  guint8 function = command >> 4;
-  guint8 rate = command & QS_RATE_MASK;
-  guint8 ttl_diff;
+  uint8_t command = tvb_get_uint8(tvb, offset);
+  uint8_t function = command >> 4;
+  uint8_t rate = command & QS_RATE_MASK;
+  uint8_t ttl_diff;
 
   field_tree = ip_fixed_option_header(tree, pinfo, tvb, proto_ip_option_qs, ett_ip_option_qs, &tf, IPOLEN_QS, tvb_reported_length(tvb));
-  proto_item_append_text(tf, ": %s (%u)", val_to_str(function, qs_func_vals, "Unknown (%u)"), function);
+  proto_item_append_text(tf, ": %s (%u)", val_to_str(pinfo->pool, function, qs_func_vals, "Unknown (%u)"), function);
 
   proto_tree_add_item(field_tree, hf_ip_opt_qs_func, tvb, offset, 1, ENC_NA);
 
   if (function == QS_RATE_REQUEST) {
     proto_tree_add_item(field_tree, hf_ip_opt_qs_rate, tvb, offset, 1, ENC_NA);
     proto_tree_add_item(field_tree, hf_ip_opt_qs_ttl, tvb, offset + 1, 1, ENC_NA);
-    ttl_diff = (iph->ip_ttl - tvb_get_guint8(tvb, offset + 1) % 256);
-    ti = proto_tree_add_uint(field_tree, hf_ip_opt_qs_ttl_diff,
-                                          tvb, offset + 1, 1, ttl_diff);
-    proto_item_set_generated(ti);
-    proto_item_append_text(tf, ", %s, QS TTL %u, QS TTL diff %u",
-                           val_to_str_ext(rate, &qs_rate_vals_ext, "Unknown (%u)"),
-                           tvb_get_guint8(tvb, offset + 1), ttl_diff);
+    if (iph != NULL) {
+      ttl_diff = (iph->ip_ttl - tvb_get_uint8(tvb, offset + 1) % 256);
+      ti = proto_tree_add_uint(field_tree, hf_ip_opt_qs_ttl_diff,
+                                            tvb, offset + 1, 1, ttl_diff);
+      proto_item_set_generated(ti);
+      proto_item_append_text(tf, ", %s, QS TTL %u, QS TTL diff %u",
+                             val_to_str_ext(pinfo->pool, rate, &qs_rate_vals_ext, "Unknown (%u)"),
+                             tvb_get_uint8(tvb, offset + 1), ttl_diff);
+    } else {
+      /* No IP header (e.g. Exported PDU): the TTL difference is unknown */
+      proto_item_append_text(tf, ", %s, QS TTL %u",
+                             val_to_str_ext(pinfo->pool, rate, &qs_rate_vals_ext, "Unknown (%u)"),
+                             tvb_get_uint8(tvb, offset + 1));
+    }
     proto_tree_add_item(field_tree, hf_ip_opt_qs_nonce, tvb, offset + 2, 4, ENC_BIG_ENDIAN);
     proto_tree_add_item(field_tree, hf_ip_opt_qs_reserved, tvb, offset + 2, 4, ENC_BIG_ENDIAN);
   } else if (function == QS_RATE_REPORT) {
     proto_tree_add_item(field_tree, hf_ip_opt_qs_rate, tvb, offset, 1, ENC_NA);
     proto_item_append_text(tf, ", %s",
-                           val_to_str_ext(rate, &qs_rate_vals_ext, "Unknown (%u)"));
+                           val_to_str_ext(pinfo->pool, rate, &qs_rate_vals_ext, "Unknown (%u)"));
     proto_tree_add_item(field_tree, hf_ip_opt_qs_unused, tvb, offset + 1, 1, ENC_NA);
     proto_tree_add_item(field_tree, hf_ip_opt_qs_nonce, tvb, offset + 2, 4, ENC_BIG_ENDIAN);
     proto_tree_add_item(field_tree, hf_ip_opt_qs_reserved, tvb, offset + 2, 4, ENC_BIG_ENDIAN);
@@ -1526,21 +1582,40 @@ dissect_ipopt_qs(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * dat
   return tvb_captured_length(tvb);
 }
 
+
+static int
+dissect_ipopt_cilium_dsr(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * data _U_)
+{
+  proto_tree *field_tree;
+  proto_item *tf;
+  int        offset = 2;
+
+  field_tree = ip_fixed_option_header(tree, pinfo, tvb, proto_ip_option_dsr, ett_ip_option_dsr, &tf, IPOLEN_DSR, tvb_reported_length(tvb));
+
+  proto_tree_add_item(field_tree, hf_ip_opt_dsr_cilium_service_port, tvb, offset, 2, ENC_LITTLE_ENDIAN);
+  offset += 2;
+
+  /* Yes, it is encoded with little endian */
+  proto_tree_add_item(field_tree, hf_ip_opt_dsr_cilium_service_ip, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+
+  return tvb_captured_length(tvb);
+}
+
 static void
-dissect_ip_options(tvbuff_t *tvb, int offset, guint length,
+dissect_ip_options(tvbuff_t *tvb, int offset, unsigned length,
                        packet_info *pinfo, proto_tree *opt_tree,
                        proto_item *opt_item, void * data)
 {
-  guchar            opt;
+  unsigned char     opt;
   unsigned int      optlen;
   proto_tree       *field_tree;
   const char       *name;
   dissector_handle_t option_dissector;
-  guint             nop_count = 0;
+  unsigned          nop_count = 0;
   tvbuff_t         *next_tvb;
 
   while (length > 0) {
-    opt = tvb_get_guint8(tvb, offset);
+    opt = tvb_get_uint8(tvb, offset);
     --length;      /* account for type byte */
 
     if ((opt == IPOPT_EOOL) || (opt == IPOPT_NOP)) {
@@ -1553,7 +1628,8 @@ dissect_ip_options(tvbuff_t *tvb, int offset, guint length,
       if (opt == IPOPT_EOOL)
       {
         local_proto = proto_ip_option_eol;
-      } else if (opt == IPOPT_NOP) {
+      } else {
+        /* i.e. opt is IPOPT_NOP */
         local_proto = proto_ip_option_nop;
 
         if (opt_item && (nop_count == 0 || offset % 4)) {
@@ -1566,10 +1642,7 @@ dissect_ip_options(tvbuff_t *tvb, int offset, guint length,
         } else {
           nop_count = 0;
         }
-      } else {
-        g_assert_not_reached();
       }
-
 
       field_item = proto_tree_add_item(opt_tree, local_proto, tvb, offset, 1, ENC_NA);
       field_tree = proto_item_add_subtree(field_item, ett_ip_option_other);
@@ -1580,9 +1653,9 @@ dissect_ip_options(tvbuff_t *tvb, int offset, guint length,
     } else {
       option_dissector = dissector_get_uint_handle(ip_option_table, opt);
       if (option_dissector == NULL) {
-        name = wmem_strdup_printf(wmem_packet_scope(), "Unknown (0x%02x)", opt);
+        name = wmem_strdup_printf(pinfo->pool, "Unknown (0x%02x)", opt);
       } else {
-        name = dissector_handle_get_short_name(option_dissector);
+        name = dissector_handle_get_protocol_short_name(option_dissector);
       }
 
       /* Option has a length. Is it in the packet? */
@@ -1594,7 +1667,7 @@ dissect_ip_options(tvbuff_t *tvb, int offset, guint length,
         return;
       }
 
-      optlen = tvb_get_guint8(tvb, offset + 1);  /* total including type, len */
+      optlen = tvb_get_uint8(tvb, offset + 1);  /* total including type, len */
       --length;    /* account for length byte */
 
       if (optlen < 2) {
@@ -1612,8 +1685,12 @@ dissect_ip_options(tvbuff_t *tvb, int offset, guint length,
       }
 
       if (option_dissector == NULL) {
-        proto_tree_add_subtree_format(opt_tree, tvb, offset, optlen, ett_ip_unknown_opt, NULL, "%s (%u byte%s)",
+        field_tree = proto_tree_add_subtree_format(opt_tree, tvb, offset, optlen, ett_ip_unknown_opt, NULL, "%s (%u byte%s)",
                                               name, optlen, plurality(optlen, "", "s"));
+        dissect_ipopt_type(tvb, offset, field_tree);
+
+        proto_tree_add_item(field_tree, hf_ip_opt_len, tvb, offset+1, 1, ENC_NA);
+        proto_tree_add_item(field_tree, hf_ip_opt_data, tvb, offset+2, optlen-2, ENC_NA);
       } else {
         next_tvb = tvb_new_subset_length(tvb, offset, optlen);
         call_dissector_with_data(option_dissector, next_tvb, pinfo, opt_tree, data);
@@ -1636,14 +1713,14 @@ dissect_ip_options(tvbuff_t *tvb, int offset, guint length,
  * The guts of this function was taken from dissect_ip_tcp_options().
  */
 static int
-get_dst_offset(tvbuff_t *tvb, int offset, guint length)
+get_dst_offset(tvbuff_t *tvb, int offset, unsigned length)
 {
-  guchar            opt;
-  guint             len;
+  unsigned char     opt;
+  unsigned          len;
   int               orig_offset = offset;
 
   while (length > 0) {
-    opt = tvb_get_guint8(tvb, offset);
+    opt = tvb_get_uint8(tvb, offset);
     --length;      /* account for type byte */
 
     if ((opt != IPOPT_EOOL) && (opt != IPOPT_NOP)) {
@@ -1653,7 +1730,7 @@ get_dst_offset(tvbuff_t *tvb, int offset, guint length)
            length byte! */
         return 0;
       }
-      len = tvb_get_guint8(tvb, offset + 1);  /* total including type, len */
+      len = tvb_get_uint8(tvb, offset + 1);  /* total including type, len */
       --length;    /* account for length byte */
       if (len < 2) {
         /* Bogus - option length is too short to include option code and
@@ -1666,9 +1743,9 @@ get_dst_offset(tvbuff_t *tvb, int offset, guint length)
 
       if (opt == IPOPT_SSR || opt == IPOPT_LSR) {
         /* Hmm, what if you have both options? */
-        guint8 ptr;
+        uint8_t ptr;
 
-        ptr = tvb_get_guint8(tvb, offset + 2);
+        ptr = tvb_get_uint8(tvb, offset + 2);
         if (ptr < 4 || (ptr & 3) || (ptr > len)) {
           return 0;
         }
@@ -1688,8 +1765,8 @@ get_dst_offset(tvbuff_t *tvb, int offset, guint length)
 }
 
 /* Returns the valid ttl for the group address */
-static guint16
-local_network_control_block_addr_valid_ttl(guint32 addr)
+static uint16_t
+local_network_control_block_addr_valid_ttl(uint32_t addr)
 {
   /* An exception list, as some protocols seem to insist on
    * doing differently:
@@ -1730,7 +1807,8 @@ static const value_string dscp_short_vals[] = {
   { IPDSFIELD_DSCP_AF42,    "AF42"   },
   { IPDSFIELD_DSCP_AF43,    "AF43"   },
   { IPDSFIELD_DSCP_CS5,     "CS5"    },
-  { IPDSFIELD_DSCP_EF,      "EF PHB" },
+  { IPDSFIELD_VOICE_ADMIT,  "VOICE-ADMIT" },
+  { IPDSFIELD_DSCP_EF,      "EF"     },
   { IPDSFIELD_DSCP_CS6,     "CS6"    },
   { IPDSFIELD_DSCP_CS7,     "CS7"    },
   { 0,                      NULL     }};
@@ -1757,6 +1835,7 @@ static const value_string dscp_vals[] = {
   { IPDSFIELD_DSCP_AF42,    "Assured Forwarding 42" },
   { IPDSFIELD_DSCP_AF43,    "Assured Forwarding 43" },
   { IPDSFIELD_DSCP_CS5,     "Class Selector 5"      },
+  { IPDSFIELD_VOICE_ADMIT,  "Voice Admit"           },
   { IPDSFIELD_DSCP_EF,      "Expedited Forwarding"  },
   { IPDSFIELD_DSCP_CS6,     "Class Selector 6"      },
   { IPDSFIELD_DSCP_CS7,     "Class Selector 7"      },
@@ -1800,44 +1879,91 @@ static const value_string iptos_vals[] = {
   { 0,                 NULL }
 };
 
-static const true_false_string tos_set_low = {
-  "Low",
-  "Normal"
-};
-
-static const true_false_string tos_set_high = {
-  "High",
-  "Normal"
-};
-
 static const true_false_string flags_sf_set_evil = {
   "Evil",
   "Not evil"
 };
 
-gboolean
-ip_try_dissect(gboolean heur_first, guint nxt, tvbuff_t *tvb, packet_info *pinfo,
+bool
+ip_try_dissect(bool heur_first, unsigned nxt, tvbuff_t *tvb, packet_info *pinfo,
                proto_tree *tree, void *iph)
 {
   heur_dtbl_entry_t *hdtbl_entry;
 
   if ((heur_first) && (dissector_try_heuristic(heur_subdissector_list, tvb,
                        pinfo, tree, &hdtbl_entry, iph))) {
-    return TRUE;
+    return true;
   }
 
-  if (dissector_try_uint_new(ip_dissector_table, nxt, tvb, pinfo,
-                             tree, TRUE, iph)) {
-    return TRUE;
+  if (dissector_try_uint_with_data(ip_dissector_table, nxt, tvb, pinfo,
+                             tree, true, iph)) {
+    return true;
   }
 
   if ((!heur_first) && (dissector_try_heuristic(heur_subdissector_list, tvb,
                                                  pinfo, tree, &hdtbl_entry,
                                                  iph))) {
-    return TRUE;
+    return true;
   }
 
-  return FALSE;
+  return false;
+}
+
+static void
+export_pdu(tvbuff_t *tvb, packet_info *pinfo)
+{
+  if (have_tap_listener(exported_pdu_tap)) {
+    exp_pdu_data_t *exp_pdu_data = wmem_new0(pinfo->pool, exp_pdu_data_t);
+
+    exp_pdu_data->tvb_captured_length = tvb_captured_length(tvb);
+    exp_pdu_data->tvb_reported_length = tvb_reported_length(tvb);
+    exp_pdu_data->pdu_tvb = tvb;
+    tap_queue_packet(exported_pdu_tap, pinfo, exp_pdu_data);
+  }
+}
+
+static struct ip_analysis *
+init_ip_conversation_data(packet_info *pinfo)
+{
+    struct ip_analysis *ipd;
+
+    /* Initialize the ip protocol data structure to add to the ip conversation */
+    ipd=wmem_new0(wmem_file_scope(), struct ip_analysis);
+
+    ipd->initial_frame = pinfo->num;
+    ipd->stream = 0;
+    ipd->stream = ip_stream_count++;
+
+    return ipd;
+}
+
+struct ip_analysis *
+get_ip_conversation_data(conversation_t *conv, packet_info *pinfo)
+{
+  struct ip_analysis *ipd;
+
+  /* Did the caller supply the conversation pointer? */
+  if( conv==NULL ) {
+    return NULL;
+  }
+
+  /* Get the data for this conversation */
+  ipd=(struct ip_analysis *)conversation_get_proto_data(conv, proto_ip);
+
+  if (!ipd) {
+    ipd = init_ip_conversation_data(pinfo);
+    conversation_add_proto_data(conv, proto_ip, ipd);
+  }
+
+  if (!ipd) {
+    return NULL;
+  }
+
+  return ipd;
+}
+
+const char* ipprotostr(const int proto) {
+  return val_to_str_ext_const(proto, &ipproto_val_ext, "Unknown");
 }
 
 static int
@@ -1845,22 +1971,23 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
 {
   proto_tree *ip_tree, *field_tree = NULL;
   proto_item *ti, *tf;
-  guint32    addr;
+  uint32_t   addr;
   int        offset = 0, dst_off;
-  guint      hlen, optlen;
-  guint16    ipsum;
+  unsigned   hlen, optlen;
+  uint16_t   ipsum;
   fragment_head *ipfd_head = NULL;
   tvbuff_t   *next_tvb;
-  gboolean   update_col_info = TRUE;
-  gboolean   save_fragmented;
+  bool       update_col_info = true;
+  bool       save_fragmented;
   ws_ip4 *iph;
-  guint32    src32, dst32;
+  uint32_t   src32, dst32;
   proto_tree *tree;
   proto_item *item = NULL, *ttl_item;
-  guint16 ttl_valid;
+  uint16_t ttl_valid;
+  struct ip_analysis *ipd=NULL;
 
   tree = parent_tree;
-  iph = wmem_new0(wmem_packet_scope(), ws_ip4);
+  iph = wmem_new0(pinfo->pool, ws_ip4);
 
   col_set_str(pinfo->cinfo, COL_PROTOCOL, "IPv4");
   col_clear(pinfo->cinfo, COL_INFO);
@@ -1872,12 +1999,12 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
   ti = proto_tree_add_item(tree, proto_ip, tvb, offset, hlen, ENC_NA);
   ip_tree = proto_item_add_subtree(ti, ett_ip);
 
-  tf = proto_tree_add_item(ip_tree, hf_ip_version, tvb, offset, 1, ENC_NA);
+  tf = proto_tree_add_bits_item(ip_tree, hf_ip_version, tvb, 0, 4, ENC_NA);
   if (iph->ip_ver != 4) {
     col_add_fstr(pinfo->cinfo, COL_INFO,
                  "Bogus IPv4 version (%u, must be 4)", iph->ip_ver);
     expert_add_info_format(pinfo, tf, &ei_ip_bogus_ip_version, "Bogus IPv4 version");
-    /* I have a Linux cooked capture with ethertype IPv4 containing an IPv6 packet, continnue dissection in that case*/
+    /* I have a Linux cooked capture with ethertype IPv4 containing an IPv6 packet, continue dissection in that case*/
     if (iph->ip_ver == 6) {
         call_dissector(ipv6_handle, tvb, pinfo, tree);
     }
@@ -1901,7 +2028,7 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
                  "Bogus IP header length (%u, must be at least %u)",
                  hlen, IPH_MIN_LEN);
     tf = proto_tree_add_uint_bits_format_value(ip_tree, hf_ip_hdr_len, tvb, (offset<<3)+4, 4, hlen,
-                                               "%u bytes (%u)", hlen, hlen>>2);
+                                               ENC_BIG_ENDIAN, "%u bytes (%u)", hlen, hlen>>2);
     expert_add_info_format(pinfo, tf, &ei_ip_bogus_header_length,
                            "Bogus IP header length (%u, must be at least %u)", hlen, IPH_MIN_LEN);
     return tvb_captured_length(tvb);
@@ -1909,12 +2036,12 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
 
   // This should be consistent with tcp.hdr_len.
   proto_tree_add_uint_bits_format_value(ip_tree, hf_ip_hdr_len, tvb, (offset<<3)+4, 4, hlen,
-                               "%u bytes (%u)", hlen, hlen>>2);
+                               ENC_BIG_ENDIAN, "%u bytes (%u)", hlen, hlen>>2);
 
-  iph->ip_tos = tvb_get_guint8(tvb, offset + 1);
+  iph->ip_tos = tvb_get_uint8(tvb, offset + 1);
   if (g_ip_dscp_actif) {
     col_add_str(pinfo->cinfo, COL_DSCP_VALUE,
-                val_to_str_ext(IPDSFIELD_DSCP(iph->ip_tos), &dscp_short_vals_ext, "%u"));
+                val_to_str_ext(pinfo->pool, IPDSFIELD_DSCP(iph->ip_tos), &dscp_short_vals_ext, "%u"));
   }
 
   if (tree) {
@@ -1941,6 +2068,7 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
       proto_tree_add_item(field_tree, hf_ip_tos_throughput, tvb, offset + 1, 1, ENC_NA);
       proto_tree_add_item(field_tree, hf_ip_tos_reliability, tvb, offset + 1, 1, ENC_NA);
       proto_tree_add_item(field_tree, hf_ip_tos_cost, tvb, offset + 1, 1, ENC_NA);
+      proto_tree_add_item(field_tree, hf_ip_tos_resvd, tvb, offset + 1, 1, ENC_NA);
     }
   }
 
@@ -1992,6 +2120,11 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
                                tvb_reported_length(tvb));
       }
     } else {
+      if (iph->ip_len == hlen) {
+        /* IP header with no data.  Let the user know */
+        expert_add_info(pinfo, tf, &ei_ip_zero_data_length);
+      }
+
       /*
        * Now that we know that the total length of this IP datagram isn't
        * obviously bogus, adjust the length of this tvbuff to include only
@@ -2001,6 +2134,9 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
     }
   }
 
+  /* Only export after adjusting the length */
+  export_pdu(tvb, pinfo);
+
   iph->ip_id  = tvb_get_ntohs(tvb, offset + 4);
   if (tree)
     proto_tree_add_uint(ip_tree, hf_ip_id, tvb, offset + 4, 2, iph->ip_id);
@@ -2009,41 +2145,39 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
 
   if (ip_security_flag) {
     /* RFC 3514 - The Security Flag in the IPv4 Header (April Fool's joke) */
-    proto_item *sf;
-    const int *ip_flags_evil[] = {
+    static int * const ip_flags_evil[] = {
         &hf_ip_flags_sf,
         &hf_ip_flags_df,
         &hf_ip_flags_mf,
         NULL
     };
 
-    sf = proto_tree_add_bitmask_with_flags(ip_tree, tvb, offset + 6, hf_ip_flags,
+    tf = proto_tree_add_bitmask_with_flags(ip_tree, tvb, offset + 6, hf_ip_flags,
         ett_ip_flags, ip_flags_evil, ENC_BIG_ENDIAN, BMT_NO_FALSE | BMT_NO_TFS | BMT_NO_INT);
     if (iph->ip_off & IP_RF) {
-        expert_add_info(pinfo, sf, &ei_ip_evil_packet);
+        expert_add_info(pinfo, tf, &ei_ip_evil_packet);
     }
   } else {
-    const int *ip_flags[] = {
+    static int * const ip_flags[] = {
         &hf_ip_flags_rf,
         &hf_ip_flags_df,
         &hf_ip_flags_mf,
         NULL
     };
-    proto_tree_add_bitmask_with_flags(ip_tree, tvb, offset + 6, hf_ip_flags,
+    tf = proto_tree_add_bitmask_with_flags(ip_tree, tvb, offset + 6, hf_ip_flags,
         ett_ip_flags, ip_flags, ENC_BIG_ENDIAN, BMT_NO_FALSE | BMT_NO_TFS | BMT_NO_INT);
+    if (iph->ip_off & IP_RF) {
+      expert_add_info(pinfo, tf, &ei_ip_reserved_bit_set);
+    }
   }
 
-  proto_tree_add_uint(ip_tree, hf_ip_frag_offset, tvb, offset + 6, 2, (iph->ip_off & IP_OFFSET)*8);
+  tf = proto_tree_add_uint_format_value(ip_tree, hf_ip_frag_offset, tvb, offset + 6, 2,
+                                        iph->ip_off, "%u", (iph->ip_off & IP_OFFSET) * 8);
 
+  iph->ip_ttl = tvb_get_uint8(tvb, offset + 8);
+  ttl_item = proto_tree_add_item(ip_tree, hf_ip_ttl, tvb, offset + 8, 1, ENC_BIG_ENDIAN);
 
-  iph->ip_ttl = tvb_get_guint8(tvb, offset + 8);
-  if (tree) {
-    ttl_item = proto_tree_add_item(ip_tree, hf_ip_ttl, tvb, offset + 8, 1, ENC_BIG_ENDIAN);
-  } else {
-    ttl_item = NULL;
-  }
-
-  iph->ip_proto = tvb_get_guint8(tvb, offset + 9);
+  iph->ip_proto = tvb_get_uint8(tvb, offset + 9);
   if (tree) {
     proto_tree_add_item(ip_tree, hf_ip_proto, tvb, offset + 9, 1, ENC_BIG_ENDIAN);
   }
@@ -2058,6 +2192,31 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
     ipsum = ip_checksum_tvb(tvb, offset, hlen);
     item = proto_tree_add_checksum(ip_tree, tvb, offset + 10, hf_ip_checksum, hf_ip_checksum_status, &ei_ip_checksum_bad, pinfo, ipsum,
                                 ENC_BIG_ENDIAN, PROTO_CHECKSUM_VERIFY|PROTO_CHECKSUM_IN_CKSUM);
+    /*
+     * ip_checksum_tvb() should never return 0xFFFF here, because, to
+     * quote RFC 1624 section 3 "Discussion":
+     *
+     *     In one's complement, there are two representations of
+     *     zero: the all zero and the all one bit values, often
+     *     referred to as +0 and -0.  One's complement addition
+     *     of non-zero inputs can produce -0 as a result, but
+     *     never +0.  Since there is guaranteed to be at least
+     *     one non-zero field in the IP header, and the checksum
+     *     field in the protocol header is the complement of the
+     *     sum, the checksum field can never contain ~(+0), which
+     *     is -0 (0xFFFF).  It can, however, contain ~(-0), which
+     *     is +0 (0x0000).
+     *
+     * ip_checksum_tvb() checksums the IPv4 header, where the "version"
+     * field is 4, ensuring that, in a valid IPv4 header, there is at
+     * least one non-zero field.  We've already verified that the
+     * version is 4.
+     *
+     * ip_checksum_tvb() returns the negation of the one's-complement
+     * sum of all the data handed to it, and that data won't be
+     * all zero, so the sum won't be 0 (+0), and thus the negation
+     * won't be -0, i.e. won't be 0xFFFF.
+     */
     if (ipsum == 0) {
       /* XXX - Keeping hf_ip_checksum_calculated field for now.  Doesn't fit into the
         proto_tree_add_checksum design, but IP is a popular enough dissector that somebody
@@ -2093,21 +2252,23 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
     const char *src_host;
 
     memcpy(&addr, iph->ip_src.data, 4);
-    src_host = get_hostname(addr);
     if (ip_summary_in_tree) {
-      proto_item_append_text(ti, ", Src: %s", address_with_resolution_to_str(wmem_packet_scope(), &iph->ip_src));
+      proto_item_append_text(ti, ", Src: %s", address_with_resolution_to_str(pinfo->pool, &iph->ip_src));
     }
     proto_tree_add_ipv4(ip_tree, hf_ip_src, tvb, offset + 12, 4, addr);
     item = proto_tree_add_ipv4(ip_tree, hf_ip_addr, tvb, offset + 12, 4, addr);
     proto_item_set_hidden(item);
-    item = proto_tree_add_string(ip_tree, hf_ip_src_host, tvb, offset + 12, 4,
-                                 src_host);
-    proto_item_set_generated(item);
-    proto_item_set_hidden(item);
-    item = proto_tree_add_string(ip_tree, hf_ip_host, tvb, offset + 12, 4,
-                                 src_host);
-    proto_item_set_generated(item);
-    proto_item_set_hidden(item);
+    if (proto_field_is_referenced(ip_tree, hf_ip_src_host) || proto_field_is_referenced(ip_tree, hf_ip_host)) {
+      src_host = get_hostname_wmem(pinfo->pool, addr);
+      item = proto_tree_add_string(ip_tree, hf_ip_src_host, tvb, offset + 12, 4,
+                                   src_host);
+      proto_item_set_generated(item);
+      proto_item_set_hidden(item);
+      item = proto_tree_add_string(ip_tree, hf_ip_host, tvb, offset + 12, 4,
+                                   src_host);
+      proto_item_set_generated(item);
+      proto_item_set_hidden(item);
+    }
   }
 
   /* If there's an IP strict or loose source routing option, then the final
@@ -2131,6 +2292,12 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
   copy_address_shallow(&pinfo->dst, &pinfo->net_dst);
   copy_address_shallow(&iph->ip_dst, &pinfo->net_dst);
 
+  /* XXX - We do not want pinfo->conv_elements, if set, to be used to find the
+   * default conversation after this, or else subdissectors will set the
+   * wrong dissector. This is a bit of a hack, it should be solved more
+   * generally. */
+  pinfo->conv_elements = NULL;
+
   /* If an IP is destined for an IP address in the Local Network Control Block
    * (e.g. 224.0.0.0/24), the packet should never be routed and the TTL would
    * be expected to be 1.  (see RFC 3171)  Flag a TTL greater than 1.
@@ -2152,7 +2319,7 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
   } else if (iph->ip_ttl < 5 && !in4_addr_is_multicast(dst32) &&
         /* At least BGP should appear here as well */
         iph->ip_proto != IP_PROTO_PIM &&
-        iph->ip_proto != IP_PROTO_OSPF) {
+        iph->ip_proto != IP_PROTO_OSPFIGP) {
     expert_add_info_format(pinfo, ttl_item, &ei_ip_ttl_too_small, "\"Time To Live\" only %u", iph->ip_ttl);
   }
 
@@ -2160,42 +2327,46 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
     const char *dst_host;
 
     memcpy(&addr, iph->ip_dst.data, 4);
-    dst_host = get_hostname(addr);
     if (ip_summary_in_tree) {
-      proto_item_append_text(ti, ", Dst: %s", address_with_resolution_to_str(wmem_packet_scope(), &iph->ip_dst));
+      proto_item_append_text(ti, ", Dst: %s", address_with_resolution_to_str(pinfo->pool, &iph->ip_dst));
     }
 
     if (dst_off) {
-      guint32 cur_rt;
+      uint32_t cur_rt;
 
       cur_rt = tvb_get_ipv4(tvb, offset + 16);
       if (ip_summary_in_tree) {
         proto_item_append_text(ti, ", Via: %s",
-            tvb_address_with_resolution_to_str(wmem_packet_scope(), tvb, AT_IPv4, offset + 16));
+            tvb_address_with_resolution_to_str(pinfo->pool, tvb, AT_IPv4, offset + 16));
       }
       proto_tree_add_ipv4(ip_tree, hf_ip_cur_rt, tvb, offset + 16, 4, cur_rt);
-      item = proto_tree_add_string(ip_tree, hf_ip_cur_rt_host, tvb,
-                                   offset + 16, 4, get_hostname(cur_rt));
-      proto_item_set_generated(item);
-      proto_item_set_hidden(item);
+      if (proto_field_is_referenced(ip_tree, hf_ip_cur_rt_host)) {
+        item = proto_tree_add_string(ip_tree, hf_ip_cur_rt_host, tvb,
+                                     offset + 16, 4, get_hostname_wmem(pinfo->pool, cur_rt));
+        proto_item_set_generated(item);
+        proto_item_set_hidden(item);
+      }
     }
     else {
       proto_tree_add_ipv4(ip_tree, hf_ip_dst, tvb, offset + 16, 4, addr);
       item = proto_tree_add_ipv4(ip_tree, hf_ip_addr, tvb, offset + 16, 4,
                                  addr);
       proto_item_set_hidden(item);
-      item = proto_tree_add_string(ip_tree, hf_ip_dst_host, tvb, offset + 16,
-                                   4, dst_host);
-      proto_item_set_generated(item);
-      proto_item_set_hidden(item);
-      item = proto_tree_add_string(ip_tree, hf_ip_host, tvb,
-                                   offset + 16 + dst_off, 4, dst_host);
-      proto_item_set_generated(item);
-      proto_item_set_hidden(item);
+      if (proto_field_is_referenced(ip_tree, hf_ip_dst_host) || proto_field_is_referenced(ip_tree, hf_ip_host)) {
+        dst_host = get_hostname_wmem(pinfo->pool, addr);
+        item = proto_tree_add_string(ip_tree, hf_ip_dst_host, tvb, offset + 16,
+                                     4, dst_host);
+        proto_item_set_generated(item);
+        proto_item_set_hidden(item);
+        item = proto_tree_add_string(ip_tree, hf_ip_host, tvb,
+                                     offset + 16 + dst_off, 4, dst_host);
+        proto_item_set_generated(item);
+        proto_item_set_hidden(item);
+      }
     }
 
-    if (ip_use_geoip) {
-      add_geoip_info(ip_tree, tvb, offset, src32, dst32);
+    if (gbl_resolv_flags.maxmind_geoip) {
+      add_geoip_info(ip_tree, pinfo, tvb, offset, src32, dst32);
     }
   }
 
@@ -2208,7 +2379,7 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
     dissect_ip_options(tvb, offset + 20, optlen, pinfo, field_tree, tf, iph);
   }
 
-  p_add_proto_data(pinfo->pool, pinfo, proto_ip, pinfo->curr_layer_num, GUINT_TO_POINTER((guint)iph->ip_proto));
+  p_add_proto_data(pinfo->pool, pinfo, proto_ip, pinfo->curr_layer_num, iph);
   tap_queue_packet(ip_tap, pinfo, iph);
 
   /* Skip over header + options */
@@ -2220,12 +2391,23 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
    */
   save_fragmented = pinfo->fragmented;
   if (ip_defragment && (iph->ip_off & (IP_MF|IP_OFFSET)) &&
-      iph->ip_len > hlen &&
+      iph->ip_len >= hlen &&
       tvb_bytes_exist(tvb, offset, iph->ip_len - hlen) &&
       ipsum == 0) {
+    uint32_t frag_id;
+    frag_id = iph->ip_proto ^ iph->ip_id ^ src32 ^ dst32;
+    /* XXX: Should there be a way to force the VLAN ID not to
+     * be taken into account for reassembly even with non publicly
+     * routable IP addresses?
+     */
+    if (in4_addr_is_private(dst32) || in4_addr_is_private(src32) ||
+        in4_addr_is_link_local(dst32) || in4_addr_is_link_local(src32) ||
+        prefs.strict_conversation_tracking_heuristics) {
+      frag_id ^= pinfo->vlan_id;
+    }
     ipfd_head = fragment_add_check(&ip_reassembly_table, tvb, offset,
                                    pinfo,
-                                   iph->ip_proto ^ iph->ip_id ^ src32 ^ dst32 ^ pinfo->vlan_id,
+                                   frag_id,
                                    NULL,
                                    (iph->ip_off & IP_OFFSET) * 8,
                                    iph->ip_len - hlen,
@@ -2254,9 +2436,47 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
        * tell the next protocol that.
        */
       if (iph->ip_off & IP_MF)
-        pinfo->fragmented = TRUE;
+        pinfo->fragmented = true;
       else
-        pinfo->fragmented = FALSE;
+        pinfo->fragmented = false;
+    }
+  }
+
+#if 0
+  /* This would be automatic, but have the side effect that the stream IDs
+   * would depend on the order in which packets were dissected with a visible
+   * tree (e.g., clicking on them in Wireshark) instead of always being the
+   * same for a given file, which is probably unexpected.
+   */
+  if (proto_field_is_referenced(tree, hf_stream_id) || have_tap_listener(ip_tap)) {
+#endif
+  if (ip_track_conv_id) {
+    conversation_t *conv;
+
+    /* find (and extend) an existing conversation, or create a new one */
+    conv = find_conversation_strat(pinfo, CONVERSATION_IP, NO_PORT_X, false);
+    if(!conv) {
+      conv=conversation_new_strat(pinfo, CONVERSATION_IP, NO_PORTS);
+    }
+    else {
+      /*
+       * while not strictly necessary because there is only 1
+       * conversation between 2 IPs, we still move the last frame
+       * indicator as being a usual practice.
+       */
+      if (!(pinfo->fd->visited)) {
+        if (pinfo->num > conv->last_frame) {
+          conv->last_frame = pinfo->num;
+        }
+      }
+    }
+
+    ipd = get_ip_conversation_data(conv, pinfo);
+    if(ipd) {
+      iph->ip_stream = ipd->stream;
+
+      item = proto_tree_add_uint(ip_tree, hf_ip_stream, tvb, offset, 0, ipd->stream);
+      proto_item_set_generated(item);
     }
   }
 
@@ -2299,14 +2519,31 @@ dissect_ip_v4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* 
   return tvb_captured_length(tvb);
 }
 
+/*
+ * Dissector that doesn't assume the packet is IPv4, it looks at the
+ * upper 4 bits of the first octet and:
+ *
+ *    if they're 4, dissects the packet as IPv4;
+ *
+ *    if they're 6, dissects the packet as IPv6;
+ *
+ *    otherwise, reports it as an error.
+ *
+ * This handles some strange cases where IPv6 packets are encapsulated
+ * with a header that indicates an IPv4 packet (see commit
+ * a784b121502575a8930de9a34accb85c29ce9b80, which, as I remember, was
+ * done to handle such a case), as well as cases where there is no
+ * header to distinguish between IPv4 and IPv6 (e.g., LINKTYPE_RAW
+ * packets in pcap and pcapng files).
+ */
 static int
 dissect_ip(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
   proto_tree *ip_tree;
   proto_item *ti, *tf;
-  guint8 version;
+  uint8_t version;
 
-  version = tvb_get_guint8(tvb, 0) >> 4;
+  version = tvb_get_uint8(tvb, 0) >> 4;
 
   if(version == 4){
     return dissect_ip_v4(tvb, pinfo, tree, data);
@@ -2321,102 +2558,68 @@ dissect_ip(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
   col_clear(pinfo->cinfo, COL_INFO);
   col_add_fstr(pinfo->cinfo, COL_INFO, "Bogus IP version (%u)", version);
   ip_tree = proto_item_add_subtree(ti, ett_ip);
-  tf = proto_tree_add_item(ip_tree, hf_ip_version, tvb, 0, 1, ENC_NA);
+  tf = proto_tree_add_bits_item(ip_tree, hf_ip_version, tvb, 0, 4, ENC_NA);
   expert_add_info(pinfo, tf, &ei_ip_bogus_ip_version);
   return 1;
 }
 
-static gboolean
-dissect_ip_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
+static bool
+dissect_ip_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
-    int length, tot_length;
-    guint8 oct, version, ihl;
+  unsigned length, tot_length;
+  uint8_t oct, version, ihl;
+  bool ipv4_good = false;
 
-/*
-    0                   1                   2                   3
-    0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
-   +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-   |Version|  IHL  |Type of Service|          Total Length         |
-   +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+  /*
+   * IPv4 Header Format
+   *
+   *  0                   1                   2                   3
+   *  0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
+   * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+   * |Version|  IHL  |Type of Service|          Total Length         |
+   * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+   */
 
-*/
-    length = tvb_captured_length(tvb);
-    if(length<4){
-        /* Need at least 4 bytes to make some sort of decision */
-        return FALSE;
+  length = tvb_captured_length(tvb);
+  if (length < 4) {
+    /* Need at least 4 bytes to make some sort of decision */
+    return false;
+  }
+
+  oct = tvb_get_uint8(tvb,0);
+  ihl = oct & 0x0f;
+  version = oct >> 4;
+
+  if (version == 6) {
+    return dissect_ipv6_heur(tvb, pinfo, tree, data);
+  }
+
+  /* version == IPv4, the minimum value for a correct header is 5 */
+  if ((version != 4) || (ihl < 5)) {
+    return false;
+  }
+
+  /* Total Length is the length of the datagram, measured in octets,
+   *  including internet header and data.
+   */
+  tot_length = tvb_get_ntohs(tvb, 2);
+  if (tot_length == tvb_reported_length(tvb)) {
+    ipv4_good = true;
+  } else if (ip_check_checksum && tvb_bytes_exist(tvb, 0, ihl * 4)) {
+    if (ip_checksum_tvb(tvb, 0, ihl * 4) == 0) {
+      ipv4_good = true;
     }
-    oct = tvb_get_guint8(tvb,0);
-    ihl = oct & 0x0f;
-    version = oct >> 4;
-    if(version == 6){
-/*
-    3.  IPv6 Header Format
+  }
 
-         0                   1                   2                   3
-         0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
-        +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-        |Version| Traffic Class |           Flow Label                  |
-        +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-        |         Payload Length        |  Next Header  |   Hop Limit   |
-        +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-        |                                                               |
-        +                                                               +
-        |                                                               |
-        +                         Source Address                        +
-        |                                                               |
-        +                                                               +
-        |                                                               |
-        +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-        |                                                               |
-        +                                                               +
-        |                                                               |
-        +                      Destination Address                      +
-        |                                                               |
-        +                                                               +
-        |                                                               |
-        +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-
-        Version              4-bit Internet Protocol version number = 6.
-
-        Traffic Class        8-bit traffic class field.  See section 7.
-
-        Flow Label           20-bit flow label.  See section 6.
-
-        Payload Length       16-bit unsigned integer.  Length of the IPv6
-                             payload, i.e., the rest of the packet following
-                             this IPv6 header, in octets.  (Note that any
-                             extension headers [section 4] present are
-                             considered part of the payload, i.e., included
-                             in the length count.)
-
-
-*/
-        if(length<8){
-            /* Need at least 8 bytes to make a decision */
-            return FALSE;
-        }
-        tot_length = tvb_get_ntohs(tvb,4);
-        if((tot_length + 40) != (int)tvb_reported_length(tvb)){
-            return FALSE;
-        }
-        call_dissector(ipv6_handle, tvb, pinfo, tree);
-        return TRUE;
-    }
-    /* version == IPv4 , the minimum value for a correct header is 5 */
-    if((version != 4)|| (ihl < 5)){
-        return FALSE;
-    }
-    /* Total Length is the length of the datagram, measured in octets,
-     *  including internet header and data.
-     */
-    tot_length = tvb_get_ntohs(tvb,2);
-
-    if(tot_length != (int)tvb_reported_length(tvb)){
-        return FALSE;
-    }
-
+  if (ipv4_good)
     dissect_ip_v4(tvb, pinfo, tree, data);
-    return TRUE;
+  return ipv4_good;
+}
+
+static void
+ip_init(void)
+{
+    ip_stream_count = 0;
 }
 
 void
@@ -2425,11 +2628,13 @@ proto_register_ip(void)
   static hf_register_info hf[] = {
     { &hf_ip_version,
       { "Version", "ip.version", FT_UINT8, BASE_DEC,
-        NULL, 0xF0, NULL, HFILL }},
+        NULL, 0x00, NULL, HFILL }},
 
+    // "IHL" in https://tools.ietf.org/html/rfc791#section-3.1 and
+    // https://en.wikipedia.org/wiki/IPv4#Header
     { &hf_ip_hdr_len,
       { "Header Length", "ip.hdr_len", FT_UINT8, BASE_DEC,
-        NULL, 0x0, NULL, HFILL }},
+        NULL, 0x0, "Header length in 32-bit words", HFILL }},
 
     { &hf_ip_dsfield,
       { "Differentiated Services Field", "ip.dsfield", FT_UINT8, BASE_HEX,
@@ -2453,19 +2658,23 @@ proto_register_ip(void)
 
     { &hf_ip_tos_delay,
       { "Delay", "ip.tos.delay", FT_BOOLEAN, 8,
-        TFS(&tos_set_low), IPTOS_LOWDELAY, NULL, HFILL }},
+        TFS(&tfs_low_normal), IPTOS_LOWDELAY, NULL, HFILL }},
 
     { &hf_ip_tos_throughput,
       { "Throughput", "ip.tos.throughput", FT_BOOLEAN, 8,
-        TFS(&tos_set_high), IPTOS_THROUGHPUT, NULL, HFILL }},
+        TFS(&tfs_high_normal), IPTOS_THROUGHPUT, NULL, HFILL }},
 
     { &hf_ip_tos_reliability,
       { "Reliability", "ip.tos.reliability", FT_BOOLEAN, 8,
-        TFS(&tos_set_high), IPTOS_RELIABILITY, NULL, HFILL }},
+        TFS(&tfs_high_normal), IPTOS_RELIABILITY, NULL, HFILL }},
 
     { &hf_ip_tos_cost,
       { "Cost", "ip.tos.cost", FT_BOOLEAN, 8,
-        TFS(&tos_set_low), IPTOS_LOWCOST, NULL, HFILL }},
+        TFS(&tfs_low_normal), IPTOS_LOWCOST, NULL, HFILL }},
+
+    { &hf_ip_tos_resvd,
+      { "Reserved", "ip.tos.reserved", FT_BOOLEAN, 8,
+        TFS(&tfs_set_notset), IPTOS_RESERVED, "Unused, must be zero", HFILL }},
 
     { &hf_ip_len,
       { "Total Length", "ip.len", FT_UINT16, BASE_DEC,
@@ -2476,7 +2685,7 @@ proto_register_ip(void)
         NULL, 0x0, NULL, HFILL }},
 
     { &hf_ip_dst,
-      { "Destination", "ip.dst", FT_IPv4, BASE_NONE,
+      { "Destination Address", "ip.dst", FT_IPv4, BASE_NONE,
         NULL, 0x0, NULL, HFILL }},
 
     { &hf_ip_dst_host,
@@ -2484,7 +2693,7 @@ proto_register_ip(void)
         NULL, 0x0, NULL, HFILL }},
 
     { &hf_ip_src,
-      { "Source", "ip.src", FT_IPv4, BASE_NONE,
+      { "Source Address", "ip.src", FT_IPv4, BASE_NONE,
         NULL, 0x0, NULL, HFILL }},
 
     { &hf_ip_src_host,
@@ -2499,21 +2708,25 @@ proto_register_ip(void)
       { "Source or Destination Host", "ip.host", FT_STRING, BASE_NONE,
         NULL, 0x0, NULL, HFILL }},
 
+    { &hf_ip_stream,
+      { "Stream index", "ip.stream", FT_UINT32, BASE_DEC,
+        NULL, 0x0, NULL, HFILL }},
+
     { &hf_geoip_country,
       { "Source or Destination GeoIP Country", "ip.geoip.country",
-        FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
+        FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_country_iso,
       { "Source or Destination GeoIP ISO Two Letter Country Code", "ip.geoip.country_iso",
-        FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
+        FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_city,
       { "Source or Destination GeoIP City", "ip.geoip.city",
-        FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
+        FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_as_number,
       { "Source or Destination GeoIP AS Number", "ip.geoip.asnum",
         FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_as_org,
       { "Source or Destination GeoIP AS Organization", "ip.geoip.org",
-        FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
+        FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_latitude,
       { "Source or Destination GeoIP Latitude", "ip.geoip.lat",
         FT_DOUBLE, BASE_NONE, NULL, 0x0, NULL, HFILL }},
@@ -2522,22 +2735,22 @@ proto_register_ip(void)
         FT_DOUBLE, BASE_NONE, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_src_summary,
       { "Source GeoIP", "ip.geoip.src_summary",
-        FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
+        FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_src_country,
       { "Source GeoIP Country", "ip.geoip.src_country",
-        FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
+        FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_src_country_iso,
       { "Source GeoIP ISO Two Letter Country Code", "ip.geoip.src_country_iso",
-        FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
+        FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_src_city,
       { "Source GeoIP City", "ip.geoip.src_city",
-        FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
+        FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_src_as_number,
       { "Source GeoIP AS Number", "ip.geoip.src_asnum",
         FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_src_as_org,
       { "Source GeoIP AS Organization", "ip.geoip.src_org",
-        FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
+        FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_src_latitude,
       { "Source GeoIP Latitude", "ip.geoip.src_lat",
         FT_DOUBLE, BASE_NONE, NULL, 0x0, NULL, HFILL }},
@@ -2546,22 +2759,22 @@ proto_register_ip(void)
         FT_DOUBLE, BASE_NONE, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_dst_summary,
       { "Destination GeoIP", "ip.geoip.dst_summary",
-        FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
+        FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_dst_country,
       { "Destination GeoIP Country", "ip.geoip.dst_country",
-        FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
+        FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_dst_country_iso,
       { "Destination GeoIP ISO Two Letter Country Code", "ip.geoip.dst_country_iso",
-        FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
+        FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_dst_city,
       { "Destination GeoIP City", "ip.geoip.dst_city",
-        FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
+        FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_dst_as_number,
       { "Destination GeoIP AS Number", "ip.geoip.dst_asnum",
         FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_dst_as_org,
       { "Destination GeoIP AS Organization", "ip.geoip.dst_org",
-        FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
+        FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
     { &hf_geoip_dst_latitude,
       { "Destination GeoIP Latitude", "ip.geoip.dst_lat",
         FT_DOUBLE, BASE_NONE, NULL, 0x0, NULL, HFILL }},
@@ -2571,7 +2784,7 @@ proto_register_ip(void)
 
     { &hf_ip_flags,
       { "Flags", "ip.flags", FT_UINT8, BASE_HEX,
-        NULL, 0x0, "Flags (3 bits)", HFILL }},
+        NULL, 0xE0, NULL, HFILL }},
 
     { &hf_ip_flags_sf,
       { "Security flag", "ip.flags.sf", FT_BOOLEAN, 8,
@@ -2579,7 +2792,7 @@ proto_register_ip(void)
 
     { &hf_ip_flags_rf,
       { "Reserved bit", "ip.flags.rb", FT_BOOLEAN, 8,
-        TFS(&tfs_set_notset), 0x80, NULL, HFILL }},
+        TFS(&tfs_set_notset), 0x80, "Reserved bit (must be zero; RFC 791)", HFILL } },
 
     { &hf_ip_flags_df,
       { "Don't fragment", "ip.flags.df", FT_BOOLEAN, 8,
@@ -2590,11 +2803,11 @@ proto_register_ip(void)
         TFS(&tfs_set_notset), 0x20, NULL, HFILL }},
 
     { &hf_ip_frag_offset,
-      { "Fragment offset", "ip.frag_offset", FT_UINT16, BASE_DEC,
-        NULL, 0x0, "Fragment offset (13 bits)", HFILL }},
+      { "Fragment Offset", "ip.frag_offset", FT_UINT16, BASE_DEC,
+        NULL, IP_OFFSET, NULL, HFILL }},
 
     { &hf_ip_ttl,
-      { "Time to live", "ip.ttl", FT_UINT8, BASE_DEC,
+      { "Time to Live", "ip.ttl", FT_UINT8, BASE_DEC,
         NULL, 0x0, NULL, HFILL }},
 
     { &hf_ip_proto,
@@ -2602,7 +2815,7 @@ proto_register_ip(void)
         &ipproto_val_ext, 0x0, NULL, HFILL }},
 
     { &hf_ip_checksum,
-      { "Header checksum", "ip.checksum", FT_UINT16, BASE_HEX,
+      { "Header Checksum", "ip.checksum", FT_UINT16, BASE_HEX,
         NULL, 0x0, NULL, HFILL }},
 
     { &hf_ip_checksum_calculated,
@@ -2632,6 +2845,10 @@ proto_register_ip(void)
 
     { &hf_ip_opt_len,
       { "Length", "ip.opt.len", FT_UINT8, BASE_DEC,
+        NULL, 0x0, NULL, HFILL }},
+
+    { &hf_ip_opt_data,
+      { "Data", "ip.opt.data", FT_BYTES, BASE_NONE,
         NULL, 0x0, NULL, HFILL }},
 
     { &hf_ip_opt_ptr,
@@ -2703,7 +2920,7 @@ proto_register_ip(void)
         NULL, 0x00000003, NULL, HFILL }},
 
     { &hf_ip_opt_sec_rfc791_sec,
-      { "Security", "ip.opt.sec_rfc791_sec", FT_UINT8, BASE_HEX,
+      { "Security", "ip.opt.sec_rfc791_sec", FT_UINT16, BASE_HEX,
         VALS(secl_rfc791_vals), 0x0, NULL, HFILL }},
 
     { &hf_ip_opt_sec_rfc791_comp,
@@ -2764,6 +2981,15 @@ proto_register_ip(void)
 
     { &hf_ip_opt_ext_sec_add_sec_info,
       { "Additional Security Info", "ip.opt.ext_sec_add_sec_info", FT_BYTES, BASE_NONE,
+        NULL, 0x0, NULL, HFILL }},
+
+    /* Cilum DSR */
+    { &hf_ip_opt_dsr_cilium_service_port,
+      { "Service Port", "ip.opt.dsr.cilium.service_port", FT_UINT16, BASE_DEC,
+        NULL, 0x0, NULL, HFILL }},
+
+    { &hf_ip_opt_dsr_cilium_service_ip,
+      { "Service IPv4", "ip.opt.dsr.cilium.service_ip", FT_IPv4, BASE_NONE,
         NULL, 0x0, NULL, HFILL }},
 
     { &hf_ip_rec_rt,
@@ -2862,7 +3088,7 @@ proto_register_ip(void)
 
 };
 
-  static gint *ett[] = {
+  static int *ett[] = {
     &ett_ip,
     &ett_ip_dsfield,
     &ett_ip_tos,
@@ -2881,6 +3107,7 @@ proto_register_ip(void)
     &ett_ip_option_ra,
     &ett_ip_option_sdb,
     &ett_ip_option_qs,
+    &ett_ip_option_dsr,
     &ett_ip_option_other,
     &ett_ip_fragments,
     &ett_ip_fragment,
@@ -2891,27 +3118,30 @@ proto_register_ip(void)
   };
   static ei_register_info ei[] = {
      { &ei_ip_opt_len_invalid, { "ip.opt.len.invalid", PI_PROTOCOL, PI_WARN, "Invalid length for option", EXPFILL }},
-     { &ei_ip_opt_sec_prot_auth_fti, { "ip.opt.len.invalid", PI_PROTOCOL, PI_WARN, "Field Termination Indicator set to 1 for last byte of option", EXPFILL }},
-     { &ei_ip_extraneous_data, { "ip.opt.len.invalid", PI_PROTOCOL, PI_WARN, "Extraneous data in option", EXPFILL }},
+     { &ei_ip_opt_deprecated, { "ip.opt.deprecated", PI_DEPRECATED, PI_NOTE, "Option type is deprecated", EXPFILL }},
+     { &ei_ip_opt_sec_prot_auth_fti, { "ip.opt.fti_1_last_byte", PI_PROTOCOL, PI_WARN, "Field Termination Indicator set to 1 for last byte of option", EXPFILL }},
+     { &ei_ip_extraneous_data, { "ip.opt.len.extra_found", PI_PROTOCOL, PI_WARN, "Extraneous data in option", EXPFILL }},
      { &ei_ip_opt_ptr_before_address, { "ip.opt.ptr.before_address", PI_PROTOCOL, PI_WARN, "Pointer points before first address", EXPFILL }},
      { &ei_ip_opt_ptr_middle_address, { "ip.opt.ptr.middle_address", PI_PROTOCOL, PI_WARN, "Pointer points to middle of address", EXPFILL }},
      { &ei_ip_subopt_too_long, { "ip.subopt_too_long", PI_PROTOCOL, PI_WARN, "Suboption would go past end of option", EXPFILL }},
      { &ei_ip_nop, { "ip.nop", PI_PROTOCOL, PI_WARN, "4 NOP in a row - a router may have removed some options", EXPFILL }},
      { &ei_ip_bogus_ip_length, { "ip.bogus_ip_length", PI_PROTOCOL, PI_ERROR, "Bogus IP length", EXPFILL }},
+     { &ei_ip_zero_data_length, { "ip.zero_data_length", PI_PROTOCOL, PI_NOTE, "Empty data packet", EXPFILL }},
      { &ei_ip_evil_packet, { "ip.evil_packet", PI_PROTOCOL, PI_WARN, "Packet has evil intent", EXPFILL }},
      { &ei_ip_checksum_bad, { "ip.checksum_bad.expert", PI_CHECKSUM, PI_ERROR, "Bad checksum", EXPFILL }},
      { &ei_ip_ttl_lncb, { "ip.ttl.lncb", PI_SEQUENCE, PI_NOTE, "Time To Live", EXPFILL }},
-     { &ei_ip_ttl_too_small, { "ip.ttl.too_small", PI_SEQUENCE, PI_NOTE, "Time To Live", EXPFILL }},
+     { &ei_ip_ttl_too_small, { "ip.ttl.too_small", PI_SEQUENCE, PI_NOTE, "Time To Live too small", EXPFILL }},
      { &ei_ip_cipso_tag, { "ip.cipso.malformed", PI_SEQUENCE, PI_ERROR, "Malformed CIPSO tag", EXPFILL }},
      { &ei_ip_bogus_ip_version, { "ip.bogus_ip_version", PI_PROTOCOL, PI_ERROR, "Bogus IP version", EXPFILL }},
      { &ei_ip_bogus_header_length, { "ip.bogus_header_length", PI_PROTOCOL, PI_ERROR, "Bogus IP header length", EXPFILL }},
+     { &ei_ip_reserved_bit_set, { "ip.flags.rb.set", PI_PROTOCOL, PI_WARN, "Reserved bit is set (must be zero)", EXPFILL }},
   };
 
   /* Decode As handling */
   static build_valid_func ip_da_build_value[1] = {ip_value};
   static decode_as_value_t ip_da_values = {ip_prompt, 1, ip_da_build_value};
   static decode_as_t ip_da = {"ip", "ip.proto", 1, 0, &ip_da_values, NULL, NULL,
-                              decode_as_default_populate_list, decode_as_default_reset, decode_as_default_change, NULL};
+                              decode_as_default_populate_list, decode_as_default_reset, decode_as_default_change, NULL, NULL, NULL };
 
   module_t *ip_module;
   expert_module_t* expert_ip;
@@ -2927,7 +3157,7 @@ proto_register_ip(void)
                                                 proto_ip, FT_UINT8, BASE_DEC);
   ip_option_table = register_dissector_table("ip.option", "IP Options",
                                                 proto_ip, FT_UINT8, BASE_DEC);
-  heur_subdissector_list = register_heur_dissector_list("ip", proto_ip);
+  heur_subdissector_list = register_heur_dissector_list_with_description("ip", "IPv4 heuristic", proto_ip);
   register_capture_dissector_table("ip.proto", "IP protocol");
 
   /* Register configuration options */
@@ -2950,10 +3180,8 @@ proto_register_ip(void)
     "Support packet-capture from IP TSO-enabled hardware",
     "Whether to correct for TSO-enabled (TCP segmentation offload) hardware "
     "captures, such as spoofing the IP packet length", &ip_tso_supported);
-  prefs_register_bool_preference(ip_module, "use_geoip",
-    "Enable IPv4 geolocation",
-    "Whether to look up IP addresses in each MaxMind database we have loaded",
-    &ip_use_geoip);
+
+  prefs_register_obsolete_preference(ip_module, "use_geoip");
   prefs_register_bool_preference(ip_module, "security_flag" ,
     "Interpret Reserved flag as Security flag (RFC 3514)",
     "Whether to interpret the originally reserved flag as security flag",
@@ -2963,14 +3191,34 @@ proto_register_ip(void)
     "Try to decode a packet using an heuristic sub-dissector before using a sub-dissector registered to a specific port",
     &try_heuristic_first);
 
+  prefs_register_bool_preference(ip_module, "conv_id",
+    "Assign IPv4 conversation IDs",
+    "Whether to assign unique numbers to each IPv4 conversation (increases resource consumption)",
+    &ip_track_conv_id);
+
+  prefs_register_bool_preference(ip_module, "conv_agg_flag" ,
+    "Aggregate subnets in Statistics Dialogs",
+    "Whether to group conversations based on the subnets file; requires \"Assign IPv4 conversation IDs\"",
+    &ip_conv_agg_flag);
+
+  prefs_register_static_text_preference(ip_module, "text_use_geoip",
+    "IP geolocation settings can be changed in the Name Resolution preferences",
+    "IP geolocation settings can be changed in the Name Resolution preferences");
+
+  register_init_routine(ip_init);
+
   ip_handle = register_dissector("ip", dissect_ip, proto_ip);
+  ipv4_handle = register_dissector("ipv4", dissect_ip_v4, proto_ip);
   reassembly_table_register(&ip_reassembly_table,
                         &addresses_reassembly_table_functions);
   ip_tap = register_tap("ip");
 
+  /* This needs a different (& more user-friendly) name than the other tap */
+  exported_pdu_tap = register_export_pdu_tap_with_encap("IP", WTAP_ENCAP_RAW_IP);
+
   register_decode_as(&ip_da);
-  register_conversation_table(proto_ip, TRUE, ip_conversation_packet, ip_hostlist_packet);
-  register_conversation_filter("ip", "IPv4", ip_filter_valid, ip_build_filter);
+  register_conversation_table(proto_ip, true, ip_conversation_packet, ip_endpoint_packet);
+  register_conversation_filter("ip", "IPv4", ip_filter_valid, ip_build_filter, NULL);
 
   ip_cap_handle = register_capture_dissector("ip", capture_ip, proto_ip);
 
@@ -2991,17 +3239,16 @@ proto_register_ip(void)
   proto_ip_option_routeralert = proto_register_protocol_in_name_only("IP Option - Router Alert", "Router Alert", "ip.options.routeralert", proto_ip, FT_BYTES);
   proto_ip_option_sdb = proto_register_protocol_in_name_only("IP Option - Selective Directed Broadcast", "Selective Directed Broadcast", "ip.options.sdb", proto_ip, FT_BYTES);
   proto_ip_option_qs = proto_register_protocol_in_name_only("IP Option - Quick-Start", "Quick-Start", "ip.options.qs", proto_ip, FT_BYTES);
+  proto_ip_option_dsr = proto_register_protocol_in_name_only("IP Option - Cilium DSR", "Cilium DSR", "ip.options.dsr", proto_ip, FT_BYTES);
 }
 
 void
 proto_reg_handoff_ip(void)
 {
-  dissector_handle_t ipv4_handle;
   capture_dissector_handle_t clip_cap_handle;
   int proto_clip;
 
   ipv6_handle = find_dissector("ipv6");
-  ipv4_handle = create_dissector_handle(dissect_ip_v4, proto_ip);
 
   dissector_add_uint("ethertype", ETHERTYPE_IP, ipv4_handle);
   dissector_add_uint("erf.types.type", ERF_TYPE_IPV4, ip_handle);
@@ -3010,7 +3257,7 @@ proto_reg_handoff_ip(void)
   dissector_add_uint("gre.proto", ETHERTYPE_IP, ip_handle);
   dissector_add_uint("gre.proto", GRE_WCCP, ip_handle);
   dissector_add_uint("llc.dsap", SAP_IP, ip_handle);
-  dissector_add_uint("ip.proto", IP_PROTO_IPIP, ip_handle);
+  dissector_add_uint("ip.proto", IP_PROTO_IPV4, ip_handle);
   dissector_add_uint("null.type", BSD_AF_INET, ip_handle);
   dissector_add_uint("chdlc.protocol", ETHERTYPE_IP, ip_handle);
   dissector_add_uint("osinl.excl", NLPID_IP, ip_handle);
@@ -3024,16 +3271,16 @@ proto_reg_handoff_ip(void)
   dissector_add_uint("pwach.channel_type", PW_ACH_TYPE_IPV4, ip_handle);
   dissector_add_uint("mcc.proto", PW_ACH_TYPE_IPV4, ip_handle);
   dissector_add_uint("sflow_245.header_protocol", SFLOW_245_HEADER_IPv4, ip_handle);
-  dissector_add_uint("l2tp.pw_type", L2TPv3_PROTOCOL_IP, ip_handle);
+  dissector_add_uint("l2tp.pw_type", L2TPv3_PW_IP, ip_handle);
   dissector_add_for_decode_as_with_preference("udp.port", ip_handle);
   dissector_add_for_decode_as("pcli.payload", ip_handle);
-  dissector_add_uint("wtap_encap", WTAP_ENCAP_RAW_IP4, ip_handle);
   dissector_add_uint("enc", BSD_AF_INET, ip_handle);
   dissector_add_uint("vxlan.next_proto", VXLAN_IPV4, ip_handle);
   dissector_add_uint("nsh.next_proto", NSH_IPV4, ip_handle);
 
   heur_dissector_add("tipc", dissect_ip_heur, "IP over TIPC", "ip_tipc", proto_ip, HEURISTIC_ENABLE);
   heur_dissector_add("zbee_zcl_se.tun", dissect_ip_heur, "IP over ZigBee SE Tunneling", "ip_zbee_zcl_se.tun", proto_ip, HEURISTIC_ENABLE);
+  heur_dissector_add("gtp.tpdu", dissect_ip_heur, "IP over GTP", "ip_gtp.tpdu", proto_ip, HEURISTIC_ENABLE);
 
   capture_dissector_add_uint("ethertype", ETHERTYPE_IP, ip_cap_handle);
   capture_dissector_add_uint("ax25.pid", AX25_P_IP, ip_cap_handle);
@@ -3058,6 +3305,7 @@ proto_reg_handoff_ip(void)
   dissector_add_uint("ip.option", IPOPT_RTRALT, create_dissector_handle( dissect_ipopt_ra, proto_ip_option_routeralert ));
   dissector_add_uint("ip.option", IPOPT_SDB, create_dissector_handle( dissect_ipopt_sdb, proto_ip_option_sdb ));
   dissector_add_uint("ip.option", IPOPT_QS, create_dissector_handle( dissect_ipopt_qs, proto_ip_option_qs ));
+  dissector_add_uint("ip.option", IPOPT_DSR, create_dissector_handle( dissect_ipopt_cilium_dsr, proto_ip_option_dsr ));
 
   /* Classic IP uses the same capture function, but wants its own
      protocol associated with it.  To eliminate linking dependencies,

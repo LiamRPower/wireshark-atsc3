@@ -20,45 +20,59 @@ extern "C" {
 #endif /* __cplusplus */
 
 typedef struct {
-  gboolean association_has_mobility_domain_element;
-  gboolean has_ft_akm_suite;
-  gboolean has_non_ft_akm_suite;
-  gboolean has_fils_session;
-  guint32 last_akm_suite;
-  guint16 owe_group;
+  bool association_has_mobility_domain_element;
+  bool has_ft_akm_suite;
+  bool has_non_ft_akm_suite;
+  bool has_fils_session;
+  uint32_t last_akm_suite;
+  uint16_t owe_group;
   proto_node *rsn_first_ft_akm_suite;
   proto_node *rsn_first_non_ft_akm_suite;
-  guint8 ampe_frame;
+  uint8_t ampe_frame;
 } association_sanity_check_t;
 
 typedef struct {
-  guint16 discovered_key_mic_len; /* Discovered from the first EAPOL frame */
-  gboolean last_akm_suite_set;    /* Have we set this? */
-  guint32 last_akm_suite;
-  guint16 owe_group;
+  uint16_t discovered_key_mic_len; /* Discovered from the first EAPOL frame */
+  bool last_akm_suite_set;    /* Have we set this? */
+  uint32_t last_akm_suite;
+  uint16_t owe_group;
 } ieee80211_conversation_data_t;
 
 typedef struct {
-  gboolean last_akm_suite_set;
-  guint32 last_akm_suite;
-  guint16 owe_group;
+  bool last_akm_suite_set;
+  uint32_t last_akm_suite;
+  uint16_t owe_group;
 } ieee80211_packet_data_t;
 
 typedef struct ieee80211_tagged_field_data
 {
   int ftype;
   association_sanity_check_t* sanity_check;
-  gboolean isDMG;
+  bool isDMG;
   proto_item* item_tag;
   proto_item* item_tag_length;
 } ieee80211_tagged_field_data_t;
 
+int
+ieee_80211_add_tagged_parameters(tvbuff_t *tvb, int offset, packet_info *pinfo,
+                                  proto_tree *tree, int tagged_parameters_len, int ftype,
+                                  association_sanity_check_t *association_sanity_check);
 
 int add_tagged_field(packet_info *pinfo, proto_tree *tree,
                             tvbuff_t *tvb, int offset, int ftype,
-                            const guint8 *valid_element_ids,
-                            guint valid_element_ids_count,
+                            const uint8_t *valid_element_ids,
+                            unsigned valid_element_ids_count,
                             association_sanity_check_t *association_sanity_check);
+
+int add_tagged_field_with_validation(packet_info *pinfo, proto_tree *tree,
+                                      tvbuff_t *tvb, int offset, int ftype,
+                                      const uint8_t *element_ids,
+                                      unsigned element_ids_count,
+                                      bool elements_ids_assume_invalid,
+                                      const uint8_t *ext_element_ids,
+                                      unsigned ext_element_ids_count,
+                                      bool ext_element_ids_assume_invalid,
+                                      association_sanity_check_t *association_sanity_check);
 
 int dissect_wifi_dpp_config_proto(packet_info *pinfo, proto_tree *query,
                                   tvbuff_t *tvb, int offset);
@@ -71,32 +85,37 @@ int dissect_wifi_dpp_config_proto(packet_info *pinfo, proto_tree *query,
  */
 #define MAX_MCS_INDEX 76
 
-WS_DLL_PUBLIC const guint16 ieee80211_ht_Dbps[MAX_MCS_INDEX+1];
-float ieee80211_htrate(int mcs_index, gboolean bandwidth, gboolean short_gi);
+WS_DLL_PUBLIC const uint16_t ieee80211_ht_Dbps[MAX_MCS_INDEX+1];
+float ieee80211_htrate(int mcs_index, bool bandwidth, bool short_gi);
 
 WS_DLL_PUBLIC value_string_ext ieee80211_supported_rates_vals_ext;
 
-WS_DLL_PUBLIC
-gboolean is_broadcast_bssid(const address *bssid);
+extern value_string_ext ieee80211_reason_code_ext;
+extern value_string_ext ieee80211_status_code_ext;
 
-#ifdef __cplusplus
-}
-#endif /* __cplusplus */
+extern const value_string wfa_subtype_vals[];
 
 /*
  * Extract the protocol version from the frame control field
  */
 #define FCF_PROT_VERSION(x)  ((x) & 0x3)
 
+#define PV0 0x0
+#define PV1 0x1
+#define PC2 0x2
+#define PV3 0x3
+
 /*
  * Extract the frame type from the frame control field.
  */
 #define FCF_FRAME_TYPE(x)    (((x) & 0xC) >> 2)
+#define FCF_PV1_TYPE(x)      (((x) >> 2) & 0x7)
 
 /*
  * Extract the frame subtype from the frame control field.
  */
 #define FCF_FRAME_SUBTYPE(x) (((x) & 0xF0) >> 4)
+#define FCF_PV1_SUBTYPE(x)   (((x) >> 5) & 0x7)
 
 /*
  * Extract the control frame extension from the frame control field.
@@ -107,6 +126,11 @@ gboolean is_broadcast_bssid(const address *bssid);
  * Checks if the frame is control frame extension.
  */
 #define IS_FRAME_EXTENSION(x) ((FCF_FRAME_TYPE(x) == 0x1 && FCF_FRAME_SUBTYPE(x) == 0x6) ? 1 : 0)
+
+/*
+ * Convert MGT frame to FCF
+ */
+#define MGT_TO_FCF(x) (((x) & 0x0F) << 4)
 
 /*
  * Convert the frame type and subtype from the frame control field into
@@ -137,7 +161,7 @@ gboolean is_broadcast_bssid(const address *bssid);
 #define FLAG_TO_DS            0x01
 #define FLAG_FROM_DS          0x02
 #define FLAG_MORE_FRAGMENTS   0x04
-#define FLAG_RETRY            0x08
+#define FLAG_RETRY            0x08    /* overloaded for S1G dynamic indication */
 #define FLAG_POWER_MGT        0x10
 #define FLAG_MORE_DATA        0x20
 #define FLAG_PROTECTED        0x40
@@ -200,6 +224,7 @@ gboolean is_broadcast_bssid(const address *bssid);
  * 0x160 - 0x16A are for control frame extension where type = 1 and subtype =6.
  */
 #define CTRL_TRIGGER           0x12  /* HE Trigger                     */
+#define CTRL_TACK              0x13  /* S1G TWT Ack                    */
 #define CTRL_BEAMFORM_RPT_POLL 0x14  /* Beamforming Report             */
 #define CTRL_VHT_NDP_ANNC      0x15  /* VHT NDP Announcement           */
 #define CTRL_POLL              0x162  /* Poll                          */
@@ -247,19 +272,50 @@ gboolean is_broadcast_bssid(const address *bssid);
 #define EXTENSION_DMG_BEACON         0x30  /* Extension DMG beacon */
 #define EXTENSION_S1G_BEACON         0x31  /* Extension S1G beacon */
 
+/*
+ * PV1 frame types
+ */
+#define PV1_QOS_DATA_1MAC            0x00  /* QoS data, one SID, one MAC     */
+#define PV1_MANAGEMENT               0x01  /* PV1 Management frame           */
+#define PV1_CONTROL                  0x02  /* PV1 Control frame              */
+#define PV1_QOS_DATA_2MAC            0x03  /* QoS data, two MAC addresses    */
+
+/*
+ * PV1 frame subtypes
+ */
+#define PV1_CONTROL_STACK             0x00   /* Control STACK */
+#define PV1_CONTROL_BAT               0x01   /* Control BAT   */
+
+#define PV1_MANAGEMENT_ACTION         0x00
+#define PV1_MANAGEMENT_ACTION_NO_ACK  0x01
+#define PV1_MANAGEMENT_PROBE_RESPONSE 0x02
+#define PV1_MANAGEMENT_RESOURCE_ALLOC 0x03
+
+/*
+ * PV1 SID constants
+ */
+#define SID_AID_MASK                  0x1FFF
+#define SID_A3_PRESENT                0x2000
+#define SID_A4_PRESENT                0x4000
+#define SID_A_MSDU                    0x8000
+
+#define TBTT_INFO(x)          (((x) & 0x3) >> 0)
+#define TBTT_INFO_COUNT(x)    (((x) & (0xf<<4)) >> 4)
+#define TBTT_INFO_LENGTH(x)   (((x) & (0xff<<8)) >> 8)
+
 typedef struct _wlan_stats {
-  guint8 channel;
-  guint8 ssid_len;
-  guchar ssid[MAX_SSID_LEN];
-  gchar protection[MAX_PROTECT_LEN];
-  gboolean fc_retry;
+  uint8_t channel;
+  uint8_t ssid_len;
+  unsigned char ssid[MAX_SSID_LEN];
+  char protection[MAX_PROTECT_LEN];
+  bool fc_retry;
 } wlan_stats_t;
 
 typedef struct _wlan_hdr {
   address bssid;
   address src;
   address dst;
-  guint16 type;
+  uint16_t type;
   struct _wlan_stats stats;
 } wlan_hdr_t;
 
@@ -269,8 +325,8 @@ typedef struct _wlan_hdr {
 
 /* UAT entry structure. */
 typedef struct {
-  guint8    key;
-  gchar    *string;
+  uint8_t   key;
+  char     *string;
 } uat_wep_key_record_t;
 
 #define ADV_PROTO_ID_ANQP      0
@@ -281,7 +337,7 @@ typedef struct {
 #define ADV_PROTO_ID_VS        221
 
 typedef struct anqp_info_dissector_data {
-  gboolean request;
+  bool request;
   int idx;
 } anqp_info_dissector_data_t;
 
@@ -291,14 +347,26 @@ typedef struct anqp_info_dissector_data {
 #define WFA_SUBTYPE_P2P                        9
 #define WFA_SUBTYPE_WIFI_DISPLAY               10
 #define WFA_SUBTYPE_HS20_INDICATION            16
-#define WFA_SUBTYPE_OSEN                       18
 #define WFA_SUBTYPE_NAN_IE                     19
+#define WFA_SUBTYPE_OSEN                       20
 #define WFA_SUBTYPE_MBO_OCE                    22
 #define WFA_SUBTYPE_WIFI_60G                   23
 #define WFA_SUBTYPE_NAN_ACTION                 24
 #define WFA_SUBTYPE_DPP                        26
-#define WFA_SUBTYPE_IEEE1905_MULTI_AP          27 /* ox1B */
+#define WFA_SUBTYPE_IEEE1905_MULTI_AP          27 /* 0x1B */
 #define WFA_SUBTYPE_OWE_TRANSITION_MODE        28
+#define WFA_SUBTYPE_TRANSITION_DISABLE_KDE     32
+#define WFA_SUBTYPE_QOS_MGMT                   34 /* 0x22 */
+#define WFA_SUBTYPE_WFA_CAPA                   35 /* 0x23 */
+#define WFA_SUBTYPE_RSN_OVERRIDE               41 /* 0x29 */
+#define WFA_SUBTYPE_RSN_OVERRIDE_2             42 /* 0x2A */
+#define WFA_SUBTYPE_RSNX_OVERRIDE              43 /* 0x2B */
+#define WFA_SUBTYPE_RSN_SELECTION              44 /* 0x2C */
+#define WFA_SUBTYPE_RSN_OVERRIDE_LINK_KDE      45 /* 0x2D */
+
+/* WFA Public Action Types */
+#define WFA_SUBTYPE_ACTION_QOS_MGMT          0x1A
+#define WFA_SUBTYPE_ACTION_CAPABILITIES      0x1B
 
 /* WFA vendor specific ANQP subtypes */
 #define WFA_ANQP_SUBTYPE_HS20                  17
@@ -340,7 +408,7 @@ typedef struct anqp_info_dissector_data {
 #define TAG_ERP_INFO                  42
 #define TAG_TS_DELAY                  43
 #define TAG_TCLAS_PROCESS             44
-#define TAG_HT_CAPABILITY             45 /* IEEE Stc 802.11n/D2.0 */
+#define TAG_HT_CAPABILITY             45 /* IEEE Std 802.11n */
 #define TAG_QOS_CAPABILITY            46
 #define TAG_ERP_INFO_OLD              47 /* IEEE Std 802.11g/D4.0 */
 #define TAG_RSN_IE                    48
@@ -356,7 +424,7 @@ typedef struct anqp_info_dissector_data {
 #define TAG_DSE_REG_LOCATION          58
 #define TAG_SUPPORTED_OPERATING_CLASSES             59 /* IEEE Std 802.11w-2009 */
 #define TAG_EXTENDED_CHANNEL_SWITCH_ANNOUNCEMENT    60 /* IEEE Std 802.11w-2009 */
-#define TAG_HT_INFO                   61  /* IEEE Stc 802.11n/D2.0 */
+#define TAG_HT_OPERATION              61  /* IEEE Std 802.11n */
 #define TAG_SECONDARY_CHANNEL_OFFSET  62  /* IEEE Stc 802.11n/D1.10/D2.0 */
 #define TAG_BSS_AVG_ACCESS_DELAY      63
 #define TAG_ANTENNA                   64
@@ -469,14 +537,17 @@ typedef struct anqp_info_dissector_data {
 #define TAG_QUIET_PERIOD_RES         177  /* IEEE Std 802.11ad */
 #define TAG_ECAPC_POLICY             182  /* IEEE Std 802.11ad */
 #define TAG_CLUSTER_TIME_OFFSET      183  /* IEEE Std 802.11ad */
+#define TAG_INTRA_ACCESS_CAT_PRIO    184
+#define TAG_SCS_DESCRIPTOR           185  /* IEEE Std 802.11   */
 #define TAG_ANTENNA_SECTOR_ID        190  /* IEEE Std 802.11ad */
 #define TAG_VHT_CAPABILITY           191  /* IEEE Std 802.11ac/D3.1 */
 #define TAG_VHT_OPERATION            192  /* IEEE Std 802.11ac/D3.1 */
 #define TAG_EXT_BSS_LOAD             193  /* IEEE Std 802.11ac */
 #define TAG_WIDE_BW_CHANNEL_SWITCH   194  /* IEEE Std 802.11ac */
-#define TAG_VHT_TX_PWR_ENVELOPE      195  /* IEEE Std 802.11ac/D5.0 */
+#define TAG_TX_PWR_ENVELOPE          195  /* IEEE Std 802.11-2020 */
 #define TAG_CHANNEL_SWITCH_WRAPPER   196  /* IEEE Std 802.11ac */
 #define TAG_OPERATING_MODE_NOTIFICATION 199  /* IEEE Std 802.11ac */
+#define TAG_REDUCED_NEIGHBOR_REPORT  201
 #define TAG_FINE_TIME_MEASUREMENT_PARAM 206  /* IEEE Std 802.11-REVmd/D2.0 */
 #define TAG_S1G_OPEN_LOOP_LINK_MARGIN_INDEX 207 /* IEEE Std 802.11ah */
 #define TAG_RPS                      208  /* IEEE Stf 802.11ah */
@@ -510,9 +581,39 @@ typedef struct anqp_info_dissector_data {
 #define TAG_FILS_INDICATION          240  /* IEEE Std 802.11ai */
 #define TAG_DIFF_INITIAL_LINK_SETUP  241  /* IEEE Std 802.11ai */
 #define TAG_FRAGMENT                 242  /* IEEE Std 802.11ai */
+#define TAG_RSNX                     244
 #define TAG_ELEMENT_ID_EXTENSION     255  /* IEEE Std 802.11ai */
 
 extern const value_string ie_tag_num_vals[];
+extern value_string_ext ff_pa_action_codes_ext;
+extern const value_string ieee80211_rsn_cipher_vals[];
+
+unsigned
+add_ff_action(proto_tree *tree, tvbuff_t *tvb, packet_info *pinfo, int offset,
+              association_sanity_check_t *association_sanity_check );
+
+unsigned
+add_ff_action_public_fields(proto_tree *tree, tvbuff_t *tvb, packet_info *pinfo,
+                            int offset, uint8_t code);
+
+void
+dissect_ieee80211_mgt(uint16_t fcf, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree);
+
+int
+dissect_mcs_set(proto_tree *tree, packet_info* pinfo, tvbuff_t *tvb, int offset, bool basic, bool vendorspecific);
+
+int
+dissect_vht_mcs_set(proto_tree *tree, tvbuff_t *tvb, int offset);
+
+int
+dissect_ht_capabilities(proto_tree *tree, tvbuff_t *tvb, int offset, bool vendorspecific);
+
+int
+dissect_vht_capabilities(proto_tree *tree, tvbuff_t *tvb, int offset);
+
+#ifdef __cplusplus
+}
+#endif /* __cplusplus */
 
 /*
  * Editor modelines

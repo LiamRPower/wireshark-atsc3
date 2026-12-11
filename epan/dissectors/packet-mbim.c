@@ -9,10 +9,10 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-/* Dissector based on MBIM specification 1.0 Errata-1
- * http://www.usb.org/developers/devclass_docs/MBIM10Errata1_073013.zip
+/* Dissector based on MBIM specification 1.0 Errata-1 and MBIM extended version 2.0
+ * https://www.usb.org/sites/default/files/MBIM10Errata1_073013.zip
  * http://compliance.usb.org/mbim/
- * http://www.usb.org/developers/docs/devclass_docs/MBIMMultiflow10.zip
+ * https://www.usb.org/sites/default/files/MBIMMultiflow10.zip
  *
  * https://docs.microsoft.com/en-us/windows-hardware/drivers/network/host-shutdown-device-service
  *
@@ -26,6 +26,12 @@
  * https://docs.microsoft.com/en-us/windows-hardware/drivers/network/mb-sar-platform-support
  *
  * https://docs.microsoft.com/en-us/windows-hardware/drivers/network/mb-low-level-uicc-access
+ * https://docs.microsoft.com/en-us/windows-hardware/drivers/network/mb-uicc-application-and-file-system-access
+ *
+ * https://learn.microsoft.com/en-us/windows-hardware/drivers/network/mb-nitz-support
+ *
+ * https://docs.microsoft.com/en-us/windows-hardware/drivers/network/mb-5g-data-class-support
+ * https://download.microsoft.com/download/8/3/a/83a64106-a1f4-4a03-811f-4dbef2e3bf7a/MBIM extensions for 5G.docx
  */
 
 #include "config.h"
@@ -37,777 +43,1083 @@
 #include <epan/reassemble.h>
 #include <epan/to_str.h>
 #include <epan/strutil.h>
+#include <epan/conversation.h>
+#include <epan/tfs.h>
+#include <epan/unit_strings.h>
+#include <epan/iana-info.h>
+#include <epan/exceptions.h>
+#include <wiretap/wtap.h>
+#include <wsutil/ws_padding_to.h>
 
 #include "packet-gsm_a_common.h"
 #include "packet-gsm_map.h"
 #include "packet-usb.h"
 #include "packet-mbim.h"
 
+
 void proto_register_mbim(void);
 void proto_reg_handoff_mbim(void);
 
 /* Initialize the protocol and registered fields */
-static int proto_mbim = -1;
-static int hf_mbim_control = -1;
-static int hf_mbim_header_message_type = -1;
-static int hf_mbim_header_message_length = -1;
-static int hf_mbim_header_transaction_id = -1;
-static int hf_mbim_fragment_total = -1;
-static int hf_mbim_fragment_current = -1;
-static int hf_mbim_max_ctrl_transfer = -1;
-static int hf_mbim_device_service_id = -1;
-static int hf_mbim_uuid_basic_connect_cid = -1;
-static int hf_mbim_uuid_sms_cid = -1;
-static int hf_mbim_uuid_ussd_cid = -1;
-static int hf_mbim_uuid_phonebook_cid = -1;
-static int hf_mbim_uuid_stk_cid = -1;
-static int hf_mbim_uuid_auth_cid = -1;
-static int hf_mbim_uuid_dss_cid = -1;
-static int hf_mbim_uuid_multicarrier_cid = -1;
-static int hf_mbim_uuid_ms_hostshutdown_cid = -1;
-static int hf_mbim_uuid_msfwid_cid = -1;
-static int hf_mbim_uuid_qmi_cid = -1;
-static int hf_mbim_uuid_intel_fwusvc_cid = -1;
-static int hf_mbim_uuid_intel_dptf_cid = -1;
-static int hf_mbim_uuid_intel_sar_cid = -1;
-static int hf_mbim_uuid_intel_act_cid = -1;
-static int hf_mbim_uuid_intel_trcsvc_cid = -1;
-static int hf_mbim_uuid_intel_nrtc_cid = -1;
-static int hf_mbim_uuid_intel_usb_profile_cid = -1;
-static int hf_mbim_uuid_intel_ciq_cid = -1;
-static int hf_mbim_uuid_atds_cid = -1;
-static int hf_mbim_uuid_multiflow_cid = -1;
-static int hf_mbim_uuid_basic_connect_extensions_cid = -1;
-static int hf_mbim_uuid_ms_sarcontrol_cid = -1;
-static int hf_mbim_uuid_ms_uicc_low_level_cid = -1;
-static int hf_mbim_cid = -1;
-static int hf_mbim_command_type = -1;
-static int hf_mbim_info_buffer_len = -1;
-static int hf_mbim_info_buffer = -1;
-static int hf_mbim_error_status_code = -1;
-static int hf_mbim_status = -1;
-static int hf_mbim_device_caps_info_device_type = -1;
-static int hf_mbim_device_caps_info_cellular_class = -1;
-static int hf_mbim_device_caps_info_voice_class = -1;
-static int hf_mbim_device_caps_info_sim_class = -1;
-static int hf_mbim_device_caps_info_sim_class_logical = -1;
-static int hf_mbim_device_caps_info_sim_class_removable = -1;
-static int hf_mbim_device_caps_info_data_class = -1;
-static int hf_mbim_data_class_gprs = -1;
-static int hf_mbim_data_class_edge = -1;
-static int hf_mbim_data_class_umts = -1;
-static int hf_mbim_data_class_hsdpa = -1;
-static int hf_mbim_data_class_hsupa = -1;
-static int hf_mbim_data_class_lte = -1;
-static int hf_mbim_data_class_reserved_gsm = -1;
-static int hf_mbim_data_class_1xrtt = -1;
-static int hf_mbim_data_class_1xevdo = -1;
-static int hf_mbim_data_class_1xevdoreva = -1;
-static int hf_mbim_data_class_1xevdv = -1;
-static int hf_mbim_data_class_3xrtt = -1;
-static int hf_mbim_data_class_1xevdorevb = -1;
-static int hf_mbim_data_class_umb = -1;
-static int hf_mbim_data_class_reserved_cdma = -1;
-static int hf_mbim_data_class_custom = -1;
-static int hf_mbim_device_caps_info_sms_caps = -1;
-static int hf_mbim_device_caps_info_sms_caps_pdu_receive = -1;
-static int hf_mbim_device_caps_info_sms_caps_pdu_send = -1;
-static int hf_mbim_device_caps_info_sms_caps_text_receive = -1;
-static int hf_mbim_device_caps_info_sms_caps_text_send = -1;
-static int hf_mbim_device_caps_info_control_caps = -1;
-static int hf_mbim_device_caps_info_control_caps_reg_manual = -1;
-static int hf_mbim_device_caps_info_control_caps_hw_radio_switch = -1;
-static int hf_mbim_device_caps_info_control_caps_cdma_mobile_ip = -1;
-static int hf_mbim_device_caps_info_control_caps_cdma_simple_ip = -1;
-static int hf_mbim_device_caps_info_control_caps_multi_carrier = -1;
-static int hf_mbim_device_caps_info_max_sessions = -1;
-static int hf_mbim_device_caps_info_custom_data_class_offset = -1;
-static int hf_mbim_device_caps_info_custom_data_class_size = -1;
-static int hf_mbim_device_caps_info_device_id_offset = -1;
-static int hf_mbim_device_caps_info_device_id_size = -1;
-static int hf_mbim_device_caps_info_fw_info_offset = -1;
-static int hf_mbim_device_caps_info_fw_info_size = -1;
-static int hf_mbim_device_caps_info_hw_info_offset = -1;
-static int hf_mbim_device_caps_info_hw_info_size = -1;
-static int hf_mbim_device_caps_info_custom_data_class = -1;
-static int hf_mbim_device_caps_info_device_id = -1;
-static int hf_mbim_device_caps_info_fw_info = -1;
-static int hf_mbim_device_caps_info_hw_info = -1;
-static int hf_mbim_device_caps_info_v2_executor_index = -1;
-static int hf_mbim_subscr_ready_status_ready_state = -1;
-static int hf_mbim_subscr_ready_status_susbcr_id_offset = -1;
-static int hf_mbim_subscr_ready_status_susbcr_id_size = -1;
-static int hf_mbim_subscr_ready_status_sim_icc_id_offset = -1;
-static int hf_mbim_subscr_ready_status_sim_icc_id_size = -1;
-static int hf_mbim_subscr_ready_status_ready_info = -1;
-static int hf_mbim_subscr_ready_status_elem_count = -1;
-static int hf_mbim_subscr_ready_status_tel_nb_offset = -1;
-static int hf_mbim_subscr_ready_status_tel_nb_size = -1;
-static int hf_mbim_subscr_ready_status_susbcr_id = -1;
-static int hf_mbim_subscr_ready_status_sim_icc_id = -1;
-static int hf_mbim_subscr_ready_status_tel_nb = -1;
-static int hf_mbim_radio_state_set = -1;
-static int hf_mbim_radio_state_hw_radio_state = -1;
-static int hf_mbim_radio_state_sw_radio_state = -1;
-static int hf_mbim_set_pin_pin_type = -1;
-static int hf_mbim_set_pin_pin_pin_operation = -1;
-static int hf_mbim_set_pin_pin_pin_offset = -1;
-static int hf_mbim_set_pin_pin_pin_size = -1;
-static int hf_mbim_set_pin_new_pin_offset = -1;
-static int hf_mbim_set_pin_new_pin_size = -1;
-static int hf_mbim_set_pin_pin = -1;
-static int hf_mbim_set_pin_new_pin = -1;
-static int hf_mbim_pin_info_pin_type = -1;
-static int hf_mbim_pin_info_pin_state = -1;
-static int hf_mbim_pin_info_remaining_attempts = -1;
-static int hf_mbim_pin_list_pin_mode = -1;
-static int hf_mbim_pin_list_pin_format = -1;
-static int hf_mbim_pin_list_pin_length_min = -1;
-static int hf_mbim_pin_list_pin_length_max = -1;
-static int hf_mbim_provider_state = -1;
-static int hf_mbim_provider_state_home = -1;
-static int hf_mbim_provider_state_forbidden = -1;
-static int hf_mbim_provider_state_preferred = -1;
-static int hf_mbim_provider_state_visible = -1;
-static int hf_mbim_provider_state_registered = -1;
-static int hf_mbim_provider_state_preferred_multicarrier = -1;
-static int hf_mbim_provider_provider_id_offset = -1;
-static int hf_mbim_provider_provider_id_size = -1;
-static int hf_mbim_provider_provider_name_offset = -1;
-static int hf_mbim_provider_provider_name_size = -1;
-static int hf_mbim_provider_cellular_class = -1;
-static int hf_mbim_provider_rssi = -1;
-static int hf_mbim_provider_error_rate = -1;
-static int hf_mbim_provider_provider_id = -1;
-static int hf_mbim_provider_provider_name = -1;
-static int hf_mbim_providers_elem_count = -1;
-static int hf_mbim_providers_provider_offset = -1;
-static int hf_mbim_providers_provider_size = -1;
-static int hf_mbim_visible_providers_req_action = -1;
-static int hf_mbim_set_register_state_provider_id_offset = -1;
-static int hf_mbim_set_register_state_provider_id_size = -1;
-static int hf_mbim_set_register_state_register_action = -1;
-static int hf_mbim_register_state_data_class = -1;
-static int hf_mbim_set_register_state_provider_id = -1;
-static int hf_mbim_registration_state_info_nw_error = -1;
-static int hf_mbim_registration_state_info_register_state = -1;
-static int hf_mbim_registration_state_info_register_mode = -1;
-static int hf_mbim_registration_state_info_available_data_classes = -1;
-static int hf_mbim_registration_state_info_current_cellular_class = -1;
-static int hf_mbim_registration_state_info_provider_id_offset = -1;
-static int hf_mbim_registration_state_info_provider_id_size = -1;
-static int hf_mbim_registration_state_info_provider_name_offset = -1;
-static int hf_mbim_registration_state_info_provider_name_size = -1;
-static int hf_mbim_registration_state_info_roaming_text_offset = -1;
-static int hf_mbim_registration_state_info_roaming_text_size = -1;
-static int hf_mbim_registration_state_info_registration_flags = -1;
-static int hf_mbim_registration_state_info_registration_flags_manual_selection_not_available = -1;
-static int hf_mbim_registration_state_info_registration_flags_packet_service_auto_attach = -1;
-static int hf_mbim_registration_state_info_provider_id = -1;
-static int hf_mbim_registration_state_info_provider_name = -1;
-static int hf_mbim_registration_state_info_roaming_text = -1;
-static int hf_mbim_set_packet_service_action = -1;
-static int hf_mbim_packet_service_info_nw_error = -1;
-static int hf_mbim_packet_service_info_packet_service_state = -1;
-static int hf_mbim_packet_service_info_highest_available_data_class = -1;
-static int hf_mbim_packet_service_info_uplink_speed = -1;
-static int hf_mbim_packet_service_info_downlink_speed = -1;
-static int hf_mbim_set_signal_state_signal_strength_interval = -1;
-static int hf_mbim_set_signal_state_rssi_threshold = -1;
-static int hf_mbim_set_signal_state_error_rate_threshold = -1;
-static int hf_mbim_signal_state_info_rssi = -1;
-static int hf_mbim_signal_state_info_error_rate = -1;
-static int hf_mbim_signal_state_info_signal_strength_interval = -1;
-static int hf_mbim_signal_state_info_rssi_threshold = -1;
-static int hf_mbim_signal_state_info_error_rate_threshold = -1;
-static int hf_mbim_context_type = -1;
-static int hf_mbim_set_connect_session_id = -1;
-static int hf_mbim_set_connect_activation_command = -1;
-static int hf_mbim_set_connect_access_string_offset = -1;
-static int hf_mbim_set_connect_access_string_size = -1;
-static int hf_mbim_set_connect_user_name_offset = -1;
-static int hf_mbim_set_connect_user_name_size = -1;
-static int hf_mbim_set_connect_password_offset = -1;
-static int hf_mbim_set_connect_password_size = -1;
-static int hf_mbim_set_connect_compression = -1;
-static int hf_mbim_set_connect_auth_protocol = -1;
-static int hf_mbim_set_connect_ip_type = -1;
-static int hf_mbim_set_connect_access_string = -1;
-static int hf_mbim_set_connect_user_name = -1;
-static int hf_mbim_set_connect_password = -1;
-static int hf_mbim_connect_info_session_id = -1;
-static int hf_mbim_connect_info_activation_state = -1;
-static int hf_mbim_connect_info_voice_call_state = -1;
-static int hf_mbim_connect_info_ip_type = -1;
-static int hf_mbim_connect_info_nw_error = -1;
-static int hf_mbim_context_context_id = -1;
-static int hf_mbim_context_access_string_offset = -1;
-static int hf_mbim_context_access_string_size = -1;
-static int hf_mbim_context_user_name_offset = -1;
-static int hf_mbim_context_user_name_size = -1;
-static int hf_mbim_context_password_offset = -1;
-static int hf_mbim_context_password_size = -1;
-static int hf_mbim_context_compression = -1;
-static int hf_mbim_context_auth_protocol = -1;
-static int hf_mbim_context_provider_id_offset = -1;
-static int hf_mbim_context_provider_id_size = -1;
-static int hf_mbim_context_provider_id = -1;
-static int hf_mbim_context_access_string = -1;
-static int hf_mbim_context_user_name = -1;
-static int hf_mbim_context_password = -1;
-static int hf_mbim_provisioned_contexts_info_elem_count = -1;
-static int hf_mbim_provisioned_contexts_info_provisioned_context_offset = -1;
-static int hf_mbim_provisioned_contexts_info_provisioned_context_size = -1;
-static int hf_mbim_set_service_activation_data_buffer = -1;
-static int hf_mbim_service_activation_info_nw_error = -1;
-static int hf_mbim_service_activation_info_data_buffer = -1;
-static int hf_mbim_ipv4_element_on_link_prefix_length = -1;
-static int hf_mbim_ipv4_element_ipv4_address = -1;
-static int hf_mbim_ipv6_element_on_link_prefix_length = -1;
-static int hf_mbim_ipv6_element_ipv6_address = -1;
-static int hf_mbim_ip_configuration_info_session_id = -1;
-static int hf_mbim_ip_configuration_info_ipv4_configuration_available = -1;
-static int hf_mbim_ip_configuration_info_ipv4_configuration_available_address = -1;
-static int hf_mbim_ip_configuration_info_ipv4_configuration_available_gateway = -1;
-static int hf_mbim_ip_configuration_info_ipv4_configuration_available_dns = -1;
-static int hf_mbim_ip_configuration_info_ipv4_configuration_available_mtu = -1;
-static int hf_mbim_ip_configuration_info_ipv6_configuration_available = -1;
-static int hf_mbim_ip_configuration_info_ipv6_configuration_available_address = -1;
-static int hf_mbim_ip_configuration_info_ipv6_configuration_available_gateway = -1;
-static int hf_mbim_ip_configuration_info_ipv6_configuration_available_dns = -1;
-static int hf_mbim_ip_configuration_info_ipv6_configuration_available_mtu = -1;
-static int hf_mbim_ip_configuration_info_ipv4_address_count = -1;
-static int hf_mbim_ip_configuration_info_ipv4_address_offset = -1;
-static int hf_mbim_ip_configuration_info_ipv6_address_count = -1;
-static int hf_mbim_ip_configuration_info_ipv6_address_offset = -1;
-static int hf_mbim_ip_configuration_info_ipv4_gateway_offset = -1;
-static int hf_mbim_ip_configuration_info_ipv6_gateway_offset = -1;
-static int hf_mbim_ip_configuration_info_ipv4_dns_count = -1;
-static int hf_mbim_ip_configuration_info_ipv4_dns_offset = -1;
-static int hf_mbim_ip_configuration_info_ipv6_dns_count = -1;
-static int hf_mbim_ip_configuration_info_ipv6_dns_offset = -1;
-static int hf_mbim_ip_configuration_info_ipv4_mtu = -1;
-static int hf_mbim_ip_configuration_info_ipv6_mtu = -1;
-static int hf_mbim_ip_configuration_info_ipv4_gateway = -1;
-static int hf_mbim_ip_configuration_info_ipv6_gateway = -1;
-static int hf_mbim_ip_configuration_info_ipv4_dns = -1;
-static int hf_mbim_ip_configuration_info_ipv6_dns = -1;
-static int hf_mbim_device_service_element_device_service_id = -1;
-static int hf_mbim_device_service_element_dss_payload = -1;
-static int hf_mbim_device_service_element_dss_payload_host_device = -1;
-static int hf_mbim_device_service_element_dss_payload_device_host = -1;
-static int hf_mbim_device_service_element_max_dss_instances = -1;
-static int hf_mbim_device_service_element_cid_count = -1;
-static int hf_mbim_device_service_element_cid = -1;
-static int hf_mbim_device_services_info_device_services_count = -1;
-static int hf_mbim_device_services_info_max_dss_sessions = -1;
-static int hf_mbim_device_services_info_device_services_offset = -1;
-static int hf_mbim_device_services_info_device_services_size = -1;
-static int hf_mbim_event_entry_device_service_id = -1;
-static int hf_mbim_event_entry_cid_count = -1;
-static int hf_mbim_event_entry_cid = -1;
-static int hf_mbim_device_service_subscribe_element_count = -1;
-static int hf_mbim_device_service_subscribe_device_service_offset = -1;
-static int hf_mbim_device_service_subscribe_device_service_size = -1;
-static int hf_mbim_packet_statistics_info_in_discards = -1;
-static int hf_mbim_packet_statistics_info_in_errors = -1;
-static int hf_mbim_packet_statistics_info_in_octets = -1;
-static int hf_mbim_packet_statistics_info_in_packets = -1;
-static int hf_mbim_packet_statistics_info_out_octets = -1;
-static int hf_mbim_packet_statistics_info_out_packets = -1;
-static int hf_mbim_packet_statistics_info_out_errors = -1;
-static int hf_mbim_packet_statistics_info_out_discards = -1;
-static int hf_mbim_network_idle_hint_state = -1;
-static int hf_mbim_emergency_mode_info_emergency_mode = -1;
-static int hf_mbim_single_packet_filter_filter_size = -1;
-static int hf_mbim_single_packet_filter_packet_filter_offset = -1;
-static int hf_mbim_single_packet_filter_packet_mask_offset = -1;
-static int hf_mbim_single_packet_filter_packet_filter = -1;
-static int hf_mbim_single_packet_filter_packet_mask = -1;
-static int hf_mbim_packet_filters_session_id = -1;
-static int hf_mbim_packet_filters_packet_filters_count = -1;
-static int hf_mbim_packet_filters_packet_filters_packet_filter_offset = -1;
-static int hf_mbim_packet_filters_packet_filters_packet_filter_size = -1;
-static int hf_mbim_set_sms_configuration_format = -1;
-static int hf_mbim_set_sms_configuration_sc_address_offset = -1;
-static int hf_mbim_set_sms_configuration_sc_address_size = -1;
-static int hf_mbim_set_sms_configuration_sc_address = -1;
-static int hf_mbim_sms_configuration_info_sms_storage_state = -1;
-static int hf_mbim_sms_configuration_info_format = -1;
-static int hf_mbim_sms_configuration_info_max_messages = -1;
-static int hf_mbim_sms_configuration_info_cdma_short_message_size = -1;
-static int hf_mbim_sms_configuration_info_sc_address_offset = -1;
-static int hf_mbim_sms_configuration_info_sc_address_size = -1;
-static int hf_mbim_sms_configuration_info_sc_address = -1;
-static int hf_mbim_sms_pdu_record_message_index = -1;
-static int hf_mbim_sms_pdu_record_message_status = -1;
-static int hf_mbim_sms_pdu_record_pdu_data_offset = -1;
-static int hf_mbim_sms_pdu_record_pdu_data_size = -1;
-static int hf_mbim_sms_pdu_record_pdu_data = -1;
-static int hf_mbim_sms_pdu_record_pdu_data_sc_address_size = -1;
-static int hf_mbim_sms_cdma_record_message_index = -1;
-static int hf_mbim_sms_cdma_record_message_status = -1;
-static int hf_mbim_sms_cdma_record_address_offset = -1;
-static int hf_mbim_sms_cdma_record_address_size = -1;
-static int hf_mbim_sms_cdma_record_timestamp_offset = -1;
-static int hf_mbim_sms_cdma_record_timestamp_size = -1;
-static int hf_mbim_sms_cdma_record_encoding_id = -1;
-static int hf_mbim_sms_cdma_record_language_id = -1;
-static int hf_mbim_sms_cdma_record_encoded_message_offset = -1;
-static int hf_mbim_sms_cdma_record_size_in_bytes = -1;
-static int hf_mbim_sms_cdma_record_size_in_characters = -1;
-static int hf_mbim_sms_cdma_record_address = -1;
-static int hf_mbim_sms_cdma_record_timestamp = -1;
-static int hf_mbim_sms_cdma_record_encoded_message = -1;
-static int hf_mbim_sms_cdma_record_encoded_message_text = -1;
-static int hf_mbim_sms_read_req_format = -1;
-static int hf_mbim_sms_read_req_flag = -1;
-static int hf_mbim_sms_read_req_message_index = -1;
-static int hf_mbim_sms_read_info_format = -1;
-static int hf_mbim_sms_read_info_element_count = -1;
-static int hf_mbim_sms_read_info_sms_offset = -1;
-static int hf_mbim_sms_read_info_sms_size = -1;
-static int hf_mbim_sms_send_pdu_pdu_data_offset = -1;
-static int hf_mbim_sms_send_pdu_pdu_data_size = -1;
-static int hf_mbim_sms_send_pdu_pdu_data = -1;
-static int hf_mbim_sms_send_pdu_pdu_data_sc_address_size = -1;
-static int hf_mbim_sms_send_cdma_encoding_id = -1;
-static int hf_mbim_sms_send_cdma_language_id = -1;
-static int hf_mbim_sms_send_cdma_address_offset = -1;
-static int hf_mbim_sms_send_cdma_address_size = -1;
-static int hf_mbim_sms_send_cdma_encoded_message_offset = -1;
-static int hf_mbim_sms_send_cdma_size_in_bytes = -1;
-static int hf_mbim_sms_send_cdma_size_in_characters = -1;
-static int hf_mbim_sms_send_cdma_address = -1;
-static int hf_mbim_sms_send_cdma_encoded_message = -1;
-static int hf_mbim_sms_send_cdma_encoded_message_text = -1;
-static int hf_mbim_set_sms_send_format = -1;
-static int hf_mbim_sms_send_info_message_reference = -1;
-static int hf_mbim_set_sms_delete_flag = -1;
-static int hf_mbim_set_sms_delete_message_index = -1;
-static int hf_mbim_sms_status_info_flags = -1;
-static int hf_mbim_sms_status_info_flags_message_store_full = -1;
-static int hf_mbim_sms_status_info_flags_new_message = -1;
-static int hf_mbim_sms_status_info_message_index = -1;
-static int hf_mbim_set_ussd_ussd_action = -1;
-static int hf_mbim_set_ussd_ussd_data_coding_scheme = -1;
-static int hf_mbim_set_ussd_ussd_payload_offset = -1;
-static int hf_mbim_set_ussd_ussd_payload_length = -1;
-static int hf_mbim_set_ussd_ussd_payload = -1;
-static int hf_mbim_set_ussd_ussd_payload_text = -1;
-static int hf_mbim_ussd_info_ussd_response = -1;
-static int hf_mbim_ussd_info_ussd_session_state = -1;
-static int hf_mbim_ussd_info_ussd_data_coding_scheme = -1;
-static int hf_mbim_ussd_info_ussd_payload_offset = -1;
-static int hf_mbim_ussd_info_ussd_payload_length = -1;
-static int hf_mbim_ussd_info_ussd_payload = -1;
-static int hf_mbim_ussd_info_ussd_payload_text = -1;
-static int hf_mbim_phonebook_configuration_info_phonebook_state = -1;
-static int hf_mbim_phonebook_configuration_info_total_nb_of_entries = -1;
-static int hf_mbim_phonebook_configuration_info_used_entries = -1;
-static int hf_mbim_phonebook_configuration_info_max_number_length = -1;
-static int hf_mbim_phonebook_configuration_info_max_name_length = -1;
-static int hf_mbim_phonebook_entry_entry_index = -1;
-static int hf_mbim_phonebook_entry_number_offset = -1;
-static int hf_mbim_phonebook_entry_number_length = -1;
-static int hf_mbim_phonebook_entry_name_offset = -1;
-static int hf_mbim_phonebook_entry_name_length = -1;
-static int hf_mbim_phonebook_entry_number = -1;
-static int hf_mbim_phonebook_entry_name = -1;
-static int hf_mbim_phonebook_read_req_filter_flag = -1;
-static int hf_mbim_phonebook_read_req_filter_message_index = -1;
-static int hf_mbim_phonebook_read_info_element_count = -1;
-static int hf_mbim_phonebook_read_info_phonebook_offset = -1;
-static int hf_mbim_phonebook_read_info_phonebook_size = -1;
-static int hf_mbim_set_phonebook_delete_filter_flag = -1;
-static int hf_mbim_set_phonebook_delete_filter_message_index = -1;
-static int hf_mbim_set_phonebook_write_save_flag = -1;
-static int hf_mbim_set_phonebook_write_save_index = -1;
-static int hf_mbim_set_phonebook_write_number_offset = -1;
-static int hf_mbim_set_phonebook_write_number_length = -1;
-static int hf_mbim_set_phonebook_write_name_offset = -1;
-static int hf_mbim_set_phonebook_write_name_length = -1;
-static int hf_mbim_set_phonebook_write_number = -1;
-static int hf_mbim_set_phonebook_write_name = -1;
-static int hf_mbim_set_stk_pac_pac_host_control = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_refresh = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_more_time = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_poll_interval = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_polling_off = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_set_up_evt_list = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_set_up_call = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_send_ss = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_send_ussd = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_send_short_msg = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_send_dtmf = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_launch_browser = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_geo_loc_req = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_play_tone = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_display_text = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_get_inkey = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_get_input = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_select_item = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_set_up_menu = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_prov_local_info = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_timer_management = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_set_up_idle_mode_text = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_perform_card_apdu = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_power_on_card = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_power_off_card = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_get_reader_status = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_run_at_cmd = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_lang_notif = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_open_channel = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_close_channel = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_receive_data = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_send_data = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_get_channel_status = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_service_search = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_get_service_info = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_declare_service = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_set_frames = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_get_frames_status = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_retrieve_multimedia_msg = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_submit_multimedia_msg = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_display_multimedia_msg = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_activate = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_contactless_state_changed = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_cmd_container = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_encapsulated_session_ctrl = -1;
-static int hf_mbim_set_stk_pac_pac_host_control_end_proact_session = -1;
-static int hf_mbim_stk_pac_info_pac_support = -1;
-static int hf_mbim_stk_pac_info_pac_support_refresh = -1;
-static int hf_mbim_stk_pac_info_pac_support_more_time = -1;
-static int hf_mbim_stk_pac_info_pac_support_poll_interval = -1;
-static int hf_mbim_stk_pac_info_pac_support_polling_off = -1;
-static int hf_mbim_stk_pac_info_pac_support_set_up_evt_list = -1;
-static int hf_mbim_stk_pac_info_pac_support_set_up_call = -1;
-static int hf_mbim_stk_pac_info_pac_support_send_ss = -1;
-static int hf_mbim_stk_pac_info_pac_support_send_ussd = -1;
-static int hf_mbim_stk_pac_info_pac_support_send_short_msg = -1;
-static int hf_mbim_stk_pac_info_pac_support_send_dtmf = -1;
-static int hf_mbim_stk_pac_info_pac_support_launch_browser = -1;
-static int hf_mbim_stk_pac_info_pac_support_geo_loc_req = -1;
-static int hf_mbim_stk_pac_info_pac_support_play_tone = -1;
-static int hf_mbim_stk_pac_info_pac_support_display_text = -1;
-static int hf_mbim_stk_pac_info_pac_support_get_inkey = -1;
-static int hf_mbim_stk_pac_info_pac_support_get_input = -1;
-static int hf_mbim_stk_pac_info_pac_support_select_item = -1;
-static int hf_mbim_stk_pac_info_pac_support_set_up_menu = -1;
-static int hf_mbim_stk_pac_info_pac_support_prov_local_info = -1;
-static int hf_mbim_stk_pac_info_pac_support_timer_management = -1;
-static int hf_mbim_stk_pac_info_pac_support_set_up_idle_mode_text = -1;
-static int hf_mbim_stk_pac_info_pac_support_perform_card_apdu = -1;
-static int hf_mbim_stk_pac_info_pac_support_power_on_card = -1;
-static int hf_mbim_stk_pac_info_pac_support_power_off_card = -1;
-static int hf_mbim_stk_pac_info_pac_support_get_reader_status = -1;
-static int hf_mbim_stk_pac_info_pac_support_run_at_cmd = -1;
-static int hf_mbim_stk_pac_info_pac_support_lang_notif = -1;
-static int hf_mbim_stk_pac_info_pac_support_open_channel = -1;
-static int hf_mbim_stk_pac_info_pac_support_close_channel = -1;
-static int hf_mbim_stk_pac_info_pac_support_receive_data = -1;
-static int hf_mbim_stk_pac_info_pac_support_send_data = -1;
-static int hf_mbim_stk_pac_info_pac_support_get_channel_status = -1;
-static int hf_mbim_stk_pac_info_pac_support_service_search = -1;
-static int hf_mbim_stk_pac_info_pac_support_get_service_info = -1;
-static int hf_mbim_stk_pac_info_pac_support_declare_service = -1;
-static int hf_mbim_stk_pac_info_pac_support_set_frames = -1;
-static int hf_mbim_stk_pac_info_pac_support_get_frames_status = -1;
-static int hf_mbim_stk_pac_info_pac_support_retrieve_multimedia_msg = -1;
-static int hf_mbim_stk_pac_info_pac_support_submit_multimedia_msg = -1;
-static int hf_mbim_stk_pac_info_pac_support_display_multimedia_msg = -1;
-static int hf_mbim_stk_pac_info_pac_support_activate = -1;
-static int hf_mbim_stk_pac_info_pac_support_contactless_state_changed = -1;
-static int hf_mbim_stk_pac_info_pac_support_cmd_container = -1;
-static int hf_mbim_stk_pac_info_pac_support_encapsulated_session_ctrl = -1;
-static int hf_mbim_stk_pac_info_pac_support_end_proact_session = -1;
-static int hf_mbim_stk_pac_pac_type = -1;
-static int hf_mbim_stk_pac_pac = -1;
-static int hf_mbim_set_stk_terminal_response_response_length = -1;
-static int hf_mbim_set_stk_terminal_response_data_buffer = -1;
-static int hf_mbim_stk_terminal_response_info_result_data_string_offset = -1;
-static int hf_mbim_stk_terminal_response_info_result_data_string_length = -1;
-static int hf_mbim_stk_terminal_response_info_status_word = -1;
-static int hf_mbim_stk_terminal_response_info_result_data_string = -1;
-static int hf_mbim_set_stk_envelope_data_buffer = -1;
-static int hf_mbim_stk_envelope_info_envelope_support = -1;
-static int hf_mbim_aka_auth_req_rand = -1;
-static int hf_mbim_aka_auth_req_autn = -1;
-static int hf_mbim_aka_auth_info_res = -1;
-static int hf_mbim_aka_auth_info_res_length = -1;
-static int hf_mbim_aka_auth_info_ik = -1;
-static int hf_mbim_aka_auth_info_ck = -1;
-static int hf_mbim_aka_auth_info_auts = -1;
-static int hf_mbim_akap_auth_req_rand = -1;
-static int hf_mbim_akap_auth_req_autn = -1;
-static int hf_mbim_akap_auth_req_network_name_offset = -1;
-static int hf_mbim_akap_auth_req_network_name_length = -1;
-static int hf_mbim_akap_auth_req_network_name = -1;
-static int hf_mbim_akap_auth_info_res = -1;
-static int hf_mbim_akap_auth_info_res_length = -1;
-static int hf_mbim_akap_auth_info_ik = -1;
-static int hf_mbim_akap_auth_info_ck = -1;
-static int hf_mbim_akap_auth_info_auts = -1;
-static int hf_mbim_sim_auth_req_rand1 = -1;
-static int hf_mbim_sim_auth_req_rand2 = -1;
-static int hf_mbim_sim_auth_req_rand3 = -1;
-static int hf_mbim_sim_auth_req_n = -1;
-static int hf_mbim_sim_auth_info_sres1 = -1;
-static int hf_mbim_sim_auth_info_kc1 = -1;
-static int hf_mbim_sim_auth_info_sres2 = -1;
-static int hf_mbim_sim_auth_info_kc2 = -1;
-static int hf_mbim_sim_auth_info_sres3 = -1;
-static int hf_mbim_sim_auth_info_kc3 = -1;
-static int hf_mbim_sim_auth_info_n = -1;
-static int hf_mbim_set_dss_connect_device_service_id = -1;
-static int hf_mbim_set_dss_connect_dss_session_id = -1;
-static int hf_mbim_set_dss_connect_dss_link_state = -1;
-static int hf_mbim_multicarrier_capabilities_info_capabilities = -1;
-static int hf_mbim_multicarrier_capabilities_info_capabilities_static_scan = -1;
-static int hf_mbim_multicarrier_capabilities_info_capabilities_fw_requires_reboot = -1;
-static int hf_mbim_location_info_country = -1;
-static int hf_mbim_multicarrier_current_cid_list_req_uuid = -1;
-static int hf_mbim_multicarrier_current_cid_list_info_cid_count = -1;
-static int hf_mbim_multicarrier_current_cid_list_info_cid = -1;
-static int hf_mbim_msfwid_firmwareid_info_firmware_id = -1;
-static int hf_mbim_qmi_buffer = -1;
-static int hf_mbim_thermal_config_enable = -1;
-static int hf_mbim_thermal_config_temp_sensor_id = -1;
-static int hf_mbim_thermal_config_alarm_id = -1;
-static int hf_mbim_thermal_config_threshold_value = -1;
-static int hf_mbim_thermal_config_hyst_value = -1;
-static int hf_mbim_thermal_config_sampling_period = -1;
-static int hf_mbim_query_thermal_state_temp_sensor_id = -1;
-static int hf_mbim_thermal_state_info_current_temp_value = -1;
-static int hf_mbim_thermal_state_info_enable = -1;
-static int hf_mbim_thermal_state_info_temp_sensor_id = -1;
-static int hf_mbim_thermal_state_info_alarm_id = -1;
-static int hf_mbim_thermal_state_info_threshold_value = -1;
-static int hf_mbim_thermal_state_info_hyst_value = -1;
-static int hf_mbim_thermal_state_info_sampling_period = -1;
-static int hf_mbim_sar_config_sar_status = -1;
-static int hf_mbim_sar_config_level = -1;
-static int hf_mbim_adpclk_activate_state = -1;
-static int hf_mbim_adpclk_freq_info_elem_count = -1;
-static int hf_mbim_adpclk_freq_info_adpclk_freq_value_offset = -1;
-static int hf_mbim_adpclk_freq_info_adpclk_freq_value_size = -1;
-static int hf_mbim_adpclk_freq_info_adpclk_freq_value_center_freq = -1;
-static int hf_mbim_adpclk_freq_info_adpclk_freq_value_freq_spread = -1;
-static int hf_mbim_adpclk_freq_info_adpclk_freq_value_noise_power = -1;
-static int hf_mbim_adpclk_freq_info_adpclk_freq_value_rssi = -1;
-static int hf_mbim_adpclk_freq_info_adpclk_freq_value_connect_status = -1;
-static int hf_mbim_trace_config_config = -1;
-static int hf_mbim_nrtc_app_info_period = -1;
-static int hf_mbim_nrtc_app_info_duration = -1;
-static int hf_mbim_nrtcws_config_mode = -1;
-static int hf_mbim_nrtcws_config_wlan_active = -1;
-static int hf_mbim_nrtcws_config_wlan_safe_rx = -1;
-static int hf_mbim_nrtcws_config_wlan_bandwidth = -1;
-static int hf_mbim_nrtcws_config_bt_active = -1;
-static int hf_mbim_nrtcws_config_bt_safe_rx = -1;
-static int hf_mbim_nrtcws_info_lte_active = -1;
-static int hf_mbim_nrtcws_info_wlan_safe_rx_min = -1;
-static int hf_mbim_nrtcws_info_wlan_safe_rx_max = -1;
-static int hf_mbim_nrtcws_info_bt_safe_rx_min = -1;
-static int hf_mbim_nrtcws_info_bt_safe_rx_max = -1;
-static int hf_mbim_nrtcws_info_lte_sps_period = -1;
-static int hf_mbim_nrtcws_info_lte_sps_duration = -1;
-static int hf_mbim_nrtcws_info_lte_sps_initial_offset = -1;
-static int hf_mbim_usbprofile_cmd_length = -1;
-static int hf_mbim_usbprofile_cmd_buffer = -1;
-static int hf_mbim_usbprofile_rsp_length = -1;
-static int hf_mbim_usbprofile_rsp_buffer = -1;
-static int hf_mbim_ciq_set_mode = -1;
-static int hf_mbim_ciq_set_debug_info_size = -1;
-static int hf_mbim_ciq_set_debug_info = -1;
-static int hf_mbim_ciq_info_mode = -1;
-static int hf_mbim_atds_signal_info_rssi = -1;
-static int hf_mbim_atds_signal_info_ber = -1;
-static int hf_mbim_atds_signal_info_rscp = -1;
-static int hf_mbim_atds_signal_info_ecno = -1;
-static int hf_mbim_atds_signal_info_rsrq = -1;
-static int hf_mbim_atds_signal_info_rsrp = -1;
-static int hf_mbim_atds_signal_info_rssnr = -1;
-static int hf_mbim_atds_location_info_lac = -1;
-static int hf_mbim_atds_location_info_tac = -1;
-static int hf_mbim_atds_location_info_cellid = -1;
-static int hf_mbim_atds_operator_provider_id_offset = -1;
-static int hf_mbim_atds_operator_provider_id_size = -1;
-static int hf_mbim_atds_operator_provider_state = -1;
-static int hf_mbim_atds_operator_provider_name_offset = -1;
-static int hf_mbim_atds_operator_provider_name_size = -1;
-static int hf_mbim_atds_operator_plmn_mode = -1;
-static int hf_mbim_atds_operator_rssi = -1;
-static int hf_mbim_atds_operator_error_rate = -1;
-static int hf_mbim_atds_operator_provider_id = -1;
-static int hf_mbim_atds_operator_provider_name = -1;
-static int hf_mbim_atds_operators_elem_count = -1;
-static int hf_mbim_atds_operators_operator_offset = -1;
-static int hf_mbim_atds_operators_operator_size = -1;
-static int hf_mbim_atds_rat_info_mode = -1;
-static int hf_mbim_atds_projection_table_type = -1;
-static int hf_mbim_atds_projection_table_bar5min = -1;
-static int hf_mbim_atds_projection_table_a5 = -1;
-static int hf_mbim_atds_projection_table_b5 = -1;
-static int hf_mbim_atds_projection_table_bar4min = -1;
-static int hf_mbim_atds_projection_table_a4 = -1;
-static int hf_mbim_atds_projection_table_b4 = -1;
-static int hf_mbim_atds_projection_table_bar3min = -1;
-static int hf_mbim_atds_projection_table_a3 = -1;
-static int hf_mbim_atds_projection_table_b3 = -1;
-static int hf_mbim_atds_projection_table_bar2min = -1;
-static int hf_mbim_atds_projection_table_a2 = -1;
-static int hf_mbim_atds_projection_table_b2 = -1;
-static int hf_mbim_atds_projection_table_bar1min = -1;
-static int hf_mbim_atds_projection_table_a1 = -1;
-static int hf_mbim_atds_projection_table_b1 = -1;
-static int hf_mbim_atds_projection_table_bar0min = -1;
-static int hf_mbim_atds_projection_table_a0 = -1;
-static int hf_mbim_atds_projection_table_b0 = -1;
-static int hf_mbim_atds_projection_tables_elem_count = -1;
-static int hf_mbim_atds_projection_tables_projection_table_offset = -1;
-static int hf_mbim_atds_projection_tables_projection_table_size = -1;
-static int hf_mbim_multiflow_caps_info_control_caps = -1;
-static int hf_mbim_multiflow_caps_info_control_caps_uplink = -1;
-static int hf_mbim_multiflow_caps_info_control_caps_downlink = -1;
-static int hf_mbim_set_multiflow_state_state = -1;
-static int hf_mbim_multiflow_state_info_state = -1;
-static int hf_mbim_multiflow_tft_info_session_id = -1;
-static int hf_mbim_multiflow_tft_info_elem_count = -1;
-static int hf_mbim_multiflow_tft_info_tft_list_offset = -1;
-static int hf_mbim_multiflow_tft_info_tft_list_size = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_operation = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_ip_type = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_enable = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_roaming = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_media_type = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_source = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_access_string = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_access_string_offset = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_access_string_size = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_user_name = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_user_name_offset = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_user_name_size = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_password = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_password_offset = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_password_size = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_compression = -1;
-static int hf_mbim_set_ms_provisioned_context_v2_auth_protocol = -1;
-static int hf_mbim_ms_provisioned_context_info_v2_elem_count = -1;
-static int hf_mbim_ms_provisioned_context_info_v2_list_offset = -1;
-static int hf_mbim_ms_provisioned_context_info_v2_list_size = -1;
-static int hf_mbim_ms_provisioned_context_info_v2_context_id = -1;
-static int hf_mbim_ms_network_blacklist_info_blacklist_state = -1;
-static int hf_mbim_ms_network_blacklist_state_sim_provider_actuated = -1;
-static int hf_mbim_ms_network_blacklist_state_network_provider_actuated = -1;
-static int hf_mbim_ms_network_blacklist_info_elem_count = -1;
-static int hf_mbim_ms_network_blacklist_info_list_offset = -1;
-static int hf_mbim_ms_network_blacklist_info_list_size = -1;
-static int hf_mbim_ms_network_blacklist_provider_mcc = -1;
-static int hf_mbim_ms_network_blacklist_provider_mnc = -1;
-static int hf_mbim_ms_network_blacklist_provider_type = -1;
-static int hf_mbim_sys_caps_info_number_of_executors = -1;
-static int hf_mbim_sys_caps_info_number_of_slots = -1;
-static int hf_mbim_sys_caps_info_concurrency = -1;
-static int hf_mbim_sys_caps_info_modem_id = -1;
-static int hf_mbim_ms_device_slot_mapping_info_map_count = -1;
-static int hf_mbim_ms_device_slot_mapping_info_map_offset = -1;
-static int hf_mbim_ms_device_slot_mapping_info_map_size = -1;
-static int hf_mbim_ms_device_slot_mapping_info_executor_slot_index = -1;
-static int hf_mbim_ms_slot_info_req_slot_index = -1;
-static int hf_mbim_ms_slot_info_slot_index = -1;
-static int hf_mbim_ms_slot_info_state = -1;
-static int hf_mbim_ms_atr_info_atr_offset = -1;
-static int hf_mbim_ms_atr_info_atr_size = -1;
-static int hf_mbim_fragmented_payload = -1;
-static int hf_mbim_request_in = -1;
-static int hf_mbim_response_in = -1;
-static int hf_mbim_descriptor = -1;
-static int hf_mbim_descriptor_version = -1;
-static int hf_mbim_descriptor_max_control_message = -1;
-static int hf_mbim_descriptor_number_filters = -1;
-static int hf_mbim_descriptor_max_filter_size = -1;
-static int hf_mbim_descriptor_max_segment_size = -1;
-static int hf_mbim_descriptor_network_capabilities = -1;
-static int hf_mbim_descriptor_network_capabilities_max_datagram_size = -1;
-static int hf_mbim_descriptor_network_capabilities_ntb_input_size = -1;
-static int hf_mbim_descriptor_extended_version = -1;
-static int hf_mbim_descriptor_max_outstanding_command_messages = -1;
-static int hf_mbim_descriptor_mtu = -1;
-static int hf_mbim_bulk = -1;
-static int hf_mbim_bulk_nth_signature = -1;
-static int hf_mbim_bulk_nth_header_length = -1;
-static int hf_mbim_bulk_nth_sequence_number = -1;
-static int hf_mbim_bulk_nth_block_length = -1;
-static int hf_mbim_bulk_nth_block_length_32 = -1;
-static int hf_mbim_bulk_nth_ndp_index = -1;
-static int hf_mbim_bulk_nth_ndp_index_32 = -1;
-static int hf_mbim_bulk_ndp_signature = -1;
-static int hf_mbim_bulk_ndp_signature_ips_session_id = -1;
-static int hf_mbim_bulk_ndp_signature_ipc_session_id = -1;
-static int hf_mbim_bulk_ndp_signature_dss_session_id = -1;
-static int hf_mbim_bulk_ndp_signature_dsc_session_id = -1;
-static int hf_mbim_bulk_ndp_length = -1;
-static int hf_mbim_bulk_ndp_next_ndp_index = -1;
-static int hf_mbim_bulk_ndp_next_ndp_index_32 = -1;
-static int hf_mbim_bulk_ndp_reserved = -1;
-static int hf_mbim_bulk_ndp_reserved2 = -1;
-static int hf_mbim_bulk_ndp_datagram_index = -1;
-static int hf_mbim_bulk_ndp_datagram_index_32 = -1;
-static int hf_mbim_bulk_ndp_datagram_length = -1;
-static int hf_mbim_bulk_ndp_datagram_length_32 = -1;
-static int hf_mbim_bulk_ndp_datagram = -1;
-static int hf_mbim_bulk_ndp_nb_datagrams = -1;
-static int hf_mbim_bulk_total_nb_datagrams = -1;
-static int hf_mbim_bulk_ndp_ctrl = -1;
-static int hf_mbim_bulk_ndp_ctrl_message_type = -1;
-static int hf_mbim_bulk_ndp_ctrl_message_length = -1;
-static int hf_mbim_bulk_ndp_ctrl_multiflow_status = -1;
-static int hf_mbim_bulk_ndp_ctrl_multiflow_watermark = -1;
-static int hf_mbim_bulk_ndp_ctrl_message_payload = -1;
-static int hf_mbim_fragments = -1;
-static int hf_mbim_fragment = -1;
-static int hf_mbim_fragment_overlap = -1;
-static int hf_mbim_fragment_overlap_conflict = -1;
-static int hf_mbim_fragment_multiple_tails = -1;
-static int hf_mbim_fragment_too_long_fragment = -1;
-static int hf_mbim_fragment_error = -1;
-static int hf_mbim_fragment_count = -1;
-static int hf_mbim_reassembled_in = -1;
-static int hf_mbim_reassembled_length = -1;
-static int hf_mbim_reassembled_data = -1;
+static int proto_mbim;
+static int hf_mbim_control;
+static int hf_mbim_header_message_type;
+static int hf_mbim_header_message_length;
+static int hf_mbim_header_transaction_id;
+static int hf_mbim_fragment_total;
+static int hf_mbim_fragment_current;
+static int hf_mbim_max_ctrl_transfer;
+static int hf_mbim_device_service_id;
+static int hf_mbim_uuid_basic_connect_cid;
+static int hf_mbim_uuid_sms_cid;
+static int hf_mbim_uuid_ussd_cid;
+static int hf_mbim_uuid_phonebook_cid;
+static int hf_mbim_uuid_stk_cid;
+static int hf_mbim_uuid_auth_cid;
+static int hf_mbim_uuid_dss_cid;
+static int hf_mbim_uuid_multicarrier_cid;
+static int hf_mbim_uuid_ms_hostshutdown_cid;
+static int hf_mbim_uuid_msfwid_cid;
+static int hf_mbim_uuid_qmi_cid;
+static int hf_mbim_uuid_intel_fwusvc_cid;
+static int hf_mbim_uuid_intel_dptf_cid;
+static int hf_mbim_uuid_intel_sar_cid;
+static int hf_mbim_uuid_intel_act_cid;
+static int hf_mbim_uuid_intel_trcsvc_cid;
+static int hf_mbim_uuid_intel_nrtc_cid;
+static int hf_mbim_uuid_intel_usb_profile_cid;
+static int hf_mbim_uuid_intel_ciq_cid;
+static int hf_mbim_uuid_atds_cid;
+static int hf_mbim_uuid_multiflow_cid;
+static int hf_mbim_uuid_basic_connect_extensions_cid;
+static int hf_mbim_uuid_ms_sarcontrol_cid;
+static int hf_mbim_uuid_ms_uicc_low_level_cid;
+static int hf_mbim_uuid_ms_voice_extensions_cid;
+static int hf_mbim_cid;
+static int hf_mbim_command_type;
+static int hf_mbim_info_buffer_len;
+static int hf_mbim_info_buffer;
+static int hf_mbim_error_status_code;
+static int hf_mbim_status;
+static int hf_mbim_tlv_ie_type;
+static int hf_mbim_tlv_ie_reserved;
+static int hf_mbim_tlv_ie_padding_length;
+static int hf_mbim_tlv_ie_data_length;
+static int hf_mbim_tlv_ie_unnamed_data;
+static int hf_mbim_tlv_ie_data_wchar_str;
+static int hf_mbim_tlv_ie_data_int32;
+static int hf_mbim_tlv_ie_data_guid;
+static int hf_mbim_tlv_ie_padding;
+static int hf_mbim_ms_ursp_tc_length;
+static int hf_mbim_ms_ursp_precedence;
+static int hf_mbim_ms_ursp_tc_type;
+static int hf_mbim_ms_ursp_tc_os_id;
+static int hf_mbim_ms_ursp_tc_dnn;
+static int hf_mbim_ms_ursp_tc_fqdn;
+static int hf_mbim_ms_ursp_tc_ipv4;
+static int hf_mbim_ms_ursp_tc_ipv4_mask;
+static int hf_mbim_ms_ursp_tc_ipv6;
+static int hf_mbim_ms_ursp_tc_ipv6_prefix_length;
+static int hf_mbim_ms_ursp_tc_proto_id;
+static int hf_mbim_ms_ursp_tc_port;
+static int hf_mbim_ms_ursp_tc_port_range_low;
+static int hf_mbim_ms_ursp_tc_port_range_high;
+static int hf_mbim_ms_ursp_tc_app_id;
+static int hf_mbim_ms_ursp_tc_byte_value;
+static int hf_mbim_ms_ursp_tc_capability;
+static int hf_mbim_ms_ursp_tc_connection_capability_flag_ims;
+static int hf_mbim_ms_ursp_tc_connection_capability_flag_mms;
+static int hf_mbim_ms_ursp_tc_connection_capability_flag_supl;
+static int hf_mbim_ms_ursp_tc_connection_capability_flag_internet;
+static int hf_mbim_ms_snssai_length;
+static int hf_mbim_ms_snssai_slice_service_type;
+static int hf_mbim_ms_snssai_slice_differentiator;
+static int hf_mbim_ms_snssai_mapped_slice_service_type;
+static int hf_mbim_ms_snssai_mapped_slice_differentiator;
+static int hf_mbim_ms_rej_snssai_cause;
+static int hf_mbim_ms_pre_dflt_nssai_info_access_type;
+static int hf_mbim_device_caps_info_device_type;
+static int hf_mbim_device_caps_info_cellular_class;
+static int hf_mbim_cellular_class_gsm;
+static int hf_mbim_cellular_class_cdma;
+static int hf_mbim_device_caps_info_voice_class;
+static int hf_mbim_device_caps_info_sim_class;
+static int hf_mbim_device_caps_info_sim_class_logical;
+static int hf_mbim_device_caps_info_sim_class_removable;
+static int hf_mbim_device_caps_info_data_class;
+static int hf_mbim_data_class_gprs;
+static int hf_mbim_data_class_edge;
+static int hf_mbim_data_class_umts;
+static int hf_mbim_data_class_hsdpa;
+static int hf_mbim_data_class_hsupa;
+static int hf_mbim_data_class_lte;
+static int hf_mbim_data_class_5g;
+static int hf_mbim_data_class_reserved_gsm;
+static int hf_mbim_data_class_1xrtt;
+static int hf_mbim_data_class_1xevdo;
+static int hf_mbim_data_class_1xevdoreva;
+static int hf_mbim_data_class_1xevdv;
+static int hf_mbim_data_class_3xrtt;
+static int hf_mbim_data_class_1xevdorevb;
+static int hf_mbim_data_class_umb;
+static int hf_mbim_data_class_reserved_cdma;
+static int hf_mbim_data_class_custom;
+static int hf_mbim_device_caps_info_sms_caps;
+static int hf_mbim_device_caps_info_sms_caps_pdu_receive;
+static int hf_mbim_device_caps_info_sms_caps_pdu_send;
+static int hf_mbim_device_caps_info_sms_caps_text_receive;
+static int hf_mbim_device_caps_info_sms_caps_text_send;
+static int hf_mbim_device_caps_info_control_caps;
+static int hf_mbim_device_caps_info_control_caps_reg_manual;
+static int hf_mbim_device_caps_info_control_caps_hw_radio_switch;
+static int hf_mbim_device_caps_info_control_caps_cdma_mobile_ip;
+static int hf_mbim_device_caps_info_control_caps_cdma_simple_ip;
+static int hf_mbim_device_caps_info_control_caps_multi_carrier;
+static int hf_mbim_device_caps_info_control_caps_esim;
+static int hf_mbim_device_caps_info_control_caps_ue_policy_route_selection;
+static int hf_mbim_device_caps_info_control_caps_sim_hot_swap_capable;
+static int hf_mbim_device_caps_info_control_caps_use_ursp_rule_on_epc_capable;
+static int hf_mbim_device_caps_info_data_subclass;
+static int hf_mbim_data_subclass_5gendc;
+static int hf_mbim_data_subclass_5gnr;
+static int hf_mbim_data_subclass_5gnedc;
+static int hf_mbim_data_subclass_5gelte;
+static int hf_mbim_data_subclass_5gngendc;
+static int hf_mbim_device_caps_info_max_sessions;
+static int hf_mbim_device_caps_info_wcdma_band_class;
+static int hf_mbim_device_caps_info_custom_data_class_offset;
+static int hf_mbim_device_caps_info_custom_data_class_size;
+static int hf_mbim_device_caps_info_device_id_offset;
+static int hf_mbim_device_caps_info_device_id_size;
+static int hf_mbim_device_caps_info_fw_info_offset;
+static int hf_mbim_device_caps_info_fw_info_size;
+static int hf_mbim_device_caps_info_hw_info_offset;
+static int hf_mbim_device_caps_info_hw_info_size;
+static int hf_mbim_device_caps_info_custom_data_class;
+static int hf_mbim_device_caps_info_device_id;
+static int hf_mbim_device_caps_info_fw_info;
+static int hf_mbim_device_caps_info_hw_info;
+static int hf_mbim_device_caps_info_v2_executor_index;
+static int hf_mbim_subscr_ready_status_ready_state;
+static int hf_mbim_subscr_ready_status_flags;
+static int hf_mbim_subscr_ready_status_flag_esim;
+static int hf_mbim_subscr_ready_status_flag_sim_removability_known;
+static int hf_mbim_subscr_ready_status_flag_sim_removable;
+static int hf_mbim_subscr_ready_status_flag_sim_slot_active;
+static int hf_mbim_subscr_ready_status_susbcr_id_offset;
+static int hf_mbim_subscr_ready_status_susbcr_id_size;
+static int hf_mbim_subscr_ready_status_sim_icc_id_offset;
+static int hf_mbim_subscr_ready_status_sim_icc_id_size;
+static int hf_mbim_subscr_ready_status_ready_info;
+static int hf_mbim_subscr_ready_status_elem_count;
+static int hf_mbim_subscr_ready_status_tel_nb_offset;
+static int hf_mbim_subscr_ready_status_tel_nb_size;
+static int hf_mbim_subscr_ready_status_susbcr_id;
+static int hf_mbim_subscr_ready_status_sim_icc_id;
+static int hf_mbim_subscr_ready_status_tel_nb;
+static int hf_mbim_radio_state_set;
+static int hf_mbim_radio_state_hw_radio_state;
+static int hf_mbim_radio_state_sw_radio_state;
+static int hf_mbim_set_pin_pin_type;
+static int hf_mbim_set_pin_pin_pin_operation;
+static int hf_mbim_set_pin_pin_pin_offset;
+static int hf_mbim_set_pin_pin_pin_size;
+static int hf_mbim_set_pin_new_pin_offset;
+static int hf_mbim_set_pin_new_pin_size;
+static int hf_mbim_set_pin_pin;
+static int hf_mbim_set_pin_new_pin;
+static int hf_mbim_pin_info_pin_type;
+static int hf_mbim_pin_info_pin_state;
+static int hf_mbim_pin_info_remaining_attempts;
+static int hf_mbim_pin_list_pin_mode;
+static int hf_mbim_pin_list_pin_format;
+static int hf_mbim_pin_list_pin_length_min;
+static int hf_mbim_pin_list_pin_length_max;
+static int hf_mbim_provider_state;
+static int hf_mbim_provider_state_home;
+static int hf_mbim_provider_state_forbidden;
+static int hf_mbim_provider_state_preferred;
+static int hf_mbim_provider_state_visible;
+static int hf_mbim_provider_state_registered;
+static int hf_mbim_provider_state_preferred_multicarrier;
+static int hf_mbim_provider_provider_id_offset;
+static int hf_mbim_provider_provider_id_size;
+static int hf_mbim_provider_provider_name_offset;
+static int hf_mbim_provider_provider_name_size;
+static int hf_mbim_provider_cellular_class;
+static int hf_mbim_provider_rssi;
+static int hf_mbim_provider_error_rate;
+static int hf_mbim_provider_provider_id;
+static int hf_mbim_provider_provider_name;
+static int hf_mbim_providers_elem_count;
+static int hf_mbim_providers_provider_offset;
+static int hf_mbim_providers_provider_size;
+static int hf_mbim_visible_providers_req_action;
+static int hf_mbim_set_register_state_provider_id_offset;
+static int hf_mbim_set_register_state_provider_id_size;
+static int hf_mbim_set_register_state_register_action;
+static int hf_mbim_register_state_data_class;
+static int hf_mbim_set_register_state_provider_id;
+static int hf_mbim_registration_state_info_nw_error;
+static int hf_mbim_registration_state_info_register_state;
+static int hf_mbim_registration_state_info_register_mode;
+static int hf_mbim_registration_state_info_available_data_classes;
+static int hf_mbim_registration_state_info_current_cellular_class;
+static int hf_mbim_registration_state_info_provider_id_offset;
+static int hf_mbim_registration_state_info_provider_id_size;
+static int hf_mbim_registration_state_info_provider_name_offset;
+static int hf_mbim_registration_state_info_provider_name_size;
+static int hf_mbim_registration_state_info_roaming_text_offset;
+static int hf_mbim_registration_state_info_roaming_text_size;
+static int hf_mbim_registration_state_info_registration_flags;
+static int hf_mbim_registration_state_info_registration_flags_manual_selection_not_available;
+static int hf_mbim_registration_state_info_registration_flags_packet_service_auto_attach;
+static int hf_mbim_registration_state_info_preferred_data_class;
+static int hf_mbim_registration_state_info_provider_id;
+static int hf_mbim_registration_state_info_provider_name;
+static int hf_mbim_registration_state_info_roaming_text;
+static int hf_mbim_set_packet_service_action;
+static int hf_mbim_ms_plmn_mcc;
+static int hf_mbim_ms_plmn_mnc;
+static int hf_mbim_ms_tai_tac;
+static int hf_mbim_ms_tai_list_type;
+static int hf_mbim_ms_tai_list_single_plmn_tac_element;
+static int hf_mbim_ms_tai_list_multi_plmn_tai_element;
+static int hf_mbim_packet_service_info_nw_error;
+static int hf_mbim_packet_service_info_packet_service_state;
+static int hf_mbim_packet_service_info_highest_available_data_class;
+static int hf_mbim_packet_service_info_current_data_class;
+static int hf_mbim_packet_service_info_uplink_speed;
+static int hf_mbim_packet_service_info_downlink_speed;
+static int hf_mbim_packet_service_info_frequency_range;
+static int hf_mbim_packet_service_info_data_subclass;
+static int hf_mbim_set_signal_state_signal_strength_interval;
+static int hf_mbim_set_signal_state_rssi_threshold;
+static int hf_mbim_set_signal_state_error_rate_threshold;
+static int hf_mbim_signal_state_element_rsrp;
+static int hf_mbim_signal_state_element_snr;
+static int hf_mbim_signal_state_element_rsrp_threshold;
+static int hf_mbim_signal_state_element_snr_threshold;
+static int hf_mbim_signal_state_element_system_type;
+static int hf_mbim_signal_state_info_rssi;
+static int hf_mbim_signal_state_info_error_rate;
+static int hf_mbim_signal_state_info_signal_strength_interval;
+static int hf_mbim_signal_state_info_rssi_threshold;
+static int hf_mbim_signal_state_info_error_rate_threshold;
+static int hf_mbim_signal_state_info_rsrp_snr_offset;
+static int hf_mbim_signal_state_info_rsrp_snr_size;
+static int hf_mbim_signal_state_info_elem_count;
+static int hf_mbim_context_type;
+static int hf_mbim_set_connect_session_id;
+static int hf_mbim_set_connect_activation_command;
+static int hf_mbim_set_connect_activation_option;
+static int hf_mbim_set_connect_access_string_offset;
+static int hf_mbim_set_connect_access_string_size;
+static int hf_mbim_set_connect_user_name_offset;
+static int hf_mbim_set_connect_user_name_size;
+static int hf_mbim_set_connect_password_offset;
+static int hf_mbim_set_connect_password_size;
+static int hf_mbim_set_connect_compression;
+static int hf_mbim_set_connect_auth_protocol;
+static int hf_mbim_set_connect_ip_type;
+static int hf_mbim_set_connect_access_string;
+static int hf_mbim_set_connect_user_name;
+static int hf_mbim_set_connect_password;
+static int hf_mbim_set_connect_media_preference;
+static int hf_mbim_connect_info_session_id;
+static int hf_mbim_connect_info_activation_state;
+static int hf_mbim_connect_info_voice_call_state;
+static int hf_mbim_connect_info_ip_type;
+static int hf_mbim_connect_info_nw_error;
+static int hf_mbim_connect_info_access_media;
+static int hf_mbim_context_context_id;
+static int hf_mbim_context_access_string_offset;
+static int hf_mbim_context_access_string_size;
+static int hf_mbim_context_user_name_offset;
+static int hf_mbim_context_user_name_size;
+static int hf_mbim_context_password_offset;
+static int hf_mbim_context_password_size;
+static int hf_mbim_context_compression;
+static int hf_mbim_context_auth_protocol;
+static int hf_mbim_context_provider_id_offset;
+static int hf_mbim_context_provider_id_size;
+static int hf_mbim_context_provider_id;
+static int hf_mbim_context_access_string;
+static int hf_mbim_context_user_name;
+static int hf_mbim_context_password;
+static int hf_mbim_provisioned_contexts_info_elem_count;
+static int hf_mbim_provisioned_contexts_info_provisioned_context_offset;
+static int hf_mbim_provisioned_contexts_info_provisioned_context_size;
+static int hf_mbim_set_service_activation_data_buffer;
+static int hf_mbim_service_activation_info_nw_error;
+static int hf_mbim_service_activation_info_data_buffer;
+static int hf_mbim_ipv4_element_on_link_prefix_length;
+static int hf_mbim_ipv4_element_ipv4_address;
+static int hf_mbim_ipv6_element_on_link_prefix_length;
+static int hf_mbim_ipv6_element_ipv6_address;
+static int hf_mbim_ip_configuration_info_session_id;
+static int hf_mbim_ip_configuration_info_ipv4_configuration_available;
+static int hf_mbim_ip_configuration_info_ipv4_configuration_available_address;
+static int hf_mbim_ip_configuration_info_ipv4_configuration_available_gateway;
+static int hf_mbim_ip_configuration_info_ipv4_configuration_available_dns;
+static int hf_mbim_ip_configuration_info_ipv4_configuration_available_mtu;
+static int hf_mbim_ip_configuration_info_ipv6_configuration_available;
+static int hf_mbim_ip_configuration_info_ipv6_configuration_available_address;
+static int hf_mbim_ip_configuration_info_ipv6_configuration_available_gateway;
+static int hf_mbim_ip_configuration_info_ipv6_configuration_available_dns;
+static int hf_mbim_ip_configuration_info_ipv6_configuration_available_mtu;
+static int hf_mbim_ip_configuration_info_ipv4_address_count;
+static int hf_mbim_ip_configuration_info_ipv4_address_offset;
+static int hf_mbim_ip_configuration_info_ipv6_address_count;
+static int hf_mbim_ip_configuration_info_ipv6_address_offset;
+static int hf_mbim_ip_configuration_info_ipv4_gateway_offset;
+static int hf_mbim_ip_configuration_info_ipv6_gateway_offset;
+static int hf_mbim_ip_configuration_info_ipv4_dns_count;
+static int hf_mbim_ip_configuration_info_ipv4_dns_offset;
+static int hf_mbim_ip_configuration_info_ipv6_dns_count;
+static int hf_mbim_ip_configuration_info_ipv6_dns_offset;
+static int hf_mbim_ip_configuration_info_ipv4_mtu;
+static int hf_mbim_ip_configuration_info_ipv6_mtu;
+static int hf_mbim_ip_configuration_info_ipv4_gateway;
+static int hf_mbim_ip_configuration_info_ipv6_gateway;
+static int hf_mbim_ip_configuration_info_ipv4_dns;
+static int hf_mbim_ip_configuration_info_ipv6_dns;
+static int hf_mbim_device_service_element_device_service_id;
+static int hf_mbim_device_service_element_dss_payload;
+static int hf_mbim_device_service_element_dss_payload_host_device;
+static int hf_mbim_device_service_element_dss_payload_device_host;
+static int hf_mbim_device_service_element_max_dss_instances;
+static int hf_mbim_device_service_element_cid_count;
+static int hf_mbim_device_service_element_cid;
+static int hf_mbim_device_services_info_device_services_count;
+static int hf_mbim_device_services_info_max_dss_sessions;
+static int hf_mbim_device_services_info_device_services_offset;
+static int hf_mbim_device_services_info_device_services_size;
+static int hf_mbim_event_entry_device_service_id;
+static int hf_mbim_event_entry_cid_count;
+static int hf_mbim_event_entry_cid;
+static int hf_mbim_device_service_subscribe_element_count;
+static int hf_mbim_device_service_subscribe_device_service_offset;
+static int hf_mbim_device_service_subscribe_device_service_size;
+static int hf_mbim_packet_statistics_info_in_discards;
+static int hf_mbim_packet_statistics_info_in_errors;
+static int hf_mbim_packet_statistics_info_in_octets;
+static int hf_mbim_packet_statistics_info_in_packets;
+static int hf_mbim_packet_statistics_info_out_octets;
+static int hf_mbim_packet_statistics_info_out_packets;
+static int hf_mbim_packet_statistics_info_out_errors;
+static int hf_mbim_packet_statistics_info_out_discards;
+static int hf_mbim_network_idle_hint_state;
+static int hf_mbim_emergency_mode_info_emergency_mode;
+static int hf_mbim_single_packet_filter_filter_size;
+static int hf_mbim_single_packet_filter_packet_filter_offset;
+static int hf_mbim_single_packet_filter_packet_mask_offset;
+static int hf_mbim_single_packet_filter_filter_id;
+static int hf_mbim_single_packet_filter_packet_filter;
+static int hf_mbim_single_packet_filter_packet_mask;
+static int hf_mbim_packet_filters_session_id;
+static int hf_mbim_packet_filters_packet_filters_count;
+static int hf_mbim_packet_filters_packet_filters_packet_filter_offset;
+static int hf_mbim_packet_filters_packet_filters_packet_filter_size;
+static int hf_mbim_set_sms_configuration_format;
+static int hf_mbim_set_sms_configuration_sc_address_offset;
+static int hf_mbim_set_sms_configuration_sc_address_size;
+static int hf_mbim_set_sms_configuration_sc_address;
+static int hf_mbim_sms_configuration_info_sms_storage_state;
+static int hf_mbim_sms_configuration_info_format;
+static int hf_mbim_sms_configuration_info_max_messages;
+static int hf_mbim_sms_configuration_info_cdma_short_message_size;
+static int hf_mbim_sms_configuration_info_sc_address_offset;
+static int hf_mbim_sms_configuration_info_sc_address_size;
+static int hf_mbim_sms_configuration_info_sc_address;
+static int hf_mbim_sms_pdu_record_message_index;
+static int hf_mbim_sms_pdu_record_message_status;
+static int hf_mbim_sms_pdu_record_pdu_data_offset;
+static int hf_mbim_sms_pdu_record_pdu_data_size;
+static int hf_mbim_sms_pdu_record_pdu_data;
+static int hf_mbim_sms_pdu_record_pdu_data_sc_address_size;
+static int hf_mbim_sms_cdma_record_message_index;
+static int hf_mbim_sms_cdma_record_message_status;
+static int hf_mbim_sms_cdma_record_address_offset;
+static int hf_mbim_sms_cdma_record_address_size;
+static int hf_mbim_sms_cdma_record_timestamp_offset;
+static int hf_mbim_sms_cdma_record_timestamp_size;
+static int hf_mbim_sms_cdma_record_encoding_id;
+static int hf_mbim_sms_cdma_record_language_id;
+static int hf_mbim_sms_cdma_record_encoded_message_offset;
+static int hf_mbim_sms_cdma_record_size_in_bytes;
+static int hf_mbim_sms_cdma_record_size_in_characters;
+static int hf_mbim_sms_cdma_record_address;
+static int hf_mbim_sms_cdma_record_timestamp;
+static int hf_mbim_sms_cdma_record_encoded_message;
+static int hf_mbim_sms_cdma_record_encoded_message_text;
+static int hf_mbim_sms_read_req_format;
+static int hf_mbim_sms_read_req_flag;
+static int hf_mbim_sms_read_req_message_index;
+static int hf_mbim_sms_read_info_format;
+static int hf_mbim_sms_read_info_element_count;
+static int hf_mbim_sms_read_info_sms_offset;
+static int hf_mbim_sms_read_info_sms_size;
+static int hf_mbim_sms_send_pdu_pdu_data_offset;
+static int hf_mbim_sms_send_pdu_pdu_data_size;
+static int hf_mbim_sms_send_pdu_pdu_data;
+static int hf_mbim_sms_send_pdu_pdu_data_sc_address_size;
+static int hf_mbim_sms_send_cdma_encoding_id;
+static int hf_mbim_sms_send_cdma_language_id;
+static int hf_mbim_sms_send_cdma_address_offset;
+static int hf_mbim_sms_send_cdma_address_size;
+static int hf_mbim_sms_send_cdma_encoded_message_offset;
+static int hf_mbim_sms_send_cdma_size_in_bytes;
+static int hf_mbim_sms_send_cdma_size_in_characters;
+static int hf_mbim_sms_send_cdma_address;
+static int hf_mbim_sms_send_cdma_encoded_message;
+static int hf_mbim_sms_send_cdma_encoded_message_text;
+static int hf_mbim_set_sms_send_format;
+static int hf_mbim_sms_send_info_message_reference;
+static int hf_mbim_set_sms_delete_flag;
+static int hf_mbim_set_sms_delete_message_index;
+static int hf_mbim_sms_status_info_flags;
+static int hf_mbim_sms_status_info_flags_message_store_full;
+static int hf_mbim_sms_status_info_flags_new_message;
+static int hf_mbim_sms_status_info_message_index;
+static int hf_mbim_set_ussd_ussd_action;
+static int hf_mbim_set_ussd_ussd_data_coding_scheme;
+static int hf_mbim_set_ussd_ussd_payload_offset;
+static int hf_mbim_set_ussd_ussd_payload_length;
+static int hf_mbim_set_ussd_ussd_payload;
+static int hf_mbim_set_ussd_ussd_payload_text;
+static int hf_mbim_ussd_info_ussd_response;
+static int hf_mbim_ussd_info_ussd_session_state;
+static int hf_mbim_ussd_info_ussd_data_coding_scheme;
+static int hf_mbim_ussd_info_ussd_payload_offset;
+static int hf_mbim_ussd_info_ussd_payload_length;
+static int hf_mbim_ussd_info_ussd_payload;
+static int hf_mbim_ussd_info_ussd_payload_text;
+static int hf_mbim_phonebook_configuration_info_phonebook_state;
+static int hf_mbim_phonebook_configuration_info_total_nb_of_entries;
+static int hf_mbim_phonebook_configuration_info_used_entries;
+static int hf_mbim_phonebook_configuration_info_max_number_length;
+static int hf_mbim_phonebook_configuration_info_max_name_length;
+static int hf_mbim_phonebook_entry_entry_index;
+static int hf_mbim_phonebook_entry_number_offset;
+static int hf_mbim_phonebook_entry_number_length;
+static int hf_mbim_phonebook_entry_name_offset;
+static int hf_mbim_phonebook_entry_name_length;
+static int hf_mbim_phonebook_entry_number;
+static int hf_mbim_phonebook_entry_name;
+static int hf_mbim_phonebook_read_req_filter_flag;
+static int hf_mbim_phonebook_read_req_filter_message_index;
+static int hf_mbim_phonebook_read_info_element_count;
+static int hf_mbim_phonebook_read_info_phonebook_offset;
+static int hf_mbim_phonebook_read_info_phonebook_size;
+static int hf_mbim_set_phonebook_delete_filter_flag;
+static int hf_mbim_set_phonebook_delete_filter_message_index;
+static int hf_mbim_set_phonebook_write_save_flag;
+static int hf_mbim_set_phonebook_write_save_index;
+static int hf_mbim_set_phonebook_write_number_offset;
+static int hf_mbim_set_phonebook_write_number_length;
+static int hf_mbim_set_phonebook_write_name_offset;
+static int hf_mbim_set_phonebook_write_name_length;
+static int hf_mbim_set_phonebook_write_number;
+static int hf_mbim_set_phonebook_write_name;
+static int hf_mbim_set_stk_pac_pac_host_control;
+static int hf_mbim_set_stk_pac_pac_host_control_refresh;
+static int hf_mbim_set_stk_pac_pac_host_control_more_time;
+static int hf_mbim_set_stk_pac_pac_host_control_poll_interval;
+static int hf_mbim_set_stk_pac_pac_host_control_polling_off;
+static int hf_mbim_set_stk_pac_pac_host_control_set_up_evt_list;
+static int hf_mbim_set_stk_pac_pac_host_control_set_up_call;
+static int hf_mbim_set_stk_pac_pac_host_control_send_ss;
+static int hf_mbim_set_stk_pac_pac_host_control_send_ussd;
+static int hf_mbim_set_stk_pac_pac_host_control_send_short_msg;
+static int hf_mbim_set_stk_pac_pac_host_control_send_dtmf;
+static int hf_mbim_set_stk_pac_pac_host_control_launch_browser;
+static int hf_mbim_set_stk_pac_pac_host_control_geo_loc_req;
+static int hf_mbim_set_stk_pac_pac_host_control_play_tone;
+static int hf_mbim_set_stk_pac_pac_host_control_display_text;
+static int hf_mbim_set_stk_pac_pac_host_control_get_inkey;
+static int hf_mbim_set_stk_pac_pac_host_control_get_input;
+static int hf_mbim_set_stk_pac_pac_host_control_select_item;
+static int hf_mbim_set_stk_pac_pac_host_control_set_up_menu;
+static int hf_mbim_set_stk_pac_pac_host_control_prov_local_info;
+static int hf_mbim_set_stk_pac_pac_host_control_timer_management;
+static int hf_mbim_set_stk_pac_pac_host_control_set_up_idle_mode_text;
+static int hf_mbim_set_stk_pac_pac_host_control_perform_card_apdu;
+static int hf_mbim_set_stk_pac_pac_host_control_power_on_card;
+static int hf_mbim_set_stk_pac_pac_host_control_power_off_card;
+static int hf_mbim_set_stk_pac_pac_host_control_get_reader_status;
+static int hf_mbim_set_stk_pac_pac_host_control_run_at_cmd;
+static int hf_mbim_set_stk_pac_pac_host_control_lang_notif;
+static int hf_mbim_set_stk_pac_pac_host_control_open_channel;
+static int hf_mbim_set_stk_pac_pac_host_control_close_channel;
+static int hf_mbim_set_stk_pac_pac_host_control_receive_data;
+static int hf_mbim_set_stk_pac_pac_host_control_send_data;
+static int hf_mbim_set_stk_pac_pac_host_control_get_channel_status;
+static int hf_mbim_set_stk_pac_pac_host_control_service_search;
+static int hf_mbim_set_stk_pac_pac_host_control_get_service_info;
+static int hf_mbim_set_stk_pac_pac_host_control_declare_service;
+static int hf_mbim_set_stk_pac_pac_host_control_set_frames;
+static int hf_mbim_set_stk_pac_pac_host_control_get_frames_status;
+static int hf_mbim_set_stk_pac_pac_host_control_retrieve_multimedia_msg;
+static int hf_mbim_set_stk_pac_pac_host_control_submit_multimedia_msg;
+static int hf_mbim_set_stk_pac_pac_host_control_display_multimedia_msg;
+static int hf_mbim_set_stk_pac_pac_host_control_activate;
+static int hf_mbim_set_stk_pac_pac_host_control_contactless_state_changed;
+static int hf_mbim_set_stk_pac_pac_host_control_cmd_container;
+static int hf_mbim_set_stk_pac_pac_host_control_encapsulated_session_ctrl;
+static int hf_mbim_set_stk_pac_pac_host_control_end_proact_session;
+static int hf_mbim_stk_pac_info_pac_support;
+static int hf_mbim_stk_pac_info_pac_support_refresh;
+static int hf_mbim_stk_pac_info_pac_support_more_time;
+static int hf_mbim_stk_pac_info_pac_support_poll_interval;
+static int hf_mbim_stk_pac_info_pac_support_polling_off;
+static int hf_mbim_stk_pac_info_pac_support_set_up_evt_list;
+static int hf_mbim_stk_pac_info_pac_support_set_up_call;
+static int hf_mbim_stk_pac_info_pac_support_send_ss;
+static int hf_mbim_stk_pac_info_pac_support_send_ussd;
+static int hf_mbim_stk_pac_info_pac_support_send_short_msg;
+static int hf_mbim_stk_pac_info_pac_support_send_dtmf;
+static int hf_mbim_stk_pac_info_pac_support_launch_browser;
+static int hf_mbim_stk_pac_info_pac_support_geo_loc_req;
+static int hf_mbim_stk_pac_info_pac_support_play_tone;
+static int hf_mbim_stk_pac_info_pac_support_display_text;
+static int hf_mbim_stk_pac_info_pac_support_get_inkey;
+static int hf_mbim_stk_pac_info_pac_support_get_input;
+static int hf_mbim_stk_pac_info_pac_support_select_item;
+static int hf_mbim_stk_pac_info_pac_support_set_up_menu;
+static int hf_mbim_stk_pac_info_pac_support_prov_local_info;
+static int hf_mbim_stk_pac_info_pac_support_timer_management;
+static int hf_mbim_stk_pac_info_pac_support_set_up_idle_mode_text;
+static int hf_mbim_stk_pac_info_pac_support_perform_card_apdu;
+static int hf_mbim_stk_pac_info_pac_support_power_on_card;
+static int hf_mbim_stk_pac_info_pac_support_power_off_card;
+static int hf_mbim_stk_pac_info_pac_support_get_reader_status;
+static int hf_mbim_stk_pac_info_pac_support_run_at_cmd;
+static int hf_mbim_stk_pac_info_pac_support_lang_notif;
+static int hf_mbim_stk_pac_info_pac_support_open_channel;
+static int hf_mbim_stk_pac_info_pac_support_close_channel;
+static int hf_mbim_stk_pac_info_pac_support_receive_data;
+static int hf_mbim_stk_pac_info_pac_support_send_data;
+static int hf_mbim_stk_pac_info_pac_support_get_channel_status;
+static int hf_mbim_stk_pac_info_pac_support_service_search;
+static int hf_mbim_stk_pac_info_pac_support_get_service_info;
+static int hf_mbim_stk_pac_info_pac_support_declare_service;
+static int hf_mbim_stk_pac_info_pac_support_set_frames;
+static int hf_mbim_stk_pac_info_pac_support_get_frames_status;
+static int hf_mbim_stk_pac_info_pac_support_retrieve_multimedia_msg;
+static int hf_mbim_stk_pac_info_pac_support_submit_multimedia_msg;
+static int hf_mbim_stk_pac_info_pac_support_display_multimedia_msg;
+static int hf_mbim_stk_pac_info_pac_support_activate;
+static int hf_mbim_stk_pac_info_pac_support_contactless_state_changed;
+static int hf_mbim_stk_pac_info_pac_support_cmd_container;
+static int hf_mbim_stk_pac_info_pac_support_encapsulated_session_ctrl;
+static int hf_mbim_stk_pac_info_pac_support_end_proact_session;
+static int hf_mbim_stk_pac_pac_type;
+static int hf_mbim_stk_pac_pac;
+static int hf_mbim_set_stk_terminal_response_response_length;
+static int hf_mbim_set_stk_terminal_response_data_buffer;
+static int hf_mbim_stk_terminal_response_info_result_data_string_offset;
+static int hf_mbim_stk_terminal_response_info_result_data_string_length;
+static int hf_mbim_stk_terminal_response_info_status_word;
+static int hf_mbim_stk_terminal_response_info_result_data_string;
+static int hf_mbim_set_stk_envelope_data_buffer;
+static int hf_mbim_stk_envelope_info_envelope_support;
+static int hf_mbim_aka_auth_req_rand;
+static int hf_mbim_aka_auth_req_autn;
+static int hf_mbim_aka_auth_info_res;
+static int hf_mbim_aka_auth_info_res_length;
+static int hf_mbim_aka_auth_info_ik;
+static int hf_mbim_aka_auth_info_ck;
+static int hf_mbim_aka_auth_info_auts;
+static int hf_mbim_akap_auth_req_rand;
+static int hf_mbim_akap_auth_req_autn;
+static int hf_mbim_akap_auth_req_network_name_offset;
+static int hf_mbim_akap_auth_req_network_name_length;
+static int hf_mbim_akap_auth_req_network_name;
+static int hf_mbim_akap_auth_info_res;
+static int hf_mbim_akap_auth_info_res_length;
+static int hf_mbim_akap_auth_info_ik;
+static int hf_mbim_akap_auth_info_ck;
+static int hf_mbim_akap_auth_info_auts;
+static int hf_mbim_sim_auth_req_rand1;
+static int hf_mbim_sim_auth_req_rand2;
+static int hf_mbim_sim_auth_req_rand3;
+static int hf_mbim_sim_auth_req_n;
+static int hf_mbim_sim_auth_info_sres1;
+static int hf_mbim_sim_auth_info_kc1;
+static int hf_mbim_sim_auth_info_sres2;
+static int hf_mbim_sim_auth_info_kc2;
+static int hf_mbim_sim_auth_info_sres3;
+static int hf_mbim_sim_auth_info_kc3;
+static int hf_mbim_sim_auth_info_n;
+static int hf_mbim_set_dss_connect_device_service_id;
+static int hf_mbim_set_dss_connect_dss_session_id;
+static int hf_mbim_set_dss_connect_dss_link_state;
+static int hf_mbim_multicarrier_capabilities_info_capabilities;
+static int hf_mbim_multicarrier_capabilities_info_capabilities_static_scan;
+static int hf_mbim_multicarrier_capabilities_info_capabilities_fw_requires_reboot;
+static int hf_mbim_location_info_country;
+static int hf_mbim_multicarrier_current_cid_list_req_uuid;
+static int hf_mbim_multicarrier_current_cid_list_info_cid_count;
+static int hf_mbim_multicarrier_current_cid_list_info_cid;
+static int hf_mbim_msfwid_firmwareid_info_firmware_id;
+static int hf_mbim_qmi_buffer;
+static int hf_mbim_thermal_config_enable;
+static int hf_mbim_thermal_config_temp_sensor_id;
+static int hf_mbim_thermal_config_alarm_id;
+static int hf_mbim_thermal_config_threshold_value;
+static int hf_mbim_thermal_config_hyst_value;
+static int hf_mbim_thermal_config_sampling_period;
+static int hf_mbim_query_thermal_state_temp_sensor_id;
+static int hf_mbim_thermal_state_info_current_temp_value;
+static int hf_mbim_thermal_state_info_enable;
+static int hf_mbim_thermal_state_info_temp_sensor_id;
+static int hf_mbim_thermal_state_info_alarm_id;
+static int hf_mbim_thermal_state_info_threshold_value;
+static int hf_mbim_thermal_state_info_hyst_value;
+static int hf_mbim_thermal_state_info_sampling_period;
+static int hf_mbim_sar_config_sar_status;
+static int hf_mbim_sar_config_level;
+static int hf_mbim_ms_sar_config_sar_mode;
+static int hf_mbim_ms_sar_config_sar_backoff_status;
+static int hf_mbim_ms_sar_config_sar_wifi_Integration;
+static int hf_mbim_ms_sar_config_element_count;
+static int hf_mbim_ms_sar_config_element_offset;
+static int hf_mbim_ms_sar_config_element_size;
+static int hf_mbim_ms_sar_config_state_sar_antenna_index;
+static int hf_mbim_ms_sar_config_state_sar_backoff_index;
+static int hf_mbim_ms_transmission_status_channel_notification;
+static int hf_mbim_ms_transmission_status_transmission_status;
+static int hf_mbim_ms_transmission_status_hysteresis_timer;
+static int hf_mbim_adpclk_activate_state;
+static int hf_mbim_adpclk_freq_info_elem_count;
+static int hf_mbim_adpclk_freq_info_adpclk_freq_value_offset;
+static int hf_mbim_adpclk_freq_info_adpclk_freq_value_size;
+static int hf_mbim_adpclk_freq_info_adpclk_freq_value_center_freq;
+static int hf_mbim_adpclk_freq_info_adpclk_freq_value_freq_spread;
+static int hf_mbim_adpclk_freq_info_adpclk_freq_value_noise_power;
+static int hf_mbim_adpclk_freq_info_adpclk_freq_value_rssi;
+static int hf_mbim_adpclk_freq_info_adpclk_freq_value_connect_status;
+static int hf_mbim_trace_config_config;
+static int hf_mbim_nrtc_app_info_period;
+static int hf_mbim_nrtc_app_info_duration;
+static int hf_mbim_nrtcws_config_mode;
+static int hf_mbim_nrtcws_config_wlan_active;
+static int hf_mbim_nrtcws_config_wlan_safe_rx;
+static int hf_mbim_nrtcws_config_wlan_bandwidth;
+static int hf_mbim_nrtcws_config_bt_active;
+static int hf_mbim_nrtcws_config_bt_safe_rx;
+static int hf_mbim_nrtcws_info_lte_active;
+static int hf_mbim_nrtcws_info_wlan_safe_rx_min;
+static int hf_mbim_nrtcws_info_wlan_safe_rx_max;
+static int hf_mbim_nrtcws_info_bt_safe_rx_min;
+static int hf_mbim_nrtcws_info_bt_safe_rx_max;
+static int hf_mbim_nrtcws_info_lte_sps_period;
+static int hf_mbim_nrtcws_info_lte_sps_duration;
+static int hf_mbim_nrtcws_info_lte_sps_initial_offset;
+static int hf_mbim_usbprofile_cmd_length;
+static int hf_mbim_usbprofile_cmd_buffer;
+static int hf_mbim_usbprofile_rsp_length;
+static int hf_mbim_usbprofile_rsp_buffer;
+static int hf_mbim_ciq_set_mode;
+static int hf_mbim_ciq_set_debug_info_size;
+static int hf_mbim_ciq_set_debug_info;
+static int hf_mbim_ciq_info_mode;
+static int hf_mbim_atds_signal_info_rssi;
+static int hf_mbim_atds_signal_info_ber;
+static int hf_mbim_atds_signal_info_rscp;
+static int hf_mbim_atds_signal_info_ecno;
+static int hf_mbim_atds_signal_info_rsrq;
+static int hf_mbim_atds_signal_info_rsrp;
+static int hf_mbim_atds_signal_info_rssnr;
+static int hf_mbim_atds_location_info_lac;
+static int hf_mbim_atds_location_info_tac;
+static int hf_mbim_atds_location_info_cellid;
+static int hf_mbim_atds_operator_provider_id_offset;
+static int hf_mbim_atds_operator_provider_id_size;
+static int hf_mbim_atds_operator_provider_state;
+static int hf_mbim_atds_operator_provider_name_offset;
+static int hf_mbim_atds_operator_provider_name_size;
+static int hf_mbim_atds_operator_plmn_mode;
+static int hf_mbim_atds_operator_rssi;
+static int hf_mbim_atds_operator_error_rate;
+static int hf_mbim_atds_operator_provider_id;
+static int hf_mbim_atds_operator_provider_name;
+static int hf_mbim_atds_operators_elem_count;
+static int hf_mbim_atds_operators_operator_offset;
+static int hf_mbim_atds_operators_operator_size;
+static int hf_mbim_atds_rat_info_mode;
+static int hf_mbim_atds_projection_table_type;
+static int hf_mbim_atds_projection_table_bar5min;
+static int hf_mbim_atds_projection_table_a5;
+static int hf_mbim_atds_projection_table_b5;
+static int hf_mbim_atds_projection_table_bar4min;
+static int hf_mbim_atds_projection_table_a4;
+static int hf_mbim_atds_projection_table_b4;
+static int hf_mbim_atds_projection_table_bar3min;
+static int hf_mbim_atds_projection_table_a3;
+static int hf_mbim_atds_projection_table_b3;
+static int hf_mbim_atds_projection_table_bar2min;
+static int hf_mbim_atds_projection_table_a2;
+static int hf_mbim_atds_projection_table_b2;
+static int hf_mbim_atds_projection_table_bar1min;
+static int hf_mbim_atds_projection_table_a1;
+static int hf_mbim_atds_projection_table_b1;
+static int hf_mbim_atds_projection_table_bar0min;
+static int hf_mbim_atds_projection_table_a0;
+static int hf_mbim_atds_projection_table_b0;
+static int hf_mbim_atds_projection_tables_elem_count;
+static int hf_mbim_atds_projection_tables_projection_table_offset;
+static int hf_mbim_atds_projection_tables_projection_table_size;
+static int hf_mbim_multiflow_caps_info_control_caps;
+static int hf_mbim_multiflow_caps_info_control_caps_uplink;
+static int hf_mbim_multiflow_caps_info_control_caps_downlink;
+static int hf_mbim_set_multiflow_state_state;
+static int hf_mbim_multiflow_state_info_state;
+static int hf_mbim_multiflow_tft_info_session_id;
+static int hf_mbim_multiflow_tft_info_elem_count;
+static int hf_mbim_multiflow_tft_info_tft_list_offset;
+static int hf_mbim_multiflow_tft_info_tft_list_size;
+static int hf_mbim_version;
+static int hf_mbim_extended_version;
+static int hf_mbim_set_ms_provisioned_context_v2_operation;
+static int hf_mbim_set_ms_provisioned_context_v2_ip_type;
+static int hf_mbim_set_ms_provisioned_context_v2_enable;
+static int hf_mbim_set_ms_provisioned_context_v2_roaming;
+static int hf_mbim_set_ms_provisioned_context_v2_media_type;
+static int hf_mbim_set_ms_provisioned_context_v2_source;
+static int hf_mbim_set_ms_provisioned_context_v2_access_string;
+static int hf_mbim_set_ms_provisioned_context_v2_access_string_offset;
+static int hf_mbim_set_ms_provisioned_context_v2_access_string_size;
+static int hf_mbim_set_ms_provisioned_context_v2_user_name;
+static int hf_mbim_set_ms_provisioned_context_v2_user_name_offset;
+static int hf_mbim_set_ms_provisioned_context_v2_user_name_size;
+static int hf_mbim_set_ms_provisioned_context_v2_password;
+static int hf_mbim_set_ms_provisioned_context_v2_password_offset;
+static int hf_mbim_set_ms_provisioned_context_v2_password_size;
+static int hf_mbim_set_ms_provisioned_context_v2_compression;
+static int hf_mbim_set_ms_provisioned_context_v2_auth_protocol;
+static int hf_mbim_ms_provisioned_context_info_v2_elem_count;
+static int hf_mbim_ms_provisioned_context_info_v2_list_offset;
+static int hf_mbim_ms_provisioned_context_info_v2_list_size;
+static int hf_mbim_ms_provisioned_context_info_v2_context_id;
+static int hf_mbim_ms_network_blacklist_info_blacklist_state;
+static int hf_mbim_ms_network_blacklist_state_sim_provider_actuated;
+static int hf_mbim_ms_network_blacklist_state_network_provider_actuated;
+static int hf_mbim_ms_network_blacklist_info_elem_count;
+static int hf_mbim_ms_network_blacklist_info_list_offset;
+static int hf_mbim_ms_network_blacklist_info_list_size;
+static int hf_mbim_ms_network_blacklist_provider_mcc;
+static int hf_mbim_ms_network_blacklist_provider_mnc;
+static int hf_mbim_ms_network_blacklist_provider_type;
+static int hf_mbim_sys_caps_info_number_of_executors;
+static int hf_mbim_sys_caps_info_number_of_slots;
+static int hf_mbim_sys_caps_info_concurrency;
+static int hf_mbim_sys_caps_info_modem_id;
+static int hf_mbim_ms_set_lte_attach_operation;
+static int hf_mbim_ms_lte_attach_context_count;
+static int hf_mbim_ms_lte_attach_context_offset;
+static int hf_mbim_ms_lte_attach_context_size;
+static int hf_mbim_ms_lte_attach_context_ip_type;
+static int hf_mbim_ms_lte_attach_context_roaming;
+static int hf_mbim_ms_lte_attach_context_source;
+static int hf_mbim_ms_lte_attach_context_access_string;
+static int hf_mbim_ms_lte_attach_context_access_string_offset;
+static int hf_mbim_ms_lte_attach_context_access_string_size;
+static int hf_mbim_ms_lte_attach_context_user_name;
+static int hf_mbim_ms_lte_attach_context_user_name_offset;
+static int hf_mbim_ms_lte_attach_context_user_name_size;
+static int hf_mbim_ms_lte_attach_context_password;
+static int hf_mbim_ms_lte_attach_context_password_offset;
+static int hf_mbim_ms_lte_attach_context_password_size;
+static int hf_mbim_ms_lte_attach_context_compression;
+static int hf_mbim_ms_lte_attach_context_auth_protocol;
+static int hf_mbim_ms_lte_attach_state;
+static int hf_mbim_ms_device_slot_mapping_info_map_count;
+static int hf_mbim_ms_device_slot_mapping_info_map_offset;
+static int hf_mbim_ms_device_slot_mapping_info_map_size;
+static int hf_mbim_ms_device_slot_mapping_info_executor_slot_index;
+static int hf_mbim_ms_slot_info_req_slot_index;
+static int hf_mbim_ms_slot_info_slot_index;
+static int hf_mbim_ms_slot_info_state;
+static int hf_mbim_base_station_max_gsm_count;
+static int hf_mbim_base_station_max_umts_count;
+static int hf_mbim_base_station_max_td_scdma_count;
+static int hf_mbim_base_station_max_lte_count;
+static int hf_mbim_base_station_max_cdma_count;
+static int hf_mbim_base_station_max_nr_count;
+static int hf_mbim_base_station_provider_id_offset;
+static int hf_mbim_base_station_provider_id_size;
+static int hf_mbim_base_station_location_area_code;
+static int hf_mbim_base_station_cell_id;
+static int hf_mbim_base_station_timing_advance;
+static int hf_mbim_base_station_arfcn;
+static int hf_mbim_base_station_base_station_id;
+static int hf_mbim_base_station_rx_level;
+static int hf_mbim_base_station_provider_id;
+static int hf_mbim_base_station_frequency_info_ul;
+static int hf_mbim_base_station_frequency_info_dl;
+static int hf_mbim_base_station_frequency_info_nt;
+static int hf_mbim_base_station_uarfcn;
+static int hf_mbim_base_station_primary_scrambling_code;
+static int hf_mbim_base_station_rscp;
+static int hf_mbim_base_station_ecno;
+static int hf_mbim_base_station_path_loss;
+static int hf_mbim_base_station_call_parameter;
+static int hf_mbim_base_station_earfcn;
+static int hf_mbim_base_station_physical_cell_id;
+static int hf_mbim_base_station_tac;
+static int hf_mbim_base_station_rsrp;
+static int hf_mbim_base_station_rsrq;
+static int hf_mbim_base_station_serving_cell_flag;
+static int hf_mbim_base_station_nid;
+static int hf_mbim_base_station_sid;
+static int hf_mbim_base_station_base_latitude;
+static int hf_mbim_base_station_base_longitude;
+static int hf_mbim_base_station_ref_pn;
+static int hf_mbim_base_station_gps_seconds;
+static int hf_mbim_base_station_pilot_strength;
+static int hf_mbim_base_station_nci;
+static int hf_mbim_base_station_cell_id_offset;
+static int hf_mbim_base_station_cell_id_size;
+static int hf_mbim_base_station_sinr;
+static int hf_mbim_base_station_cell_id_string;
+static int hf_mbim_base_station_system_type;
+static int hf_mbim_base_station_system_sub_type;
+static int hf_mbim_base_station_gsm_serving_cell_offset;
+static int hf_mbim_base_station_gsm_serving_cell_size;
+static int hf_mbim_base_station_umts_serving_cell_offset;
+static int hf_mbim_base_station_umts_serving_cell_size;
+static int hf_mbim_base_station_td_scdma_serving_cell_offset;
+static int hf_mbim_base_station_td_scdma_serving_cell_size;
+static int hf_mbim_base_station_lte_serving_cell_offset;
+static int hf_mbim_base_station_lte_serving_cell_size;
+static int hf_mbim_base_station_gsm_nmr_offset;
+static int hf_mbim_base_station_gsm_nmr_size;
+static int hf_mbim_base_station_umts_mrl_offset;
+static int hf_mbim_base_station_umts_mrl_size;
+static int hf_mbim_base_station_td_scdma_mrl_offset;
+static int hf_mbim_base_station_td_scdma_mrl_size;
+static int hf_mbim_base_station_lte_mrl_offset;
+static int hf_mbim_base_station_lte_mrl_size;
+static int hf_mbim_base_station_cdma_mrl_offset;
+static int hf_mbim_base_station_cdma_mrl_size;
+static int hf_mbim_base_station_nr_serving_cell_offset;
+static int hf_mbim_base_station_nr_serving_cell_size;
+static int hf_mbim_base_station_nr_neighbor_cells_offset;
+static int hf_mbim_base_station_nr_neighbor_cells_size;
+static int hf_mbim_base_station_count;
+static int hf_mbim_ms_modem_config_config_status;
+static int hf_mbim_ms_registration_params_info_mico_mode;
+static int hf_mbim_ms_registration_params_info_drx_params;
+static int hf_mbim_ms_registration_params_info_ladn_info;
+static int hf_mbim_ms_registration_params_info_default_pdu_hint;
+static int hf_mbim_ms_registration_params_info_re_register_if_needed;
+static int hf_mbim_ms_network_params_info_mico_indication;
+static int hf_mbim_ms_network_params_info_drx_params;
+static int hf_mbim_ms_wake_reason_wake_type;
+static int hf_mbim_ms_wake_reason_session_id;
+static int hf_mbim_ms_wake_reason_command_payload_offset;
+static int hf_mbim_ms_wake_reason_command_payload_size;
+static int hf_mbim_ms_wake_reason_command_payload;
+static int hf_mbim_ms_wake_reason_packet_original_size;
+static int hf_mbim_ms_wake_reason_packet_saved_offset;
+static int hf_mbim_ms_wake_reason_packet_saved_size;
+static int hf_mbim_ms_wake_reason_packet_saved_data;
+static int hf_mbim_ms_slot_id;
+static int hf_mbim_ms_open_channel_app_id_size;
+static int hf_mbim_ms_open_channel_app_id_offset;
+static int hf_mbim_ms_open_channel_select_p2_arg;
+static int hf_mbim_ms_uicc_channel_group;
+static int hf_mbim_ms_open_channel_app_id;
+static int hf_mbim_ms_uicc_status;
+static int hf_mbim_ms_uicc_channel;
+static int hf_mbim_ms_uicc_response_length;
+static int hf_mbim_ms_uicc_response_offset;
+static int hf_mbim_ms_uicc_response;
+static int hf_mbim_ms_uicc_padding;
+static int hf_mbim_ms_apdu_secure_messaging;
+static int hf_mbim_ms_apdu_type;
+static int hf_mbim_ms_apdu_command_size;
+static int hf_mbim_ms_apdu_command_offset;
+static int hf_mbim_ms_apdu_command;
+static int hf_mbim_ms_apdu_padding;
+static int hf_mbim_ms_terminal_capability_count;
+static int hf_mbim_ms_terminal_capability_offset;
+static int hf_mbim_ms_terminal_capability_size;
+static int hf_mbim_ms_terminal_capability;
+static int hf_mbim_ms_reset_pass_through_action;
+static int hf_mbim_ms_atr_info_atr_offset;
+static int hf_mbim_ms_atr_info_atr_size;
+static int hf_mbim_ms_app_info_app_type;
+static int hf_mbim_ms_app_info_app_id_offset;
+static int hf_mbim_ms_app_info_app_id_size;
+static int hf_mbim_ms_app_info_app_id;
+static int hf_mbim_ms_app_info_app_name_offset;
+static int hf_mbim_ms_app_info_app_name_size;
+static int hf_mbim_ms_app_info_app_name;
+static int hf_mbim_ms_app_info_num_pins;
+static int hf_mbim_ms_app_info_pin_ref_offset;
+static int hf_mbim_ms_app_info_pin_ref_size;
+static int hf_mbim_ms_app_info_pin_ref;
+static int hf_mbim_ms_app_list_version;
+static int hf_mbim_ms_app_list_app_count;
+static int hf_mbim_ms_app_list_active_app_index;
+static int hf_mbim_ms_app_list_size;
+static int hf_mbim_ms_app_list_app_info_offset;
+static int hf_mbim_ms_app_list_app_info_size;
+static int hf_mbim_ms_file_path_version;
+static int hf_mbim_ms_file_path_app_id_offset;
+static int hf_mbim_ms_file_path_app_id_size;
+static int hf_mbim_ms_file_path_file_path_offset;
+static int hf_mbim_ms_file_path_file_path_size;
+static int hf_mbim_ms_file_path_app_id;
+static int hf_mbim_ms_file_path_file_path;
+static int hf_mbim_ms_file_status_version;
+static int hf_mbim_ms_file_status_status_word_1;
+static int hf_mbim_ms_file_status_status_word_2;
+static int hf_mbim_ms_file_status_file_accessibility;
+static int hf_mbim_ms_file_status_file_type;
+static int hf_mbim_ms_file_status_file_structure;
+static int hf_mbim_ms_file_status_item_count;
+static int hf_mbim_ms_file_status_size;
+static int hf_mbim_ms_file_status_file_lock_status;
+static int hf_mbim_ms_response_version;
+static int hf_mbim_ms_response_status_word_1;
+static int hf_mbim_ms_response_status_word_2;
+static int hf_mbim_ms_response_response_data_offset;
+static int hf_mbim_ms_response_response_data_size;
+static int hf_mbim_ms_response_response_data;
+static int hf_mbim_ms_access_binary_version;
+static int hf_mbim_ms_access_binary_app_id_offset;
+static int hf_mbim_ms_access_binary_app_id_size;
+static int hf_mbim_ms_access_binary_file_path_offset;
+static int hf_mbim_ms_access_binary_file_path_size;
+static int hf_mbim_ms_access_binary_file_offset;
+static int hf_mbim_ms_access_binary_number_of_bytes;
+static int hf_mbim_ms_access_binary_local_pin_offset;
+static int hf_mbim_ms_access_binary_local_pin_size;
+static int hf_mbim_ms_access_binary_binary_data_offset;
+static int hf_mbim_ms_access_binary_binary_data_size;
+static int hf_mbim_ms_access_binary_app_id;
+static int hf_mbim_ms_access_binary_file_path;
+static int hf_mbim_ms_access_binary_local_pin;
+static int hf_mbim_ms_access_binary_binary_data;
+static int hf_mbim_ms_access_record_version;
+static int hf_mbim_ms_access_record_app_id_offset;
+static int hf_mbim_ms_access_record_app_id_size;
+static int hf_mbim_ms_access_record_file_path_offset;
+static int hf_mbim_ms_access_record_file_path_size;
+static int hf_mbim_ms_access_record_record_number;
+static int hf_mbim_ms_access_record_local_pin_offset;
+static int hf_mbim_ms_access_record_local_pin_size;
+static int hf_mbim_ms_access_record_record_data_offset;
+static int hf_mbim_ms_access_record_record_data_size;
+static int hf_mbim_ms_access_record_app_id;
+static int hf_mbim_ms_access_record_file_path;
+static int hf_mbim_ms_access_record_local_pin;
+static int hf_mbim_ms_access_record_record_data;
+static int hf_mbim_nitz_year;
+static int hf_mbim_nitz_month;
+static int hf_mbim_nitz_day;
+static int hf_mbim_nitz_hour;
+static int hf_mbim_nitz_minute;
+static int hf_mbim_nitz_second;
+static int hf_mbim_nitz_timezone_offset_minutes;
+static int hf_mbim_nitz_daylight_saving_time_offset_minutes;
+static int hf_mbim_nitz_data_class;
+static int hf_mbim_fragmented_payload;
+static int hf_mbim_request_in;
+static int hf_mbim_response_in;
+static int hf_mbim_descriptor;
+static int hf_mbim_descriptor_version;
+static int hf_mbim_descriptor_max_control_message;
+static int hf_mbim_descriptor_number_filters;
+static int hf_mbim_descriptor_max_filter_size;
+static int hf_mbim_descriptor_max_segment_size;
+static int hf_mbim_descriptor_network_capabilities;
+static int hf_mbim_descriptor_network_capabilities_max_datagram_size;
+static int hf_mbim_descriptor_network_capabilities_ntb_input_size;
+static int hf_mbim_descriptor_extended_version;
+static int hf_mbim_descriptor_max_outstanding_command_messages;
+static int hf_mbim_descriptor_mtu;
+static int hf_mbim_bulk;
+static int hf_mbim_bulk_nth_signature;
+static int hf_mbim_bulk_nth_header_length;
+static int hf_mbim_bulk_nth_sequence_number;
+static int hf_mbim_bulk_nth_block_length;
+static int hf_mbim_bulk_nth_block_length_32;
+static int hf_mbim_bulk_nth_ndp_index;
+static int hf_mbim_bulk_nth_ndp_index_32;
+static int hf_mbim_bulk_ndp_signature;
+static int hf_mbim_bulk_ndp_signature_ips_session_id;
+static int hf_mbim_bulk_ndp_signature_ipc_session_id;
+static int hf_mbim_bulk_ndp_signature_dss_session_id;
+static int hf_mbim_bulk_ndp_signature_dsc_session_id;
+static int hf_mbim_bulk_ndp_length;
+static int hf_mbim_bulk_ndp_next_ndp_index;
+static int hf_mbim_bulk_ndp_next_ndp_index_32;
+static int hf_mbim_bulk_ndp_reserved;
+static int hf_mbim_bulk_ndp_reserved2;
+static int hf_mbim_bulk_ndp_datagram_index;
+static int hf_mbim_bulk_ndp_datagram_index_32;
+static int hf_mbim_bulk_ndp_datagram_length;
+static int hf_mbim_bulk_ndp_datagram_length_32;
+static int hf_mbim_bulk_ndp_datagram;
+static int hf_mbim_bulk_ndp_padding;
+static int hf_mbim_bulk_ndp_nb_datagrams;
+static int hf_mbim_bulk_total_nb_datagrams;
+static int hf_mbim_bulk_ndp_ctrl;
+static int hf_mbim_bulk_ndp_ctrl_message_type;
+static int hf_mbim_bulk_ndp_ctrl_message_length;
+static int hf_mbim_bulk_ndp_ctrl_multiflow_status;
+static int hf_mbim_bulk_ndp_ctrl_multiflow_watermark;
+static int hf_mbim_bulk_ndp_ctrl_message_payload;
+static int hf_mbim_fragments;
+static int hf_mbim_fragment;
+static int hf_mbim_fragment_overlap;
+static int hf_mbim_fragment_overlap_conflict;
+static int hf_mbim_fragment_multiple_tails;
+static int hf_mbim_fragment_too_long_fragment;
+static int hf_mbim_fragment_error;
+static int hf_mbim_fragment_count;
+static int hf_mbim_reassembled_in;
+static int hf_mbim_reassembled_length;
+static int hf_mbim_reassembled_data;
 
-static expert_field ei_mbim_max_ctrl_transfer = EI_INIT;
-static expert_field ei_mbim_unexpected_msg = EI_INIT;
-static expert_field ei_mbim_unexpected_info_buffer = EI_INIT;
-static expert_field ei_mbim_illegal_on_link_prefix_length = EI_INIT;
-static expert_field ei_mbim_unknown_sms_format = EI_INIT;
-static expert_field ei_mbim_unexpected_uuid_value = EI_INIT;
-static expert_field ei_mbim_too_many_items = EI_INIT;
-static expert_field ei_mbim_alignment_error = EI_INIT;
-static expert_field ei_mbim_invalid_block_len = EI_INIT;
-static expert_field ei_mbim_out_of_bounds_index = EI_INIT;
-static expert_field ei_mbim_oversized_string = EI_INIT;
-static expert_field ei_mbim_oversized_pdu = EI_INIT;
+static expert_field ei_mbim_max_ctrl_transfer;
+static expert_field ei_mbim_unexpected_msg;
+static expert_field ei_mbim_unexpected_info_buffer;
+static expert_field ei_mbim_illegal_on_link_prefix_length;
+static expert_field ei_mbim_unknown_sms_format;
+static expert_field ei_mbim_unexpected_uuid_value;
+static expert_field ei_mbim_too_many_items;
+static expert_field ei_mbim_alignment_error;
+static expert_field ei_mbim_invalid_block_len;
+static expert_field ei_mbim_out_of_bounds_index;
+static expert_field ei_mbim_oversized_string;
+static expert_field ei_mbim_oversized_pdu;
 
 /* Initialize the subtree pointers */
-static gint ett_mbim = -1;
-static gint ett_mbim_msg_header = -1;
-static gint ett_mbim_frag_header = -1;
-static gint ett_mbim_info_buffer = -1;
-static gint ett_mbim_bitmap = -1;
-static gint ett_mbim_pair_list = -1;
-static gint ett_mbim_pin = -1;
-static gint ett_mbim_buffer = -1;
-static gint ett_mbim_sc_address = -1;
-static gint ett_mbim_pac = -1;
-static gint ett_mbim_thermal_threshold_setting = -1;
-static gint ett_mbim_fragment = -1;
-static gint ett_mbim_fragments = -1;
-static gint ett_mbim_bulk_ndp_ctrl = -1;
+static int ett_mbim;
+static int ett_mbim_msg_header;
+static int ett_mbim_frag_header;
+static int ett_mbim_info_buffer;
+static int ett_mbim_bitmap;
+static int ett_mbim_pair_list;
+static int ett_mbim_pin;
+static int ett_mbim_buffer;
+static int ett_mbim_sc_address;
+static int ett_mbim_pac;
+static int ett_mbim_thermal_threshold_setting;
+static int ett_mbim_fragment;
+static int ett_mbim_fragments;
+static int ett_mbim_bulk_ndp_ctrl;
 
 static dissector_table_t dss_dissector_table;
 static dissector_handle_t bertlv_handle;
+static dissector_handle_t gsm_sim_cmd_handle;
+static dissector_handle_t gsm_sim_rsp_handle;
 static dissector_handle_t etsi_cat_handle;
 static dissector_handle_t gsm_sms_handle;
 static dissector_handle_t cdma_sms_handle;
@@ -818,8 +1130,9 @@ static dissector_handle_t data_handle;
 static dissector_handle_t bulk_ndp_ctrl_handle;
 static dissector_handle_t mbim_control_handle;
 static dissector_handle_t iso7816_atr_handle;
+static dissector_handle_t iso7816_handle;
 
-static gboolean mbim_control_decode_unknown_itf = FALSE;
+static bool mbim_control_decode_unknown_itf;
 
 enum {
     SMS_PDU_AUTOMATIC,
@@ -833,11 +1146,64 @@ static const enum_val_t mbim_sms_pdu_format_vals[] = {
     {"3GPP2","3GPP2", SMS_PDU_3GPP2},
     {NULL, NULL, -1}
 };
-static gint mbim_sms_pdu_format = SMS_PDU_AUTOMATIC;
+static int mbim_sms_pdu_format = SMS_PDU_AUTOMATIC;
+
+enum mbim_extended_version_vals {
+    MBIM_Extended_Version_Unknown,
+    MBIM_Extended_Version_1,
+    MBIM_Extended_Version_2,
+    MBIM_Extended_Version_3,
+    MBIM_Extended_Version_4,
+};
+
+static const enum_val_t preferred_mbim_extended_version_vals[] = {
+    {"1.0", "1.0", MBIM_Extended_Version_1},
+    {"2.0", "2.0", MBIM_Extended_Version_2},
+    {"3.0", "3.0", MBIM_Extended_Version_3},
+    {"4.0", "4.0", MBIM_Extended_Version_4},
+    {NULL, NULL, -1}
+};
+static int preferred_mbim_extended_version = MBIM_Extended_Version_1;
+
+#define SHOULD_MBIM_EX2_BE_APPLIED(mbim_conv) \
+            (mbim_conv->mbim_extended_version == MBIM_Extended_Version_2 || \
+            (mbim_conv->mbim_extended_version == MBIM_Extended_Version_Unknown && preferred_mbim_extended_version == MBIM_Extended_Version_2)) ? 1 : 0
+
+#define SHOULD_MBIM_EX2_AND_HIGHER_BE_APPLIED(mbim_conv) \
+            (mbim_conv->mbim_extended_version >= MBIM_Extended_Version_2 || \
+            (mbim_conv->mbim_extended_version == MBIM_Extended_Version_Unknown && preferred_mbim_extended_version >= MBIM_Extended_Version_2)) ? 1 : 0
+
+#define SHOULD_MBIM_EX3_BE_APPLIED(mbim_conv) \
+            (mbim_conv->mbim_extended_version == MBIM_Extended_Version_3 || \
+            (mbim_conv->mbim_extended_version == MBIM_Extended_Version_Unknown && preferred_mbim_extended_version == MBIM_Extended_Version_3)) ? 1 : 0
+
+#define SHOULD_MBIM_EX3_AND_HIGHER_BE_APPLIED(mbim_conv) \
+            (mbim_conv->mbim_extended_version >= MBIM_Extended_Version_3 || \
+            (mbim_conv->mbim_extended_version == MBIM_Extended_Version_Unknown && preferred_mbim_extended_version >= MBIM_Extended_Version_3)) ? 1 : 0
+
+#define SHOULD_MBIM_EX4_AND_HIGHER_BE_APPLIED(mbim_conv) \
+            (mbim_conv->mbim_extended_version >= MBIM_Extended_Version_4 || \
+            (mbim_conv->mbim_extended_version == MBIM_Extended_Version_Unknown && preferred_mbim_extended_version >= MBIM_Extended_Version_4)) ? 1 : 0
+
+enum {
+    UICC_APDU_GSM_SIM,
+    UICC_APDU_ISO_7816
+};
+
+static const enum_val_t mbim_uicc_apdu_dissector_vals[] = {
+    {"gsm_sim", "GSM SIM", UICC_APDU_GSM_SIM},
+    {"iso7816", "ISO 7816", UICC_APDU_ISO_7816},
+    {NULL, NULL, -1}
+};
+
+static int mbim_uicc_apdu_dissector = UICC_APDU_GSM_SIM;
+
+#define ROUND_UP_COUNT(Count,Pow2) \
+        ( ((Count)+(Pow2)-1) & (~(((int)(Pow2))-1)) )
 
 static reassembly_table mbim_reassembly_table;
 
-static wmem_map_t *mbim_uuid_ext_hash = NULL;
+static wmem_map_t *mbim_uuid_ext_hash;
 
 static const fragment_items mbim_frag_items = {
     &ett_mbim_fragment,
@@ -859,13 +1225,14 @@ static const fragment_items mbim_frag_items = {
 struct mbim_conv_info {
     wmem_map_t *trans;
     wmem_tree_t *open;
-    guint32 open_count;
-    guint32 cellular_class;
+    uint32_t open_count;
+    uint32_t cellular_class;
+    enum mbim_extended_version_vals mbim_extended_version;
 };
 
 struct mbim_pair_list {
-    guint32 offset;
-    guint32 size;
+    uint32_t offset;
+    uint32_t size;
 };
 
 #define MBIM_MAX_ITEMS 1000
@@ -951,17 +1318,30 @@ static const value_string mbim_status_code_vals[] = {
     {  36, "AUTH_SYNC_FAILURE"},
     {  37, "AUTH_AMF_NOT_SET"},
     {  38, "CONTEXT_NOT_SUPPORTED"},
+    {  39, "SHAREABILITY_CONDITION_ERROR"},
+    {  40, "PIN_FAILURE"},
+    {  41, "NO_LTE_ATTACH_CONFIG"},
+    {  42, "SESSION_ALREADY_EXISTS"},
     { 100, "SMS_UNKNOWN_SMSC_ADDRESS"},
     { 101, "SMS_NETWORK_TIMEOUT"},
     { 102, "SMS_LANG_NOT_SUPPORTED"},
     { 103, "SMS_ENCODING_NOT_SUPPORTED"},
     { 104, "SMS_FORMAT_NOT_SUPPORTED"},
+    { 105, "SMS_MORE_DATA"},
+    { 200, "MATCHING_PDU_SESSION_FOUND"},
+    { 201, "DISSOCIATION_NEEDED_FOR_APPLICATION"},
+    { 202, "ERROR_INVALID_SLOT"},
+    { 203, "NO_MATCHING_URSP_RULE"},
+    { 204, "DEFAULT_URSP_RULE"},
+    { 0x87430001, "UICC_NO_LOGICAL_CHANNELS"},
+    { 0x87430002, "UICC_SELECT_FAILED"},
+    { 0x87430003, "UICC_INVALID_LOGICAL_CHANNEL"},
     { 0, NULL}
 };
 static value_string_ext mbim_status_code_vals_ext = VALUE_STRING_EXT_INIT(mbim_status_code_vals);
 
 struct mbim_uuid {
-    guint8 service_idx;
+    uint8_t service_idx;
     e_guid_t uuid;
 };
 
@@ -989,7 +1369,8 @@ struct mbim_uuid {
 #define UUID_BASIC_CONNECT_EXTENSIONS  21 /* Microsoft */
 #define UUID_MS_SARCONTROL             22 /* Microsoft */
 #define UUID_MS_UICC_LOW_LEVEL         23
-#define UUID_MAX                       24
+#define UUID_MS_VOICE_EXTENSIONS       24
+#define UUID_MAX                       25
 #define UUID_EXT_IDX                  255
 
 static const struct mbim_uuid mbim_uuid_service_id_vals[UUID_MAX] = {
@@ -1016,7 +1397,8 @@ static const struct mbim_uuid mbim_uuid_service_id_vals[UUID_MAX] = {
     { UUID_MULTIFLOW, {0x8d8f32d9, 0xf7c2, 0x4419, {0xb2, 0x8b, 0xde, 0xdc, 0xde, 0x20, 0x5e, 0xd8}}},
     { UUID_BASIC_CONNECT_EXTENSIONS, {0x3d01dcc5, 0xfef5, 0x4d05, {0x0d, 0x3a, 0xbe, 0xf7, 0x05, 0x8e, 0x9a, 0xaf}}},
     { UUID_MS_SARCONTROL, {0x68223d04, 0x9f6c, 0x4e0f, {0x82, 0x2d, 0x28, 0x44, 0x1f, 0xb7, 0x23, 0x40}}},
-    { UUID_MS_UICC_LOW_LEVEL, {0xc2f6588e, 0xf037, 0x4bc9, {0x86, 0x65, 0xf4, 0xd4, 0x4b, 0xd0, 0x93, 0x67}}}
+    { UUID_MS_UICC_LOW_LEVEL, {0xc2f6588e, 0xf037, 0x4bc9, {0x86, 0x65, 0xf4, 0xd4, 0x4b, 0xd0, 0x93, 0x67}}},
+    { UUID_MS_VOICE_EXTENSIONS, {0x8d8b9eba, 0x37be, 0x449b, {0x8f, 0x1e, 0x61, 0xcb, 0x03, 0x4a, 0x70, 0x2e}}}
 };
 
 static const value_string mbim_service_id_vals[] = {
@@ -1044,6 +1426,7 @@ static const value_string mbim_service_id_vals[] = {
     { UUID_BASIC_CONNECT_EXTENSIONS, "UUID_BASIC_CONNECT_EXTENSIONS"},
     { UUID_MS_SARCONTROL, "UUID_MS_SARCONTROL"},
     { UUID_MS_UICC_LOW_LEVEL, "UUID_MS_UICC_LOW_LEVEL"},
+    { UUID_MS_VOICE_EXTENSIONS, "UUID_MS_VOICE_EXTENSIONS"},
     { 0, NULL}
 };
 static value_string_ext mbim_service_id_vals_ext = VALUE_STRING_EXT_INIT(mbim_service_id_vals);
@@ -1298,6 +1681,14 @@ static const value_string mbim_uuid_multiflow_cid_vals[] = {
 #define MBIM_CID_MS_DEVICE_RESET           10
 #define MBIM_CID_BASE_STATIONS_INFO        11
 #define MBIM_CID_LOCATION_INFO_STATUS      12
+#define MBIM_CID_MS_MODEM_LOGGING_CONFIG   13
+#define MBIM_CID_MS_PIN_INFO_EX2           14
+#define MBIM_CID_VERSION                   15
+#define MBIM_CID_MS_MODEM_CONFIG           16
+#define MBIM_CID_MS_REGISTRATION_PARAMS    17
+#define MBIM_CID_MS_NETWORK_PARAMS         18
+#define MBIM_CID_MS_WAKE_REASON            19
+#define MBIM_CID_MS_UE_POLICY              20
 
 static const value_string mbim_uuid_basic_connect_extensions_cid_vals[] = {
     { MBIM_CID_MS_PROVISIONED_CONTEXT_V2, "MS_PROVISIONED_CONTEXT_V2"},
@@ -1308,10 +1699,18 @@ static const value_string mbim_uuid_basic_connect_extensions_cid_vals[] = {
     { MBIM_CID_MS_DEVICE_CAPS_V2, "MS_DEVICE_CAPS_V2"},
     { MBIM_CID_MS_DEVICE_SLOT_MAPPINGS, "MS_DEVICE_SLOT_MAPPINGS"},
     { MBIM_CID_MS_SLOT_INFO_STATUS, "MS_SLOT_INFO_STATUS"},
-    { MBIM_CID_PCO, "MBIM_CID_PCO"},
+    { MBIM_CID_PCO, "PCO"},
     { MBIM_CID_MS_DEVICE_RESET, "MS_DEVICE_RESET"},
-    { MBIM_CID_BASE_STATIONS_INFO, "MBIM_CID_BASE_STATIONS_INFO"},
-    { MBIM_CID_LOCATION_INFO_STATUS, "MBIM_CID_LOCATION_INFO_STATUS"},
+    { MBIM_CID_BASE_STATIONS_INFO, "BASE_STATIONS_INFO"},
+    { MBIM_CID_LOCATION_INFO_STATUS, "LOCATION_INFO_STATUS"},
+    { MBIM_CID_MS_MODEM_LOGGING_CONFIG, "MS_MODEM_LOGGING_CONFIG"},
+    { MBIM_CID_MS_PIN_INFO_EX2, "MS_PIN_INFO_EX2"},
+    { MBIM_CID_VERSION, "VERSION"},
+    { MBIM_CID_MS_MODEM_CONFIG, "MS_MODEM_CONFIG"},
+    { MBIM_CID_MS_REGISTRATION_PARAMS, "MS_REGISTRATION_PARAMS"},
+    { MBIM_CID_MS_NETWORK_PARAMS, "MS_NETWORK_PARAMS"},
+    { MBIM_CID_MS_WAKE_REASON, "MS_WAKE_REASON"},
+    { MBIM_CID_MS_UE_POLICY, "MS_UE_POLICY"},
     { 0, NULL}
 };
 
@@ -1330,6 +1729,10 @@ static const value_string mbim_uuid_ms_sarcontrol_cid_vals[] = {
 #define MBIM_CID_MS_UICC_APDU                4
 #define MBIM_CID_MS_UICC_TERMINAL_CAPABILITY 5
 #define MBIM_CID_MS_UICC_RESET               6
+#define MBIM_CID_MS_UICC_APP_LIST            7
+#define MBIM_CID_MS_UICC_FILE_STATUS         8
+#define MBIM_CID_MS_UICC_ACCESS_BINARY       9
+#define MBIM_CID_MS_UICC_ACCESS_RECORD      10
 
 static const value_string mbim_uuid_ms_uicc_low_level_cid_vals[] = {
     { MBIM_CID_MS_UICC_ATR, "MS_UICC_ATR" },
@@ -1338,6 +1741,16 @@ static const value_string mbim_uuid_ms_uicc_low_level_cid_vals[] = {
     { MBIM_CID_MS_UICC_APDU, "MS_UICC_APDU" },
     { MBIM_CID_MS_UICC_TERMINAL_CAPABILITY, "MS_UICC_TERMINAL_CAPABILITY" },
     { MBIM_CID_MS_UICC_RESET, "MS_UICC_RESET" },
+    { MBIM_CID_MS_UICC_APP_LIST, "MS_UICC_APP_LIST" },
+    { MBIM_CID_MS_UICC_FILE_STATUS, "MS_UICC_FILE_STATUS" },
+    { MBIM_CID_MS_UICC_ACCESS_BINARY, "MS_UICC_ACCESS_BINARY" },
+    { MBIM_CID_MS_UICC_ACCESS_RECORD, "MS_UICC_ACCESS_RECORD" },
+    { 0, NULL}
+};
+
+#define MBIM_CID_MS_VOICE_EXTENSIONS_NITZ    10
+static const value_string mbim_uuid_ms_voice_extensions_cid_vals[] = {
+    { MBIM_CID_MS_VOICE_EXTENSIONS_NITZ, "MS_NITZ"},
     { 0, NULL}
 };
 
@@ -1371,7 +1784,8 @@ static const struct mbim_uuid_info_ mbim_uuid_info[UUID_MAX] = {
     { &hf_mbim_uuid_multiflow_cid, mbim_uuid_multiflow_cid_vals, NULL}, /* UUID_MULTIFLOW */
     { &hf_mbim_uuid_basic_connect_extensions_cid, mbim_uuid_basic_connect_extensions_cid_vals, NULL}, /* UUID_BASIC_CONNECT_EXTENSIONS */
     { &hf_mbim_uuid_ms_sarcontrol_cid, mbim_uuid_ms_sarcontrol_cid_vals, NULL}, /* UUID_MS_SARCONTROL */
-    { &hf_mbim_uuid_ms_uicc_low_level_cid, mbim_uuid_ms_uicc_low_level_cid_vals, NULL} /* UUID_MS_UICC_LOW_LEVEL */
+    { &hf_mbim_uuid_ms_uicc_low_level_cid, mbim_uuid_ms_uicc_low_level_cid_vals, NULL}, /* UUID_MS_UICC_LOW_LEVEL */
+    { &hf_mbim_uuid_ms_voice_extensions_cid, mbim_uuid_ms_voice_extensions_cid_vals, NULL} /* UUID_MS_VOICE_EXTENSIONS */
 };
 
 static const value_string mbim_device_caps_info_device_type_vals[] = {
@@ -1391,6 +1805,12 @@ static const value_string mbim_cellular_class_vals[] = {
     { 0, NULL}
 };
 
+static int* const mbim_cellular_class_fields[] = {
+    &hf_mbim_cellular_class_gsm,
+    &hf_mbim_cellular_class_cdma,
+    NULL
+};
+
 static const value_string mbim_device_caps_info_voice_class_vals[] = {
     { 0, "Unknown"},
     { 1, "No Voice"},
@@ -1399,19 +1819,28 @@ static const value_string mbim_device_caps_info_voice_class_vals[] = {
     { 0, NULL}
 };
 
-static const int *mbim_device_caps_info_sim_class_fields[] = {
+static const value_string mbim_packet_service_info_frequency_range_vals[] = {
+    { 0, "Unknown"},
+    { 1, "Range1"},
+    { 2, "Range2"},
+    { 3, "Range1AndRange2"},
+    { 0, NULL}
+};
+
+static int * const mbim_device_caps_info_sim_class_fields[] = {
     &hf_mbim_device_caps_info_sim_class_logical,
     &hf_mbim_device_caps_info_sim_class_removable,
     NULL
 };
 
-static const int *mbim_data_class_fields[] = {
+static int * const mbim_data_class_fields[] = {
     &hf_mbim_data_class_gprs,
     &hf_mbim_data_class_edge,
     &hf_mbim_data_class_umts,
     &hf_mbim_data_class_hsdpa,
     &hf_mbim_data_class_hsupa,
     &hf_mbim_data_class_lte,
+    &hf_mbim_data_class_5g,
     &hf_mbim_data_class_reserved_gsm,
     &hf_mbim_data_class_1xrtt,
     &hf_mbim_data_class_1xevdo,
@@ -1425,7 +1854,7 @@ static const int *mbim_data_class_fields[] = {
     NULL
 };
 
-static const int *mbim_device_caps_info_sms_caps_fields[] = {
+static int * const mbim_device_caps_info_sms_caps_fields[] = {
     &hf_mbim_device_caps_info_sms_caps_pdu_receive,
     &hf_mbim_device_caps_info_sms_caps_pdu_send,
     &hf_mbim_device_caps_info_sms_caps_text_receive,
@@ -1433,12 +1862,25 @@ static const int *mbim_device_caps_info_sms_caps_fields[] = {
     NULL
 };
 
-static const int *mbim_device_caps_info_control_caps_fields[] = {
+static int * const mbim_device_caps_info_control_caps_fields[] = {
     &hf_mbim_device_caps_info_control_caps_reg_manual,
     &hf_mbim_device_caps_info_control_caps_hw_radio_switch,
     &hf_mbim_device_caps_info_control_caps_cdma_mobile_ip,
     &hf_mbim_device_caps_info_control_caps_cdma_simple_ip,
     &hf_mbim_device_caps_info_control_caps_multi_carrier,
+    &hf_mbim_device_caps_info_control_caps_esim,
+    &hf_mbim_device_caps_info_control_caps_ue_policy_route_selection,
+    &hf_mbim_device_caps_info_control_caps_sim_hot_swap_capable,
+    &hf_mbim_device_caps_info_control_caps_use_ursp_rule_on_epc_capable,
+    NULL
+};
+
+static int * const mbim_data_subclass_fields[] = {
+    &hf_mbim_data_subclass_5gendc,
+    &hf_mbim_data_subclass_5gnr,
+    &hf_mbim_data_subclass_5gnedc,
+    &hf_mbim_data_subclass_5gelte,
+    &hf_mbim_data_subclass_5gngendc,
     NULL
 };
 
@@ -1451,6 +1893,14 @@ static const value_string mbim_subscr_ready_status_ready_state_vals[] = {
     { 5, "Not Activated"},
     { 6, "Device Locked"},
     { 0, NULL}
+};
+
+static int * const mbim_subscr_ready_status_flags_fields[] = {
+    &hf_mbim_subscr_ready_status_flag_esim,
+    &hf_mbim_subscr_ready_status_flag_sim_removability_known,
+    &hf_mbim_subscr_ready_status_flag_sim_removable,
+    &hf_mbim_subscr_ready_status_flag_sim_slot_active,
+    NULL
 };
 
 static const value_string mbim_subscr_ready_status_ready_info_vals[] = {
@@ -1484,6 +1934,8 @@ static const value_string mbim_pin_type_vals[] = {
     { 15, "Network Subset PUK"},
     { 16, "Service Provider PUK"},
     { 17, "Corporate PUK"},
+    { 18, "Corporate NEV"},
+    { 19, "Corporate ADM"},
     { 0, NULL}
 };
 
@@ -1515,7 +1967,112 @@ static const value_string mbim_pin_format_vals[] = {
     { 0, NULL}
 };
 
-static const int *mbim_provider_state_fields[] = {
+static const value_string mbim_ms_modem_config_status_vals[] = {
+    { 0, "Unknown"},
+    { 1, "Started"},
+    { 2, "Completed"},
+    { 0, NULL}
+};
+
+static const value_string mbim_ms_mico_mode_vals[] = {
+    { 0, "Disabled"},
+    { 1, "Enabled"},
+    { 2, "Unsupported"},
+    { 3, "Default"},
+    { 0, NULL}
+};
+
+static const value_string mbim_ms_mico_indication_vals[] = {
+    { 0, "Not Allocated"},
+    { 1, "Allocated"},
+    { 0xffffffff, "Not Available"},
+    { 0, NULL}
+};
+static const value_string mbim_ms_pre_dflt_nssai_info_access_type_vals[] = {
+    { 0, "Unknown"},
+    { 1, "3GPP"},
+    { 2, "Non3GPP"},
+    { 0, NULL}
+};
+static const value_string mbim_ms_default_pdu_hint_vals[] = {
+    { 0, "Activation Unlikely"},
+    { 1, "Activation Likely"},
+    { 0, NULL}
+};
+
+static const value_string mbim_ms_ladn_ind_vals[] = {
+    { 0, "Info Not Needed"},
+    { 1, "Info Requested"},
+    { 0, NULL}
+};
+
+static const value_string mbim_ms_drx_params_vals[] = {
+    { 0, "Not Specified"},
+    { 1, "Not Supported"},
+    { 2, "Cycle32"},
+    { 3, "Cycle64"},
+    { 4, "Cycle128"},
+    { 5, "Cycle256"},
+    { 0, NULL}
+};
+
+static const value_string hf_mbim_ms_wake_reason_wake_type_vals[] = {
+    { 0, "CID Response"},
+    { 1, "CID Indication"},
+    { 2, "Packet"},
+    { 0, NULL}
+};
+
+#define TLV_TYPE_UNKNOWN                        0
+#define TLV_TYPE_UE_POLICIES                    1
+#define TLV_TYPE_SINGLE_NSSAI                   2
+#define TLV_TYPE_ALLOWED_NSSAI                  3
+#define TLV_TYPE_CFG_NSSAI                      4
+#define TLV_TYPE_DFLT_CFG_NSSAI                 5
+#define TLV_TYPE_PRECFG_DFLT_CFG_NSSAI          6
+#define TLV_TYPE_REJ_NSSAI                      7
+#define TLV_TYPE_LADN                           8
+#define TLV_TYPE_TAI                            9
+#define TLV_TYPE_WCHAR_STR                     10
+#define TLV_TYPE_UINT16_TBL                    11
+#define TLV_TYPE_EAP_PACKET                    12
+#define TLV_TYPE_PCO                           13
+#define TLV_TYPE_ROUTE_SELECTION_DESCRIPTORS   14
+#define TLV_TYPE_TRAFFIC_PARAMETERS            15
+#define TLV_TYPE_WAKE_COMMAND                  16
+#define TLV_TYPE_WAKE_PACKET                   17
+#define TLV_TYPE_TYPE_OSID                     18
+#define TLV_TYPE_TYPE_3GPP_REL_VERSION         19
+#define TLV_TYPE_TYPE_URSP_RULES_TD_ONLY       20
+#define TLV_TYPE_TYPE_SESSION_ID               21
+
+static const value_string mbim_tlv_type_vals[] = {
+    { TLV_TYPE_UNKNOWN, "UNKNOWN"},
+    { TLV_TYPE_UE_POLICIES, "UE_POLICIES"},
+    { TLV_TYPE_SINGLE_NSSAI, "SINGLE_NSSAI"},
+    { TLV_TYPE_ALLOWED_NSSAI, "ALLOWED_NSSAI"},
+    { TLV_TYPE_CFG_NSSAI, "CFG_NSSAI"},
+    { TLV_TYPE_DFLT_CFG_NSSAI, "DFLT_CFG_NSSAI"},
+    { TLV_TYPE_PRECFG_DFLT_CFG_NSSAI, "PRECFG_DFLT_CFG_NSSAI"},
+    { TLV_TYPE_REJ_NSSAI, "REJ_NSSAI"},
+    { TLV_TYPE_LADN, "LADN"},
+    { TLV_TYPE_TAI, "TAI"},
+    { TLV_TYPE_WCHAR_STR, "WCHAR_STR"},
+    { TLV_TYPE_UINT16_TBL, "UINT16_TBL"},
+    { TLV_TYPE_EAP_PACKET, "EAP_PACKET"},
+    { TLV_TYPE_PCO, "PCO"},
+    { TLV_TYPE_ROUTE_SELECTION_DESCRIPTORS, "ROUTE_SELECTION_DESCRIPTORS"},
+    { TLV_TYPE_TRAFFIC_PARAMETERS, "TRAFFIC_PARAMETERS"},
+    { TLV_TYPE_WAKE_COMMAND, "WAKE_COMMAND"},
+    { TLV_TYPE_WAKE_PACKET, "WAKE_PACKET"},
+    { TLV_TYPE_TYPE_OSID, "OS_ID"},
+    { TLV_TYPE_TYPE_3GPP_REL_VERSION, "3GPP_REL_VERSION"},
+    { TLV_TYPE_TYPE_URSP_RULES_TD_ONLY, "URSP_RULES_TD_ONLY"},
+    { TLV_TYPE_TYPE_SESSION_ID, "SESSION_ID"},
+    { 0, NULL}
+};
+
+static int * const mbim_provider_state_fields[] = {
     &hf_mbim_provider_state_home,
     &hf_mbim_provider_state_forbidden,
     &hf_mbim_provider_state_preferred,
@@ -1525,19 +2082,71 @@ static const int *mbim_provider_state_fields[] = {
     NULL
 };
 
+#define URSP_TC_TYPE_MATCH_ALL                      0x1
+#define URSP_TC_TYPE_OSID_APPID                     0x8
+#define URSP_TC_TYPE_IPV4                           0x10
+#define URSP_TC_TYPE_IPV6                           0x21
+#define URSP_TC_TYPE_PROTOCOL_ID_OR_NEXT_HEADER     0x30
+#define URSP_TC_TYPE_PORT                           0x50
+#define URSP_TC_TYPE_PORT_RANGE                     0x51
+#define URSP_TC_TYPE_SECURITY_PARAM_INDEX           0x60
+#define URSP_TC_TYPE_SERVICE_OR_TRAFFIC_CLASS       0x70
+#define URSP_TC_TYPE_FLOW_LABEL                     0x80
+#define URSP_TC_TYPE_MAC_ADDRESS                    0x81
+#define URSP_TC_TYPE_C_TAG_VID                      0x83
+#define URSP_TC_TYPE_S_TAG_VID                      0x84
+#define URSP_TC_TYPE_C_TAG_PCP_AND_DEI              0x85
+#define URSP_TC_TYPE_S_TAG_PCP_AND_DEI              0x86
+#define URSP_TC_TYPE_ETHER                          0x87
+#define URSP_TC_TYPE_DNN                            0x88
+#define URSP_TC_TYPE_CONNECTION_CAPABILITY          0x90
+#define URSP_TC_TYPE_FQDN                           0x91
+#define URSP_TC_TYPE_APPID                          0xa0
+
+static const value_string ursp_tc_type_vals[] = {
+    { URSP_TC_TYPE_MATCH_ALL, "Match all"},
+    { URSP_TC_TYPE_OSID_APPID, "OS Id + OS App Id"},
+    { URSP_TC_TYPE_IPV4, "IPv4 remote address"},
+    { URSP_TC_TYPE_IPV6, "IPv6 remote address/prefix length"},
+    { URSP_TC_TYPE_PROTOCOL_ID_OR_NEXT_HEADER, "Protocol identifier/next header"},
+    { URSP_TC_TYPE_PORT, "Single remote port"},
+    { URSP_TC_TYPE_PORT_RANGE, "Remote port range"},
+    { URSP_TC_TYPE_SECURITY_PARAM_INDEX, "Security parameter index"},
+    { URSP_TC_TYPE_SERVICE_OR_TRAFFIC_CLASS, "Type of service/traffic class"},
+    { URSP_TC_TYPE_FLOW_LABEL, "Flow label"},
+    { URSP_TC_TYPE_MAC_ADDRESS, "Destination MAC address"},
+    { URSP_TC_TYPE_C_TAG_VID, "802.1Q C-TAG VID"},
+    { URSP_TC_TYPE_S_TAG_VID, "802.1Q S-TAG VID"},
+    { URSP_TC_TYPE_C_TAG_PCP_AND_DEI, "802.1Q C-TAG PCP/DEI"},
+    { URSP_TC_TYPE_S_TAG_PCP_AND_DEI, "802.1Q S-TAG PCP/DEI"},
+    { URSP_TC_TYPE_ETHER, "Ethertype"},
+    { URSP_TC_TYPE_DNN, "DNN"},
+    { URSP_TC_TYPE_CONNECTION_CAPABILITY, "Connection capabilities"},
+    { URSP_TC_TYPE_FQDN, "Destination FQDN"},
+    { URSP_TC_TYPE_APPID, "OS App Id"},
+    { 0, NULL}
+};
+static int* const ursp_tc_connection_capability_flags_fields[] = {
+    &hf_mbim_ms_ursp_tc_connection_capability_flag_ims,
+    &hf_mbim_ms_ursp_tc_connection_capability_flag_mms,
+    &hf_mbim_ms_ursp_tc_connection_capability_flag_supl,
+    &hf_mbim_ms_ursp_tc_connection_capability_flag_internet,
+    NULL
+};
+
 static void
-mbim_rssi_fmt(gchar *s, guint32 val)
+mbim_rssi_fmt(char *s, uint32_t val)
 {
     if (val == 0) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "-113 or less dBm (0)");
+        snprintf(s, ITEM_LABEL_LENGTH, "-113 or less dBm (0)");
     } else if (val < 31) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "%d dBm (%u)", -113 + 2*val, val);
+        snprintf(s, ITEM_LABEL_LENGTH, "%d dBm (%u)", -113 + 2*val, val);
     } else if (val == 31) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "-51 or greater dBm (31)");
+        snprintf(s, ITEM_LABEL_LENGTH, "-51 or greater dBm (31)");
     } else if (val == 99) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "Unknown or undetectable (99)");
+        snprintf(s, ITEM_LABEL_LENGTH, "Unknown or undetectable (99)");
     } else {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "Invalid value (%u)", val);
+        snprintf(s, ITEM_LABEL_LENGTH, "Invalid value (%u)", val);
     }
 }
 
@@ -1584,7 +2193,7 @@ static const value_string mbim_register_mode_vals[] = {
     { 0, NULL}
 };
 
-static const int *mbim_registration_state_info_registration_flags_fields[] = {
+static int * const mbim_registration_state_info_registration_flags_fields[] = {
     &hf_mbim_registration_state_info_registration_flags_manual_selection_not_available,
     &hf_mbim_registration_state_info_registration_flags_packet_service_auto_attach,
     NULL
@@ -1593,6 +2202,13 @@ static const int *mbim_registration_state_info_registration_flags_fields[] = {
 static const value_string mbim_packet_service_action_vals[] = {
     { 0, "Attach"},
     { 1, "Detach"},
+    { 0, NULL}
+};
+
+static const value_string mbim_tai_list_type_vals[] = {
+    { 0, "Non Consecutive TAC"},
+    { 1, "Consecutive TAC"},
+    { 2, "Multi PLMN TAC"},
     { 0, NULL}
 };
 
@@ -1608,6 +2224,14 @@ static const value_string mbim_packet_service_state_vals[] = {
 static const value_string mbim_activation_command_vals[] = {
     { 0, "Deactivate"},
     { 1, "Activate"},
+    { 0, NULL}
+};
+
+static const value_string mbim_activation_option_vals[] = {
+    { 0, "Default"},
+    { 1, "Per Non Default URSP Rules"},
+    { 2, "Per Default URSP Rules"},
+    { 3, "Per URSP Rules"},
     { 0, NULL}
 };
 
@@ -1700,7 +2324,7 @@ static const value_string mbim_context_type_vals[] = {
     { 0, NULL}
 };
 
-static const int *mbim_ip_configuration_info_ipv4_configuration_available_fields[] = {
+static int * const mbim_ip_configuration_info_ipv4_configuration_available_fields[] = {
     &hf_mbim_ip_configuration_info_ipv4_configuration_available_address,
     &hf_mbim_ip_configuration_info_ipv4_configuration_available_gateway,
     &hf_mbim_ip_configuration_info_ipv4_configuration_available_dns,
@@ -1708,7 +2332,7 @@ static const int *mbim_ip_configuration_info_ipv4_configuration_available_fields
     NULL
 };
 
-static const int *mbim_ip_configuration_info_ipv6_configuration_available_fields[] = {
+static int * const mbim_ip_configuration_info_ipv6_configuration_available_fields[] = {
     &hf_mbim_ip_configuration_info_ipv6_configuration_available_address,
     &hf_mbim_ip_configuration_info_ipv6_configuration_available_gateway,
     &hf_mbim_ip_configuration_info_ipv6_configuration_available_dns,
@@ -1716,7 +2340,7 @@ static const int *mbim_ip_configuration_info_ipv6_configuration_available_fields
     NULL
 };
 
-static const int *mbim_device_service_element_dss_payload_fields[] = {
+static int * const mbim_device_service_element_dss_payload_fields[] = {
     &hf_mbim_device_service_element_dss_payload_host_device,
     &hf_mbim_device_service_element_dss_payload_device_host,
     NULL
@@ -1804,7 +2428,7 @@ static const value_string mbim_sms_message_status_vals[] = {
     { 0, NULL}
 };
 
-static const int *mbim_sms_status_info_flags_fields[] = {
+static int * const mbim_sms_status_info_flags_fields[] = {
     &hf_mbim_sms_status_info_flags_message_store_full,
     &hf_mbim_sms_status_info_flags_new_message,
     NULL
@@ -1880,7 +2504,7 @@ static const value_string mbim_dss_link_state_vals[] = {
     { 0, NULL}
 };
 
-static const int *mbim_multicarrier_capabilities_fields[] = {
+static int * const mbim_multicarrier_capabilities_fields[] = {
     &hf_mbim_multicarrier_capabilities_info_capabilities_static_scan,
     &hf_mbim_multicarrier_capabilities_info_capabilities_fw_requires_reboot,
     NULL
@@ -2160,7 +2784,7 @@ static const value_string mbim_geoid_vals[] = {
 };
 static value_string_ext mbim_geoid_vals_ext = VALUE_STRING_EXT_INIT(mbim_geoid_vals);
 
-static const int *mbim_descriptor_network_capabilities_fields[] = {
+static int * const mbim_descriptor_network_capabilities_fields[] = {
     &hf_mbim_descriptor_network_capabilities_max_datagram_size,
     &hf_mbim_descriptor_network_capabilities_ntb_input_size,
     NULL
@@ -2178,10 +2802,22 @@ static const value_string mbim_sar_status_vals[] = {
     { 0, NULL}
 };
 
+static const value_string mbim_ms_sar_config_sar_mode_vals[] = {
+    { 0, "Device"},
+    { 1, "OS"},
+    { 0, NULL}
+};
+
+static const value_string mbim_ms_sar_config_sar_wifi_integration_vals[] = {
+    { 0, "Not Integrated"},
+    { 1, "Integrated"},
+    { 0, NULL}
+};
+
 static void
-mbim_degrees_fmt(gchar *s, guint32 v)
+mbim_degrees_fmt(char *s, uint32_t v)
 {
-    g_snprintf(s, ITEM_LABEL_LENGTH, "%.1f Celcius Degrees (%u)", (float)v/10.0, v);
+    snprintf(s, ITEM_LABEL_LENGTH, "%.1f Degrees Celsius (%u)", (float)v/10.0, v);
 }
 
 static const value_string mbim_adpclk_activate_state_vals[] = {
@@ -2216,83 +2852,117 @@ static const value_string mbim_ber_vals[] = {
 };
 
 static void
-mbim_rscp_fmt(gchar *s, guint32 val)
+mbim_rscp_fmt(char *s, uint32_t val)
 {
     if (val == 0) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "-120 or less dBm (0)");
+        snprintf(s, ITEM_LABEL_LENGTH, "-120 or less dBm (0)");
     } else if (val < 96) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "%d dBm (%u)", -120 + val, val);
+        snprintf(s, ITEM_LABEL_LENGTH, "%d dBm (%u)", -120 + val, val);
     } else if (val == 96) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "-24 or greater dBm (96)");
+        snprintf(s, ITEM_LABEL_LENGTH, "-24 or greater dBm (96)");
     } else if (val == 255) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "Unknown or undetectable (255)");
+        snprintf(s, ITEM_LABEL_LENGTH, "Unknown or undetectable (255)");
     } else {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "Invalid value (%u)", val);
+        snprintf(s, ITEM_LABEL_LENGTH, "Invalid value (%u)", val);
     }
 }
 
 static void
-mbim_ecno_fmt(gchar *s, guint32 val)
+mbim_ecno_fmt(char *s, uint32_t val)
 {
     if (val == 0) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "-24 or less dBm (0)");
+        snprintf(s, ITEM_LABEL_LENGTH, "-24 or less dBm (0)");
     } else if (val < 49) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "%.1f dBm (%u)", -24 + ((float)val/2), val);
+        snprintf(s, ITEM_LABEL_LENGTH, "%.1f dBm (%u)", -24 + ((float)val/2), val);
     } else if (val == 49) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "0.5 or greater dBm (49)");
+        snprintf(s, ITEM_LABEL_LENGTH, "0.5 or greater dBm (49)");
     } else if (val == 255) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "Unknown or undetectable (255)");
+        snprintf(s, ITEM_LABEL_LENGTH, "Unknown or undetectable (255)");
     } else {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "Invalid value (%u)", val);
+        snprintf(s, ITEM_LABEL_LENGTH, "Invalid value (%u)", val);
     }
 }
 
 static void
-mbim_rsrq_fmt(gchar *s, guint32 val)
+mbim_rsrq_fmt(char *s, uint32_t val)
 {
     if (val == 0) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "-19.5 or less dBm (0)");
+        snprintf(s, ITEM_LABEL_LENGTH, "-19.5 or less dBm (0)");
     } else if (val < 34) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "%.1f dBm (%u)", -19.5 + ((float)val/2), val);
+        snprintf(s, ITEM_LABEL_LENGTH, "%.1f dBm (%u)", -19.5 + ((float)val/2), val);
     } else if (val == 34) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "-2.5 or greater dBm (34)");
+        snprintf(s, ITEM_LABEL_LENGTH, "-2.5 or greater dBm (34)");
     } else if (val == 255) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "Unknown or undetectable (255)");
+        snprintf(s, ITEM_LABEL_LENGTH, "Unknown or undetectable (255)");
     } else {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "Invalid value (%u)", val);
+        snprintf(s, ITEM_LABEL_LENGTH, "Invalid value (%u)", val);
     }
 }
 
 static void
-mbim_rsrp_fmt(gchar *s, guint32 val)
+mbim_rsrp_fmt(char *s, uint32_t val)
 {
     if (val == 0) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "-140 or less dBm (0)");
+        snprintf(s, ITEM_LABEL_LENGTH, "-140 or less dBm (0)");
     } else if (val < 97) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "%d dBm (%u)", -140 + val, val);
+        snprintf(s, ITEM_LABEL_LENGTH, "%d dBm (%u)", -140 + val, val);
     } else if (val == 97) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "-43 or greater dBm (97)");
+        snprintf(s, ITEM_LABEL_LENGTH, "-43 or greater dBm (97)");
     } else if (val == 255) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "Unknown or undetectable (255)");
+        snprintf(s, ITEM_LABEL_LENGTH, "Unknown or undetectable (255)");
     } else {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "Invalid value (%u)", val);
+        snprintf(s, ITEM_LABEL_LENGTH, "Invalid value (%u)", val);
     }
 }
 
 static void
-mbim_rssnr_fmt(gchar *s, guint32 val)
+mbim_rssnr_fmt(char *s, uint32_t val)
 {
     if (val == 0) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "-5 or less dB (0)");
+        snprintf(s, ITEM_LABEL_LENGTH, "-5 or less dB (0)");
     } else if (val < 35) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "%d dB (%u)", -5 + val, val);
+        snprintf(s, ITEM_LABEL_LENGTH, "%d dB (%u)", -5 + val, val);
     } else if (val == 35) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "30 or greater dB (35)");
+        snprintf(s, ITEM_LABEL_LENGTH, "30 or greater dB (35)");
     } else if (val == 255) {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "Unknown or undetectable (255)");
+        snprintf(s, ITEM_LABEL_LENGTH, "Unknown or undetectable (255)");
     } else {
-        g_snprintf(s, ITEM_LABEL_LENGTH, "Invalid value (%u)", val);
+        snprintf(s, ITEM_LABEL_LENGTH, "Invalid value (%u)", val);
     }
+}
+
+static void
+mbim_rsrp_signal_state_fmt(char *s, uint32_t val)
+{
+    if (val == 0) {
+        snprintf(s, ITEM_LABEL_LENGTH, "SS-RSRP < -156dBm (0)");
+    } else if (val < 126) {
+        snprintf(s, ITEM_LABEL_LENGTH, "%ddBm <= SS-RSRP < %ddBm (%u)", val - 157, val - 156, val);
+    } else if (val == 126) {
+        snprintf(s, ITEM_LABEL_LENGTH, "-31dBm <= SS-RSRP (126)");
+    } else {
+        snprintf(s, ITEM_LABEL_LENGTH, "invalid (127)");
+    }
+}
+
+static void
+mbim_snr_signal_state_fmt(char *s, uint32_t val)
+{
+    if (val == 0) {
+        snprintf(s, ITEM_LABEL_LENGTH, "SS-SINR < -23dB (0)");
+    } else if (val < 127) {
+        snprintf(s, ITEM_LABEL_LENGTH, "%.1fdB <= SS-SINR < %.1fdB (%u)", (((float)val - 1) / 2) - 23, ((float)val / 2) - 23, val);
+    } else if (val == 127){
+        snprintf(s, ITEM_LABEL_LENGTH, "40dB <= SS-SINR (127)");
+    } else {
+        snprintf(s, ITEM_LABEL_LENGTH, "invalid (128)");
+    }
+}
+
+static void
+mbim_version_fmt(char* s, uint32_t val)
+{
+    snprintf(s, ITEM_LABEL_LENGTH, "%u.%u", val / 256, val % 256);
 }
 
 static const value_string mbim_atds_operator_plmn_mode_vals[] = {
@@ -2320,11 +2990,11 @@ static const value_string mbim_adts_projection_table_type_vals[]= {
 };
 
 static void
-mbim_projection_table_coeff_fmt(gchar *s, guint32 val)
+mbim_projection_table_coeff_fmt(char *s, uint32_t val)
 {
-    gint32 coeff = (gint32)val;
+    int32_t coeff = (int32_t)val;
 
-    g_snprintf(s, ITEM_LABEL_LENGTH, "%.3f (%d)", ((float)coeff)/1000, coeff);
+    snprintf(s, ITEM_LABEL_LENGTH, "%.3f (%d)", ((float)coeff)/1000, coeff);
 }
 
 #define MBIM_NDP_CTRL_MULTIFLOW_STATUS 0
@@ -2341,7 +3011,7 @@ static const value_string mbim_ndp_ctrl_multiflow_status_vals[] = {
     { 0, NULL}
 };
 
-static const int *mbim_multiflow_caps_info_control_caps_fields[] = {
+static int * const mbim_multiflow_caps_info_control_caps_fields[] = {
     &hf_mbim_multiflow_caps_info_control_caps_uplink,
     &hf_mbim_multiflow_caps_info_control_caps_downlink,
     NULL
@@ -2393,7 +3063,19 @@ static const value_string mbim_ms_context_operations_vals[] = {
     { 0, NULL}
 };
 
-static const int *mbim_ms_network_blacklist_state_fields[] = {
+static const value_string mbim_ms_set_lte_attach_operations_vals[] = {
+    { 0, "Default"},
+    { 2, "RestoreFactory"},
+    { 0, NULL}
+};
+
+static const value_string mbim_ms_lte_attach_state_vals[] = {
+    { 0, "Detached"},
+    { 1, "Attached"},
+    { 0, NULL}
+};
+
+static int * const mbim_ms_network_blacklist_state_fields[] = {
     &hf_mbim_ms_network_blacklist_state_sim_provider_actuated,
     &hf_mbim_ms_network_blacklist_state_network_provider_actuated,
     NULL
@@ -2418,16 +3100,80 @@ static const value_string mbim_ms_uiccslot_state_vals[] = {
     { 0, NULL}
 };
 
-static guint8
-mbim_dissect_service_id_uuid(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint hf,
-                             gint *offset, struct mbim_uuid_ext **uuid_ext_info)
+static const value_string mbim_base_station_serving_cell_flag_vals[] = {
+    { 0, "Neighbor Cell"},
+    { 1, "Serving cell"},
+    { 0, NULL}
+};
+
+static const value_string mbim_ms_uicc_app_type_vals[] = {
+    { 0, "Unknown"},
+    { 1, "Mf"},
+    { 2, "SIM"},
+    { 3, "RUIM"},
+    { 4, "USIM"},
+    { 5, "CSIM"},
+    { 6, "ISIM"},
+    { 0, NULL}
+};
+static const value_string mbim_ms_apdu_secure_messaging_vals[] = {
+    { 0, "None"},
+    { 1, "No Hdr Auth"},
+    { 0, NULL}
+};
+static const value_string mbim_ms_apdu_type_vals[] = {
+    { 0, "Interindustry"},
+    { 1, "Extended"},
+    { 0, NULL}
+};
+static const value_string mbim_ms_reset_pass_through_action_vals[] = {
+    { 0, "Disabled"},
+    { 1, "Enabled"},
+    { 0, NULL}
+};
+
+static const value_string mbim_uicc_file_accessibility_vals[] = {
+    { 0, "Unknown"},
+    { 1, "NotShareable"},
+    { 2, "Shareable"},
+    { 0, NULL}
+};
+
+static const value_string mbim_uicc_file_type_vals[] = {
+    { 0, "Unknown"},
+    { 1, "WorkingEf"},
+    { 2, "InternalEf"},
+    { 3, "DfOrAdf"},
+    { 0, NULL}
+};
+
+static const value_string mbim_uicc_file_structure_vals[] = {
+    { 0, "Unknown"},
+    { 1, "Transparent"},
+    { 2, "Cyclic"},
+    { 3, "Linear"},
+    { 4, "BerTLV"},
+    { 0, NULL}
+};
+
+static void mbim_dissect_tlv_ie(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned *offset);
+
+static uint8_t
+mbim_dissect_service_id_uuid(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int hf,
+                             unsigned *offset, struct mbim_uuid_ext **uuid_ext_info, bool is_net_guid)
 {
     e_guid_t uuid;
-    guint i;
-    guint32 uuid_ext[4];
+    unsigned i;
+    uint32_t uuid_ext[4];
 
-    tvb_get_ntohguid(tvb, *offset, &uuid);
-
+    if (is_net_guid)
+    {
+        tvb_get_ntohguid(tvb, *offset, &uuid);
+    }
+    else
+    {
+        tvb_get_letohguid(tvb, *offset, &uuid);
+    }
     for (i = 0; i < UUID_MAX; i++) {
         if (memcmp(&uuid, &(mbim_uuid_service_id_vals[i].uuid), sizeof(e_guid_t)) == 0) {
             break;
@@ -2444,7 +3190,7 @@ mbim_dissect_service_id_uuid(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *
         *uuid_ext_info = (struct mbim_uuid_ext *)wmem_map_lookup(mbim_uuid_ext_hash, uuid_ext);
         if (*uuid_ext_info) {
             proto_tree_add_guid_format_value(tree, hf, tvb, *offset, 16, &uuid, "%s (%s)",
-                                             (*uuid_ext_info)->uuid_name, guid_to_str(wmem_packet_scope(), &uuid));
+                                             (*uuid_ext_info)->uuid_name, guid_to_str(pinfo->pool, &uuid));
             *offset += 16;
             return UUID_EXT_IDX;
         }
@@ -2452,17 +3198,17 @@ mbim_dissect_service_id_uuid(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *
 
     proto_tree_add_guid_format_value(tree, hf, tvb, *offset, 16, &uuid, "%s (%s)",
                                      val_to_str_ext_const(i, &mbim_service_id_vals_ext, "Unknown"),
-                                     guid_to_str(wmem_packet_scope(), &uuid));
+                                     guid_to_str(pinfo->pool, &uuid));
     *offset += 16;
 
     return i;
 }
 
-static guint32
-mbim_dissect_cid(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint *offset, guint8 uuid_idx,
+static uint32_t
+mbim_dissect_cid(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned *offset, uint8_t uuid_idx,
                  struct mbim_uuid_ext *uuid_ext_info)
 {
-    guint32 cid;
+    uint32_t cid;
 
     cid = tvb_get_letohl(tvb, *offset);
     if (uuid_idx < UUID_MAX) {
@@ -2474,7 +3220,7 @@ mbim_dissect_cid(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint *offs
             col_append_fstr(pinfo->cinfo, COL_INFO, ": %s", val_to_str_const(cid, mbim_uuid_info[uuid_idx].cid_list, "Unknown"));
         }
     } else if (uuid_idx == UUID_EXT_IDX) {
-        const gchar* cid_string = val_to_str_const(cid, uuid_ext_info->uuid_cid_list, "Unknown");
+        const char* cid_string = val_to_str_const(cid, uuid_ext_info->uuid_cid_list, "Unknown");
 
         proto_tree_add_uint_format_value(tree, hf_mbim_cid, tvb, *offset, 4, cid, "%s (%u)", cid_string , cid);
         col_append_fstr(pinfo->cinfo, COL_INFO, ": %s", cid_string);
@@ -2487,19 +3233,503 @@ mbim_dissect_cid(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint *offs
 }
 
 static void
-mbim_dissect_device_caps_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset,
+mbim_dissect_ms_plmn(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
+{
+    int16_t mnc;
+    proto_tree_add_item(tree, hf_mbim_ms_plmn_mcc, tvb, offset, 2, ENC_LITTLE_ENDIAN);
+    offset += 2;
+    mnc = tvb_get_uint16(tvb, offset, ENC_LITTLE_ENDIAN);
+    if (mnc & 0x8000) {
+        proto_tree_add_uint_format_value(tree, hf_mbim_ms_plmn_mnc, tvb, offset, 2, mnc, "%02u", mnc & 0x7fff);
+    }
+    else {
+        proto_tree_add_uint_format_value(tree, hf_mbim_ms_plmn_mnc, tvb, offset, 2, mnc, "%03u", mnc & 0x7fff);
+    }
+    /* offset += 2; */
+}
+
+static void
+mbim_dissect_ms_tai_list_single_plmn(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned *offset)
+{
+    uint32_t tac_element, i;
+    mbim_dissect_ms_plmn(tvb, pinfo, tree, *offset);
+    *offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_tai_list_single_plmn_tac_element, tvb, *offset, 1, ENC_LITTLE_ENDIAN, &tac_element);
+    *offset += 1;
+    for (i = 0; i < tac_element; i++) {
+        proto_tree_add_item(tree, hf_mbim_ms_tai_tac, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+        *offset += 4;
+    }
+}
+
+static void
+mbim_dissect_ms_tai_list_multi_plmn(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned *offset)
+{
+    proto_tree* subtree;
+    uint32_t tai_element, i;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_tai_list_multi_plmn_tai_element, tvb, *offset, 1, ENC_LITTLE_ENDIAN, &tai_element);
+    *offset += 1;
+    for (i = 0; i < tai_element; i++) {
+        subtree = proto_tree_add_subtree_format(tree, tvb, *offset, 0, ett_mbim_pair_list, NULL, "TAI #%u", i + 1);
+        mbim_dissect_ms_plmn(tvb, pinfo, subtree, *offset);
+        *offset += 4;
+        proto_tree_add_item(subtree, hf_mbim_ms_tai_tac, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+        *offset += 4;
+    }
+}
+
+static bool
+mbim_dissect_ms_single_tai(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned *offset)
+{
+    uint32_t tai_list_type;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_tai_list_type, tvb, *offset, 1, ENC_LITTLE_ENDIAN, &tai_list_type);
+    *offset += 1;
+    switch (tai_list_type) {
+        case 0:
+        case 1:
+            mbim_dissect_ms_tai_list_single_plmn(tvb, pinfo, tree, offset);
+            break;
+        case 2:
+            mbim_dissect_ms_tai_list_multi_plmn(tvb, pinfo, tree, offset);
+            break;
+        default:
+            proto_tree_add_expert(tree, pinfo, &ei_mbim_unexpected_msg, tvb, *offset, 1);
+            return false;
+    }
+    return true;
+}
+static void
+mbim_dissect_ms_tai(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset, uint32_t data_len)
+{
+    proto_tree* subtree;
+    int32_t base_offset = offset;
+    int32_t tai_list_info_element_pos = 1;
+    while ((uint32_t)offset - base_offset < data_len) {
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "TAI List Info #%u", tai_list_info_element_pos);
+        if (!mbim_dissect_ms_single_tai(tvb, pinfo, subtree, &offset)) {
+            break;
+        }
+        tai_list_info_element_pos++;
+    }
+}
+
+static void
+mbim_dissect_ms_wake_command(tvbuff_t* tvb, packet_info* pinfo _U_, proto_tree* tree, unsigned offset)
+{
+    uint8_t uuid_idx;
+    struct mbim_uuid_ext *uuid_ext_info = NULL;
+    unsigned payload_offset;
+    uint32_t payload_size;
+    proto_tree *wake_command_tree;
+
+    unsigned begin_offset = offset;
+
+    wake_command_tree = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Wake Command");
+
+    uuid_idx = mbim_dissect_service_id_uuid(tvb, pinfo, wake_command_tree, hf_mbim_device_service_id, &offset, &uuid_ext_info, true);
+    mbim_dissect_cid(tvb, pinfo, wake_command_tree, &offset, uuid_idx, uuid_ext_info);
+    proto_tree_add_item_ret_uint(wake_command_tree, hf_mbim_ms_wake_reason_command_payload_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &payload_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(wake_command_tree, hf_mbim_ms_wake_reason_command_payload_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &payload_size);
+    offset += 4;
+    if (payload_offset && payload_size)
+    {
+        proto_tree_add_bytes_format(wake_command_tree, hf_mbim_ms_wake_reason_command_payload, tvb, begin_offset + payload_offset, payload_size, NULL, "Payload");
+    }
+}
+
+static void
+mbim_dissect_ms_wake_packet(tvbuff_t* tvb, packet_info* pinfo _U_, proto_tree* tree, unsigned offset)
+{
+    unsigned packet_offset;
+    unsigned packet_size;
+    proto_tree *wake_packet_tree;
+    unsigned begin_offset = offset;
+
+    wake_packet_tree = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Wake Packet");
+
+    proto_tree_add_item(wake_packet_tree, hf_mbim_single_packet_filter_filter_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(wake_packet_tree, hf_mbim_ms_wake_reason_packet_original_size, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item_ret_uint(wake_packet_tree, hf_mbim_ms_wake_reason_packet_saved_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &packet_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(wake_packet_tree, hf_mbim_ms_wake_reason_packet_saved_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &packet_size);
+    /* offset += 4; */
+    if (packet_offset && packet_size)
+    {
+        proto_tree_add_bytes_format(wake_packet_tree, hf_mbim_ms_wake_reason_packet_saved_data, tvb, begin_offset + packet_offset, packet_size, NULL, "Saved Packet Data");
+    }
+}
+
+static void
+mbim_dissect_snssai(tvbuff_t* tvb, proto_tree* tree, unsigned *offset)
+{
+    unsigned snssai_length;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_snssai_length, tvb, *offset, 1, ENC_LITTLE_ENDIAN, &snssai_length);
+    *offset += 1;
+    proto_tree_add_item(tree, hf_mbim_ms_snssai_slice_service_type, tvb, *offset, 1, ENC_LITTLE_ENDIAN);
+    *offset += 1;
+    if(snssai_length >= 4) {
+        proto_tree_add_item(tree, hf_mbim_ms_snssai_slice_differentiator, tvb, *offset, 3, ENC_LITTLE_ENDIAN);
+        *offset += 3;
+    }
+    if (snssai_length == 2 || snssai_length>=5) {
+        proto_tree_add_item(tree, hf_mbim_ms_snssai_mapped_slice_service_type, tvb, *offset, 1, ENC_LITTLE_ENDIAN);
+        *offset += 1;
+    }
+    if (snssai_length == 8) {
+        proto_tree_add_item(tree, hf_mbim_ms_snssai_mapped_slice_differentiator, tvb, *offset, 3, ENC_LITTLE_ENDIAN);
+        *offset += 3;
+    }
+}
+
+static void
+mbim_dissect_nssai(tvbuff_t* tvb, proto_tree* tree, unsigned offset, unsigned nssai_buffer_length)
+{
+    proto_tree* subtree;
+    unsigned base_offset = offset;
+    unsigned snssai_pos = 1;
+    while (offset - base_offset < nssai_buffer_length) {
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "S-NSSAI #%u", snssai_pos);
+        mbim_dissect_snssai(tvb,subtree, &offset);
+        snssai_pos++;
+    }
+}
+
+static void
+// NOLINTNEXTLINE(misc-no-recursion)
+mbim_dissect_precfg_dflt_cfg_nssai(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned offset, unsigned nssai_buffer_length)
+{
+    proto_tree* subtree;
+    unsigned base_offset = offset;
+    unsigned precfg_dflt_cfg_nssai_pos = 1;
+    while ((offset - base_offset < nssai_buffer_length) && precfg_dflt_cfg_nssai_pos < 2) {
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Preconfigured default configured NSSAI #%u", precfg_dflt_cfg_nssai_pos);
+        proto_tree_add_item(subtree, hf_mbim_ms_pre_dflt_nssai_info_access_type, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+        offset += 4;
+        subtree = proto_tree_add_subtree_format(subtree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Default configured NSSAI");
+        mbim_dissect_tlv_ie(tvb, pinfo, subtree, &offset);
+        precfg_dflt_cfg_nssai_pos++;
+    }
+}
+
+static void
+mbim_dissect_rej_snssai(tvbuff_t* tvb, proto_tree* tree, unsigned *offset)
+{
+    unsigned snssai_length;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_snssai_length, tvb, *offset, 1, ENC_LITTLE_ENDIAN, &snssai_length);
+    *offset += 1;
+    proto_tree_add_item(tree, hf_mbim_ms_rej_snssai_cause, tvb, *offset, 1, ENC_LITTLE_ENDIAN);
+    *offset += 1;
+    proto_tree_add_item(tree, hf_mbim_ms_snssai_slice_service_type, tvb, *offset, 1, ENC_LITTLE_ENDIAN);
+    *offset += 1;
+    if (snssai_length == 4) {
+        proto_tree_add_item(tree, hf_mbim_ms_snssai_slice_differentiator, tvb, *offset, 3, ENC_LITTLE_ENDIAN);
+        *offset += 3;
+    }
+}
+
+static void
+mbim_dissect_rej_nssai(tvbuff_t* tvb, proto_tree* tree, unsigned offset, unsigned rej_nssai_buffer_length)
+{
+    proto_tree* subtree;
+    unsigned base_offset = offset;
+    unsigned snssai_pos = 1;
+    while (offset - base_offset < rej_nssai_buffer_length) {
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Rejected S-NSSAI #%u", snssai_pos);
+        mbim_dissect_rej_snssai(tvb, subtree, &offset);
+        snssai_pos++;
+    }
+}
+
+static void
+// NOLINTNEXTLINE(misc-no-recursion)
+mbim_dissect_ladn(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned offset, unsigned rej_nssai_buffer_length)
+{
+    proto_tree* subtree, * ladn_tree;
+    unsigned base_offset = offset;
+    unsigned ladn_pos = 1;
+    while (offset - base_offset < rej_nssai_buffer_length) {
+        ladn_tree = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "LADN #%u", ladn_pos);
+        subtree = proto_tree_add_subtree_format(ladn_tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "DNN");
+        mbim_dissect_tlv_ie(tvb, pinfo, subtree, &offset);
+        subtree = proto_tree_add_subtree_format(ladn_tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "TAI");
+        if (!mbim_dissect_ms_single_tai(tvb, pinfo, subtree, &offset)) {
+            break;
+        }
+        ladn_pos++;
+    }
+}
+
+static void
+mbim_dissect_tcs(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned *offset, unsigned tcs_buffer_length)
+{
+    proto_tree* subtree;
+    unsigned base_offset = *offset;
+    unsigned tc_pos = 1;
+    uint32_t tc_type;
+    uint32_t tc_value_length;
+    while (*offset - base_offset < tcs_buffer_length) {
+        subtree = proto_tree_add_subtree_format(tree, tvb, *offset, 0, ett_mbim_pair_list, NULL, "Traffic component #%u", tc_pos);
+        proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_ursp_tc_type, tvb, *offset, 1, ENC_NA, &tc_type);
+        *offset += 1;
+        switch (tc_type) {
+            case URSP_TC_TYPE_MATCH_ALL:
+                break;
+            case URSP_TC_TYPE_OSID_APPID:
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_os_id, tvb, *offset, 16, ENC_BIG_ENDIAN);
+                *offset += 16;
+                proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_ursp_tc_length, tvb, *offset, 1, ENC_NA, &tc_value_length);
+                *offset += 1;
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_app_id, tvb, *offset, tc_value_length, ENC_ASCII);
+                *offset += tc_value_length;
+                break;
+            case URSP_TC_TYPE_IPV4:
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_ipv4, tvb, *offset, 4, ENC_BIG_ENDIAN);
+                *offset += 4;
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_ipv4_mask, tvb, *offset, 4, ENC_BIG_ENDIAN);
+                *offset += 4;
+                break;
+            case URSP_TC_TYPE_IPV6:
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_ipv6, tvb, *offset, 16, ENC_NA);
+                *offset += 16;
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_ipv6_prefix_length, tvb, *offset, 1, ENC_NA);
+                *offset += 1;
+                break;
+            case URSP_TC_TYPE_PROTOCOL_ID_OR_NEXT_HEADER:
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_proto_id, tvb, *offset, 1, ENC_NA);
+                *offset += 1;
+                break;
+            case URSP_TC_TYPE_PORT:
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_port, tvb, *offset, 2, ENC_BIG_ENDIAN);
+                *offset += 2;
+                break;
+            case URSP_TC_TYPE_PORT_RANGE:
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_port_range_low, tvb, *offset, 2, ENC_BIG_ENDIAN);
+                *offset += 2;
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_port_range_high, tvb, *offset, 2, ENC_BIG_ENDIAN);
+                *offset += 2;
+                break;
+            case URSP_TC_TYPE_SECURITY_PARAM_INDEX:
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_byte_value, tvb, *offset, 4, ENC_NA);
+                *offset += 4;
+                break;
+            case URSP_TC_TYPE_SERVICE_OR_TRAFFIC_CLASS:
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_byte_value, tvb, *offset, 2, ENC_NA);
+                *offset += 2;
+                break;
+            case URSP_TC_TYPE_FLOW_LABEL:
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_byte_value, tvb, *offset, 3, ENC_NA);
+                *offset += 3;
+                break;
+            case URSP_TC_TYPE_MAC_ADDRESS:
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_byte_value, tvb, *offset, 6, ENC_NA);
+                *offset += 6;
+                break;
+            case URSP_TC_TYPE_C_TAG_VID:
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_byte_value, tvb, *offset, 2, ENC_NA);
+                *offset += 2;
+                break;
+            case URSP_TC_TYPE_S_TAG_VID:
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_byte_value, tvb, *offset, 2, ENC_NA);
+                *offset += 2;
+                break;
+            case URSP_TC_TYPE_C_TAG_PCP_AND_DEI:
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_byte_value, tvb, *offset, 1, ENC_NA);
+                *offset += 1;
+                break;
+            case URSP_TC_TYPE_S_TAG_PCP_AND_DEI:
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_byte_value, tvb, *offset, 1, ENC_NA);
+                *offset += 1;
+                break;
+            case URSP_TC_TYPE_ETHER:
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_byte_value, tvb, *offset, 2, ENC_NA);
+                *offset += 2;
+                break;
+            case URSP_TC_TYPE_DNN:
+                proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_ursp_tc_length, tvb, *offset, 1, ENC_LITTLE_ENDIAN, &tc_value_length);
+                *offset += 1;
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_dnn, tvb, *offset, tc_value_length, ENC_APN_STR);
+                *offset += tc_value_length;
+                break;
+            case URSP_TC_TYPE_CONNECTION_CAPABILITY:
+                proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_ursp_tc_length, tvb, *offset, 1, ENC_LITTLE_ENDIAN, &tc_value_length);
+                *offset += 1;
+                for (unsigned i = 0; i < tc_value_length; i++) {
+                    proto_tree_add_bitmask(subtree, tvb, *offset, hf_mbim_ms_ursp_tc_capability, ett_mbim_bitmap,
+                        ursp_tc_connection_capability_flags_fields, ENC_LITTLE_ENDIAN);
+                    *offset += 1;
+                }
+                break;
+            case URSP_TC_TYPE_FQDN:
+                proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_ursp_tc_length, tvb, *offset, 1, ENC_LITTLE_ENDIAN, &tc_value_length);
+                *offset += 1;
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_fqdn, tvb, *offset, tc_value_length, ENC_APN_STR);
+                *offset += tc_value_length;
+                break;
+            case URSP_TC_TYPE_APPID:
+                proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_ursp_tc_length, tvb, *offset, 1, ENC_LITTLE_ENDIAN, &tc_value_length);
+                *offset += 1;
+                proto_tree_add_item(subtree, hf_mbim_ms_ursp_tc_app_id, tvb, *offset, tc_value_length, ENC_LITTLE_ENDIAN | ENC_ASCII);
+                *offset += tc_value_length;
+                break;
+            default:
+                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, tvb, *offset, tcs_buffer_length - (*offset - base_offset));
+                return;
+        }
+        tc_pos++;
+    }
+}
+
+static void
+mbim_dissect_td(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned *offset)
+{
+    proto_tree* subtree;
+    unsigned tcs_length;
+    subtree = proto_tree_add_subtree(tree, tvb, *offset, 0, ett_mbim_pair_list, NULL, "Traffic descriptor");
+    proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_ursp_tc_length, tvb, *offset, 2, ENC_BIG_ENDIAN, &tcs_length);
+    *offset += 2;
+    mbim_dissect_tcs(tvb, pinfo, subtree, offset, tcs_length);
+}
+
+static void
+mbim_dissect_tps(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned offset, unsigned tp_buffer_length)
+{
+    proto_tree* subtree;
+    unsigned base_offset = offset;
+    unsigned tp_pos = 1;
+    uint32_t tp_length;
+    while (offset - base_offset < tp_buffer_length) {
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Traffic parameter #%u", tp_pos);
+        proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_ursp_tc_length, tvb, offset, 2, ENC_BIG_ENDIAN, &tp_length);
+        offset += 2;
+        mbim_dissect_tcs(tvb, pinfo, subtree, &offset, tp_length);
+        tp_pos++;
+    }
+}
+
+static void
+mbim_dissect_ursp_rules(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned offset, unsigned ursp_rules_buffer_length)
+{
+    proto_tree* subtree;
+    unsigned base_offset = offset;
+    unsigned ursp_rule_pos = 1;
+    while (offset - base_offset < ursp_rules_buffer_length) {
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "URSP rule #%u", ursp_rule_pos);
+        proto_tree_add_item(subtree, hf_mbim_ms_ursp_precedence, tvb, offset, 1, ENC_LITTLE_ENDIAN);
+        offset += 1;
+        mbim_dissect_td(tvb, pinfo, subtree, &offset);
+        ursp_rule_pos++;
+    }
+}
+
+static void
+// NOLINTNEXTLINE(misc-no-recursion)
+mbim_dissect_tlv_ie(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned *offset)
+{
+    unsigned tlv_data_offset;
+    unsigned padding_length;
+    unsigned data_length;
+    unsigned tlv_type = TLV_TYPE_UNKNOWN;
+
+    proto_tree_add_item_ret_uint(tree, hf_mbim_tlv_ie_type, tvb, *offset, 2, ENC_LITTLE_ENDIAN, &tlv_type);
+    *offset += 2;
+    proto_tree_add_item(tree, hf_mbim_tlv_ie_reserved, tvb, *offset, 1, ENC_LITTLE_ENDIAN);
+    *offset += 1;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_tlv_ie_padding_length, tvb, *offset, 1, ENC_LITTLE_ENDIAN, &padding_length);
+    *offset += 1;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_tlv_ie_data_length, tvb, *offset, 4, ENC_LITTLE_ENDIAN, &data_length);
+    *offset += 4;
+    tlv_data_offset = *offset;
+    if (data_length) {
+        increment_dissection_depth(pinfo);
+        // New TLV types will be added here
+        switch (tlv_type) {
+            case TLV_TYPE_SINGLE_NSSAI:
+                mbim_dissect_snssai(tvb, tree, offset);
+                break;
+            case TLV_TYPE_ALLOWED_NSSAI:
+            case TLV_TYPE_CFG_NSSAI:
+            case TLV_TYPE_DFLT_CFG_NSSAI:
+                mbim_dissect_nssai(tvb, tree, *offset, data_length);
+                break;
+            case TLV_TYPE_PRECFG_DFLT_CFG_NSSAI:
+                mbim_dissect_precfg_dflt_cfg_nssai(tvb, pinfo, tree, *offset, data_length);
+                break;
+            case TLV_TYPE_REJ_NSSAI:
+                mbim_dissect_rej_nssai(tvb, tree, *offset, data_length);
+                break;
+            case TLV_TYPE_LADN:
+                mbim_dissect_ladn(tvb, pinfo, tree, *offset, data_length);
+                break;
+            case TLV_TYPE_TAI:
+                mbim_dissect_ms_tai(tvb, pinfo, tree, *offset, data_length);
+                break;
+            case TLV_TYPE_WCHAR_STR:
+                proto_tree_add_item(tree, hf_mbim_tlv_ie_data_wchar_str, tvb, *offset, data_length, ENC_LITTLE_ENDIAN | ENC_UTF_16);
+                break;
+            case TLV_TYPE_TRAFFIC_PARAMETERS:
+                mbim_dissect_tps(tvb, pinfo, tree, *offset, data_length);
+                break;
+            case TLV_TYPE_WAKE_COMMAND:
+                mbim_dissect_ms_wake_command(tvb, pinfo, tree, *offset);
+                break;
+            case TLV_TYPE_WAKE_PACKET:
+                mbim_dissect_ms_wake_packet(tvb, pinfo, tree, *offset);
+                break;
+            case TLV_TYPE_TYPE_OSID:
+                proto_tree_add_item(tree, hf_mbim_tlv_ie_data_guid, tvb, *offset, 16, ENC_BIG_ENDIAN);
+                break;
+            case TLV_TYPE_TYPE_3GPP_REL_VERSION:
+                proto_tree_add_item(tree, hf_mbim_tlv_ie_data_int32, tvb, *offset, data_length, ENC_LITTLE_ENDIAN);
+                break;
+            case TLV_TYPE_TYPE_URSP_RULES_TD_ONLY:
+                mbim_dissect_ursp_rules(tvb,pinfo, tree, *offset, data_length);
+                break;
+            case TLV_TYPE_TYPE_SESSION_ID:
+                proto_tree_add_item(tree, hf_mbim_tlv_ie_data_int32, tvb, *offset, data_length, ENC_LITTLE_ENDIAN);
+                break;
+            default:
+                proto_tree_add_item(tree, hf_mbim_tlv_ie_unnamed_data, tvb, *offset, data_length, ENC_NA);
+                break;
+        }
+        decrement_dissection_depth(pinfo);
+        if (ckd_add(offset, tlv_data_offset, data_length)) {
+            THROW(ReportedBoundsError);
+        }
+    }
+    if (padding_length) {
+        proto_tree_add_item(tree, hf_mbim_tlv_ie_padding, tvb, *offset, padding_length, ENC_NA);
+        *offset += padding_length;
+    }
+}
+
+static void
+mbim_dissect_tlv_ie_list(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned tlv_offset, unsigned buffer_base_offset, unsigned buffer_length)
+{
+    proto_tree* unnamed_ies;
+    while (tlv_offset - buffer_base_offset < buffer_length) {
+        unnamed_ies = proto_tree_add_subtree_format(tree, tvb, tlv_offset, 0, ett_mbim_pair_list, NULL, "Unnamed IE's");
+        mbim_dissect_tlv_ie(tvb, pinfo, unnamed_ies, &tlv_offset);
+    }
+}
+
+static void
+mbim_dissect_device_caps_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset,
                               struct mbim_conv_info *mbim_conv)
 {
-    gint base_offset;
-    guint32 custom_class_offset, custom_class_size, device_id_offset, device_id_size,
+    unsigned base_offset;
+    uint32_t custom_class_offset, custom_class_size, device_id_offset, device_id_size,
             fw_info_offset, fw_info_size, hw_info_offset, hw_info_size;
     proto_item *it;
 
     base_offset = offset;
     proto_tree_add_item(tree, hf_mbim_device_caps_info_device_type, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
-    proto_tree_add_item_ret_uint(tree, hf_mbim_device_caps_info_cellular_class, tvb, offset, 4,
-                                 ENC_LITTLE_ENDIAN, &mbim_conv->cellular_class);
+    mbim_conv->cellular_class = tvb_get_letohl(tvb, offset);
+    proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_device_caps_info_cellular_class, ett_mbim_bitmap,
+        mbim_cellular_class_fields, ENC_LITTLE_ENDIAN);
     offset += 4;
     proto_tree_add_item(tree, hf_mbim_device_caps_info_voice_class, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
@@ -2543,7 +3773,7 @@ mbim_dissect_device_caps_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree 
     if (device_id_offset && device_id_size) {
         it = proto_tree_add_item(tree, hf_mbim_device_caps_info_device_id, tvb, base_offset + device_id_offset,
                                  device_id_size, ENC_LITTLE_ENDIAN|ENC_UTF_16);
-        if ((mbim_conv->cellular_class == MBIM_CELLULAR_CLASS_GSM) && (device_id_size > 30)) {
+        if ((mbim_conv->cellular_class & MBIM_CELLULAR_CLASS_GSM) && (device_id_size > 30)) {
             expert_add_info(pinfo, it, &ei_mbim_oversized_string);
         } else if (device_id_size > 36) {
             expert_add_info(pinfo, it, &ei_mbim_oversized_string);
@@ -2566,12 +3796,12 @@ mbim_dissect_device_caps_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree 
 }
 
 static void
-mbim_dissect_subscriber_ready_status(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset,
+mbim_dissect_subscriber_ready_status(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset,
                                      struct mbim_conv_info *mbim_conv)
 {
     proto_tree *subtree;
-    gint base_offset;
-    guint32 i, subscriber_id_offset, subscriber_id_size, sim_icc_id_offset, sim_icc_id_size, elem_count;
+    unsigned base_offset;
+    uint32_t i, subscriber_id_offset, subscriber_id_size, sim_icc_id_offset, sim_icc_id_size, elem_count;
     proto_item *it;
     wmem_array_t *pair_list = NULL;
     struct mbim_pair_list pair_list_item, *p_pair_list_item;
@@ -2579,6 +3809,11 @@ mbim_dissect_subscriber_ready_status(tvbuff_t *tvb, packet_info *pinfo _U_, prot
     base_offset = offset;
     proto_tree_add_item(tree, hf_mbim_subscr_ready_status_ready_state, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
+    if (SHOULD_MBIM_EX3_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_subscr_ready_status_flags, ett_mbim_bitmap,
+            mbim_subscr_ready_status_flags_fields, ENC_LITTLE_ENDIAN);
+        offset += 4;
+    }
     proto_tree_add_item_ret_uint(tree, hf_mbim_subscr_ready_status_susbcr_id_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &subscriber_id_offset);
     offset += 4;
     proto_tree_add_item_ret_uint(tree, hf_mbim_subscr_ready_status_susbcr_id_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &subscriber_id_size);
@@ -2591,8 +3826,13 @@ mbim_dissect_subscriber_ready_status(tvbuff_t *tvb, packet_info *pinfo _U_, prot
     offset += 4;
     proto_tree_add_item_ret_uint(tree, hf_mbim_subscr_ready_status_elem_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &elem_count);
     offset += 4;
+
+    if (SHOULD_MBIM_EX4_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        proto_tree_add_item(tree, hf_mbim_ms_slot_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+        offset += 4;
+    }
     if (elem_count) {
-        pair_list = wmem_array_new(wmem_packet_scope(), sizeof(struct mbim_pair_list));
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
         subtree = proto_tree_add_subtree(tree, tvb, offset, 8*elem_count, ett_mbim_pair_list, NULL, "Telephone Numbers Ref List");
         for (i = 0; i < elem_count; i++) {
             proto_tree_add_item_ret_uint(subtree, hf_mbim_subscr_ready_status_tel_nb_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &pair_list_item.offset);
@@ -2631,10 +3871,10 @@ mbim_dissect_subscriber_ready_status(tvbuff_t *tvb, packet_info *pinfo _U_, prot
 }
 
 static void
-mbim_dissect_set_pin(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_set_pin(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    gint base_offset;
-    guint32 pin_offset, pin_size, new_pin_offset, new_pin_size;
+    unsigned base_offset;
+    uint32_t pin_offset, pin_size, new_pin_offset, new_pin_size;
     proto_item *it;
 
     base_offset = offset;
@@ -2667,13 +3907,13 @@ mbim_dissect_set_pin(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gi
 }
 
 static void
-mbim_dissect_pin_list_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_pin_list_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    const char *pin_list[10] = { "PIN 1", "PIN 2", "Device SIM PIN", "Device First SIM PIN", "Network PIN",
-                                 "Network Subset PIN", "Service Provider PIN", "Corporate PIN", "Subsidy Lock",
-                                 "Custom"};
-    guint i;
-    guint32 length;
+    static const char *pin_list[10] = { "PIN 1", "PIN 2", "Device SIM PIN", "Device First SIM PIN", "Network PIN",
+                                        "Network Subset PIN", "Service Provider PIN", "Corporate PIN", "Subsidy Lock",
+                                        "Custom"};
+    unsigned i;
+    uint32_t length;
     proto_tree *subtree;
 
     for (i = 0; i < 10; i++) {
@@ -2702,10 +3942,10 @@ mbim_dissect_pin_list_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tr
 }
 
 static void
-mbim_dissect_provider(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_provider(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    gint base_offset;
-    guint32 provider_id_offset, provider_id_size, provider_name_offset, provider_name_size;
+    unsigned base_offset;
+    uint32_t provider_id_offset, provider_id_size, provider_name_offset, provider_name_size;
     proto_item *it;
 
     base_offset = offset;
@@ -2743,11 +3983,11 @@ mbim_dissect_provider(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, g
 }
 
 static void
-mbim_dissect_providers(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_providers(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
     proto_tree *subtree;
-    gint base_offset;
-    guint32 i, elem_count;
+    unsigned base_offset;
+    uint32_t i, elem_count;
     wmem_array_t *pair_list;
     struct mbim_pair_list pair_list_item, *p_pair_list_item;
 
@@ -2755,7 +3995,7 @@ mbim_dissect_providers(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint
     proto_tree_add_item_ret_uint(tree, hf_mbim_providers_elem_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &elem_count);
     offset += 4;
     if (elem_count) {
-        pair_list = wmem_array_new(wmem_packet_scope(), sizeof(struct mbim_pair_list));
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
         subtree = proto_tree_add_subtree(tree, tvb, offset, 8*elem_count, ett_mbim_pair_list, NULL, "Providers Ref List");
         for (i = 0; i < elem_count; i++) {
             proto_tree_add_item_ret_uint(subtree, hf_mbim_providers_provider_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &pair_list_item.offset);
@@ -2776,10 +4016,10 @@ mbim_dissect_providers(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint
 }
 
 static void
-mbim_dissect_set_register_state(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_set_register_state(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    gint base_offset;
-    guint32 provider_id_offset, provider_id_size;
+    unsigned base_offset;
+    uint32_t provider_id_offset, provider_id_size;
     proto_item *it;
 
     base_offset = offset;
@@ -2802,10 +4042,10 @@ mbim_dissect_set_register_state(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tre
 }
 
 static void
-mbim_dissect_registration_state_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_registration_state_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset, struct mbim_conv_info* mbim_conv)
 {
-    gint base_offset;
-    guint32 provider_id_offset, provider_id_size, provider_name_offset, provider_name_size,
+    unsigned base_offset;
+    uint32_t provider_id_offset, provider_id_size, provider_name_offset, provider_name_size,
             roaming_text_offset, roaming_text_size, nw_error;
     proto_item *it;
 
@@ -2840,6 +4080,11 @@ mbim_dissect_registration_state_info(tvbuff_t *tvb, packet_info *pinfo _U_, prot
     offset += 4;
     proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_registration_state_info_registration_flags, ett_mbim_bitmap,
                            mbim_registration_state_info_registration_flags_fields, ENC_LITTLE_ENDIAN);
+    if (SHOULD_MBIM_EX2_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        offset += 4;
+        proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_registration_state_info_preferred_data_class, ett_mbim_bitmap,
+                    mbim_data_class_fields, ENC_LITTLE_ENDIAN);
+    }
     /*offset += 4;*/
     if (provider_id_offset && provider_id_size) {
         it = proto_tree_add_item(tree, hf_mbim_registration_state_info_provider_id, tvb, base_offset + provider_id_offset,
@@ -2865,9 +4110,11 @@ mbim_dissect_registration_state_info(tvbuff_t *tvb, packet_info *pinfo _U_, prot
 }
 
 static void
-mbim_dissect_packet_service_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_packet_service_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset, struct mbim_conv_info* mbim_conv, uint32_t buffer_len)
 {
-    guint32 nw_error;
+    proto_tree *tai_ie;
+    uint32_t nw_error;
+    uint32_t base_offset = offset;
 
     nw_error = tvb_get_letohl(tvb, offset);
     if (nw_error == 0) {
@@ -2878,19 +4125,39 @@ mbim_dissect_packet_service_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tr
     offset += 4;
     proto_tree_add_item(tree, hf_mbim_packet_service_info_packet_service_state, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
-    proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_packet_service_info_highest_available_data_class, ett_mbim_bitmap,
-                           mbim_data_class_fields, ENC_LITTLE_ENDIAN);
+    if (SHOULD_MBIM_EX2_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_packet_service_info_current_data_class, ett_mbim_bitmap,
+                    mbim_data_class_fields, ENC_LITTLE_ENDIAN);
+    } else {
+        proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_packet_service_info_highest_available_data_class, ett_mbim_bitmap,
+                    mbim_data_class_fields, ENC_LITTLE_ENDIAN);
+    }
     offset += 4;
     proto_tree_add_item(tree, hf_mbim_packet_service_info_uplink_speed, tvb, offset, 8, ENC_LITTLE_ENDIAN);
     offset += 8;
     proto_tree_add_item(tree, hf_mbim_packet_service_info_downlink_speed, tvb, offset, 8, ENC_LITTLE_ENDIAN);
-    /*offset += 8;*/
+    offset += 8;
+    if (SHOULD_MBIM_EX2_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        proto_tree_add_item(tree, hf_mbim_packet_service_info_frequency_range, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+        offset += 4;
+    }
+    if (SHOULD_MBIM_EX3_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_packet_service_info_data_subclass, ett_mbim_bitmap,
+            mbim_data_subclass_fields, ENC_LITTLE_ENDIAN);
+        offset += 4;
+        tai_ie = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Tracking Area Identity");
+        mbim_dissect_ms_plmn(tvb, pinfo, tai_ie, offset);
+        offset += 4;
+        proto_tree_add_item(tai_ie, hf_mbim_ms_tai_tac, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+        offset += 4;
+        mbim_dissect_tlv_ie_list(tvb, pinfo, tree, offset, base_offset, buffer_len);
+    }
 }
 
 static void
-mbim_dissect_set_signal_state(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_set_signal_state(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    guint32 error_rate_threshold;
+    uint32_t error_rate_threshold;
 
     proto_tree_add_item(tree, hf_mbim_set_signal_state_signal_strength_interval, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
@@ -2906,10 +4173,28 @@ mbim_dissect_set_signal_state(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree 
 }
 
 static void
-mbim_dissect_signal_state_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_signal_state_element(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    guint32 error_rate_threshold;
+    proto_tree_add_item(tree, hf_mbim_signal_state_element_rsrp, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_signal_state_element_snr, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_signal_state_element_rsrp_threshold, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_signal_state_element_snr_threshold, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_signal_state_element_system_type, ett_mbim_bitmap,
+        mbim_data_class_fields, ENC_LITTLE_ENDIAN);
+}
 
+static void
+mbim_dissect_signal_state_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset, struct mbim_conv_info* mbim_conv)
+{
+    proto_tree *subtree;
+    unsigned base_offset;
+    uint32_t error_rate_threshold, rsrp_snr_offset, rsrp_snr_size, elem_count, i;
+    const unsigned signal_state_elem_size = 20;
+    base_offset = offset;
     proto_tree_add_item(tree, hf_mbim_signal_state_info_rssi, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
     proto_tree_add_item(tree, hf_mbim_signal_state_info_error_rate, tvb, offset, 4, ENC_LITTLE_ENDIAN);
@@ -2921,17 +4206,33 @@ mbim_dissect_signal_state_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree
     error_rate_threshold = tvb_get_letohl(tvb, offset);
     if (error_rate_threshold == 0xffffffff) {
         proto_tree_add_uint_format_value(tree, hf_mbim_signal_state_info_error_rate_threshold, tvb, offset, 4,
-                                         error_rate_threshold, "No report (0xffffffff)");
+            error_rate_threshold, "No report (0xffffffff)");
     } else {
         proto_tree_add_item(tree, hf_mbim_signal_state_info_error_rate_threshold, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     }
+    offset += 4;
+    if (SHOULD_MBIM_EX2_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        proto_tree_add_item_ret_uint(tree, hf_mbim_signal_state_info_rsrp_snr_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &rsrp_snr_offset);
+        offset += 4;
+        proto_tree_add_item_ret_uint(tree, hf_mbim_signal_state_info_rsrp_snr_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &rsrp_snr_size);
+        if (rsrp_snr_offset && rsrp_snr_size) {
+            offset = base_offset + rsrp_snr_offset;
+            proto_tree_add_item_ret_uint(tree, hf_mbim_signal_state_info_elem_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &elem_count);
+            offset += 4;
+            for (i = 0; i < elem_count; i++) {
+                offset += signal_state_elem_size * i;
+                subtree = proto_tree_add_subtree_format(tree, tvb, offset, signal_state_elem_size, ett_mbim_pair_list, NULL, "RSRP SNR Info #%u", i + 1);
+                mbim_dissect_signal_state_element(tvb, pinfo, subtree, offset);
+            }
+        }
+    }
 }
 
-static guint8
-mbim_dissect_context_type_uuid(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint *offset)
+static uint8_t
+mbim_dissect_context_type_uuid(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned *offset)
 {
     e_guid_t uuid;
-    guint i;
+    unsigned i;
 
     tvb_get_ntohguid(tvb, *offset, &uuid);
 
@@ -2941,17 +4242,17 @@ mbim_dissect_context_type_uuid(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree
         }
     }
     proto_tree_add_guid_format_value(tree, hf_mbim_context_type, tvb, *offset, 16, &uuid, "%s (%s)",
-                                     val_to_str_const(i, mbim_context_type_vals, "Unknown"), guid_to_str(wmem_packet_scope(), &uuid));
+                                     val_to_str_const(i, mbim_context_type_vals, "Unknown"), guid_to_str(pinfo->pool, &uuid));
     *offset += 16;
 
     return i;
 }
 
 static void
-mbim_dissect_set_connect(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_set_connect(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
-    gint base_offset;
-    guint32 access_string_offset, access_string_size, user_name_offset, user_name_size,
+    unsigned base_offset;
+    uint32_t access_string_offset, access_string_size, user_name_offset, user_name_size,
             password_offset, password_size;
     proto_item *it;
 
@@ -3003,9 +4304,47 @@ mbim_dissect_set_connect(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gi
 }
 
 static void
-mbim_dissect_connect_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_set_connect_v3_and_higher(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset, uint32_t buffer_len, struct mbim_conv_info* mbim_conv)
 {
-    guint32 nw_error;
+    int32_t base_offset = offset;
+    proto_tree *access_string, *user_name, *password, *snssai;
+
+    proto_tree_add_item(tree, hf_mbim_set_connect_session_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_set_connect_activation_command, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    if (SHOULD_MBIM_EX4_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        proto_tree_add_item(tree, hf_mbim_set_connect_activation_option, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+        offset += 4;
+    }
+    proto_tree_add_item(tree, hf_mbim_set_connect_compression, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_set_connect_auth_protocol, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_set_connect_ip_type, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    mbim_dissect_context_type_uuid(tvb, pinfo, tree, &offset);
+    proto_tree_add_item(tree, hf_mbim_set_connect_media_preference, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    access_string = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Access String");
+    mbim_dissect_tlv_ie(tvb, pinfo, access_string, &offset);
+    user_name = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "User Name");
+    mbim_dissect_tlv_ie(tvb, pinfo, user_name, &offset);
+    password = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Password");
+    mbim_dissect_tlv_ie(tvb, pinfo, password, &offset);
+    if (SHOULD_MBIM_EX4_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        snssai = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "S-NSSAI");
+        mbim_dissect_tlv_ie(tvb, pinfo, snssai, &offset);
+    }
+    mbim_dissect_tlv_ie_list(tvb, pinfo, tree, offset, base_offset, buffer_len);
+}
+
+static void
+mbim_dissect_connect_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset, struct mbim_conv_info* mbim_conv, uint32_t buffer_len)
+{
+    int32_t base_offset = offset;
+    proto_tree *access_string, *snssai;
+    uint32_t nw_error;
 
     proto_tree_add_item(tree, hf_mbim_connect_info_session_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
@@ -3022,13 +4361,25 @@ mbim_dissect_connect_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, g
     } else {
         proto_tree_add_uint(tree, hf_mbim_connect_info_nw_error, tvb, offset, 4, nw_error);
     }
+    if (SHOULD_MBIM_EX3_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        offset += 4;
+        proto_tree_add_item(tree, hf_mbim_connect_info_access_media, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+        offset += 4;
+        access_string = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Access String");
+        mbim_dissect_tlv_ie(tvb, pinfo, access_string, &offset);
+        if (SHOULD_MBIM_EX4_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+            snssai = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "S-NSSAI");
+            mbim_dissect_tlv_ie(tvb, pinfo, snssai, &offset);
+        }
+        mbim_dissect_tlv_ie_list(tvb, pinfo, tree, offset, base_offset, buffer_len);
+    }
 }
 
 static void
-mbim_dissect_context(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset, gboolean is_set)
+mbim_dissect_context(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset, bool is_set)
 {
-    gint base_offset;
-    guint32 access_string_offset, access_string_size, user_name_offset, user_name_size,
+    unsigned base_offset;
+    uint32_t access_string_offset, access_string_size, user_name_offset, user_name_size,
             password_offset, password_size, provider_id_offset = 0, provider_id_size = 0;
     proto_item *it;
 
@@ -3089,11 +4440,11 @@ mbim_dissect_context(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint o
 }
 
 static void
-mbim_dissect_provisioned_contexts_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_provisioned_contexts_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
     proto_tree *subtree;
-    gint base_offset;
-    guint32 i, elem_count;
+    unsigned base_offset;
+    uint32_t i, elem_count;
     wmem_array_t *pair_list;
     struct mbim_pair_list pair_list_item, *p_pair_list_item;
 
@@ -3101,7 +4452,7 @@ mbim_dissect_provisioned_contexts_info(tvbuff_t *tvb, packet_info *pinfo, proto_
     proto_tree_add_item_ret_uint(tree, hf_mbim_provisioned_contexts_info_elem_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &elem_count);
     offset += 4;
     if (elem_count) {
-        pair_list = wmem_array_new(wmem_packet_scope(), sizeof(struct mbim_pair_list));
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
         subtree = proto_tree_add_subtree(tree, tvb, offset, 8*elem_count, ett_mbim_pair_list, NULL, "Provisioned Context Ref List");
         for (i = 0; i < elem_count; i++) {
             proto_tree_add_item_ret_uint(subtree, hf_mbim_provisioned_contexts_info_provisioned_context_offset,
@@ -3117,16 +4468,16 @@ mbim_dissect_provisioned_contexts_info(tvbuff_t *tvb, packet_info *pinfo, proto_
             if (p_pair_list_item->offset && p_pair_list_item->size) {
                 subtree = proto_tree_add_subtree_format(tree, tvb, base_offset + p_pair_list_item->offset,
                                          p_pair_list_item->size, ett_mbim_pair_list, NULL, "Provisioned Context #%u", i+1);
-                mbim_dissect_context(tvb, pinfo, subtree, base_offset + p_pair_list_item->offset, FALSE);
+                mbim_dissect_context(tvb, pinfo, subtree, base_offset + p_pair_list_item->offset, false);
             }
         }
     }
 }
 
 static void
-mbim_dissect_ipv4_element(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint *offset)
+mbim_dissect_ipv4_element(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned *offset)
 {
-    guint32 on_link_prefix_length;
+    uint32_t on_link_prefix_length;
     proto_item *ti;
 
     ti = proto_tree_add_item_ret_uint(tree, hf_mbim_ipv4_element_on_link_prefix_length,
@@ -3136,14 +4487,14 @@ mbim_dissect_ipv4_element(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, g
         expert_add_info_format(pinfo, ti, &ei_mbim_illegal_on_link_prefix_length,
                                "Illegal On Link Prefix Length %u (max is 32)", on_link_prefix_length);
     }
-    proto_tree_add_item(tree, hf_mbim_ipv4_element_ipv4_address, tvb, *offset, 4, ENC_NA);
+    proto_tree_add_item(tree, hf_mbim_ipv4_element_ipv4_address, tvb, *offset, 4, ENC_BIG_ENDIAN);
     *offset += 4;
 }
 
 static void
-mbim_dissect_ipv6_element(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint *offset)
+mbim_dissect_ipv6_element(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned *offset)
 {
-    guint32 on_link_prefix_length;
+    uint32_t on_link_prefix_length;
     proto_item *ti;
 
     ti = proto_tree_add_item_ret_uint(tree, hf_mbim_ipv6_element_on_link_prefix_length, tvb,
@@ -3158,10 +4509,10 @@ mbim_dissect_ipv6_element(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, g
 }
 
 static void
-mbim_dissect_ip_configuration_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_ip_configuration_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
-    gint base_offset;
-    guint32 i, ipv4_address_count, ipv4_address_offset, ipv6_address_count, ipv6_address_offset,
+    unsigned base_offset;
+    uint32_t i, ipv4_address_count, ipv4_address_offset, ipv6_address_count, ipv6_address_offset,
             ipv4_gateway_offset, ipv6_gateway_offset, ipv4_dns_count, ipv4_dns_offset,
             ipv6_dns_count, ipv6_dns_offset;
 
@@ -3212,7 +4563,7 @@ mbim_dissect_ip_configuration_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree
     }
     if (ipv4_gateway_offset) {
         proto_tree_add_item(tree, hf_mbim_ip_configuration_info_ipv4_gateway,
-                            tvb, base_offset + ipv4_gateway_offset, 4, ENC_NA);
+                            tvb, base_offset + ipv4_gateway_offset, 4, ENC_BIG_ENDIAN);
     }
     if (ipv6_gateway_offset) {
         proto_tree_add_item(tree, hf_mbim_ip_configuration_info_ipv6_gateway,
@@ -3222,7 +4573,7 @@ mbim_dissect_ip_configuration_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree
         offset = base_offset + ipv4_dns_offset;
         for (i = 0; i < ipv4_dns_count; i++) {
             proto_tree_add_item(tree, hf_mbim_ip_configuration_info_ipv4_dns,
-                                tvb, offset, 4, ENC_NA);
+                                tvb, offset, 4, ENC_BIG_ENDIAN);
             offset += 4;
         }
     }
@@ -3237,13 +4588,13 @@ mbim_dissect_ip_configuration_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree
 }
 
 static void
-mbim_dissect_device_service_element(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_device_service_element(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
-    guint8 uuid_idx;
-    guint32 i, cid_count, cid;
+    uint8_t uuid_idx;
+    uint32_t i, cid_count, cid;
     struct mbim_uuid_ext *uuid_ext_info = NULL;
 
-    uuid_idx = mbim_dissect_service_id_uuid(tvb, pinfo, tree, hf_mbim_device_service_element_device_service_id, &offset, &uuid_ext_info);
+    uuid_idx = mbim_dissect_service_id_uuid(tvb, pinfo, tree, hf_mbim_device_service_element_device_service_id, &offset, &uuid_ext_info, true);
     proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_device_service_element_dss_payload,
                            ett_mbim_bitmap, mbim_device_service_element_dss_payload_fields, ENC_LITTLE_ENDIAN);
     offset += 4;
@@ -3272,11 +4623,11 @@ mbim_dissect_device_service_element(tvbuff_t *tvb, packet_info *pinfo, proto_tre
  }
 
 static void
-mbim_dissect_device_services_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_device_services_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
     proto_tree *subtree;
-    gint base_offset;
-    guint32 i, device_services_count;
+    unsigned base_offset;
+    uint32_t i, device_services_count;
     wmem_array_t *pair_list;
     struct mbim_pair_list pair_list_item, *p_pair_list_item;
 
@@ -3286,7 +4637,7 @@ mbim_dissect_device_services_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree 
     proto_tree_add_item(tree, hf_mbim_device_services_info_max_dss_sessions, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
     if (device_services_count) {
-        pair_list = wmem_array_new(wmem_packet_scope(), sizeof(struct mbim_pair_list));
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
         subtree = proto_tree_add_subtree(tree, tvb, offset, 8*device_services_count, ett_mbim_pair_list, NULL, "Device Services Ref List");
         for (i = 0; i < device_services_count; i++) {
             proto_tree_add_item_ret_uint(subtree, hf_mbim_device_services_info_device_services_offset,
@@ -3309,13 +4660,13 @@ mbim_dissect_device_services_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree 
 }
 
 static void
-mbim_dissect_event_entry(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_event_entry(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
-    guint8 uuid_idx;
-    guint32 i, cid_count, cid;
+    uint8_t uuid_idx;
+    uint32_t i, cid_count, cid;
     struct mbim_uuid_ext *uuid_ext_info = NULL;
 
-    uuid_idx = mbim_dissect_service_id_uuid(tvb, pinfo, tree, hf_mbim_event_entry_device_service_id, &offset, &uuid_ext_info);
+    uuid_idx = mbim_dissect_service_id_uuid(tvb, pinfo, tree, hf_mbim_event_entry_device_service_id, &offset, &uuid_ext_info, true);
     proto_tree_add_item_ret_uint(tree, hf_mbim_event_entry_cid_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &cid_count);
     offset += 4;
     for (i = 0; i < cid_count; i++) {
@@ -3339,11 +4690,11 @@ mbim_dissect_event_entry(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gi
  }
 
 static void
-mbim_dissect_device_service_subscribe_list(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_device_service_subscribe_list(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
     proto_tree *subtree;
-    gint base_offset;
-    guint32 i, element_count;
+    unsigned base_offset;
+    uint32_t i, element_count;
     wmem_array_t *pair_list;
     struct mbim_pair_list pair_list_item, *p_pair_list_item;
 
@@ -3351,7 +4702,7 @@ mbim_dissect_device_service_subscribe_list(tvbuff_t *tvb, packet_info *pinfo, pr
     proto_tree_add_item_ret_uint(tree, hf_mbim_device_service_subscribe_element_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &element_count);
     offset += 4;
     if (element_count) {
-        pair_list = wmem_array_new(wmem_packet_scope(), sizeof(struct mbim_pair_list));
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
         subtree = proto_tree_add_subtree(tree, tvb, offset, 8*element_count, ett_mbim_pair_list, NULL, "Device Service Subscribe Ref List");
         for (i = 0; i < element_count; i++) {
             proto_tree_add_item_ret_uint(subtree, hf_mbim_device_service_subscribe_device_service_offset,
@@ -3374,7 +4725,7 @@ mbim_dissect_device_service_subscribe_list(tvbuff_t *tvb, packet_info *pinfo, pr
 }
 
 static void
-mbim_dissect_packet_statistics_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_packet_statistics_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
     proto_tree_add_item(tree, hf_mbim_packet_statistics_info_in_discards, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
@@ -3394,10 +4745,10 @@ mbim_dissect_packet_statistics_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto
 }
 
 static void
-mbim_dissect_single_packet_filter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_single_packet_filter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset, struct mbim_conv_info* mbim_conv)
 {
-    gint base_offset;
-    guint32 filter_size, packet_filter_offset, packet_mask_offset;
+    unsigned base_offset;
+    uint32_t filter_size, packet_filter_offset, packet_mask_offset;
 
     base_offset = offset;
     proto_tree_add_item_ret_uint(tree, hf_mbim_single_packet_filter_filter_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &filter_size);
@@ -3405,7 +4756,11 @@ mbim_dissect_single_packet_filter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_t
     proto_tree_add_item_ret_uint(tree, hf_mbim_single_packet_filter_packet_filter_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &packet_filter_offset);
     offset += 4;
     proto_tree_add_item_ret_uint(tree, hf_mbim_single_packet_filter_packet_mask_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &packet_mask_offset);
-    /*offset += 4;*/
+    offset += 4;
+    if (SHOULD_MBIM_EX3_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        proto_tree_add_item(tree, hf_mbim_single_packet_filter_filter_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+        /* offset += 4; */
+    }
     if (filter_size) {
         if (packet_filter_offset) {
             proto_tree_add_item(tree, hf_mbim_single_packet_filter_packet_filter, tvb, base_offset + packet_filter_offset,
@@ -3419,11 +4774,11 @@ mbim_dissect_single_packet_filter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_t
 }
 
 static void
-mbim_dissect_packet_filters(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_packet_filters(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset, struct mbim_conv_info* mbim_conv)
 {
     proto_tree *subtree;
-    gint base_offset;
-    guint32 i, packet_filters_count;
+    unsigned base_offset;
+    uint32_t i, packet_filters_count;
     wmem_array_t *pair_list;
     struct mbim_pair_list pair_list_item, *p_pair_list_item;
 
@@ -3433,7 +4788,7 @@ mbim_dissect_packet_filters(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
     proto_tree_add_item_ret_uint(tree, hf_mbim_packet_filters_packet_filters_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &packet_filters_count);
     offset += 4;
     if (packet_filters_count) {
-        pair_list = wmem_array_new(wmem_packet_scope(), sizeof(struct mbim_pair_list));
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
         subtree = proto_tree_add_subtree(tree, tvb, offset, 8*packet_filters_count, ett_mbim_pair_list, NULL, "Packet Filter Ref List");
         for (i = 0; i < packet_filters_count; i++) {
             proto_tree_add_item_ret_uint(subtree, hf_mbim_packet_filters_packet_filters_packet_filter_offset,
@@ -3449,17 +4804,17 @@ mbim_dissect_packet_filters(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
             if (p_pair_list_item->offset && p_pair_list_item->size) {
                 subtree = proto_tree_add_subtree_format(tree, tvb, base_offset + p_pair_list_item->offset,
                                          p_pair_list_item->size, ett_mbim_pair_list, NULL, "Packet Filter Element #%u", i+1);
-                mbim_dissect_single_packet_filter(tvb, pinfo, subtree, base_offset + p_pair_list_item->offset);
+                mbim_dissect_single_packet_filter(tvb, pinfo, subtree, base_offset + p_pair_list_item->offset, mbim_conv);
             }
         }
     }
 }
 
 static void
-mbim_dissect_set_sms_configuration(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_set_sms_configuration(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    gint base_offset;
-    guint32 sc_address_offset, sc_address_size;
+    unsigned base_offset;
+    uint32_t sc_address_offset, sc_address_size;
     proto_item *it;
 
     base_offset = offset;
@@ -3479,10 +4834,10 @@ mbim_dissect_set_sms_configuration(tvbuff_t *tvb, packet_info *pinfo _U_, proto_
 }
 
 static void
-mbim_dissect_sms_configuration_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_sms_configuration_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    gint base_offset;
-    guint32 sc_address_offset, sc_address_size;
+    unsigned base_offset;
+    uint32_t sc_address_offset, sc_address_size;
     proto_item *it;
 
     base_offset = offset;
@@ -3508,15 +4863,15 @@ mbim_dissect_sms_configuration_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto
 }
 
 static void
-mbim_dissect_sms_pdu_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset,
+mbim_dissect_sms_pdu_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset,
                             struct mbim_conv_info *mbim_conv)
 {
-    gint base_offset;
-    guint32 message_status, pdu_data_offset, pdu_data_size;
+    unsigned base_offset;
+    uint32_t message_status, pdu_data_offset, pdu_data_size;
     tvbuff_t *sms_tvb;
     proto_item *ti;
     proto_tree *subtree, *sc_tree;
-    guint8 sc_address_size;
+    uint8_t sc_address_size;
 
     base_offset = offset;
     proto_tree_add_item(tree, hf_mbim_sms_pdu_record_message_index, tvb, offset, 4, ENC_LITTLE_ENDIAN);
@@ -3536,7 +4891,7 @@ mbim_dissect_sms_pdu_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                 expert_add_info(pinfo, ti, &ei_mbim_oversized_pdu);
             }
             subtree = proto_item_add_subtree(ti, ett_mbim_buffer);
-            sc_address_size = tvb_get_guint8(tvb, base_offset + pdu_data_offset);
+            sc_address_size = tvb_get_uint8(tvb, base_offset + pdu_data_offset);
             sc_tree = proto_tree_add_subtree(subtree, tvb, base_offset + pdu_data_offset, 1 + sc_address_size,
                                      ett_mbim_sc_address, NULL, "Service Center Address");
             proto_tree_add_uint(sc_tree, hf_mbim_sms_pdu_record_pdu_data_sc_address_size, tvb,
@@ -3545,7 +4900,7 @@ mbim_dissect_sms_pdu_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                 de_cld_party_bcd_num(tvb, sc_tree, pinfo, base_offset + pdu_data_offset + 1,
                                      sc_address_size, NULL, 0);
             }
-            if (pdu_data_size > (guint32)(sc_address_size + 1)) {
+            if (pdu_data_size > (uint32_t)(sc_address_size + 1)) {
                 pdu_data_size -= sc_address_size + 1;
                 sms_tvb = tvb_new_subset_length(tvb, base_offset + pdu_data_offset + 1 + sc_address_size,
                                          pdu_data_size);
@@ -3568,8 +4923,8 @@ mbim_dissect_sms_pdu_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
     }
 }
 
-static void mbim_decode_sms_cdma_text(tvbuff_t *tvb, proto_tree *tree, const int hfindex, gint offset,
-                                      guint32 encoding_id, guint32 size_in_bytes, guint32 size_in_chars)
+static void mbim_decode_sms_cdma_text(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, const int hfindex, unsigned offset,
+                                      uint32_t encoding_id, uint32_t size_in_bytes, uint32_t size_in_chars)
 {
     unsigned char *src, *dest;
 
@@ -3578,10 +4933,10 @@ static void mbim_decode_sms_cdma_text(tvbuff_t *tvb, proto_tree *tree, const int
             proto_tree_add_ascii_7bits_item(tree, hfindex, tvb, (offset << 3), size_in_chars);
             break;
         case MBIM_ENCODING_IA5:
-            src = tvb_get_ascii_7bits_string(wmem_packet_scope(), tvb, (offset << 3), size_in_chars);
-            dest = (unsigned char*)wmem_alloc(wmem_packet_scope(), size_in_chars+1);
+            src = (unsigned char*)tvb_get_ascii_7bits_string(pinfo->pool, tvb, (offset << 3), size_in_chars);
+            dest = (unsigned char*)wmem_alloc(pinfo->pool, (const size_t)size_in_chars + 1);
             IA5_7BIT_decode(dest, src, size_in_chars);
-            proto_tree_add_string(tree, hfindex, tvb, offset, size_in_bytes, dest);
+            proto_tree_add_string(tree, hfindex, tvb, offset, size_in_bytes, (const char*)dest);
             break;
         case MBIM_ENCODING_UNICODE:
             proto_tree_add_item(tree, hfindex, tvb, offset, size_in_bytes, ENC_UCS_2|ENC_BIG_ENDIAN);
@@ -3593,7 +4948,7 @@ static void mbim_decode_sms_cdma_text(tvbuff_t *tvb, proto_tree *tree, const int
             proto_tree_add_item(tree, hfindex, tvb, offset, size_in_bytes, ENC_ISO_8859_1|ENC_NA);
             break;
         case MBIM_ENCODING_GSM_7BIT:
-            proto_tree_add_ts_23_038_7bits_item(tree, hfindex, tvb, (offset << 3), size_in_chars);
+            proto_tree_add_ts_23_038_7bits_packed_item(tree, hfindex, tvb, (offset << 3), size_in_chars);
             break;
         default:
             break;
@@ -3601,10 +4956,10 @@ static void mbim_decode_sms_cdma_text(tvbuff_t *tvb, proto_tree *tree, const int
 }
 
 static void
-mbim_dissect_sms_cdma_record(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_sms_cdma_record(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    gint base_offset;
-    guint32 address_offset, address_size, timestamp_offset, timestamp_size, encoding_id,
+    unsigned base_offset;
+    uint32_t address_offset, address_size, timestamp_offset, timestamp_size, encoding_id,
             encoded_message_offset, size_in_bytes, size_in_chars;
     proto_item *ti;
     proto_tree *subtree;
@@ -3643,7 +4998,7 @@ mbim_dissect_sms_cdma_record(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *
     }
     if (timestamp_offset && timestamp_size) {
         it = proto_tree_add_item(tree, hf_mbim_sms_cdma_record_timestamp, tvb, base_offset + timestamp_offset,
-                                 timestamp_size, ENC_NA|ENC_ASCII);
+                                 timestamp_size, ENC_ASCII);
         if (timestamp_size > 21) {
             expert_add_info(pinfo, it, &ei_mbim_oversized_string);
         }
@@ -3655,13 +5010,13 @@ mbim_dissect_sms_cdma_record(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *
             expert_add_info(pinfo, ti, &ei_mbim_oversized_pdu);
         }
         subtree = proto_item_add_subtree(ti, ett_mbim_buffer);
-        mbim_decode_sms_cdma_text(tvb, subtree, hf_mbim_sms_cdma_record_encoded_message_text,
+        mbim_decode_sms_cdma_text(tvb, pinfo, subtree, hf_mbim_sms_cdma_record_encoded_message_text,
                                   (base_offset + encoded_message_offset), encoding_id, size_in_bytes, size_in_chars);
     }
 }
 
 static void
-mbim_dissect_sms_read_req(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_sms_read_req(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
     proto_tree_add_item(tree, hf_mbim_sms_read_req_format, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
@@ -3671,12 +5026,12 @@ mbim_dissect_sms_read_req(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tre
 }
 
 static void
-mbim_dissect_sms_read_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset,
+mbim_dissect_sms_read_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset,
                            struct mbim_conv_info *mbim_conv)
 {
     proto_tree *subtree;
-    gint base_offset;
-    guint32 i, format, element_count;
+    unsigned base_offset;
+    uint32_t i, format, element_count;
     wmem_array_t *pair_list;
     struct mbim_pair_list pair_list_item, *p_pair_list_item;
 
@@ -3686,7 +5041,7 @@ mbim_dissect_sms_read_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, 
     proto_tree_add_item_ret_uint(tree, hf_mbim_sms_read_info_element_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &element_count);
     offset += 4;
     if (element_count) {
-        pair_list = wmem_array_new(wmem_packet_scope(), sizeof(struct mbim_pair_list));
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
         subtree = proto_tree_add_subtree(tree, tvb, offset, 8*element_count, ett_mbim_pair_list, NULL, "SMS Ref List");
         for (i = 0; i < element_count; i++) {
             proto_tree_add_item_ret_uint(subtree, hf_mbim_sms_read_info_sms_offset,
@@ -3716,15 +5071,15 @@ mbim_dissect_sms_read_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, 
 }
 
 static void
-mbim_dissect_sms_send_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset,
+mbim_dissect_sms_send_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset,
                           struct mbim_conv_info *mbim_conv)
 {
-    gint base_offset;
-    guint32 pdu_data_offset, pdu_data_size;
+    unsigned base_offset;
+    uint32_t pdu_data_offset, pdu_data_size;
     tvbuff_t *sms_tvb;
     proto_item *ti;
     proto_tree *subtree, *sc_tree;
-    guint8 sc_address_size;
+    uint8_t sc_address_size;
 
     base_offset = offset;
     proto_tree_add_item_ret_uint(tree, hf_mbim_sms_send_pdu_pdu_data_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &pdu_data_offset);
@@ -3740,7 +5095,7 @@ mbim_dissect_sms_send_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, g
                 expert_add_info(pinfo, ti, &ei_mbim_oversized_pdu);
             }
             subtree = proto_item_add_subtree(ti, ett_mbim_buffer);
-            sc_address_size = tvb_get_guint8(tvb, base_offset + pdu_data_offset);
+            sc_address_size = tvb_get_uint8(tvb, base_offset + pdu_data_offset);
             sc_tree = proto_tree_add_subtree(subtree, tvb, base_offset + pdu_data_offset, 1 + sc_address_size,
                                      ett_mbim_sc_address, NULL, "Service Center Address");
             proto_tree_add_uint(sc_tree, hf_mbim_sms_send_pdu_pdu_data_sc_address_size, tvb,
@@ -3749,7 +5104,7 @@ mbim_dissect_sms_send_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, g
                 de_cld_party_bcd_num(tvb, sc_tree, pinfo, base_offset + pdu_data_offset + 1,
                                      sc_address_size, NULL, 0);
             }
-            if (pdu_data_size > (guint32)(sc_address_size + 1)) {
+            if (pdu_data_size > (uint32_t)(sc_address_size + 1)) {
                 pdu_data_size -= sc_address_size + 1;
                 sms_tvb = tvb_new_subset_length(tvb, base_offset + pdu_data_offset + 1 + sc_address_size,
                                          pdu_data_size);
@@ -3773,10 +5128,10 @@ mbim_dissect_sms_send_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, g
 }
 
 static void
-mbim_dissect_sms_send_cdma(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_sms_send_cdma(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
-    gint base_offset;
-    guint32 encoding_id, address_offset, address_size, encoded_message_offset,
+    unsigned base_offset;
+    uint32_t encoding_id, address_offset, address_size, encoded_message_offset,
             size_in_bytes, size_in_chars;
     proto_item *ti;
     proto_tree *subtree;
@@ -3811,16 +5166,16 @@ mbim_dissect_sms_send_cdma(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tr
             expert_add_info(pinfo, ti, &ei_mbim_oversized_pdu);
         }
         subtree = proto_item_add_subtree(ti, ett_mbim_buffer);
-        mbim_decode_sms_cdma_text(tvb, subtree, hf_mbim_sms_send_cdma_encoded_message_text,
+        mbim_decode_sms_cdma_text(tvb, pinfo, subtree, hf_mbim_sms_send_cdma_encoded_message_text,
                                   (base_offset + encoded_message_offset), encoding_id, size_in_bytes, size_in_chars);
     }
 }
 
 static void
-mbim_dissect_set_sms_send(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset,
+mbim_dissect_set_sms_send(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset,
                           struct mbim_conv_info *mbim_conv)
 {
-    guint32 format;
+    uint32_t format;
 
     proto_tree_add_item_ret_uint(tree, hf_mbim_set_sms_send_format, tvb, offset, 4, ENC_LITTLE_ENDIAN, &format);
     offset += 4;
@@ -3829,18 +5184,18 @@ mbim_dissect_set_sms_send(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, g
     } else if (format == MBIM_SMS_FORMAT_CDMA) {
         mbim_dissect_sms_send_cdma(tvb, pinfo, tree, offset);
     } else {
-        proto_tree_add_expert(tree, pinfo, &ei_mbim_unknown_sms_format, tvb, offset, -1);
+        proto_tree_add_expert_remaining(tree, pinfo, &ei_mbim_unknown_sms_format, tvb, offset);
     }
 }
 
 static void
-mbim_dissect_set_ussd(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_set_ussd(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
     proto_item *ti;
     proto_tree *subtree;
-    gint base_offset;
-    guint32 ussd_payload_offset, ussd_payload_length;
-    guint8 encoding;
+    unsigned base_offset;
+    uint32_t ussd_payload_offset, ussd_payload_length;
+    uint8_t encoding;
     tvbuff_t *ussd_tvb;
 
     base_offset = offset;
@@ -3866,12 +5221,12 @@ mbim_dissect_set_ussd(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint 
             case SMS_ENCODING_7BIT:
             case SMS_ENCODING_7BIT_LANG:
                 proto_tree_add_item(subtree, hf_mbim_set_ussd_ussd_payload_text,
-                                    ussd_tvb, 0, ussd_payload_length, ENC_3GPP_TS_23_038_7BITS|ENC_NA);
+                                    ussd_tvb, 0, ussd_payload_length, ENC_3GPP_TS_23_038_7BITS);
                 break;
             case SMS_ENCODING_8BIT:
                 /* XXX - ASCII, or some extended ASCII? */
                 proto_tree_add_item(subtree, hf_mbim_set_ussd_ussd_payload_text,
-                                    ussd_tvb , 0, ussd_payload_length, ENC_ASCII|ENC_NA);
+                                    ussd_tvb , 0, ussd_payload_length, ENC_ASCII);
                 break;
             case SMS_ENCODING_UCS2:
             case SMS_ENCODING_UCS2_LANG:
@@ -3885,13 +5240,13 @@ mbim_dissect_set_ussd(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint 
 }
 
 static void
-mbim_dissect_ussd_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_ussd_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
     proto_item *ti;
     proto_tree *subtree;
-    gint base_offset;
-    guint32 ussd_payload_offset, ussd_payload_length;
-    guint8 encoding;
+    unsigned base_offset;
+    uint32_t ussd_payload_offset, ussd_payload_length;
+    uint8_t encoding;
     tvbuff_t *ussd_tvb;
 
     base_offset = offset;
@@ -3919,12 +5274,12 @@ mbim_dissect_ussd_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint
             case SMS_ENCODING_7BIT:
             case SMS_ENCODING_7BIT_LANG:
                 proto_tree_add_item(subtree, hf_mbim_ussd_info_ussd_payload_text,
-                                    ussd_tvb, 0, ussd_payload_length, ENC_3GPP_TS_23_038_7BITS|ENC_NA);
+                                    ussd_tvb, 0, ussd_payload_length, ENC_3GPP_TS_23_038_7BITS);
                 break;
             case SMS_ENCODING_8BIT:
                 /* XXX - ASCII, or some extended ASCII? */
                 proto_tree_add_item(subtree, hf_mbim_ussd_info_ussd_payload_text,
-                                    ussd_tvb , 0, ussd_payload_length, ENC_ASCII|ENC_NA);
+                                    ussd_tvb , 0, ussd_payload_length, ENC_ASCII);
                 break;
             case SMS_ENCODING_UCS2:
             case SMS_ENCODING_UCS2_LANG:
@@ -3938,7 +5293,7 @@ mbim_dissect_ussd_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint
 }
 
 static void
-mbim_dissect_phonebook_configuration_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_phonebook_configuration_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
     proto_tree_add_item(tree, hf_mbim_phonebook_configuration_info_phonebook_state, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
@@ -3952,10 +5307,10 @@ mbim_dissect_phonebook_configuration_info(tvbuff_t *tvb, packet_info *pinfo _U_,
 }
 
 static void
-mbim_dissect_phonebook_entry(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_phonebook_entry(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    gint base_offset;
-    guint32 number_offset, number_length, name_offset, name_length;
+    unsigned base_offset;
+    uint32_t number_offset, number_length, name_offset, name_length;
 
     base_offset = offset;
     proto_tree_add_item(tree, hf_mbim_phonebook_entry_entry_index, tvb, offset, 4, ENC_LITTLE_ENDIAN);
@@ -3979,11 +5334,11 @@ mbim_dissect_phonebook_entry(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *
 }
 
 static void
-mbim_dissect_phonebook_read_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_phonebook_read_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
     proto_tree *subtree;
-    gint base_offset;
-    guint32 i, element_count;
+    unsigned base_offset;
+    uint32_t i, element_count;
     wmem_array_t *pair_list;
     struct mbim_pair_list pair_list_item, *p_pair_list_item;
 
@@ -3991,7 +5346,7 @@ mbim_dissect_phonebook_read_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *
     proto_tree_add_item_ret_uint(tree, hf_mbim_phonebook_read_info_element_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &element_count);
     offset += 4;
     if (element_count) {
-        pair_list = wmem_array_new(wmem_packet_scope(), sizeof(struct mbim_pair_list));
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
         subtree = proto_tree_add_subtree(tree, tvb, offset, 8*element_count, ett_mbim_pair_list, NULL, "Phonebook Ref List");
         for (i = 0; i < element_count; i++) {
             proto_tree_add_item_ret_uint(subtree, hf_mbim_phonebook_read_info_phonebook_offset,
@@ -4014,10 +5369,10 @@ mbim_dissect_phonebook_read_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *
 }
 
 static void
-mbim_dissect_set_phonebook_write(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_set_phonebook_write(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    gint base_offset;
-    guint32 number_offset, number_length, name_offset, name_length;
+    unsigned base_offset;
+    uint32_t number_offset, number_length, name_offset, name_length;
 
     base_offset = offset;
     proto_tree_add_item(tree, hf_mbim_set_phonebook_write_save_flag, tvb, offset, 4, ENC_LITTLE_ENDIAN);
@@ -4043,7 +5398,7 @@ mbim_dissect_set_phonebook_write(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tr
 }
 
 static void
-mbim_dissect_set_stk_pac(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_set_stk_pac(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
     proto_item *ti;
     proto_tree *subtree;
@@ -4098,7 +5453,7 @@ mbim_dissect_set_stk_pac(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree
 }
 
 static void
-mbim_dissect_stk_pac_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_stk_pac_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
     proto_item *ti;
     proto_tree *subtree;
@@ -4153,10 +5508,10 @@ mbim_dissect_stk_pac_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tre
 }
 
 static void
-mbim_dissect_set_stk_terminal_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_set_stk_terminal_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
     tvbuff_t *pac_tvb;
-    guint32 response_length;
+    uint32_t response_length;
     proto_item *ti;
     proto_tree *subtree;
 
@@ -4171,10 +5526,10 @@ mbim_dissect_set_stk_terminal_response(tvbuff_t *tvb, packet_info *pinfo, proto_
 }
 
 static void
-mbim_dissect_stk_terminal_response_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_stk_terminal_response_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    gint base_offset;
-    guint32 result_data_string_offset, result_data_string_length;
+    unsigned base_offset;
+    uint32_t result_data_string_offset, result_data_string_length;
 
     base_offset = offset;
     proto_tree_add_item_ret_uint(tree, hf_mbim_stk_terminal_response_info_result_data_string_offset,
@@ -4192,7 +5547,7 @@ mbim_dissect_stk_terminal_response_info(tvbuff_t *tvb, packet_info *pinfo _U_, p
 }
 
 static void
-mbim_dissect_aka_auth_req(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_aka_auth_req(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
     proto_tree_add_item(tree, hf_mbim_aka_auth_req_rand, tvb, offset, 16, ENC_NA);
     offset += 16;
@@ -4200,7 +5555,7 @@ mbim_dissect_aka_auth_req(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tre
 }
 
 static void
-mbim_dissect_aka_auth_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_aka_auth_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
     proto_tree_add_item(tree, hf_mbim_aka_auth_info_res, tvb, offset, 16, ENC_NA);
     offset += 16;
@@ -4214,10 +5569,10 @@ mbim_dissect_aka_auth_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tr
 }
 
 static void
-mbim_dissect_akap_auth_req(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_akap_auth_req(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    gint base_offset;
-    guint32 network_name_offset, network_name_length;
+    unsigned base_offset;
+    uint32_t network_name_offset, network_name_length;
 
     base_offset = offset;
     proto_tree_add_item(tree, hf_mbim_akap_auth_req_rand, tvb, offset, 16, ENC_NA);
@@ -4235,7 +5590,7 @@ mbim_dissect_akap_auth_req(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tr
 }
 
 static void
-mbim_dissect_akap_auth_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_akap_auth_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
     proto_tree_add_item(tree, hf_mbim_akap_auth_info_res, tvb, offset, 16, ENC_NA);
     offset += 16;
@@ -4249,7 +5604,7 @@ mbim_dissect_akap_auth_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *t
 }
 
 static void
-mbim_dissect_sim_auth_req(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_sim_auth_req(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
     proto_tree_add_item(tree, hf_mbim_sim_auth_req_rand1, tvb, offset, 16, ENC_NA);
     offset += 16;
@@ -4261,7 +5616,7 @@ mbim_dissect_sim_auth_req(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tre
 }
 
 static void
-mbim_dissect_sim_auth_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_sim_auth_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
     proto_tree_add_item(tree, hf_mbim_sim_auth_info_sres1, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
@@ -4279,12 +5634,12 @@ mbim_dissect_sim_auth_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tr
 }
 
 static void
-mbim_dissect_set_dss_connect(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_set_dss_connect(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    guint32 dss_session_id;
+    uint32_t dss_session_id;
     struct mbim_uuid_ext *uuid_ext_info = NULL;
 
-    mbim_dissect_service_id_uuid(tvb, pinfo, tree, hf_mbim_set_dss_connect_device_service_id, &offset, &uuid_ext_info);
+    mbim_dissect_service_id_uuid(tvb, pinfo, tree, hf_mbim_set_dss_connect_device_service_id, &offset, &uuid_ext_info, true);
     dss_session_id = tvb_get_letohl(tvb, offset);
     dissector_delete_uint("mbim.dss_session_id", dss_session_id, NULL);
     if ((dss_session_id <= 255) && uuid_ext_info && uuid_ext_info->dss_handle) {
@@ -4296,11 +5651,11 @@ mbim_dissect_set_dss_connect(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *
 }
 
 static void
-mbim_dissect_muticarrier_current_cid_list_req(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_muticarrier_current_cid_list_req(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    guint8 service_idx;
+    uint8_t service_idx;
 
-    service_idx = mbim_dissect_service_id_uuid(tvb, pinfo, tree, hf_mbim_multicarrier_current_cid_list_req_uuid, &offset, NULL);
+    service_idx = mbim_dissect_service_id_uuid(tvb, pinfo, tree, hf_mbim_multicarrier_current_cid_list_req_uuid, &offset, NULL, true);
     if (service_idx != UUID_MULTICARRIER) {
         expert_add_info_format(pinfo, NULL, &ei_mbim_unexpected_uuid_value,
                                "Unexpected UUID value, should be UUID_MULTICARRIER");
@@ -4308,9 +5663,9 @@ mbim_dissect_muticarrier_current_cid_list_req(tvbuff_t *tvb, packet_info *pinfo 
 }
 
 static void
-mbim_dissect_muticarrier_current_cid_list_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_muticarrier_current_cid_list_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    guint32 i, cid_count;
+    uint32_t i, cid_count;
 
     proto_tree_add_item_ret_uint(tree, hf_mbim_multicarrier_current_cid_list_info_cid_count,
                                  tvb, offset, 4, ENC_LITTLE_ENDIAN, &cid_count);
@@ -4323,7 +5678,7 @@ mbim_dissect_muticarrier_current_cid_list_info(tvbuff_t *tvb, packet_info *pinfo
 }
 
 static void
-mbim_dissect_thermal_config(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_thermal_config(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
     int i;
     proto_tree *subtree;
@@ -4346,7 +5701,7 @@ mbim_dissect_thermal_config(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *t
 }
 
 static void
-mbim_dissect_thermal_state_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_thermal_state_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
     proto_tree_add_item(tree, hf_mbim_thermal_state_info_current_temp_value, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
@@ -4364,7 +5719,7 @@ mbim_dissect_thermal_state_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tre
 }
 
 static void
-mbim_dissect_sar_config(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset, guint32 buffer_len)
+mbim_dissect_sar_config(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset, uint32_t buffer_len)
 {
     proto_tree_add_item(tree, hf_mbim_sar_config_sar_status, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
@@ -4374,7 +5729,67 @@ mbim_dissect_sar_config(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
 }
 
 static void
-mbim_dissect_adpclk_freq_value(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset, guint32 buffer_len)
+mbim_dissect_ms_sar_config_state(tvbuff_t* tvb, proto_tree* tree, unsigned offset)
+{
+    proto_tree_add_item(tree, hf_mbim_ms_sar_config_state_sar_antenna_index, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_sar_config_state_sar_backoff_index, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+}
+
+static void
+mbim_dissect_ms_sar_config(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned offset, bool is_response)
+{
+    proto_tree* subtree;
+    uint32_t i, elem_count;
+    wmem_array_t* pair_list;
+    struct mbim_pair_list pair_list_item, * p_pair_list_item;
+    unsigned base_offset = offset;
+    proto_tree_add_item(tree, hf_mbim_ms_sar_config_sar_mode, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_sar_config_sar_backoff_status, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    if (is_response) {
+        proto_tree_add_item(tree, hf_mbim_ms_sar_config_sar_wifi_Integration, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+        offset += 4;
+    }
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_sar_config_element_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &elem_count);
+    offset += 4;
+    if (elem_count) {
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
+        subtree = proto_tree_add_subtree(tree, tvb, offset, 8 * elem_count, ett_mbim_pair_list, NULL, "SAR Config State List");
+        for (i = 0; i < elem_count; i++) {
+            proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_sar_config_element_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &pair_list_item.offset);
+            offset += 4;
+            proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_sar_config_element_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &pair_list_item.size);
+            offset += 4;
+            wmem_array_append_one(pair_list, pair_list_item);
+        }
+        for (i = 0; i < elem_count; i++) {
+            p_pair_list_item = (struct mbim_pair_list*)wmem_array_index(pair_list, i);
+            if (p_pair_list_item->offset && p_pair_list_item->size) {
+                subtree = proto_tree_add_subtree_format(tree, tvb, base_offset + p_pair_list_item->offset, p_pair_list_item->size,
+                    ett_mbim_pair_list, NULL, "SAR Config State #%u", i + 1);
+                mbim_dissect_ms_sar_config_state(tvb, subtree, base_offset + p_pair_list_item->offset);
+            }
+        }
+    }
+}
+
+static void
+mbim_dissect_ms_transmission_status(tvbuff_t* tvb, proto_tree* tree, unsigned offset, bool is_response)
+{
+    proto_tree_add_item(tree, hf_mbim_ms_transmission_status_channel_notification, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    if (is_response) {
+        proto_tree_add_item(tree, hf_mbim_ms_transmission_status_transmission_status, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+        offset += 4;
+    }
+    proto_tree_add_item(tree, hf_mbim_ms_transmission_status_hysteresis_timer, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+}
+
+
+static void
+mbim_dissect_adpclk_freq_value(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset, uint32_t buffer_len)
 {
     proto_tree_add_item(tree, hf_mbim_adpclk_freq_info_adpclk_freq_value_center_freq, tvb, offset, 8, ENC_LITTLE_ENDIAN);
     offset += 4;
@@ -4394,11 +5809,11 @@ mbim_dissect_adpclk_freq_value(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree
 }
 
 static void
-mbim_dissect_adpclk_freq_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_adpclk_freq_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
     proto_tree *subtree;
-    gint base_offset;
-    guint32 i, elem_count;
+    unsigned base_offset;
+    uint32_t i, elem_count;
     wmem_array_t *pair_list;
     struct mbim_pair_list pair_list_item, *p_pair_list_item;
 
@@ -4406,7 +5821,7 @@ mbim_dissect_adpclk_freq_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
     proto_tree_add_item_ret_uint(tree, hf_mbim_adpclk_freq_info_elem_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &elem_count);
     offset += 4;
     if (elem_count) {
-        pair_list = wmem_array_new(wmem_packet_scope(), sizeof(struct mbim_pair_list));
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
         subtree = proto_tree_add_subtree(tree, tvb, offset, 8*elem_count, ett_mbim_pair_list, NULL, "Element Offset Length Pair");
         for (i = 0; i < elem_count; i++) {
             proto_tree_add_item_ret_uint(subtree, hf_mbim_adpclk_freq_info_adpclk_freq_value_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &pair_list_item.offset);
@@ -4427,7 +5842,7 @@ mbim_dissect_adpclk_freq_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
 }
 
 static void
-mbim_dissect_nrtcws_config(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset, guint32 buffer_len)
+mbim_dissect_nrtcws_config(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset, uint32_t buffer_len)
 {
     proto_tree_add_item(tree, hf_mbim_nrtcws_config_mode, tvb, offset, 2, ENC_LITTLE_ENDIAN);
     offset += 2;
@@ -4445,7 +5860,7 @@ mbim_dissect_nrtcws_config(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tr
 }
 
 static void
-mbim_dissect_nrtcws_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_nrtcws_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
     proto_tree_add_item(tree, hf_mbim_nrtcws_info_lte_active, tvb, offset, 2, ENC_LITTLE_ENDIAN);
     offset += 2;
@@ -4465,7 +5880,7 @@ mbim_dissect_nrtcws_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree
 }
 
 static void
-mbim_dissect_atds_signal_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_atds_signal_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
     proto_tree_add_item(tree, hf_mbim_atds_signal_info_rssi, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
@@ -4483,10 +5898,10 @@ mbim_dissect_atds_signal_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree 
 }
 
 static void
-mbim_dissect_atds_operator(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_atds_operator(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
-    gint base_offset;
-    guint32 provider_id_offset, provider_id_size, provider_name_offset, provider_name_size;
+    unsigned base_offset;
+    uint32_t provider_id_offset, provider_id_size, provider_name_offset, provider_name_size;
     proto_item *it;
 
     base_offset = offset;
@@ -4523,11 +5938,11 @@ mbim_dissect_atds_operator(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tr
 }
 
 static void
-mbim_dissect_atds_operators(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_atds_operators(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
     proto_tree *subtree;
-    gint base_offset;
-    guint32 i, elem_count;
+    unsigned base_offset;
+    uint32_t i, elem_count;
     wmem_array_t *pair_list;
     struct mbim_pair_list pair_list_item, *p_pair_list_item;
 
@@ -4535,7 +5950,7 @@ mbim_dissect_atds_operators(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
     proto_tree_add_item_ret_uint(tree, hf_mbim_atds_operators_elem_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &elem_count);
     offset += 4;
     if (elem_count) {
-        pair_list = wmem_array_new(wmem_packet_scope(), sizeof(struct mbim_pair_list));
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
         subtree = proto_tree_add_subtree(tree, tvb, offset, 8*elem_count, ett_mbim_pair_list, NULL, "Operators List");
         for (i = 0; i < elem_count; i++) {
             proto_tree_add_item_ret_uint(subtree, hf_mbim_atds_operators_operator_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &pair_list_item.offset);
@@ -4556,7 +5971,7 @@ mbim_dissect_atds_operators(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 }
 
 static void
-mbim_dissect_atds_projection_table(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_atds_projection_table(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
 {
     proto_tree_add_item(tree, hf_mbim_atds_projection_table_type, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
@@ -4598,11 +6013,11 @@ mbim_dissect_atds_projection_table(tvbuff_t *tvb, packet_info *pinfo _U_, proto_
 }
 
 static void
-mbim_dissect_atds_projection_tables(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_atds_projection_tables(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
     proto_tree *subtree;
-    gint base_offset;
-    guint32 i, elem_count;
+    unsigned base_offset;
+    uint32_t i, elem_count;
     wmem_array_t *pair_list;
     struct mbim_pair_list pair_list_item, *p_pair_list_item;
 
@@ -4610,7 +6025,7 @@ mbim_dissect_atds_projection_tables(tvbuff_t *tvb, packet_info *pinfo, proto_tre
     proto_tree_add_item_ret_uint(tree, hf_mbim_atds_projection_tables_elem_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &elem_count);
     offset += 4;
     if (elem_count) {
-        pair_list = wmem_array_new(wmem_packet_scope(), sizeof(struct mbim_pair_list));
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
         subtree = proto_tree_add_subtree(tree, tvb, offset, 8*elem_count, ett_mbim_pair_list, NULL, "Projection Tables List");
         for (i = 0; i < elem_count; i++) {
             proto_tree_add_item_ret_uint(subtree, hf_mbim_atds_projection_tables_projection_table_offset,
@@ -4633,11 +6048,11 @@ mbim_dissect_atds_projection_tables(tvbuff_t *tvb, packet_info *pinfo, proto_tre
 }
 
 static void
-mbim_dissect_multiflow_tft_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_multiflow_tft_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
     proto_tree *subtree;
-    gint base_offset;
-    guint32 i, elem_count;
+    unsigned base_offset;
+    uint32_t i, elem_count;
     wmem_array_t *pair_list;
     struct mbim_pair_list pair_list_item, *p_pair_list_item;
 
@@ -4647,7 +6062,7 @@ mbim_dissect_multiflow_tft_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *t
     proto_tree_add_item_ret_uint(tree, hf_mbim_multiflow_tft_info_elem_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &elem_count);
     offset += 4;
     if (elem_count) {
-        pair_list = wmem_array_new(wmem_packet_scope(), sizeof(struct mbim_pair_list));
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
         subtree = proto_tree_add_subtree(tree, tvb, offset, 8*elem_count, ett_mbim_pair_list, NULL, "TFT List");
         for (i = 0; i < elem_count; i++) {
             proto_tree_add_item_ret_uint(subtree, hf_mbim_multiflow_tft_info_tft_list_offset,
@@ -4670,10 +6085,11 @@ mbim_dissect_multiflow_tft_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *t
 }
 
 static void
-mbim_dissect_ms_context_v2_base(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint *offset, gint base_offset)
+mbim_dissect_ms_context_v2_base(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned *offset, unsigned base_offset, struct mbim_conv_info* mbim_conv)
 {
-    guint32 access_string_offset, access_string_size, user_name_offset, user_name_size, password_offset, password_size;
+    uint32_t access_string_offset, access_string_size, user_name_offset, user_name_size, password_offset, password_size;
     proto_item *it;
+    proto_tree* snssai;
 
     mbim_dissect_context_type_uuid(tvb, pinfo, tree, offset);
     proto_tree_add_item(tree, hf_mbim_set_ms_provisioned_context_v2_ip_type, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
@@ -4702,6 +6118,10 @@ mbim_dissect_ms_context_v2_base(tvbuff_t *tvb, packet_info *pinfo, proto_tree *t
     *offset += 4;
     proto_tree_add_item(tree, hf_mbim_set_ms_provisioned_context_v2_auth_protocol, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
     *offset += 4;
+    if (SHOULD_MBIM_EX4_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        snssai = proto_tree_add_subtree_format(tree, tvb, *offset, 0, ett_mbim_pair_list, NULL, "S-NSSAI");
+        mbim_dissect_tlv_ie(tvb, pinfo, snssai, offset);
+    }
     if (access_string_offset && access_string_size) {
         it = proto_tree_add_item(tree, hf_mbim_set_ms_provisioned_context_v2_access_string, tvb,
                                  base_offset + access_string_offset, access_string_size, ENC_LITTLE_ENDIAN|ENC_UTF_16);
@@ -4726,22 +6146,22 @@ mbim_dissect_ms_context_v2_base(tvbuff_t *tvb, packet_info *pinfo, proto_tree *t
 }
 
 static void
-mbim_dissect_set_ms_provisioned_context_v2(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_set_ms_provisioned_context_v2(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset, struct mbim_conv_info* mbim_conv)
 {
-    gint base_offset;
+    unsigned base_offset;
 
     base_offset = offset;
     proto_tree_add_item(tree, hf_mbim_set_ms_provisioned_context_v2_operation, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
-    mbim_dissect_ms_context_v2_base(tvb, pinfo, tree, &offset, base_offset);
+    mbim_dissect_ms_context_v2_base(tvb, pinfo, tree, &offset, base_offset, mbim_conv);
 }
 
 static void
-mbim_dissect_ms_provisioned_context_info_v2(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset)
+mbim_dissect_ms_provisioned_context_info_v2(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset, struct mbim_conv_info* mbim_conv)
 {
     proto_tree *subtree;
-    gint base_offset, item_offset, base_item_offset;
-    guint32 i, elem_count;
+    unsigned base_offset, item_offset, base_item_offset;
+    uint32_t i, elem_count;
     wmem_array_t *pair_list;
     struct mbim_pair_list pair_list_item, *p_pair_list_item;
 
@@ -4749,7 +6169,7 @@ mbim_dissect_ms_provisioned_context_info_v2(tvbuff_t *tvb, packet_info *pinfo, p
     proto_tree_add_item_ret_uint(tree, hf_mbim_ms_provisioned_context_info_v2_elem_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &elem_count);
     offset += 4;
     if (elem_count) {
-        pair_list = wmem_array_new(wmem_packet_scope(), sizeof(struct mbim_pair_list));
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
         subtree = proto_tree_add_subtree(tree, tvb, offset, 8*elem_count, ett_mbim_pair_list, NULL, "Provisioned Contexts Ref List");
         for (i = 0; i < elem_count; i++) {
             proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_provisioned_context_info_v2_list_offset,
@@ -4769,18 +6189,18 @@ mbim_dissect_ms_provisioned_context_info_v2(tvbuff_t *tvb, packet_info *pinfo, p
                 base_item_offset = item_offset;
                 proto_tree_add_item(subtree, hf_mbim_ms_provisioned_context_info_v2_context_id, tvb, item_offset, 4, ENC_LITTLE_ENDIAN);
                 item_offset += 4;
-                mbim_dissect_ms_context_v2_base(tvb, pinfo, subtree, &item_offset, base_item_offset);
+                mbim_dissect_ms_context_v2_base(tvb, pinfo, subtree, &item_offset, base_item_offset, mbim_conv);
             }
         }
     }
 }
 
 static void
-mbim_dissect_ms_network_blacklist_info(tvbuff_t *tvb, proto_tree *tree, gint offset)
+mbim_dissect_ms_network_blacklist_info(packet_info *pinfo, tvbuff_t *tvb, proto_tree *tree, unsigned offset)
 {
     proto_tree *subtree;
-    gint base_offset, item_offset;
-    guint32 i, elem_count;
+    unsigned base_offset, item_offset;
+    uint32_t i, elem_count;
     wmem_array_t *pair_list;
     struct mbim_pair_list pair_list_item, *p_pair_list_item;
 
@@ -4791,7 +6211,7 @@ mbim_dissect_ms_network_blacklist_info(tvbuff_t *tvb, proto_tree *tree, gint off
     proto_tree_add_item_ret_uint(tree, hf_mbim_ms_network_blacklist_info_elem_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &elem_count);
     offset += 4;
     if (elem_count) {
-        pair_list = wmem_array_new(wmem_packet_scope(), sizeof(struct mbim_pair_list));
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
         subtree = proto_tree_add_subtree(tree, tvb, offset, 8*elem_count, ett_mbim_pair_list, NULL, "Provider Blacklist Ref List");
         for (i = 0; i < elem_count; i++) {
             proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_network_blacklist_info_list_offset,
@@ -4806,7 +6226,7 @@ mbim_dissect_ms_network_blacklist_info(tvbuff_t *tvb, proto_tree *tree, gint off
             p_pair_list_item = (struct mbim_pair_list*)wmem_array_index(pair_list, i);
             if (p_pair_list_item->offset && p_pair_list_item->size) {
                 subtree = proto_tree_add_subtree_format(tree, tvb, base_offset + p_pair_list_item->offset, p_pair_list_item->size,
-                            ett_mbim_pair_list, NULL, "Blackisted Provider #%u", i+1);
+                            ett_mbim_pair_list, NULL, "Blacklisted Provider #%u", i+1);
                 item_offset = base_offset + p_pair_list_item->offset;
                 proto_tree_add_item(subtree, hf_mbim_ms_network_blacklist_provider_mcc, tvb, item_offset, 4, ENC_LITTLE_ENDIAN);
                 item_offset += 4;
@@ -4819,7 +6239,7 @@ mbim_dissect_ms_network_blacklist_info(tvbuff_t *tvb, proto_tree *tree, gint off
 }
 
 static void
-mbim_dissect_sys_caps_info(tvbuff_t *tvb, proto_tree *tree, gint offset)
+mbim_dissect_sys_caps_info(tvbuff_t *tvb, proto_tree *tree, unsigned offset)
 {
     proto_tree_add_item(tree, hf_mbim_sys_caps_info_number_of_executors, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
@@ -4831,19 +6251,20 @@ mbim_dissect_sys_caps_info(tvbuff_t *tvb, proto_tree *tree, gint offset)
 }
 
 static void
-mbim_dissect_device_caps_v2_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset,
+mbim_dissect_device_caps_v2_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset,
                               struct mbim_conv_info *mbim_conv)
 {
-    gint base_offset;
-    guint32 custom_class_offset, custom_class_size, device_id_offset, device_id_size,
+    unsigned base_offset;
+    uint32_t custom_class_offset, custom_class_size, device_id_offset, device_id_size,
             fw_info_offset, fw_info_size, hw_info_offset, hw_info_size;
     proto_item *it;
 
     base_offset = offset;
     proto_tree_add_item(tree, hf_mbim_device_caps_info_device_type, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
-    proto_tree_add_item_ret_uint(tree, hf_mbim_device_caps_info_cellular_class, tvb, offset, 4,
-                                 ENC_LITTLE_ENDIAN, &mbim_conv->cellular_class);
+    mbim_conv->cellular_class = tvb_get_letohl(tvb, offset);
+    proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_device_caps_info_cellular_class, ett_mbim_bitmap,
+        mbim_cellular_class_fields, ENC_LITTLE_ENDIAN);
     offset += 4;
     proto_tree_add_item(tree, hf_mbim_device_caps_info_voice_class, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
@@ -4888,7 +6309,7 @@ mbim_dissect_device_caps_v2_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tr
     if (device_id_offset && device_id_size) {
         it = proto_tree_add_item(tree, hf_mbim_device_caps_info_device_id, tvb, base_offset + device_id_offset,
                                  device_id_size, ENC_LITTLE_ENDIAN|ENC_UTF_16);
-        if ((mbim_conv->cellular_class == MBIM_CELLULAR_CLASS_GSM) && (device_id_size > 30)) {
+        if ((mbim_conv->cellular_class & MBIM_CELLULAR_CLASS_GSM) && (device_id_size > 30)) {
             expert_add_info(pinfo, it, &ei_mbim_oversized_string);
         } else if (device_id_size > 36) {
             expert_add_info(pinfo, it, &ei_mbim_oversized_string);
@@ -4911,14 +6332,210 @@ mbim_dissect_device_caps_v2_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tr
 }
 
 static void
-mbim_dissect_ms_device_slot_mapping_info(tvbuff_t *tvb, proto_tree *tree, gint offset)
+mbim_dissect_device_caps_v3_and_higher_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset,
+    struct mbim_conv_info *mbim_conv)
 {
-    proto_tree_add_item(tree, hf_mbim_ms_device_slot_mapping_info_map_count, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    proto_tree *lte_band_class, *nr_band_class, *custom_data_class, *device_id, *firmware_info, *hardware_info;
+
+    proto_tree_add_item(tree, hf_mbim_device_caps_info_device_type, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    mbim_conv->cellular_class = tvb_get_letohl(tvb, offset);
+    proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_device_caps_info_cellular_class, ett_mbim_bitmap,
+        mbim_cellular_class_fields, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_device_caps_info_voice_class, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_device_caps_info_sim_class, ett_mbim_bitmap,
+        mbim_device_caps_info_sim_class_fields, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_device_caps_info_data_class, ett_mbim_bitmap,
+        mbim_data_class_fields, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_device_caps_info_sms_caps, ett_mbim_bitmap,
+        mbim_device_caps_info_sms_caps_fields, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_device_caps_info_control_caps, ett_mbim_bitmap,
+        mbim_device_caps_info_control_caps_fields, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_device_caps_info_data_subclass, ett_mbim_bitmap,
+        mbim_data_subclass_fields, ENC_LITTLE_ENDIAN);
+    offset += 8;
+    proto_tree_add_item(tree, hf_mbim_device_caps_info_max_sessions, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_device_caps_info_v2_executor_index, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_device_caps_info_wcdma_band_class, tvb, offset, 4, ENC_LITTLE_ENDIAN);
     offset += 4;
 
+    lte_band_class = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "LTE Band Class");
+    mbim_dissect_tlv_ie(tvb, pinfo, lte_band_class, &offset);
+
+    nr_band_class = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "NR Band Class");
+    mbim_dissect_tlv_ie(tvb, pinfo, nr_band_class, &offset);
+
+    custom_data_class = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Custom Data Class");
+    mbim_dissect_tlv_ie(tvb, pinfo, custom_data_class, &offset);
+
+    device_id = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Device ID");
+    mbim_dissect_tlv_ie(tvb, pinfo, device_id, &offset);
+
+    firmware_info = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Firmware Info");
+    mbim_dissect_tlv_ie(tvb, pinfo, firmware_info, &offset);
+
+    hardware_info = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Hardware Info");
+    mbim_dissect_tlv_ie(tvb, pinfo, hardware_info, &offset);
+}
+
+static void
+mbim_dissect_lte_attach_context(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned offset, unsigned base_offset, bool include_roaming_source)
+{
+    uint32_t access_string_offset, access_string_size, user_name_offset, user_name_size, password_offset, password_size;
+    proto_item* it;
+
+    proto_tree_add_item(tree, hf_mbim_ms_lte_attach_context_ip_type, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    if (include_roaming_source)
+    {
+        proto_tree_add_item(tree, hf_mbim_ms_lte_attach_context_roaming, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+        offset += 4;
+        proto_tree_add_item(tree, hf_mbim_ms_lte_attach_context_source, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+        offset += 4;
+    }
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_lte_attach_context_access_string_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &access_string_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_lte_attach_context_access_string_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &access_string_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_lte_attach_context_user_name_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &user_name_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_lte_attach_context_user_name_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &user_name_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_lte_attach_context_password_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &password_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_lte_attach_context_password_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &password_size);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_lte_attach_context_compression, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_lte_attach_context_auth_protocol, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    if (access_string_offset && access_string_size) {
+        it = proto_tree_add_item(tree, hf_mbim_ms_lte_attach_context_access_string, tvb,
+            base_offset + access_string_offset, access_string_size, ENC_LITTLE_ENDIAN | ENC_UTF_16);
+        if (access_string_size > 200) {
+            expert_add_info(pinfo, it, &ei_mbim_oversized_string);
+        }
+    }
+    if (user_name_offset && user_name_size) {
+        it = proto_tree_add_item(tree, hf_mbim_ms_lte_attach_context_user_name, tvb,
+            base_offset + user_name_offset, user_name_size, ENC_LITTLE_ENDIAN | ENC_UTF_16);
+        if (user_name_size > 510) {
+            expert_add_info(pinfo, it, &ei_mbim_oversized_string);
+        }
+    }
+    if (password_offset && password_size) {
+        it = proto_tree_add_item(tree, hf_mbim_ms_lte_attach_context_password, tvb,
+            base_offset + password_offset, password_size, ENC_LITTLE_ENDIAN | ENC_UTF_16);
+        if (password_size > 510) {
+            expert_add_info(pinfo, it, &ei_mbim_oversized_string);
+        }
+    }
+}
+
+static void
+mbim_dissect_lte_attach_config_info(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned offset)
+{
+    proto_tree* subtree;
+    unsigned base_offset;
+    uint32_t i, elem_count;
+    wmem_array_t* pair_list;
+    struct mbim_pair_list pair_list_item, * p_pair_list_item;
+
+    base_offset = offset;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_lte_attach_context_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &elem_count);
+    offset += 4;
+    if (elem_count) {
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
+        subtree = proto_tree_add_subtree(tree, tvb, offset, 8 * elem_count, ett_mbim_pair_list, NULL, "Context List");
+        for (i = 0; i < elem_count; i++) {
+            proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_lte_attach_context_offset,
+                tvb, offset, 4, ENC_LITTLE_ENDIAN, &pair_list_item.offset);
+            offset += 4;
+            proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_lte_attach_context_size,
+                tvb, offset, 4, ENC_LITTLE_ENDIAN, &pair_list_item.size);
+            offset += 4;
+            wmem_array_append_one(pair_list, pair_list_item);
+        }
+        for (i = 0; i < elem_count; i++) {
+            p_pair_list_item = (struct mbim_pair_list*)wmem_array_index(pair_list, i);
+            if (p_pair_list_item->offset && p_pair_list_item->size) {
+                subtree = proto_tree_add_subtree_format(tree, tvb, base_offset + p_pair_list_item->offset, p_pair_list_item->size,
+                    ett_mbim_pair_list, NULL, "Context #%u", i + 1);
+                mbim_dissect_lte_attach_context(tvb, pinfo, subtree, base_offset + p_pair_list_item->offset, base_offset + p_pair_list_item->offset, true);
+            }
+        }
+    }
+}
+
+static void
+mbim_dissect_set_lte_attach_config(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned offset)
+{
+    proto_tree* subtree;
+    unsigned base_offset;
+    uint32_t i, elem_count;
+    wmem_array_t* pair_list;
+    struct mbim_pair_list pair_list_item, * p_pair_list_item;
+
+    base_offset = offset;
+    proto_tree_add_item(tree, hf_mbim_ms_set_lte_attach_operation, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_lte_attach_context_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &elem_count);
+    offset += 4;
+    if (elem_count) {
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
+        subtree = proto_tree_add_subtree(tree, tvb, offset, 8 * elem_count, ett_mbim_pair_list, NULL, "Context List");
+        for (i = 0; i < elem_count; i++) {
+            proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_lte_attach_context_offset,
+                tvb, offset, 4, ENC_LITTLE_ENDIAN, &pair_list_item.offset);
+            offset += 4;
+            proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_lte_attach_context_size,
+                tvb, offset, 4, ENC_LITTLE_ENDIAN, &pair_list_item.size);
+            offset += 4;
+            wmem_array_append_one(pair_list, pair_list_item);
+        }
+        for (i = 0; i < elem_count; i++) {
+            p_pair_list_item = (struct mbim_pair_list*)wmem_array_index(pair_list, i);
+            if (p_pair_list_item->offset && p_pair_list_item->size) {
+                subtree = proto_tree_add_subtree_format(tree, tvb, base_offset + p_pair_list_item->offset, p_pair_list_item->size,
+                    ett_mbim_pair_list, NULL, "Context #%u", i + 1);
+                mbim_dissect_lte_attach_context(tvb, pinfo, subtree, base_offset + p_pair_list_item->offset, base_offset + p_pair_list_item->offset, true);
+            }
+        }
+    }
+}
+
+static void
+mbim_dissect_lte_attach_status(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned offset, struct mbim_conv_info* mbim_conv)
+{
+    unsigned base_offset = offset;
+    proto_tree_add_item(tree, hf_mbim_ms_lte_attach_state, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    if (SHOULD_MBIM_EX3_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        uint32_t nw_error = tvb_get_letohl(tvb, offset);
+        if (nw_error == 0) {
+            proto_tree_add_uint_format_value(tree, hf_mbim_packet_service_info_nw_error, tvb, offset, 4, nw_error, "Success (0)");
+        }
+        else {
+            proto_tree_add_uint(tree, hf_mbim_packet_service_info_nw_error, tvb, offset, 4, nw_error);
+        }
+        offset += 4;
+    }
+    mbim_dissect_lte_attach_context(tvb, pinfo, tree, offset, base_offset, false);
+}
+
+static void
+mbim_dissect_ms_device_slot_mapping_info(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
+{
     proto_tree *subtree;
-    gint base_offset;
-    guint32 i, elem_count;
+    unsigned base_offset;
+    uint32_t i, elem_count;
     wmem_array_t *pair_list;
     struct mbim_pair_list pair_list_item, *p_pair_list_item;
 
@@ -4926,7 +6543,7 @@ mbim_dissect_ms_device_slot_mapping_info(tvbuff_t *tvb, proto_tree *tree, gint o
     proto_tree_add_item_ret_uint(tree, hf_mbim_ms_device_slot_mapping_info_map_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &elem_count);
     offset += 4;
     if (elem_count) {
-        pair_list = wmem_array_new(wmem_packet_scope(), sizeof(struct mbim_pair_list));
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
         subtree = proto_tree_add_subtree(tree, tvb, offset, 8*elem_count, ett_mbim_pair_list, NULL, "Slot Map List");
         for (i = 0; i < elem_count; i++) {
             proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_device_slot_mapping_info_map_offset,
@@ -4949,10 +6566,552 @@ mbim_dissect_ms_device_slot_mapping_info(tvbuff_t *tvb, proto_tree *tree, gint o
 }
 
 static void
-mbim_dissect_ms_atr_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset)
+mbim_dissect_base_station_info_req(tvbuff_t* tvb, proto_tree* tree, unsigned offset,
+    struct mbim_conv_info* mbim_conv)
 {
-    gint base_offset;
-    guint32 atr_offset, atr_size;
+    proto_tree_add_item(tree, hf_mbim_base_station_max_gsm_count, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_max_umts_count, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_max_td_scdma_count, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_max_lte_count, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_max_cdma_count, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    if (SHOULD_MBIM_EX3_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        proto_tree_add_item(tree, hf_mbim_base_station_max_nr_count, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    }
+}
+
+static void mbim_dissect_base_station_gsm_serving_cell_info(tvbuff_t* tvb, proto_tree* tree, unsigned offset)
+{
+    unsigned base_offset = offset;
+    uint32_t provider_id_offset, provider_id_size;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &provider_id_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &provider_id_size);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_location_area_code, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_cell_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_timing_advance, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_arfcn, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_base_station_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_rx_level, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    proto_tree_add_item(tree, hf_mbim_base_station_provider_id, tvb, base_offset + provider_id_offset,
+        provider_id_size, ENC_LITTLE_ENDIAN | ENC_UTF_16);
+}
+
+static void mbim_dissect_base_station_gsm_nmr_info(tvbuff_t* tvb, proto_tree* tree, unsigned *offset)
+{
+    unsigned base_offset = *offset;
+    uint32_t provider_id_offset, provider_id_size;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_offset, tvb, *offset, 4, ENC_LITTLE_ENDIAN, &provider_id_offset);
+    *offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_size, tvb, *offset, 4, ENC_LITTLE_ENDIAN, &provider_id_size);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_location_area_code, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_cell_id, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_arfcn, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_base_station_id, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_rx_level, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_provider_id, tvb, base_offset + provider_id_offset,
+        provider_id_size, ENC_LITTLE_ENDIAN | ENC_UTF_16);
+    *offset += ROUND_UP_COUNT(provider_id_size, 4);
+}
+
+static void mbim_dissect_base_station_umts_serving_cell_info(tvbuff_t* tvb, proto_tree* tree, unsigned offset)
+{
+    unsigned base_offset = offset;
+    uint32_t provider_id_offset, provider_id_size;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &provider_id_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &provider_id_size);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_location_area_code, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_cell_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_frequency_info_ul, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_frequency_info_dl, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_frequency_info_nt, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_uarfcn, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_primary_scrambling_code, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_rscp, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_ecno, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_path_loss, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    proto_tree_add_item(tree, hf_mbim_base_station_provider_id, tvb, base_offset + provider_id_offset,
+        provider_id_size, ENC_LITTLE_ENDIAN | ENC_UTF_16);
+}
+
+static void mbim_dissect_base_station_umts_mrl_info(tvbuff_t* tvb, proto_tree* tree, unsigned *offset)
+{
+    unsigned base_offset = *offset;
+    uint32_t provider_id_offset, provider_id_size;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_offset, tvb, *offset, 4, ENC_LITTLE_ENDIAN, &provider_id_offset);
+    *offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_size, tvb, *offset, 4, ENC_LITTLE_ENDIAN, &provider_id_size);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_location_area_code, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_cell_id, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_uarfcn, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_primary_scrambling_code, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_rscp, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_ecno, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_path_loss, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_provider_id, tvb, base_offset + provider_id_offset,
+        provider_id_size, ENC_LITTLE_ENDIAN | ENC_UTF_16);
+    *offset += ROUND_UP_COUNT(provider_id_size, 4);
+}
+
+static void mbim_dissect_base_station_td_scdma_serving_cell_and_mrl_info(tvbuff_t* tvb, proto_tree* tree, unsigned *offset)
+{
+    unsigned base_offset = *offset;
+    uint32_t provider_id_offset, provider_id_size;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_offset, tvb, *offset, 4, ENC_LITTLE_ENDIAN, &provider_id_offset);
+    *offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_size, tvb, *offset, 4, ENC_LITTLE_ENDIAN, &provider_id_size);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_location_area_code, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_cell_id, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_uarfcn, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_call_parameter, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_timing_advance, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_rscp, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_path_loss, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_provider_id, tvb, base_offset + provider_id_offset,
+        provider_id_size, ENC_LITTLE_ENDIAN | ENC_UTF_16);
+    *offset += ROUND_UP_COUNT(provider_id_size, 4);
+}
+
+static void mbim_dissect_base_station_lte_serving_cell_info(tvbuff_t* tvb, proto_tree* tree, unsigned offset)
+{
+    unsigned base_offset = offset;
+    uint32_t provider_id_offset, provider_id_size;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &provider_id_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &provider_id_size);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_cell_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_earfcn, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_physical_cell_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_tac, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_rsrp, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_rsrq, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_timing_advance, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    proto_tree_add_item(tree, hf_mbim_base_station_provider_id, tvb, base_offset + provider_id_offset,
+        provider_id_size, ENC_LITTLE_ENDIAN | ENC_UTF_16);
+}
+
+static void mbim_dissect_base_station_lte_mrl_info(tvbuff_t* tvb, proto_tree* tree, unsigned *offset)
+{
+    unsigned base_offset = *offset;
+    uint32_t provider_id_offset, provider_id_size;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_offset, tvb, *offset, 4, ENC_LITTLE_ENDIAN, &provider_id_offset);
+    *offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_size, tvb, *offset, 4, ENC_LITTLE_ENDIAN, &provider_id_size);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_cell_id, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_earfcn, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_physical_cell_id, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_tac, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_rsrp, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_rsrq, tvb,* offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_provider_id, tvb, base_offset + provider_id_offset,
+        provider_id_size, ENC_LITTLE_ENDIAN | ENC_UTF_16);
+    *offset += ROUND_UP_COUNT(provider_id_size, 4);
+}
+
+static void mbim_dissect_base_station_cdma_mrl_info(tvbuff_t* tvb, proto_tree* tree, unsigned *offset)
+{
+    proto_tree_add_item(tree, hf_mbim_base_station_serving_cell_flag, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_nid, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_sid, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_base_station_id, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_base_latitude, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_base_longitude, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_ref_pn, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_gps_seconds, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_pilot_strength, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+}
+
+static void mbim_dissect_base_station_nr_serving_cell_info(tvbuff_t* tvb, proto_tree* tree, unsigned *offset)
+{
+    unsigned base_offset = *offset;
+    uint32_t provider_id_offset, provider_id_size;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_offset, tvb, *offset, 4, ENC_LITTLE_ENDIAN, &provider_id_offset);
+    *offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_size, tvb, *offset, 4, ENC_LITTLE_ENDIAN, &provider_id_size);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_nci, tvb, *offset, 8, ENC_LITTLE_ENDIAN);
+    *offset += 8;
+    proto_tree_add_item(tree, hf_mbim_base_station_physical_cell_id, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_arfcn, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_tac, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_rsrp, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_rsrq, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_sinr, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_timing_advance, tvb, *offset, 8, ENC_LITTLE_ENDIAN);
+    *offset += 8;
+    proto_tree_add_item(tree, hf_mbim_base_station_provider_id, tvb, base_offset + provider_id_offset,
+        provider_id_size, ENC_LITTLE_ENDIAN | ENC_UTF_16);
+    *offset += ROUND_UP_COUNT(provider_id_size, 4);
+}
+
+static void mbim_dissect_base_station_nr_neighbor_cell_info(tvbuff_t* tvb, proto_tree* tree, unsigned *offset)
+{
+    unsigned base_offset = *offset;
+    uint32_t provider_id_offset, provider_id_size, cell_id_offset, cell_id_size;
+    proto_tree_add_bitmask(tree, tvb, *offset, hf_mbim_base_station_system_sub_type, ett_mbim_bitmap,
+        mbim_data_subclass_fields, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_offset, tvb, *offset, 4, ENC_LITTLE_ENDIAN, &provider_id_offset);
+    *offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_provider_id_size, tvb, *offset, 4, ENC_LITTLE_ENDIAN, &provider_id_size);
+    *offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_cell_id_offset, tvb, *offset, 4, ENC_LITTLE_ENDIAN, &cell_id_offset);
+    *offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_cell_id_size, tvb, *offset, 4, ENC_LITTLE_ENDIAN, &cell_id_size);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_physical_cell_id, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_tac, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_rsrp, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_rsrq, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_sinr, tvb, *offset, 4, ENC_LITTLE_ENDIAN);
+    *offset += 4;
+    proto_tree_add_item(tree, hf_mbim_base_station_provider_id, tvb, base_offset + provider_id_offset,
+        provider_id_size, ENC_LITTLE_ENDIAN | ENC_UTF_16);
+    *offset += ROUND_UP_COUNT(provider_id_size, 4);
+    proto_tree_add_item(tree, hf_mbim_base_station_cell_id_string, tvb, base_offset + cell_id_offset,
+        cell_id_size, ENC_LITTLE_ENDIAN | ENC_UTF_16);
+    *offset += ROUND_UP_COUNT(cell_id_size, 4);
+}
+
+static void
+mbim_dissect_base_station_info(tvbuff_t* tvb, proto_tree* tree, unsigned offset,
+    struct mbim_conv_info* mbim_conv)
+{
+    proto_tree* subtree, *sub_subtree;
+    unsigned base_offset = offset;
+    uint32_t gsm_serving_cell_offset, gsm_serving_cell_size, umts_serving_cell_offset, umts_serving_cell_size, td_scdma_serving_cell_offset, td_scdma_serving_cell_size,
+        lte_serving_cell_offset, lte_serving_cell_size, gsm_nmr_offset, gsm_nmr_size, umts_mrl_offset, umts_mrl_size, td_scdma_mrl_offset, td_scdma_mrl_size,
+        lte_mrl_offset, lte_mrl_size, cdma_mrl_offset, cdma_mrl_size, nr_serving_cells_offset = 0, nr_serving_cells_size = 0, nr_neighbor_cells_offset = 0, nr_neighbor_cells_size = 0;
+
+    uint32_t count;
+
+    proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_base_station_system_type, ett_mbim_bitmap,
+        mbim_data_class_fields, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    if (SHOULD_MBIM_EX3_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_base_station_system_sub_type, ett_mbim_bitmap,
+            mbim_data_subclass_fields, ENC_LITTLE_ENDIAN);
+        offset += 4;
+    }
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_gsm_serving_cell_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &gsm_serving_cell_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_gsm_serving_cell_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &gsm_serving_cell_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_umts_serving_cell_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &umts_serving_cell_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_umts_serving_cell_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &umts_serving_cell_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_td_scdma_serving_cell_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &td_scdma_serving_cell_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_td_scdma_serving_cell_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &td_scdma_serving_cell_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_lte_serving_cell_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &lte_serving_cell_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_lte_serving_cell_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &lte_serving_cell_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_gsm_nmr_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &gsm_nmr_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_gsm_nmr_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &gsm_nmr_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_umts_mrl_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &umts_mrl_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_umts_mrl_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &umts_mrl_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_td_scdma_mrl_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &td_scdma_mrl_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_td_scdma_mrl_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &td_scdma_mrl_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_lte_mrl_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &lte_mrl_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_lte_mrl_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &lte_mrl_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_cdma_mrl_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &cdma_mrl_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_cdma_mrl_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &cdma_mrl_size);
+    offset += 4;
+    if (SHOULD_MBIM_EX3_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_nr_serving_cell_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &nr_serving_cells_offset);
+        offset += 4;
+        proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_nr_serving_cell_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &nr_serving_cells_size);
+        offset += 4;
+        proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_nr_neighbor_cells_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &nr_neighbor_cells_offset);
+        offset += 4;
+        proto_tree_add_item_ret_uint(tree, hf_mbim_base_station_nr_neighbor_cells_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &nr_neighbor_cells_size);
+    }
+
+    if (gsm_serving_cell_offset && gsm_serving_cell_size) {
+        offset = base_offset + gsm_serving_cell_offset;
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, gsm_serving_cell_size, ett_mbim_pair_list, NULL, "Gsm Serving Cell");
+        mbim_dissect_base_station_gsm_serving_cell_info(tvb, subtree, offset);
+    }
+
+    if (umts_serving_cell_offset && umts_serving_cell_size) {
+        offset = base_offset + umts_serving_cell_offset;
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, umts_serving_cell_size, ett_mbim_pair_list, NULL, "Umts Serving Cell");
+        mbim_dissect_base_station_umts_serving_cell_info(tvb, subtree, offset);
+    }
+
+    if (td_scdma_serving_cell_offset && td_scdma_serving_cell_size) {
+        offset = base_offset + td_scdma_serving_cell_offset;
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, td_scdma_serving_cell_size, ett_mbim_pair_list, NULL, "Td Scdma Serving Cell");
+        mbim_dissect_base_station_td_scdma_serving_cell_and_mrl_info(tvb, subtree, &offset);
+    }
+
+    if (lte_serving_cell_offset && lte_serving_cell_size) {
+        offset = base_offset + lte_serving_cell_offset;
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, lte_serving_cell_size, ett_mbim_pair_list, NULL, "Lte Serving Cell");
+        mbim_dissect_base_station_lte_serving_cell_info(tvb, subtree, offset);
+    }
+
+    if (gsm_nmr_offset && gsm_nmr_size) {
+        offset = base_offset + gsm_nmr_offset;
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, gsm_nmr_size, ett_mbim_pair_list, NULL, "Gsm Nmr");
+        proto_tree_add_item_ret_uint(subtree, hf_mbim_base_station_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &count);
+        offset += 4;
+        for (uint32_t i = 0; i < count; i++) {
+            sub_subtree = proto_tree_add_subtree_format(subtree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Nmr Info #%u", i);
+            mbim_dissect_base_station_gsm_nmr_info(tvb, sub_subtree, &offset);
+        }
+    }
+
+    if (umts_mrl_offset && umts_mrl_size) {
+        offset = base_offset + umts_mrl_offset;
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, umts_mrl_size, ett_mbim_pair_list, NULL, "Umts Mrl");
+        proto_tree_add_item_ret_uint(subtree, hf_mbim_base_station_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &count);
+        offset += 4;
+        for (uint32_t i = 0; i < count; i++) {
+            sub_subtree = proto_tree_add_subtree_format(subtree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Mrl Info #%u", i);
+            mbim_dissect_base_station_umts_mrl_info(tvb, sub_subtree, &offset);
+        }
+    }
+
+    if (td_scdma_mrl_offset && td_scdma_mrl_size) {
+        offset = base_offset + td_scdma_mrl_offset;
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, td_scdma_mrl_size, ett_mbim_pair_list, NULL, "Td Scdma Mrl");
+        proto_tree_add_item_ret_uint(subtree, hf_mbim_base_station_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &count);
+        offset += 4;
+        for (uint32_t i = 0; i < count; i++) {
+            sub_subtree = proto_tree_add_subtree_format(subtree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Mrl Info #%u", i);
+            mbim_dissect_base_station_td_scdma_serving_cell_and_mrl_info(tvb, sub_subtree, &offset);
+        }
+    }
+
+    if (lte_mrl_offset && lte_mrl_size) {
+        offset = base_offset + lte_mrl_offset;
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, lte_mrl_size, ett_mbim_pair_list, NULL, "Lte Mrl");
+        proto_tree_add_item_ret_uint(subtree, hf_mbim_base_station_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &count);
+        offset += 4;
+        for (uint32_t i = 0; i < count; i++) {
+            sub_subtree = proto_tree_add_subtree_format(subtree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Mrl Info #%u", i);
+            mbim_dissect_base_station_lte_mrl_info(tvb, sub_subtree, &offset);
+        }
+    }
+
+    if (cdma_mrl_offset && cdma_mrl_size) {
+        offset = base_offset + cdma_mrl_offset;
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, lte_mrl_size, ett_mbim_pair_list, NULL, "Cdma Mrl");
+        proto_tree_add_item_ret_uint(subtree, hf_mbim_base_station_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &count);
+        offset += 4;
+        for (uint32_t i = 0; i < count; i++) {
+            sub_subtree = proto_tree_add_subtree_format(subtree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Mrl Info #%u", i);
+            mbim_dissect_base_station_cdma_mrl_info(tvb, sub_subtree, &offset);
+        }
+    }
+
+    if (nr_serving_cells_offset && nr_serving_cells_size)
+    {
+        offset = base_offset + nr_serving_cells_offset;
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, lte_mrl_size, ett_mbim_pair_list, NULL, "Nr Serving Cells");
+        proto_tree_add_item_ret_uint(subtree, hf_mbim_base_station_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &count);
+        offset += 4;
+        for (uint32_t i = 0; i < count; i++) {
+            sub_subtree = proto_tree_add_subtree_format(subtree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Cell Info #%u", i);
+            mbim_dissect_base_station_nr_serving_cell_info(tvb, sub_subtree, &offset);
+        }
+    }
+
+    if (nr_neighbor_cells_offset && nr_neighbor_cells_size)
+    {
+        offset = base_offset + nr_neighbor_cells_offset;
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, lte_mrl_size, ett_mbim_pair_list, NULL, "Nr Neighbor Cells");
+        proto_tree_add_item_ret_uint(subtree, hf_mbim_base_station_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &count);
+        offset += 4;
+        for (uint32_t i = 0; i < count; i++) {
+            sub_subtree = proto_tree_add_subtree_format(subtree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Cell Info #%u", i);
+            mbim_dissect_base_station_nr_neighbor_cell_info(tvb, sub_subtree, &offset);
+        }
+    }
+}
+
+static void
+mbim_dissect_version(tvbuff_t* tvb, proto_tree* tree, unsigned offset, struct mbim_conv_info* mbim_conv)
+{
+    uint32_t extended_version;
+
+    proto_tree_add_item(tree, hf_mbim_version, tvb, offset, 2, ENC_LITTLE_ENDIAN);
+    offset += 2;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_extended_version, tvb, offset, 2, ENC_LITTLE_ENDIAN, &extended_version);
+    switch (extended_version) {
+        case 0x0100:
+            mbim_conv->mbim_extended_version = MBIM_Extended_Version_1;
+            break;
+        case 0x0200:
+            mbim_conv->mbim_extended_version = MBIM_Extended_Version_2;
+            break;
+        case 0x0300:
+            mbim_conv->mbim_extended_version = MBIM_Extended_Version_3;
+            break;
+        case 0x0400:
+            mbim_conv->mbim_extended_version = MBIM_Extended_Version_4;
+            break;
+        default:
+            mbim_conv->mbim_extended_version = MBIM_Extended_Version_Unknown;
+            break;
+    }
+}
+
+static void
+mbim_dissect_ms_modem_config_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset, uint32_t buffer_len)
+{
+    proto_tree *config_name, *unnamed_ies;
+    uint32_t base_offset;
+
+    base_offset = offset;
+    proto_tree_add_item(tree, hf_mbim_ms_modem_config_config_status, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    config_name = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Config Name");
+    mbim_dissect_tlv_ie(tvb, pinfo, config_name, &offset);
+    while ((uint32_t)offset - base_offset < buffer_len) {
+        unnamed_ies = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Unnamed IE's");
+        mbim_dissect_tlv_ie(tvb, pinfo, unnamed_ies, &offset);
+    }
+}
+
+static void
+mbim_dissect_ms_registration_params_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset, uint32_t buffer_len)
+{
+    uint32_t base_offset;
+
+    base_offset = offset;
+    proto_tree_add_item(tree, hf_mbim_ms_registration_params_info_mico_mode, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_registration_params_info_drx_params, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_registration_params_info_ladn_info, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_registration_params_info_default_pdu_hint, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_registration_params_info_re_register_if_needed, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+
+    mbim_dissect_tlv_ie_list(tvb, pinfo, tree, offset, base_offset, buffer_len);
+}
+
+static void
+mbim_dissect_ms_network_params_info(tvbuff_t* tvb, packet_info* pinfo _U_, proto_tree* tree, unsigned offset, uint32_t buffer_len)
+{
+    uint32_t base_offset =  offset;
+    proto_tree_add_item(tree, hf_mbim_ms_network_params_info_mico_indication, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_network_params_info_drx_params, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+
+    mbim_dissect_tlv_ie_list(tvb, pinfo, tree, offset, base_offset, buffer_len);
+}
+
+static void
+mbim_dissect_ms_wake_reason(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
+{
+    proto_tree *wake_reason_tree;
+    proto_tree_add_item(tree, hf_mbim_ms_wake_reason_wake_type, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_wake_reason_session_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    wake_reason_tree = proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_mbim_pair_list, NULL, "Wake Reason");
+    mbim_dissect_tlv_ie(tvb, pinfo, wake_reason_tree, &offset);
+}
+
+static void
+mbim_dissect_ms_atr_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
+{
+    unsigned base_offset;
+    uint32_t atr_offset, atr_size;
     tvbuff_t *next_tvb;
 
     base_offset = offset;
@@ -4972,20 +7131,487 @@ mbim_dissect_ms_atr_info(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree
     }
 }
 
+static void
+mbim_dissect_ms_open_channel(tvbuff_t* tvb, proto_tree* tree, unsigned offset, struct mbim_conv_info* mbim_conv)
+{
+    uint32_t base_offset = offset;
+    uint32_t app_id_offset, app_id_size;
+
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_open_channel_app_id_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &app_id_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_open_channel_app_id_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &app_id_offset);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_open_channel_select_p2_arg, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_uicc_channel_group, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+
+    if (SHOULD_MBIM_EX4_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        proto_tree_add_item(tree, hf_mbim_ms_slot_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    }
+    if (app_id_offset && app_id_size) {
+        proto_tree_add_item(tree, hf_mbim_ms_open_channel_app_id, tvb, base_offset + app_id_offset, app_id_size, ENC_NA);
+    }
+}
+
+static void
+mbim_dissect_ms_open_channel_info(tvbuff_t* tvb, proto_tree* tree, unsigned offset)
+{
+    uint32_t base_offset = offset;
+    uint32_t response_offset, response_length;
+
+    proto_tree_add_item(tree, hf_mbim_ms_uicc_status, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_uicc_channel, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_uicc_response_length, tvb, offset, 4, ENC_LITTLE_ENDIAN, &response_length);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_uicc_response_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &response_offset);
+
+    if (response_offset && response_length) {
+        proto_tree_add_item(tree, hf_mbim_ms_uicc_response, tvb, base_offset + response_offset, response_length, ENC_NA);
+    }
+}
+
+static void
+mbim_dissect_ms_close_channel(tvbuff_t* tvb, proto_tree* tree, unsigned offset, struct mbim_conv_info* mbim_conv)
+{
+    proto_tree_add_item(tree, hf_mbim_ms_uicc_channel, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_uicc_channel_group, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+
+    if (SHOULD_MBIM_EX4_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        proto_tree_add_item(tree, hf_mbim_ms_slot_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    }
+}
+
+static void
+mbim_dissect_ms_apdu(tvbuff_t* tvb, packet_info *pinfo, proto_tree* tree, unsigned offset, struct mbim_conv_info* mbim_conv)
+{
+    uint32_t base_offset = offset;
+    uint32_t command_offset, command_size;
+    uint32_t padding_size;
+
+    proto_tree_add_item(tree, hf_mbim_ms_uicc_channel, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_apdu_secure_messaging, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_apdu_type, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_apdu_command_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &command_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_apdu_command_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &command_offset);
+    offset += 4;
+
+    if (SHOULD_MBIM_EX4_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        proto_tree_add_item(tree, hf_mbim_ms_slot_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    }
+    if (command_offset && command_size) {
+        proto_item *item;
+        proto_tree *sub_tree;
+
+        item = proto_tree_add_item(tree, hf_mbim_ms_apdu_command, tvb, base_offset + command_offset, command_size, ENC_NA);
+        if (mbim_uicc_apdu_dissector == UICC_APDU_GSM_SIM) {
+            if (gsm_sim_cmd_handle) {
+                sub_tree = proto_item_add_subtree(item, ett_mbim_buffer);
+                call_dissector(gsm_sim_cmd_handle, tvb_new_subset_length(tvb, base_offset + command_offset, command_size), pinfo, sub_tree);
+            }
+        } else {
+            if (iso7816_handle) {
+                sub_tree = proto_item_add_subtree(item, ett_mbim_buffer);
+                pinfo->p2p_dir = P2P_DIR_SENT;
+                call_dissector(iso7816_handle, tvb_new_subset_length(tvb, base_offset + command_offset, command_size), pinfo, sub_tree);
+            }
+        }
+    }
+
+    padding_size = WS_PADDING_TO_4(command_size);
+    if (padding_size > 0) {
+        proto_tree_add_item(tree, hf_mbim_ms_apdu_padding, tvb, base_offset + command_offset + command_size, padding_size, ENC_NA);
+    }
+}
+
+static void
+mbim_dissect_ms_apdu_info(tvbuff_t* tvb, packet_info *pinfo, proto_tree* tree, unsigned offset)
+{
+    uint32_t base_offset = offset;
+    uint32_t response_offset, response_length;
+    uint32_t padding_size;
+
+    proto_tree_add_item(tree, hf_mbim_ms_uicc_status, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_uicc_response_length, tvb, offset, 4, ENC_LITTLE_ENDIAN, &response_length);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_uicc_response_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &response_offset);
+
+    if (response_offset && response_length) {
+        proto_item *item;
+        proto_tree *sub_tree;
+        tvbuff_t *response_tvb;
+
+        /* Combine the response APDU and status */
+        response_tvb = tvb_new_composite();
+        tvb_composite_append(response_tvb, tvb_new_subset_length(tvb, base_offset + response_offset, response_length));
+        tvb_composite_append(response_tvb, tvb_new_subset_length(tvb, base_offset, 2));
+        tvb_composite_finalize(response_tvb);
+        add_new_data_source(pinfo, response_tvb, "UICC response");
+
+        item = proto_tree_add_item(tree, hf_mbim_ms_uicc_response, tvb, base_offset + response_offset, response_length, ENC_NA);
+        if (mbim_uicc_apdu_dissector == UICC_APDU_GSM_SIM) {
+            if (gsm_sim_rsp_handle) {
+                sub_tree = proto_item_add_subtree(item, ett_mbim_buffer);
+                call_dissector(gsm_sim_rsp_handle, response_tvb, pinfo, sub_tree);
+            }
+        } else {
+            if (iso7816_handle) {
+                sub_tree = proto_item_add_subtree(item, ett_mbim_buffer);
+                pinfo->p2p_dir = P2P_DIR_RECV;
+                call_dissector(iso7816_handle, response_tvb, pinfo, sub_tree);
+            }
+        }
+    }
+
+    padding_size = WS_PADDING_TO_4(response_length);
+    if (padding_size > 0) {
+        proto_tree_add_item(tree, hf_mbim_ms_uicc_padding, tvb, base_offset + response_offset + response_length, padding_size, ENC_NA);
+    }
+}
+
+static void
+mbim_dissect_ms_terminal_capability_info(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned information_buffer_base_offset, unsigned offset)
+{
+    uint32_t capability_count;
+    wmem_array_t* pair_list = NULL;
+    struct mbim_pair_list pair_list_item, * p_pair_list_item;
+    proto_tree* subtree;
+
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_terminal_capability_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &capability_count);
+    offset += 4;
+    if (capability_count) {
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
+        subtree = proto_tree_add_subtree(tree, tvb, offset, 8 * capability_count, ett_mbim_pair_list, NULL, "Capability List");
+        for (uint32_t i = 0; i < capability_count; i++) {
+            proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_terminal_capability_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &pair_list_item.offset);
+            offset += 4;
+            proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_terminal_capability_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &pair_list_item.size);
+            offset += 4;
+            wmem_array_append_one(pair_list, pair_list_item);
+        }
+    }
+    for (uint32_t i = 0; i < capability_count; i++) {
+        p_pair_list_item = (struct mbim_pair_list*)wmem_array_index(pair_list, i);
+        offset = information_buffer_base_offset + p_pair_list_item->offset;
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, p_pair_list_item->size,
+            ett_mbim_pair_list, NULL, "Capability #%u", i + 1);
+        if (p_pair_list_item->size && p_pair_list_item->offset) {
+            proto_tree_add_item(subtree, hf_mbim_ms_terminal_capability, tvb, offset, p_pair_list_item->size, ENC_NA);
+        }
+    }
+}
+
+static void
+mbim_dissect_ms_set_terminal_capability(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned offset, struct mbim_conv_info* mbim_conv)
+{
+    unsigned base_offset = offset;
+    if (SHOULD_MBIM_EX4_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        proto_tree_add_item(tree, hf_mbim_ms_slot_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+        offset += 4;
+    }
+
+    mbim_dissect_ms_terminal_capability_info(tvb,pinfo, tree, base_offset, offset);
+}
+
+static void
+mbim_dissect_ms_set_reset(tvbuff_t* tvb, proto_tree* tree, unsigned offset, struct mbim_conv_info* mbim_conv)
+{
+    proto_tree_add_item(tree, hf_mbim_ms_reset_pass_through_action, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    if (SHOULD_MBIM_EX4_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+        proto_tree_add_item(tree, hf_mbim_ms_slot_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    }
+}
+
+static void
+mbim_dissect_ms_query_reset(tvbuff_t* tvb, proto_tree* tree, unsigned offset)
+{
+    proto_tree_add_item(tree, hf_mbim_ms_slot_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+}
+
+static void
+mbim_dissect_ms_app_info_elements(tvbuff_t* tvb, packet_info* pinfo _U_, proto_tree* tree, unsigned offset)
+{
+    uint32_t base_offset = offset;
+    uint32_t app_id_offset, app_id_size, app_name_offset, app_name_size, pin_ref_offset, pin_ref_size, num_pins;
+
+    proto_tree_add_item(tree, hf_mbim_ms_app_info_app_type, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_app_info_app_id_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &app_id_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_app_info_app_id_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &app_id_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_app_info_app_name_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &app_name_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_app_info_app_name_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &app_name_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_app_info_num_pins, tvb, offset, 4, ENC_LITTLE_ENDIAN, &num_pins);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_app_info_pin_ref_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &pin_ref_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_app_info_pin_ref_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &pin_ref_size);
+
+    if (app_id_offset && app_id_size) {
+        proto_tree_add_item(tree, hf_mbim_ms_app_info_app_id, tvb, base_offset + app_id_offset, app_id_size, ENC_NA);
+    }
+    if (app_name_offset && app_name_size) {
+        proto_tree_add_item(tree, hf_mbim_ms_app_info_app_name, tvb, base_offset + app_name_offset, app_name_size, ENC_UTF_8);
+    }
+    if (num_pins) {
+        proto_tree_add_item(tree, hf_mbim_ms_app_info_pin_ref, tvb, base_offset + pin_ref_offset, pin_ref_size, ENC_NA);
+    }
+}
+
+static void
+mbim_dissect_ms_app_list(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, unsigned offset)
+{
+    unsigned base_offset;
+    uint32_t app_count;
+    wmem_array_t* pair_list = NULL;
+    struct mbim_pair_list pair_list_item, * p_pair_list_item;
+    proto_tree* subtree;
+
+    base_offset = offset;
+    proto_tree_add_item(tree, hf_mbim_ms_app_list_version, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_app_list_app_count, tvb, offset, 4, ENC_LITTLE_ENDIAN, &app_count);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_app_list_active_app_index, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_app_list_size, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    if (app_count) {
+        pair_list = wmem_array_new(pinfo->pool, sizeof(struct mbim_pair_list));
+        subtree = proto_tree_add_subtree(tree, tvb, offset, 8 * app_count, ett_mbim_pair_list, NULL, "App List");
+        for (uint32_t i = 0; i < app_count; i++) {
+            proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_app_list_app_info_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &pair_list_item.offset);
+            offset += 4;
+            proto_tree_add_item_ret_uint(subtree, hf_mbim_ms_app_list_app_info_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &pair_list_item.size);
+            offset += 4;
+            wmem_array_append_one(pair_list, pair_list_item);
+        }
+    }
+    for (uint32_t i = 0; i < app_count; i++) {
+        p_pair_list_item = (struct mbim_pair_list*)wmem_array_index(pair_list, i);
+        offset = base_offset + p_pair_list_item->offset;
+        subtree = proto_tree_add_subtree_format(tree, tvb, offset, p_pair_list_item->size,
+            ett_mbim_pair_list, NULL, "App Info #%u", i + 1);
+        if (p_pair_list_item->size && p_pair_list_item->offset) {
+            mbim_dissect_ms_app_info_elements(tvb, pinfo, subtree, offset);
+        }
+    }
+}
+
+static void
+mbim_dissect_ms_file_path(tvbuff_t* tvb, packet_info* pinfo _U_, proto_tree* tree, unsigned offset)
+{
+    unsigned base_offset;
+    uint32_t app_id_offset, app_id_size, file_path_offset, file_path_size;
+
+    base_offset = offset;
+    proto_tree_add_item(tree, hf_mbim_ms_file_path_version, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_file_path_app_id_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &app_id_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_file_path_app_id_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &app_id_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_file_path_file_path_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &file_path_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_file_path_file_path_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &file_path_size);
+    if (app_id_offset && app_id_size) {
+        proto_tree_add_item(tree, hf_mbim_ms_file_path_app_id, tvb, base_offset + app_id_offset,
+            app_id_size, ENC_NA);
+    }
+    if (file_path_offset && file_path_size) {
+        proto_tree_add_item(tree, hf_mbim_ms_file_path_file_path, tvb, base_offset + file_path_offset,
+            file_path_size, ENC_NA);
+    }
+}
+
+static void
+mbim_dissect_ms_file_status(tvbuff_t* tvb, packet_info* pinfo _U_, proto_tree* tree, unsigned offset)
+{
+    uint32_t i;
+
+    proto_tree_add_item(tree, hf_mbim_ms_file_status_version, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_file_status_status_word_1, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_file_status_status_word_2, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_file_status_file_accessibility, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_file_status_file_type, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_file_status_file_structure, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_file_status_item_count, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_file_status_size, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    for (i = 0; i < 4; i++) {
+        offset += 4;
+        proto_tree_add_item(tree, hf_mbim_ms_file_status_file_lock_status, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    }
+}
+
+static void
+mbim_dissect_ms_response(tvbuff_t* tvb, packet_info* pinfo _U_, proto_tree* tree, unsigned offset)
+{
+    unsigned base_offset;
+    uint32_t response_data_offset, response_data_size;
+
+    base_offset = offset;
+    proto_tree_add_item(tree, hf_mbim_ms_response_version, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_response_status_word_1, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_response_status_word_2, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_response_response_data_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &response_data_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_response_response_data_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &response_data_size);
+    if (response_data_offset && response_data_size) {
+        proto_tree_add_item(tree, hf_mbim_ms_response_response_data, tvb, base_offset + response_data_offset,
+            response_data_size, ENC_NA);
+    }
+}
+
+static void
+mbim_dissect_ms_access_binary(tvbuff_t* tvb, packet_info* pinfo _U_, proto_tree* tree, unsigned offset)
+{
+    unsigned base_offset;
+    uint32_t app_id_offset, app_id_size, file_path_offset, file_path_size, local_pin_offset, local_pin_size, binary_data_offset, binary_data_size;
+
+    base_offset = offset;
+    proto_tree_add_item(tree, hf_mbim_ms_access_binary_version, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_access_binary_app_id_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &app_id_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_access_binary_app_id_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &app_id_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_access_binary_file_path_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &file_path_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_access_binary_file_path_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &file_path_size);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_access_binary_file_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_access_binary_number_of_bytes, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_access_binary_local_pin_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &local_pin_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_access_binary_local_pin_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &local_pin_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_access_binary_binary_data_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &binary_data_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_access_binary_binary_data_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &binary_data_size);
+    if (app_id_offset && app_id_size) {
+        proto_tree_add_item(tree, hf_mbim_ms_access_binary_app_id, tvb, base_offset + app_id_offset,
+            app_id_size, ENC_NA);
+    }
+    if (file_path_offset && file_path_size) {
+        proto_tree_add_item(tree, hf_mbim_ms_access_binary_file_path, tvb, base_offset + file_path_offset,
+            file_path_size, ENC_NA);
+    }
+    if (local_pin_offset && local_pin_size) {
+        proto_tree_add_item(tree, hf_mbim_ms_access_binary_local_pin, tvb, base_offset + local_pin_offset,
+            local_pin_size, ENC_UTF_8);
+    }
+    if (binary_data_offset && binary_data_size) {
+        proto_tree_add_item(tree, hf_mbim_ms_access_binary_binary_data, tvb, base_offset + binary_data_offset,
+            binary_data_size, ENC_NA);
+    }
+}
+
+static void
+mbim_dissect_ms_access_record(tvbuff_t* tvb, packet_info* pinfo _U_, proto_tree* tree, unsigned offset)
+{
+    unsigned base_offset;
+    uint32_t app_id_offset, app_id_size, file_path_offset, file_path_size, local_pin_offset, local_pin_size, record_data_offset, record_data_size;
+
+    base_offset = offset;
+    proto_tree_add_item(tree, hf_mbim_ms_access_record_version, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_access_record_app_id_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &app_id_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_access_record_app_id_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &app_id_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_access_record_file_path_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &file_path_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_access_record_file_path_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &file_path_size);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_ms_access_record_record_number, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_access_record_local_pin_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &local_pin_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_access_record_local_pin_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &local_pin_size);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_access_record_record_data_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &record_data_offset);
+    offset += 4;
+    proto_tree_add_item_ret_uint(tree, hf_mbim_ms_access_record_record_data_size, tvb, offset, 4, ENC_LITTLE_ENDIAN, &record_data_size);
+    if (app_id_offset && app_id_size) {
+        proto_tree_add_item(tree, hf_mbim_ms_access_record_app_id, tvb, base_offset + app_id_offset,
+            app_id_size, ENC_NA);
+    }
+    if (file_path_offset && file_path_size) {
+        proto_tree_add_item(tree, hf_mbim_ms_access_record_file_path, tvb, base_offset + file_path_offset,
+            file_path_size, ENC_NA);
+    }
+    if (local_pin_offset && local_pin_size) {
+        proto_tree_add_item(tree, hf_mbim_ms_access_record_local_pin, tvb, base_offset + local_pin_offset,
+            local_pin_size, ENC_LITTLE_ENDIAN | ENC_UTF_8);
+    }
+    if (record_data_offset && record_data_size) {
+        proto_tree_add_item(tree, hf_mbim_ms_access_record_record_data, tvb, base_offset + record_data_offset,
+            record_data_size, ENC_NA);
+    }
+}
+
+static void
+mbim_dissect_ms_nitz(tvbuff_t* tvb, packet_info* pinfo _U_, proto_tree* tree, unsigned offset)
+{
+    proto_tree_add_item(tree, hf_mbim_nitz_year, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_nitz_month, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_nitz_day, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_nitz_hour, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_nitz_minute, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_nitz_second, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_nitz_timezone_offset_minutes, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_item(tree, hf_mbim_nitz_daylight_saving_time_offset_minutes, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+    offset += 4;
+    proto_tree_add_bitmask(tree, tvb, offset, hf_mbim_nitz_data_class, ett_mbim_bitmap,
+        mbim_data_class_fields, ENC_LITTLE_ENDIAN);
+}
+
 static int
 dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
     proto_item *ti;
     proto_tree *mbim_tree, *header_tree, *subtree;
-    gint offset = 0;
-    guint32 msg_type, trans_id, open_count;
-    guint64 trans_id_key, *p_trans_id_key;
+    unsigned offset = 0;
+    uint32_t msg_type, trans_id, open_count;
+    uint64_t trans_id_key, *p_trans_id_key;
     conversation_t *conversation;
     struct mbim_conv_info *mbim_conv;
     struct mbim_info *mbim_info = NULL;
 
     if (data) {
-        usb_trans_info_t *usb_trans_info = ((usb_conv_info_t *)data)->usb_trans_info;
+        usb_trans_info_t *usb_trans_info = ((urb_info_t *)data)->usb_trans_info;
         if (usb_trans_info && (usb_trans_info->setup.request == 0x00)) {
             tree = proto_tree_get_parent_tree(tree);
         }
@@ -5005,6 +7631,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
         mbim_conv->trans = wmem_map_new(wmem_file_scope(), wmem_int64_hash, g_int64_equal);
         mbim_conv->open = wmem_tree_new(wmem_file_scope());
         mbim_conv->cellular_class = 0;
+        mbim_conv->mbim_extended_version = MBIM_Extended_Version_Unknown;
         mbim_conv->open_count = 0;
         wmem_tree_insert32(mbim_conv->open, pinfo->num, GUINT_TO_POINTER(mbim_conv->open_count));
         conversation_add_proto_data(conversation, proto_mbim, mbim_conv);
@@ -5027,7 +7654,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
     switch (msg_type) {
         case MBIM_OPEN_MSG:
             {
-                guint32 max_ctrl_transfer;
+                uint32_t max_ctrl_transfer;
 
                 if (!PINFO_FD_VISITED(pinfo)) {
                     mbim_conv->open_count++;
@@ -5048,8 +7675,8 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
             break;
         case MBIM_COMMAND_MSG:
             {
-                guint32 info_buff_len, current_frag, total_frag, cid, cmd_type;
-                guint8 uuid_idx;
+                uint32_t info_buff_len, current_frag, total_frag, cid, cmd_type;
+                uint8_t uuid_idx;
                 fragment_head *frag_data;
                 tvbuff_t *frag_tvb;
                 struct mbim_uuid_ext *uuid_ext_info = NULL;
@@ -5078,9 +7705,9 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                 }
 
                 open_count = GPOINTER_TO_UINT(wmem_tree_lookup32_le(mbim_conv->open, pinfo->num));
-                trans_id_key = ((guint64)open_count << 32) | trans_id;
+                trans_id_key = ((uint64_t)open_count << 32) | trans_id;
                 if (!PINFO_FD_VISITED(pinfo)) {
-                    p_trans_id_key = wmem_new(wmem_file_scope(), guint64);
+                    p_trans_id_key = wmem_new(wmem_file_scope(), uint64_t);
                     *p_trans_id_key = trans_id_key;
                     mbim_info = wmem_new(wmem_file_scope(), struct mbim_info);
                     mbim_info->req_frame = pinfo->num;
@@ -5096,7 +7723,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                     }
                 }
 
-                uuid_idx = mbim_dissect_service_id_uuid(frag_tvb, pinfo, mbim_tree, hf_mbim_device_service_id, &offset, &uuid_ext_info);
+                uuid_idx = mbim_dissect_service_id_uuid(frag_tvb, pinfo, mbim_tree, hf_mbim_device_service_id, &offset, &uuid_ext_info, pinfo->rec->rec_header.packet_header.pkt_encap != WTAP_ENCAP_ETW);
                 cid = mbim_dissect_cid(frag_tvb, pinfo, mbim_tree, &offset, uuid_idx, uuid_ext_info);
                 proto_tree_add_item_ret_uint(mbim_tree, hf_mbim_command_type, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN, &cmd_type);
                 if (mbim_info) {
@@ -5115,16 +7742,20 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                         switch (cid) {
                             case MBIM_CID_DEVICE_CAPS:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
                                 break;
                             case MBIM_CID_SUBSCRIBER_READY_STATUS:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
+                                    if (SHOULD_MBIM_EX4_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+                                        proto_tree_add_item(subtree, hf_mbim_ms_slot_id, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
+                                    } else {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
+                                    }
                                 }
                                 break;
                             case MBIM_CID_RADIO_STATE:
@@ -5143,7 +7774,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 break;
                             case MBIM_CID_PIN_LIST:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
@@ -5164,7 +7795,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 break;
                             case MBIM_CID_VISIBLE_PROVIDERS:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else {
                                     proto_tree_add_item(subtree, hf_mbim_visible_providers_req_action, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                 }
@@ -5193,7 +7824,11 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 break;
                             case MBIM_CID_CONNECT:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    mbim_dissect_set_connect(frag_tvb, pinfo, subtree, offset);
+                                    if (SHOULD_MBIM_EX3_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+                                        mbim_dissect_set_connect_v3_and_higher(frag_tvb, pinfo, subtree, offset, info_buff_len, mbim_conv);
+                                    } else {
+                                        mbim_dissect_set_connect(frag_tvb, pinfo, subtree, offset);
+                                    }
                                 } else {
                                     proto_tree_add_item(subtree, hf_mbim_connect_info_session_id, frag_tvb,
                                                         offset, 4, ENC_LITTLE_ENDIAN);
@@ -5201,7 +7836,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 break;
                             case MBIM_CID_PROVISIONED_CONTEXTS:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    mbim_dissect_context(frag_tvb, pinfo, subtree, offset, TRUE);
+                                    mbim_dissect_context(frag_tvb, pinfo, subtree, offset, true);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
@@ -5211,12 +7846,12 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                     proto_tree_add_item(subtree, hf_mbim_set_service_activation_data_buffer,
                                                         frag_tvb, offset, info_buff_len, ENC_NA);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_IP_CONFIGURATION:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else {
                                     proto_tree_add_item(subtree, hf_mbim_ip_configuration_info_session_id, frag_tvb,
                                                         offset, 4, ENC_LITTLE_ENDIAN);
@@ -5224,7 +7859,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 break;
                             case MBIM_CID_DEVICE_SERVICES:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
@@ -5233,12 +7868,12 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 if (cmd_type == MBIM_COMMAND_SET) {
                                     mbim_dissect_device_service_subscribe_list(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_PACKET_STATISTICS:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
@@ -5252,13 +7887,13 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 break;
                             case MBIM_CID_EMERGENCY_MODE:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
                                 break;
                             case MBIM_CID_IP_PACKET_FILTERS:
-                                mbim_dissect_packet_filters(frag_tvb, pinfo, subtree, offset);
+                                mbim_dissect_packet_filters(frag_tvb, pinfo, subtree, offset, mbim_conv);
                                 break;
                             case MBIM_CID_MULTICARRIER_PROVIDERS:
                                 if (cmd_type == MBIM_COMMAND_SET) {
@@ -5268,7 +7903,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5283,7 +7918,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 break;
                             case MBIM_CID_SMS_READ:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else {
                                     mbim_dissect_sms_read_req(frag_tvb, pinfo, subtree, offset);
                                 }
@@ -5292,7 +7927,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 if (cmd_type == MBIM_COMMAND_SET) {
                                     mbim_dissect_set_sms_send(frag_tvb, pinfo, subtree, offset, mbim_conv);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_SMS_DELETE:
@@ -5303,18 +7938,18 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                     proto_tree_add_item(subtree, hf_mbim_set_sms_delete_message_index,
                                                         frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_SMS_MESSAGE_STORE_STATUS:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5324,11 +7959,11 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 if (cmd_type == MBIM_COMMAND_SET) {
                                     mbim_dissect_set_ussd(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5336,14 +7971,14 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                         switch (cid) {
                             case MBIM_CID_PHONEBOOK_CONFIGURATION:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
                                 break;
                             case MBIM_CID_PHONEBOOK_READ:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else {
                                     proto_tree_add_item(subtree, hf_mbim_phonebook_read_req_filter_flag, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                     offset += 4;
@@ -5356,18 +7991,18 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                     offset += 4;
                                     proto_tree_add_item(subtree, hf_mbim_set_phonebook_delete_filter_message_index, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_PHONEBOOK_WRITE:
                                 if (cmd_type == MBIM_COMMAND_SET) {
                                     mbim_dissect_set_phonebook_write(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5386,7 +8021,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 if (cmd_type == MBIM_COMMAND_SET) {
                                     mbim_dissect_set_stk_terminal_response(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_STK_ENVELOPE:
@@ -5406,7 +8041,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5414,27 +8049,27 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                         switch (cid) {
                             case MBIM_CID_AKA_AUTH:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else {
                                     mbim_dissect_aka_auth_req(frag_tvb, pinfo, subtree, offset);
                                 }
                                 break;
                             case MBIM_CID_AKAP_AUTH:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else {
                                     mbim_dissect_akap_auth_req(frag_tvb, pinfo, subtree, offset);
                                 }
                                 break;
                             case MBIM_CID_SIM_AUTH:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else {
                                     mbim_dissect_sim_auth_req(frag_tvb, pinfo, subtree, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5444,11 +8079,11 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 if (cmd_type == MBIM_COMMAND_SET) {
                                     mbim_dissect_set_dss_connect(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5456,7 +8091,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                         switch (cid) {
                             case MBIM_CID_MULTICARRIER_CAPABILITIES:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
@@ -5476,7 +8111,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5489,11 +8124,11 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                         proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5501,13 +8136,13 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                         switch (cid) {
                             case MBIM_CID_MSFWID_FIRMWAREID:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5519,7 +8154,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5531,11 +8166,11 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                         proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5549,7 +8184,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5563,7 +8198,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5577,7 +8212,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5598,7 +8233,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5621,7 +8256,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5629,17 +8264,17 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                         switch (cid) {
                             case MBIM_CID_INTC_USBPROFILE:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    guint32 at_len;
+                                    uint32_t at_len;
 
                                     proto_tree_add_item_ret_uint(subtree, hf_mbim_usbprofile_cmd_length, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN, &at_len);
                                     offset += 4;
                                     proto_tree_add_item(subtree, hf_mbim_usbprofile_cmd_buffer, frag_tvb, offset, at_len, ENC_LITTLE_ENDIAN|ENC_UTF_16);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5647,7 +8282,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                         switch (cid) {
                             case MBIM_CID_INTC_CIQ:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    guint32 size;
+                                    uint32_t size;
 
                                     proto_tree_add_item(subtree, hf_mbim_ciq_set_mode, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                     offset += 4;
@@ -5659,7 +8294,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5667,14 +8302,14 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                         switch (cid) {
                             case MBIM_CID_ATDS_SIGNAL:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
                                 break;
                             case MBIM_CID_ATDS_LOCATION:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
@@ -5695,7 +8330,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 break;
                             case MBIM_CID_ATDS_REGISTER_STATE:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
@@ -5708,7 +8343,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5716,7 +8351,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                         switch (cid) {
                             case MBIM_CID_MULTIFLOW_CAPS:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
@@ -5731,13 +8366,13 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 break;
                             case MBIM_CID_MULTIFLOW_TFT:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5745,35 +8380,45 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                         switch (cid) {
                             case MBIM_CID_MS_PROVISIONED_CONTEXT_V2:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    mbim_dissect_set_ms_provisioned_context_v2(frag_tvb, pinfo, subtree, offset);
+                                    mbim_dissect_set_ms_provisioned_context_v2(frag_tvb, pinfo, subtree, offset, mbim_conv);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
                                 break;
                             case MBIM_CID_MS_NETWORK_BLACKLIST:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    mbim_dissect_ms_network_blacklist_info(frag_tvb, subtree, offset);
+                                    mbim_dissect_ms_network_blacklist_info(pinfo, frag_tvb, subtree, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
                                 break;
                             case MBIM_CID_MS_LTE_ATTACH_CONFIG:
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    mbim_dissect_set_lte_attach_config(frag_tvb, pinfo, subtree, offset);
+                                }
+                                else if (info_buff_len) {
+                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
+                                }
+                                break;
                             case MBIM_CID_MS_LTE_ATTACH_STATUS:
-                                if (info_buff_len) {
-                                    proto_tree_add_item(subtree, hf_mbim_info_buffer, frag_tvb, offset, info_buff_len, ENC_NA);
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                }
+                                else if (info_buff_len) {
+                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
                                 break;
                             case MBIM_CID_MS_SYS_CAPS:
                             case MBIM_CID_MS_DEVICE_CAPS_V2:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
                                 break;
                             case MBIM_CID_MS_DEVICE_SLOT_MAPPINGS:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    mbim_dissect_ms_device_slot_mapping_info(frag_tvb, subtree, offset);
+                                    mbim_dissect_ms_device_slot_mapping_info(frag_tvb, pinfo, subtree, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
@@ -5782,7 +8427,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 if (cmd_type == MBIM_COMMAND_QUERY) {
                                     proto_tree_add_item(subtree, hf_mbim_ms_slot_info_req_slot_index, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_PCO:
@@ -5796,38 +8441,96 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                         proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_BASE_STATIONS_INFO:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
-                                    proto_tree_add_item(subtree, hf_mbim_info_buffer, frag_tvb, offset, info_buff_len, ENC_NA);
+                                    mbim_dissect_base_station_info_req(frag_tvb, subtree, offset, mbim_conv);
                                 }
                                 break;
                             case MBIM_CID_LOCATION_INFO_STATUS:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
                                 break;
+                            case MBIM_CID_MS_PIN_INFO_EX2:
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                break;
+                            case MBIM_CID_VERSION:
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                } else if (info_buff_len) {
+                                    mbim_dissect_version(frag_tvb, subtree, offset, mbim_conv);
+                                }
+                                break;
+                            case MBIM_CID_MS_MODEM_CONFIG:
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                } else if (info_buff_len) {
+                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
+                                }
+                                break;
+                            case MBIM_CID_MS_REGISTRATION_PARAMS:
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    mbim_dissect_ms_registration_params_info(frag_tvb, pinfo, subtree, offset, info_buff_len);
+                                }
+                                else if (info_buff_len) {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                }
+                                break;
+                            case MBIM_CID_MS_NETWORK_PARAMS:
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                }
+                                else if (info_buff_len) {
+                                    mbim_dissect_tlv_ie_list(frag_tvb, pinfo, subtree, offset, offset, info_buff_len);
+                                }
+                                break;
+                            case MBIM_CID_MS_WAKE_REASON:
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                } else if (info_buff_len) {
+                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
+                                }
+                                break;
+                            case MBIM_CID_MS_UE_POLICY:
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                }
+                                else if (info_buff_len) {
+                                    mbim_dissect_tlv_ie_list(frag_tvb, pinfo, subtree, offset, offset, info_buff_len);
+                                }
+                                break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
                     case UUID_MS_SARCONTROL:
                         switch (cid) {
                             case MBIM_CID_MS_SAR_CONFIG:
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    mbim_dissect_ms_sar_config(frag_tvb, pinfo, subtree, offset, false);
+                                }
+                                else if (info_buff_len) {
+                                    proto_tree_add_item(subtree, hf_mbim_info_buffer, frag_tvb, offset, info_buff_len, ENC_NA);
+                                }
+                                break;
                             case MBIM_CID_MS_TRANSMISSION_STATUS:
-                                if (info_buff_len) {
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    mbim_dissect_ms_transmission_status(frag_tvb, subtree, offset, false);
+                                }
+                                else if (info_buff_len) {
                                     proto_tree_add_item(subtree, hf_mbim_info_buffer, frag_tvb, offset, info_buff_len, ENC_NA);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -5835,28 +8538,103 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                         switch (cid) {
                             case MBIM_CID_MS_UICC_ATR:
                                 if (cmd_type == MBIM_COMMAND_SET) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                } else if (info_buff_len) {
+                                    if (SHOULD_MBIM_EX4_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+                                        proto_tree_add_item(subtree, hf_mbim_ms_slot_id, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
+                                    } else {
+                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
+                                    }
+                                }
+                                break;
+                            case MBIM_CID_MS_UICC_OPEN_CHANNEL:
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    mbim_dissect_ms_open_channel(frag_tvb, subtree, offset, mbim_conv);
+                                } else {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                }
+                                break;
+                            case MBIM_CID_MS_UICC_CLOSE_CHANNEL:
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    mbim_dissect_ms_close_channel(frag_tvb, subtree, offset, mbim_conv);
+                                } else {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                }
+                                break;
+                            case MBIM_CID_MS_UICC_APDU:
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    mbim_dissect_ms_apdu(frag_tvb, pinfo, subtree, offset, mbim_conv);
+                                } else {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                }
+                                break;
+                            case MBIM_CID_MS_UICC_TERMINAL_CAPABILITY:
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    mbim_dissect_ms_set_terminal_capability(frag_tvb, pinfo, subtree, offset, mbim_conv);
+                                } else if (info_buff_len) {
+                                    if (SHOULD_MBIM_EX4_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+                                        proto_tree_add_item(subtree, hf_mbim_ms_slot_id, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
+                                    } else {
+                                        proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
+                                    }
+                                }
+                                break;
+                            case MBIM_CID_MS_UICC_RESET:
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    mbim_dissect_ms_set_reset(frag_tvb, subtree, offset, mbim_conv);
+                                } else if (info_buff_len) {
+                                    if (SHOULD_MBIM_EX4_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+                                        mbim_dissect_ms_query_reset(frag_tvb, subtree, offset);
+                                    } else {
+                                        proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
+                                    }
+                                }
+                                break;
+                            case MBIM_CID_MS_UICC_APP_LIST:
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
                                 break;
-                            case MBIM_CID_MS_UICC_OPEN_CHANNEL:
-                            case MBIM_CID_MS_UICC_CLOSE_CHANNEL:
-                            case MBIM_CID_MS_UICC_APDU:
-                            case MBIM_CID_MS_UICC_TERMINAL_CAPABILITY:
-                            case MBIM_CID_MS_UICC_RESET:
-                                if (info_buff_len) {
-                                    proto_tree_add_item(subtree, hf_mbim_info_buffer, frag_tvb, offset, info_buff_len, ENC_NA);
+                            case MBIM_CID_MS_UICC_ACCESS_BINARY:
+                                mbim_dissect_ms_access_binary(frag_tvb, pinfo, subtree, offset);
+                                break;
+                            case MBIM_CID_MS_UICC_ACCESS_RECORD:
+                                mbim_dissect_ms_access_record(frag_tvb, pinfo, subtree, offset);
+                                break;
+                            case MBIM_CID_MS_UICC_FILE_STATUS:
+                                if (cmd_type == MBIM_COMMAND_SET) {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                } else if (info_buff_len) {
+                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
+                                } else {
+                                    mbim_dissect_ms_file_path(frag_tvb, pinfo, subtree, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
+                        }
+                        break;
+                    case UUID_MS_VOICE_EXTENSIONS:
+                        switch (cid) {
+                        case MBIM_CID_MS_VOICE_EXTENSIONS_NITZ:
+                            if (cmd_type == MBIM_COMMAND_SET) {
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                            }
+                            else if (info_buff_len) {
+                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
+                            }
+                            break;
+                        default:
+                            proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                            break;
                         }
                         break;
                     case UUID_EXT_IDX:
                         {
-                            gint cid_idx;
+                            int cid_idx;
                             mbim_dissect_fct dissect_cid;
 
                             try_val_to_str_idx(cid, uuid_ext_info->uuid_cid_list, &cid_idx);
@@ -5869,7 +8647,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
                             } else {
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                             }
                         }
                         break;
@@ -5883,7 +8661,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
             break;
         case MBIM_FUNCTION_ERROR_MSG:
             open_count = GPOINTER_TO_UINT(wmem_tree_lookup32_le(mbim_conv->open, pinfo->num));
-            trans_id_key = ((guint64)open_count << 32) | trans_id;
+            trans_id_key = ((uint64_t)open_count << 32) | trans_id;
             mbim_info = (struct mbim_info *)wmem_map_lookup(mbim_conv->trans, &trans_id_key);
             if (!PINFO_FD_VISITED(pinfo)) {
                 if (mbim_info) {
@@ -5908,8 +8686,8 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
         case MBIM_COMMAND_DONE:
         case MBIM_INDICATE_STATUS_MSG:
             {
-                guint32 info_buff_len, current_frag, total_frag, cid;
-                guint8 uuid_idx;
+                uint32_t info_buff_len, current_frag, total_frag, cid;
+                uint8_t uuid_idx;
                 fragment_head *frag_data;
                 tvbuff_t *frag_tvb;
                 struct mbim_uuid_ext *uuid_ext_info = NULL;
@@ -5939,7 +8717,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
 
                 if (msg_type == MBIM_COMMAND_DONE) {
                     open_count = GPOINTER_TO_UINT(wmem_tree_lookup32_le(mbim_conv->open, pinfo->num));
-                    trans_id_key = ((guint64)open_count << 32) | trans_id;
+                    trans_id_key = ((uint64_t)open_count << 32) | trans_id;
                     mbim_info = (struct mbim_info *)wmem_map_lookup(mbim_conv->trans, &trans_id_key);
                     if (!PINFO_FD_VISITED(pinfo)) {
                         if (mbim_info) {
@@ -5955,7 +8733,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                     }
                 }
 
-                uuid_idx = mbim_dissect_service_id_uuid(frag_tvb, pinfo, mbim_tree, hf_mbim_device_service_id, &offset, &uuid_ext_info);
+                uuid_idx = mbim_dissect_service_id_uuid(frag_tvb, pinfo, mbim_tree, hf_mbim_device_service_id, &offset, &uuid_ext_info, pinfo->rec->rec_header.packet_header.pkt_encap != WTAP_ENCAP_ETW);
                 cid = mbim_dissect_cid(frag_tvb, pinfo, mbim_tree, &offset, uuid_idx, uuid_ext_info);
                 if (msg_type == MBIM_COMMAND_DONE) {
                     proto_tree_add_item(mbim_tree, hf_mbim_status, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
@@ -5974,7 +8752,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     mbim_dissect_device_caps_info(frag_tvb, pinfo, subtree, offset, mbim_conv);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_SUBSCRIBER_READY_STATUS:
@@ -5987,7 +8765,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 break;
                             case MBIM_CID_PIN:
                                 if (msg_type == MBIM_COMMAND_DONE) {
-                                    guint32 attempts;
+                                    uint32_t attempts;
 
                                     proto_tree_add_item(subtree, hf_mbim_pin_info_pin_type, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                     offset += 4;
@@ -6001,21 +8779,21 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                         proto_tree_add_uint(subtree, hf_mbim_pin_info_remaining_attempts, frag_tvb, offset, 4, attempts);
                                     }
                                 } else {
-                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                     proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_PIN_LIST:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     mbim_dissect_pin_list_info(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_HOME_PROVIDER:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     mbim_dissect_provider(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_PREFERRED_PROVIDERS:
@@ -6025,27 +8803,27 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     mbim_dissect_providers(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_REGISTER_STATE:
-                                mbim_dissect_registration_state_info(frag_tvb, pinfo, subtree, offset);
+                                mbim_dissect_registration_state_info(frag_tvb, pinfo, subtree, offset, mbim_conv);
                                 break;
                             case MBIM_CID_PACKET_SERVICE:
-                                mbim_dissect_packet_service_info(frag_tvb, pinfo, subtree, offset);
+                                mbim_dissect_packet_service_info(frag_tvb, pinfo, subtree, offset, mbim_conv, info_buff_len);
                                 break;
                             case MBIM_CID_SIGNAL_STATE:
-                                mbim_dissect_signal_state_info(frag_tvb, pinfo, subtree, offset);
+                                mbim_dissect_signal_state_info(frag_tvb, pinfo, subtree, offset, mbim_conv);
                                 break;
                             case MBIM_CID_CONNECT:
-                                mbim_dissect_connect_info(frag_tvb, pinfo, subtree, offset);
+                                mbim_dissect_connect_info(frag_tvb, pinfo, subtree, offset, mbim_conv, info_buff_len);
                                 break;
                             case MBIM_CID_PROVISIONED_CONTEXTS:
                                 mbim_dissect_provisioned_contexts_info(frag_tvb, pinfo, subtree, offset);
                                 break;
                             case MBIM_CID_SERVICE_ACTIVATION:
                                 if (msg_type == MBIM_COMMAND_DONE) {
-                                    guint32 nw_error;
+                                    uint32_t nw_error;
 
                                     nw_error = tvb_get_letohl(frag_tvb, offset);
                                     if (nw_error == 0) {
@@ -6057,7 +8835,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                     }
                                     proto_tree_add_item(subtree, hf_mbim_service_activation_info_data_buffer, frag_tvb, offset, info_buff_len, ENC_NA);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_IP_CONFIGURATION:
@@ -6067,28 +8845,28 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     mbim_dissect_device_services_info(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_DEVICE_SERVICE_SUBSCRIBE_LIST:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     mbim_dissect_device_service_subscribe_list(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_PACKET_STATISTICS:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     mbim_dissect_packet_statistics_info(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_NETWORK_IDLE_HINT:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     proto_tree_add_item(subtree, hf_mbim_network_idle_hint_state, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_EMERGENCY_MODE:
@@ -6096,16 +8874,16 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 break;
                             case MBIM_CID_IP_PACKET_FILTERS:
                                 if (msg_type == MBIM_COMMAND_DONE) {
-                                    mbim_dissect_packet_filters(frag_tvb, pinfo, subtree, offset);
+                                    mbim_dissect_packet_filters(frag_tvb, pinfo, subtree, offset, mbim_conv);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_MULTICARRIER_PROVIDERS:
                                 mbim_dissect_providers(frag_tvb, pinfo, subtree, offset);
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6121,7 +8899,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     proto_tree_add_item(subtree, hf_mbim_sms_send_info_message_reference, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_SMS_DELETE:
@@ -6130,7 +8908,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                         proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_SMS_MESSAGE_STORE_STATUS:
@@ -6140,7 +8918,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 proto_tree_add_item(subtree, hf_mbim_sms_status_info_message_index, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6150,7 +8928,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 mbim_dissect_ussd_info(frag_tvb, pinfo, subtree, offset);
                                 break;
                             default:
-                               proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                               proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6163,7 +8941,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     mbim_dissect_phonebook_read_info(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_PHONEBOOK_DELETE:
@@ -6173,11 +8951,11 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                         proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6188,7 +8966,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                     mbim_dissect_stk_pac_info(frag_tvb, pinfo, subtree, offset);
                                 } else {
                                     tvbuff_t *pac_tvb;
-                                    gint pac_length;
+                                    unsigned pac_length;
                                     proto_tree *pac_tree;
 
                                     proto_tree_add_item(subtree, hf_mbim_stk_pac_pac_type, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
@@ -6206,7 +8984,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     mbim_dissect_stk_terminal_response_info(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_STK_ENVELOPE:
@@ -6214,11 +8992,11 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                     proto_tree_add_item(subtree, hf_mbim_stk_envelope_info_envelope_support,
                                                         frag_tvb, offset, 32, ENC_NA);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6228,25 +9006,25 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     mbim_dissect_aka_auth_info(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_AKAP_AUTH:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     mbim_dissect_akap_auth_info(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_SIM_AUTH:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     mbim_dissect_sim_auth_info(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6258,11 +9036,11 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                         proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6273,7 +9051,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                     proto_tree_add_bitmask(subtree, frag_tvb, offset, hf_mbim_multicarrier_capabilities_info_capabilities,
                                                            ett_mbim_bitmap, mbim_multicarrier_capabilities_fields, ENC_LITTLE_ENDIAN);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_LOCATION_INFO:
@@ -6291,7 +9069,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6301,16 +9079,16 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                             case MBIM_CID_MS_HOSTPRESHUTDOWN:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     if (mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_QUERY)) {
-                                        proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                        proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                     } else if (info_buff_len) {
                                         proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6318,13 +9096,13 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                         switch (cid) {
                             case MBIM_CID_MSFWID_FIRMWAREID:
                                 if (msg_type == MBIM_COMMAND_DONE) {
-                                    proto_tree_add_item(subtree, hf_mbim_msfwid_firmwareid_info_firmware_id, frag_tvb, offset, 16, ENC_NA);
+                                    proto_tree_add_item(subtree, hf_mbim_msfwid_firmwareid_info_firmware_id, frag_tvb, offset, 16, ENC_BIG_ENDIAN);
                                 } else if (info_buff_len) {
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6336,7 +9114,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6348,11 +9126,11 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                         proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6366,7 +9144,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6376,11 +9154,11 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     mbim_dissect_sar_config(frag_tvb, pinfo, subtree, offset, info_buff_len);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6395,7 +9173,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6405,18 +9183,18 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     proto_tree_add_item(subtree, hf_mbim_trace_config_config, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_INTC_TRACE_DATA:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     proto_tree_add_item(subtree, hf_mbim_trace_config_config, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6432,7 +9210,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                         proto_tree_add_item(subtree, hf_mbim_nrtc_app_info_duration, frag_tvb, offset, 2, ENC_LITTLE_ENDIAN);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_INTC_NRTCWS:
@@ -6447,7 +9225,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6455,17 +9233,17 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                         switch (cid) {
                             case MBIM_CID_INTC_USBPROFILE:
                                 if ((msg_type == MBIM_COMMAND_DONE) && ((mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_SET)) || info_buff_len)) {
-                                    guint32 at_len;
+                                    uint32_t at_len;
 
                                     proto_tree_add_item_ret_uint(subtree, hf_mbim_usbprofile_rsp_length, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN, &at_len);
                                     offset += 4;
                                     proto_tree_add_item(subtree, hf_mbim_usbprofile_rsp_buffer, frag_tvb, offset, at_len, ENC_LITTLE_ENDIAN|ENC_UTF_16);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6479,11 +9257,11 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                         proto_tree_add_item(subtree, hf_mbim_ciq_info_mode, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6492,18 +9270,18 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                             case MBIM_CID_ATDS_SIGNAL:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     if (mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_SET)) {
-                                        proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                        proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                     } else {
                                         mbim_dissect_atds_signal_info(frag_tvb, pinfo, subtree, offset);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_ATDS_LOCATION:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     if (mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_SET)) {
-                                        proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                        proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                     } else {
                                         proto_tree_add_item(subtree, hf_mbim_atds_location_info_lac, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                         offset += 4;
@@ -6512,7 +9290,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                         proto_tree_add_item(subtree, hf_mbim_atds_location_info_cellid, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_ATDS_OPERATORS:
@@ -6523,7 +9301,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                         mbim_dissect_atds_operators(frag_tvb, pinfo, subtree, offset);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_ATDS_RAT:
@@ -6534,18 +9312,18 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                         proto_tree_add_item(subtree, hf_mbim_atds_rat_info_mode, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_ATDS_REGISTER_STATE:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     if (mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_SET)) {
-                                        proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                        proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                     } else {
-                                        mbim_dissect_registration_state_info(frag_tvb, pinfo, subtree, offset);
+                                        mbim_dissect_registration_state_info(frag_tvb, pinfo, subtree, offset, mbim_conv);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_ATDS_SET_PROJECTION_TABLES:
@@ -6556,11 +9334,11 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                         mbim_dissect_atds_projection_tables(frag_tvb, pinfo, subtree, offset);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6569,7 +9347,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                             case MBIM_CID_MULTIFLOW_CAPS:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     if (mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_SET)) {
-                                        proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                        proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                     } else {
                                         proto_tree_add_bitmask(subtree, frag_tvb, offset, hf_mbim_multiflow_caps_info_control_caps,
                                                                ett_mbim_bitmap, mbim_multiflow_caps_info_control_caps_fields, ENC_LITTLE_ENDIAN);
@@ -6588,60 +9366,66 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                 break;
                             case MBIM_CID_MULTIFLOW_TFT:
                                 if (mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_SET)) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else {
                                     mbim_dissect_multiflow_tft_info(frag_tvb, pinfo, subtree, offset);
                                 }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
                     case UUID_BASIC_CONNECT_EXTENSIONS:
                         switch (cid) {
                             case MBIM_CID_MS_PROVISIONED_CONTEXT_V2:
-                                mbim_dissect_ms_provisioned_context_info_v2(frag_tvb, pinfo, subtree, offset);
+                                mbim_dissect_ms_provisioned_context_info_v2(frag_tvb, pinfo, subtree, offset, mbim_conv);
                                 break;
                             case MBIM_CID_MS_NETWORK_BLACKLIST:
-                                mbim_dissect_ms_network_blacklist_info(frag_tvb, subtree, offset);
+                                mbim_dissect_ms_network_blacklist_info(pinfo, frag_tvb, subtree, offset);
                                 break;
                             case MBIM_CID_MS_LTE_ATTACH_CONFIG:
+                                mbim_dissect_lte_attach_config_info(frag_tvb, pinfo, subtree, offset);
+                                break;
                             case MBIM_CID_MS_LTE_ATTACH_STATUS:
-                                proto_tree_add_item(subtree, hf_mbim_info_buffer, frag_tvb, offset, info_buff_len, ENC_NA);
+                                mbim_dissect_lte_attach_status(frag_tvb, pinfo, subtree, offset, mbim_conv);
                                 break;
                             case MBIM_CID_MS_SYS_CAPS:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     if (mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_SET)) {
-                                        proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                        proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                     } else {
                                         mbim_dissect_sys_caps_info(frag_tvb, subtree, offset);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_MS_DEVICE_CAPS_V2:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     if (mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_SET)) {
-                                        proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                        proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                     } else {
-                                        mbim_dissect_device_caps_v2_info(frag_tvb, pinfo, subtree, offset, mbim_conv);
+                                        if (SHOULD_MBIM_EX3_AND_HIGHER_BE_APPLIED(mbim_conv)) {
+                                            mbim_dissect_device_caps_v3_and_higher_info(frag_tvb, pinfo, subtree, offset, mbim_conv);
+                                        } else {
+                                            mbim_dissect_device_caps_v2_info(frag_tvb, pinfo, subtree, offset, mbim_conv);
+                                        }
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_MS_DEVICE_SLOT_MAPPINGS:
                                 if (msg_type == MBIM_COMMAND_DONE) {
-                                    mbim_dissect_ms_device_slot_mapping_info(frag_tvb, subtree, offset);
+                                    mbim_dissect_ms_device_slot_mapping_info(frag_tvb, pinfo, subtree, offset);
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_MS_SLOT_INFO_STATUS:
                                 if (mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_SET)) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else {
                                     proto_tree_add_item(subtree, hf_mbim_ms_slot_info_slot_index, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
                                     offset += 4;
@@ -6654,41 +9438,69 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                             case MBIM_CID_MS_DEVICE_RESET:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     if (mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_QUERY)) {
-                                        proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                        proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                     } else if (info_buff_len) {
                                         proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_BASE_STATIONS_INFO:
                                 if (mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_SET)) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else {
-                                    proto_tree_add_item(subtree, hf_mbim_info_buffer, frag_tvb, offset, info_buff_len, ENC_NA);
+                                    mbim_dissect_base_station_info(frag_tvb, subtree, offset, mbim_conv);
                                 }
                                 break;
                             case MBIM_CID_LOCATION_INFO_STATUS:
                                 if (mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_SET)) {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 } else {
                                     proto_tree_add_item(subtree, hf_mbim_info_buffer, frag_tvb, offset, info_buff_len, ENC_NA);
                                 }
                                 break;
+                            case MBIM_CID_MS_PIN_INFO_EX2:
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                break;
+                            case MBIM_CID_VERSION:
+                                if (mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_SET)) {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                }
+                                else if (info_buff_len) {
+                                    mbim_dissect_version(frag_tvb, subtree, offset, mbim_conv);
+                                }
+                                break;
+                            case MBIM_CID_MS_MODEM_CONFIG:
+                                mbim_dissect_ms_modem_config_info(frag_tvb, pinfo, subtree, offset, info_buff_len);
+                                break;
+                            case MBIM_CID_MS_REGISTRATION_PARAMS:
+                                mbim_dissect_ms_registration_params_info(frag_tvb, pinfo, subtree, offset, info_buff_len);
+                                break;
+                            case MBIM_CID_MS_NETWORK_PARAMS:
+                                mbim_dissect_ms_network_params_info(frag_tvb, pinfo, subtree, offset, info_buff_len);
+                                break;
+                            case MBIM_CID_MS_UE_POLICY:
+                                mbim_dissect_tlv_ie_list(frag_tvb, pinfo, subtree, offset, offset, info_buff_len);
+                                break;
+                            case MBIM_CID_MS_WAKE_REASON:
+                                mbim_dissect_ms_wake_reason(frag_tvb, pinfo, subtree, offset);
+                                break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
                     case UUID_MS_SARCONTROL:
                         switch (cid) {
                             case MBIM_CID_MS_SAR_CONFIG:
+                                mbim_dissect_ms_sar_config(frag_tvb, pinfo, subtree, offset, true);
+                                break;
                             case MBIM_CID_MS_TRANSMISSION_STATUS:
-                                proto_tree_add_item(subtree, hf_mbim_info_buffer, frag_tvb, offset, info_buff_len, ENC_NA);
+                                mbim_dissect_ms_transmission_status(frag_tvb, subtree, offset, true);
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
@@ -6697,29 +9509,95 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                             case MBIM_CID_MS_UICC_ATR:
                                 if (msg_type == MBIM_COMMAND_DONE) {
                                     if (mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_SET)) {
-                                        proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                        proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                     } else {
                                         mbim_dissect_ms_atr_info(frag_tvb, pinfo, subtree, offset);
                                     }
                                 } else {
-                                    proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 }
                                 break;
                             case MBIM_CID_MS_UICC_OPEN_CHANNEL:
+                                if (msg_type == MBIM_COMMAND_DONE) {
+                                    mbim_dissect_ms_open_channel_info(frag_tvb, subtree, offset);
+                                } else {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                }
+                                break;
                             case MBIM_CID_MS_UICC_CLOSE_CHANNEL:
+                                if (msg_type == MBIM_COMMAND_DONE) {
+                                    proto_tree_add_item(subtree, hf_mbim_ms_uicc_status, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
+                                } else {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                }
+                                break;
                             case MBIM_CID_MS_UICC_APDU:
+                                if (msg_type == MBIM_COMMAND_DONE) {
+                                    mbim_dissect_ms_apdu_info(frag_tvb, pinfo, subtree, offset);
+                                } else {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                }
+                                break;
                             case MBIM_CID_MS_UICC_TERMINAL_CAPABILITY:
+                                if (msg_type == MBIM_COMMAND_DONE) {
+                                    mbim_dissect_ms_terminal_capability_info(frag_tvb, pinfo, subtree, offset, offset);
+                                } else {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                }
+                                break;
                             case MBIM_CID_MS_UICC_RESET:
-                                proto_tree_add_item(subtree, hf_mbim_info_buffer, frag_tvb, offset, info_buff_len, ENC_NA);
+                                if (msg_type == MBIM_COMMAND_DONE) {
+                                    proto_tree_add_item(subtree, hf_mbim_ms_reset_pass_through_action, frag_tvb, offset, 4, ENC_LITTLE_ENDIAN);
+                                } else {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                }
+                                break;
+                            case MBIM_CID_MS_UICC_APP_LIST:
+                                if (msg_type == MBIM_COMMAND_DONE) {
+                                    if (mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_SET)) {
+                                        proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                    } else {
+                                        mbim_dissect_ms_app_list(frag_tvb, pinfo, subtree, offset);
+                                    }
+                                } else {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                }
+                                break;
+                            case MBIM_CID_MS_UICC_ACCESS_BINARY:
+                                mbim_dissect_ms_response(frag_tvb, pinfo, subtree, offset);
+                                break;
+                            case MBIM_CID_MS_UICC_ACCESS_RECORD:
+                                mbim_dissect_ms_response(frag_tvb, pinfo, subtree, offset);
+                                break;
+                            case MBIM_CID_MS_UICC_FILE_STATUS:
+                                if (msg_type == MBIM_COMMAND_DONE) {
+                                    if (mbim_info && (mbim_info->cmd_type == MBIM_COMMAND_SET)) {
+                                        proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                    } else {
+                                        mbim_dissect_ms_file_status(frag_tvb, pinfo, subtree, offset);
+                                    }
+                                } else {
+                                    proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                }
                                 break;
                             default:
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
+                                break;
+                        }
+                        break;
+                    case UUID_MS_VOICE_EXTENSIONS:
+                        switch (cid) {
+                        case MBIM_CID_MS_VOICE_EXTENSIONS_NITZ:
+                                mbim_dissect_ms_nitz(frag_tvb, pinfo, subtree, offset);
+                                break;
+                            default:
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                                 break;
                         }
                         break;
                     case UUID_EXT_IDX:
                         {
-                            gint cid_idx;
+                            int cid_idx;
                             mbim_dissect_fct dissect_cid;
 
                             try_val_to_str_idx(cid, uuid_ext_info->uuid_cid_list, &cid_idx);
@@ -6732,7 +9610,7 @@ dissect_mbim_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
                                     proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_info_buffer, frag_tvb, offset, info_buff_len);
                                 }
                             } else {
-                                proto_tree_add_expert(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset, -1);
+                                proto_tree_add_expert_remaining(subtree, pinfo, &ei_mbim_unexpected_msg, frag_tvb, offset);
                             }
                         }
                         break;
@@ -6753,11 +9631,11 @@ static int
 dissect_mbim_descriptor(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, void *data _U_)
 {
     proto_item *ti;
-    guint8 length, type, subtype;
+    uint8_t length, type, subtype;
 
-    length = tvb_get_guint8(tvb, 0);
-    type = tvb_get_guint8(tvb, 1);
-    subtype = tvb_get_guint8(tvb, 2);
+    length = tvb_get_uint8(tvb, 0);
+    type = tvb_get_uint8(tvb, 1);
+    subtype = tvb_get_uint8(tvb, 2);
 
     if ((type != 0x24) ||
         !(((subtype == 0x1b) && (length == 12)) || ((subtype == 0x1c) && (length == 8)))){
@@ -6789,15 +9667,15 @@ dissect_mbim_bulk(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *dat
 {
     proto_item *ti, *sig_ti, *pi;
     proto_tree *mbim_tree, *subtree, *sig_tree;
-    gboolean is_32bits;
-    guint32 nth_sig, length, next_index, base_offset, offset, datagram_index, datagram_length,
+    bool is_32bits;
+    uint32_t nth_sig, length, next_index, base_offset, offset, datagram_index, datagram_length,
             nb, total = 0, ndp = 0, block_len, dss_session_id;
-    guint8 *signature;
+    const char *signature;
     dissector_handle_t dissector;
     tvbuff_t *datagram_tvb;
-    const guint32 NTH16 = 0x484D434E;
-    const guint32 NTH32 = 0x686D636E;
-    guint reported_length;
+    const uint32_t NTH16 = 0x484D434E;
+    const uint32_t NTH32 = 0x686D636E;
+    unsigned reported_length, parsed_length, padding_length;
 
     if (tvb_captured_length(tvb) < 12) {
         return 0;
@@ -6805,9 +9683,9 @@ dissect_mbim_bulk(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *dat
 
     nth_sig = tvb_get_letohl(tvb, 0);
     if (nth_sig == NTH16) {
-        is_32bits = FALSE;
+        is_32bits = false;
     } else if (nth_sig == NTH32) {
-        is_32bits = TRUE;
+        is_32bits = true;
     } else {
         return 0;
     }
@@ -6821,7 +9699,7 @@ dissect_mbim_bulk(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *dat
     proto_item_set_hidden(ti);
 
     subtree = proto_tree_add_subtree(mbim_tree, tvb, 0, 0, ett_mbim_msg_header, NULL, "NCM Transfer Header");
-    proto_tree_add_item(subtree, hf_mbim_bulk_nth_signature, tvb, 0, 4, ENC_ASCII|ENC_NA);
+    proto_tree_add_item(subtree, hf_mbim_bulk_nth_signature, tvb, 0, 4, ENC_ASCII);
     proto_tree_add_item_ret_uint(subtree, hf_mbim_bulk_nth_header_length, tvb, 4, 2, ENC_LITTLE_ENDIAN, &length);
     proto_item_set_len(ti, length);
     proto_tree_add_item(subtree, hf_mbim_bulk_nth_sequence_number, tvb, 6, 2, ENC_LITTLE_ENDIAN);
@@ -6850,7 +9728,7 @@ dissect_mbim_bulk(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *dat
         base_offset = offset = next_index;
         nb = 0;
         subtree = proto_tree_add_subtree(mbim_tree, tvb, offset, 0, ett_mbim_msg_header, NULL, "NCM Datagram Pointer");
-        signature = tvb_get_string_enc(wmem_packet_scope(), tvb, offset, 4, ENC_ASCII);
+        signature = (const char*)tvb_get_string_enc(pinfo->pool, tvb, offset, 4, ENC_ASCII);
         if ((!is_32bits && !strncmp(signature, "IPS", 3)) ||
             (is_32bits && !strncmp(signature, "ips", 3))) {
             sig_ti = proto_tree_add_uint_format_value(subtree, hf_mbim_bulk_ndp_signature, tvb, offset,
@@ -6987,7 +9865,14 @@ dissect_mbim_bulk(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *dat
                                            MBIM_MAX_ITEMS);
                     return tvb_captured_length(tvb);
                 }
-             }
+            } else {
+                parsed_length = offset - base_offset;
+                padding_length = (parsed_length < length) ? length - parsed_length : 0;
+                if (padding_length) {
+                    proto_tree_add_item(subtree, hf_mbim_bulk_ndp_padding, tvb, offset, padding_length, ENC_NA);
+                }
+                break;
+            }
         }
         ti = proto_tree_add_uint(subtree, hf_mbim_bulk_ndp_nb_datagrams, tvb, 0, 0, nb);
         proto_item_set_generated(ti);
@@ -7004,50 +9889,50 @@ dissect_mbim_bulk(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *dat
     return tvb_captured_length(tvb);
 }
 
-static gboolean
+static bool
 dissect_mbim_bulk_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
-    usb_conv_info_t *usb_conv_info = (usb_conv_info_t *)data;
+    urb_info_t *urb = (urb_info_t *)data;
 
-    if ((usb_conv_info == NULL) ||
-        ((usb_conv_info->interfaceClass != IF_CLASS_CDC_DATA) &&
-        (usb_conv_info->interfaceClass != IF_CLASS_UNKNOWN))) {
-        return FALSE;
+    if ((urb == NULL) || (urb->conv == NULL) ||
+        ((urb->conv->interfaceClass != IF_CLASS_CDC_DATA) &&
+        (urb->conv->interfaceClass != IF_CLASS_UNKNOWN))) {
+        return false;
     }
 
-    if (dissect_mbim_bulk(tvb, pinfo, tree, usb_conv_info)) {
-        return TRUE;
+    if (dissect_mbim_bulk(tvb, pinfo, tree, urb)) {
+        return true;
     }
-    return FALSE;
+    return false;
 }
 
 static int
 dissect_mbim_decode_as(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
-    usb_conv_info_t *usb_conv_info;
+    urb_info_t *urb;
     usb_trans_info_t *usb_trans_info;
 
     if (!data || (tvb_reported_length(tvb) == 0)) {
         return 0;
     }
 
-    usb_conv_info = (usb_conv_info_t *)data;
-    usb_trans_info = usb_conv_info->usb_trans_info;
+    urb = (urb_info_t *)data;
+    usb_trans_info = urb->usb_trans_info;
 
-    switch (usb_conv_info->transfer_type) {
+    switch (urb->transfer_type) {
         case URB_CONTROL:
             if (!usb_trans_info) {
-                return dissect_mbim_control(tvb, pinfo, tree, usb_conv_info);
+                return dissect_mbim_control(tvb, pinfo, tree, urb);
             } else if ((usb_trans_info->setup.request == 0x00) && (pinfo->srcport == NO_ENDPOINT)) {
                 /* Skip Send Encapsulated Command header */
                 tvbuff_t *mbim_tvb = tvb_new_subset_remaining(tvb, 7);
-                return dissect_mbim_control(mbim_tvb, pinfo, tree, usb_conv_info);
+                return dissect_mbim_control(mbim_tvb, pinfo, tree, urb);
             } else if ((usb_trans_info->setup.request == 0x01) && (pinfo->srcport != NO_ENDPOINT)) {
-                return dissect_mbim_control(tvb, pinfo, tree, usb_conv_info);
+                return dissect_mbim_control(tvb, pinfo, tree, urb);
             }
             break;
         case URB_BULK:
-            return dissect_mbim_bulk(tvb, pinfo, tree, usb_conv_info);
+            return dissect_mbim_bulk(tvb, pinfo, tree, urb);
         default:
             break;
     }
@@ -7059,8 +9944,8 @@ dissect_mbim_bulk_ndp_ctrl(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, 
 {
     proto_tree *ndp_ctrl_tree;
     proto_item *ti;
-    gint offset = 0;
-    guint32 msg_type, msg_len;
+    unsigned offset = 0;
+    uint32_t msg_type, msg_len;
 
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "MBIM NDP Control");
     col_clear(pinfo->cinfo, COL_INFO);
@@ -7079,7 +9964,7 @@ dissect_mbim_bulk_ndp_ctrl(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, 
     switch (msg_type) {
         case MBIM_NDP_CTRL_MULTIFLOW_STATUS:
             {
-                guint32 watermark;
+                uint32_t watermark;
 
                 proto_tree_add_item(ndp_ctrl_tree, hf_mbim_bulk_ndp_ctrl_multiflow_status, tvb, offset, 2, ENC_LITTLE_ENDIAN);
                 offset += 2;
@@ -7100,17 +9985,17 @@ dissect_mbim_bulk_ndp_ctrl(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, 
     return tvb_captured_length(tvb);
 }
 
-static guint
-mbim_uuid_hash(gconstpointer key)
+static unsigned
+mbim_uuid_hash(const void *key)
 {
-    return wmem_strong_hash((const guint8 *)key, 4*sizeof(guint32));
+    return wmem_strong_hash((const uint8_t *)key, 4*sizeof(uint32_t));
 }
 
 static gboolean
-mbim_uuid_equal(gconstpointer v1, gconstpointer v2)
+mbim_uuid_equal(const void *v1, const void *v2)
 {
-    const guint32 *uuid1 = (const guint32*)v1;
-    const guint32 *uuid2 = (const guint32*)v2;
+    const uint32_t *uuid1 = (const uint32_t*)v1;
+    const uint32_t *uuid2 = (const uint32_t*)v2;
 
     return ((uuid1[0] == uuid2[0]) &&
             (uuid1[1] == uuid2[1]) &&
@@ -7120,14 +10005,14 @@ mbim_uuid_equal(gconstpointer v1, gconstpointer v2)
 
 void mbim_register_uuid_ext(struct mbim_uuid_ext *uuid_ext)
 {
-    guint32 *uuid_key;
+    uint32_t *uuid_key;
 
     if (!mbim_uuid_ext_hash) {
         mbim_uuid_ext_hash = wmem_map_new(wmem_epan_scope(), mbim_uuid_hash, mbim_uuid_equal);
     }
 
-    uuid_key = (guint32 *)wmem_alloc(wmem_epan_scope(), 4*sizeof(guint32));
-    memcpy(uuid_key, uuid_ext->uuid, 4*sizeof(guint32));
+    uuid_key = (uint32_t *)wmem_alloc(wmem_epan_scope(), 4*sizeof(uint32_t));
+    memcpy(uuid_key, uuid_ext->uuid, 4*sizeof(uint32_t));
     wmem_map_insert(mbim_uuid_ext_hash, uuid_key, uuid_ext);
 }
 
@@ -7298,6 +10183,11 @@ proto_register_mbim(void)
                FT_UINT32, BASE_DEC, VALS(mbim_uuid_ms_uicc_low_level_cid_vals), 0,
               NULL, HFILL }
         },
+        { &hf_mbim_uuid_ms_voice_extensions_cid,
+            { "CID", "mbim.control.cid",
+               FT_UINT32, BASE_DEC, VALS(mbim_uuid_ms_voice_extensions_cid_vals), 0,
+              NULL, HFILL }
+        },
         { &hf_mbim_cid,
             { "CID", "mbim.control.cid",
                FT_UINT32, BASE_DEC, NULL, 0,
@@ -7328,6 +10218,191 @@ proto_register_mbim(void)
                FT_UINT32, BASE_DEC|BASE_EXT_STRING, &mbim_status_code_vals_ext, 0,
               NULL, HFILL }
         },
+        { &hf_mbim_tlv_ie_type,
+            { "Type", "mbim.control.tlv_ie.type",
+               FT_UINT16, BASE_DEC, VALS(mbim_tlv_type_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_tlv_ie_reserved,
+            { "Reserved", "mbim.control.tlv_ie.reserved",
+               FT_UINT8, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_tlv_ie_padding_length,
+            { "Padding Length", "mbim.control.tlv_ie.padding_length",
+               FT_UINT8, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_tlv_ie_data_length,
+            { "Data Length", "mbim.control.tlv_ie.data_length",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_tlv_ie_unnamed_data,
+            { "Data", "mbim.control.tlv_ie.unnamed_data",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_tlv_ie_data_wchar_str,
+            { "Data", "mbim.control.tlv_ie.wchar_str_data",
+               FT_STRING, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_tlv_ie_data_int32,
+            { "Data", "mbim.control.tlv_ie.int32_data",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_tlv_ie_data_guid,
+            { "Data", "mbim.control.tlv_ie.guid_data",
+               FT_GUID, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_tlv_ie_padding,
+            { "Padding", "mbim.control.tlv_ie.padding",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_length,
+            { "Length", "mbim.control.ursp.tc_length",
+               FT_UINT16, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_precedence,
+            { "Precedence", "mbim.control.ursp.precedence",
+               FT_UINT8, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_type,
+            { "Type", "mbim.control.ursp.tc_type",
+               FT_UINT8, BASE_DEC, VALS(ursp_tc_type_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_os_id,
+            { "Os Id", "mbim.control.ursp.tc_os_id",
+               FT_GUID, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_dnn,
+            { "DNN", "mbim.control.ursp.tc_dnn",
+               FT_STRING, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_fqdn,
+            { "FQDN", "mbim.control.ursp.tc_fqdn",
+               FT_STRING, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_ipv4,
+            { "IPv4 Address", "mbim.control.ursp.tc_ipv4",
+               FT_IPv4, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_ipv4_mask,
+            { "IPv4 Mask", "mbim.control.ursp.tc_ipv4_mask",
+               FT_IPv4, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_ipv6,
+            { "IPv6 Address", "mbim.control.ursp.tc_ipv6",
+               FT_IPv6, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_ipv6_prefix_length,
+            { "IPv6 Prefix Length", "mbim.control.ursp.tc_ipv6_prefix_length",
+               FT_UINT8, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_proto_id,
+            { "Protocol Identifier", "mbim.control.ursp.tc_proto_id",
+               FT_UINT8, BASE_DEC|BASE_EXT_STRING, &ipproto_val_ext, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_port,
+            { "Port", "mbim.control.ursp.tc_port",
+               FT_UINT16, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_port_range_low,
+            { "Port Range Low", "mbim.control.ursp.tc_port_range_low",
+               FT_UINT16, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_port_range_high,
+            { "Port Range high", "mbim.control.ursp.tc_port_range_high",
+               FT_UINT16, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_app_id,
+            { "App Id", "mbim.control.ursp.tc_app_id",
+               FT_STRING, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_byte_value,
+            { "Value", "mbim.control.ursp.tc_byte_value",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_capability,
+            { "Capability", "mbim.control.ursp.tc_capability",
+               FT_UINT8, BASE_HEX, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_connection_capability_flag_ims,
+            { "IMS", "mbim.control.ursp.tc_capability_ims",
+               FT_BOOLEAN, 32, TFS(&tfs_yes_no), 0x00000001,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_connection_capability_flag_mms,
+            { "MMS", "mbim.control.ursp.tc_capability_mms",
+               FT_BOOLEAN, 32, TFS(&tfs_yes_no), 0x00000002,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_connection_capability_flag_supl,
+            { "SUPL", "mbim.control.ursp.tc_capability_supl",
+               FT_BOOLEAN, 32, TFS(&tfs_yes_no), 0x00000004,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_ursp_tc_connection_capability_flag_internet,
+            { "Internet", "mbim.control.ursp.tc_capability_internet",
+               FT_BOOLEAN, 32, TFS(&tfs_yes_no), 0x00000008,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_snssai_length,
+            { "Length", "mbim.control.snssai.length",
+               FT_UINT8, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_snssai_slice_service_type,
+            { "SST", "mbim.control.snssai.sst",
+               FT_UINT8, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_snssai_slice_differentiator,
+            { "SD", "mbim.control.snssai.sd",
+               FT_UINT24, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_snssai_mapped_slice_service_type,
+            { "Mapped SST", "mbim.control.snssai.mapped_sst",
+               FT_UINT8, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_snssai_mapped_slice_differentiator,
+            { "Mapped SD", "mbim.control.snssai.mapped_sd",
+               FT_UINT24, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_rej_snssai_cause,
+            { "Rejected Cause", "mbim.control.rej_snssai.cause",
+               FT_UINT8, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_pre_dflt_nssai_info_access_type,
+            { "Access Type", "mbim.control.pre_dflt_nssai_info.access_type",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_pre_dflt_nssai_info_access_type_vals), 0,
+              NULL, HFILL }
+        },
         { &hf_mbim_device_caps_info_device_type,
             { "Device Type", "mbim.control.device_caps_info.device_type",
                FT_UINT32, BASE_DEC, VALS(mbim_device_caps_info_device_type_vals), 0,
@@ -7335,7 +10410,17 @@ proto_register_mbim(void)
         },
         { &hf_mbim_device_caps_info_cellular_class,
             { "Cellular Class", "mbim.control.device_caps_info.cellular_class",
-               FT_UINT32, BASE_DEC, VALS(mbim_cellular_class_vals), 0,
+               FT_UINT32, BASE_HEX, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_cellular_class_gsm,
+            { "GSM", "mbim.control.cellular_class.gsm",
+               FT_BOOLEAN, 32, TFS(&tfs_supported_not_supported), 0x00000001,
+              NULL, HFILL }
+        },
+        { &hf_mbim_cellular_class_cdma,
+            { "CDMA", "mbim.control.cellular_class.cdma",
+               FT_BOOLEAN, 32, TFS(&tfs_supported_not_supported), 0x00000002,
               NULL, HFILL }
         },
         { &hf_mbim_device_caps_info_voice_class,
@@ -7393,9 +10478,14 @@ proto_register_mbim(void)
                FT_BOOLEAN, 32, TFS(&tfs_supported_not_supported), 0x00000020,
               NULL, HFILL }
         },
+        { &hf_mbim_data_class_5g,
+            { "5G", "mbim.control.data_class.5g",
+               FT_BOOLEAN, 32, TFS(&tfs_supported_not_supported), 0x00000040,
+              NULL, HFILL }
+        },
         { &hf_mbim_data_class_reserved_gsm,
             { "Reserved for future GSM classes", "mbim.control.data_class.reserved_gsm",
-               FT_BOOLEAN, 32, TFS(&tfs_supported_not_supported), 0x0000ffc0,
+               FT_BOOLEAN, 32, TFS(&tfs_supported_not_supported), 0x0000ff80,
               NULL, HFILL }
         },
         { &hf_mbim_data_class_1xrtt,
@@ -7498,8 +10588,63 @@ proto_register_mbim(void)
                FT_BOOLEAN, 32, TFS(&tfs_supported_not_supported), 0x00000010,
               NULL, HFILL }
         },
+        { &hf_mbim_device_caps_info_control_caps_esim,
+            { "ESIM", "mbim.control.device_caps_info.control_caps.esim",
+               FT_BOOLEAN, 32, TFS(&tfs_supported_not_supported), 0x00000020,
+              NULL, HFILL }
+        },
+        { &hf_mbim_device_caps_info_control_caps_ue_policy_route_selection,
+            { "UE Policy Route Selection", "mbim.control.device_caps_info.control_caps.ue_policy_route_selection",
+               FT_BOOLEAN, 32, TFS(&tfs_supported_not_supported), 0x00000040,
+              NULL, HFILL }
+        },
+        { &hf_mbim_device_caps_info_control_caps_sim_hot_swap_capable,
+            { "Hot Swap Capable", "mbim.control.device_caps_info.control_caps.hot_swap_capable",
+               FT_BOOLEAN, 32, TFS(&tfs_supported_not_supported), 0x00000080,
+              NULL, HFILL }
+        },
+        { &hf_mbim_device_caps_info_control_caps_use_ursp_rule_on_epc_capable,
+            { "Use URSP Rule On EPC Capable", "mbim.control.device_caps_info.control_caps.use_ursp_rule_on_epc_capable",
+               FT_BOOLEAN, 32, TFS(&tfs_supported_not_supported), 0x00000100,
+              NULL, HFILL }
+        },
         { &hf_mbim_device_caps_info_max_sessions,
             { "Max Sessions", "mbim.control.device_caps_info.max_sessions",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_device_caps_info_data_subclass,
+            { "Data Subclass", "mbim.control.device_caps_info.data_subclass",
+               FT_UINT64, BASE_HEX, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_data_subclass_5gendc,
+            { "5G EN-DC", "mbim.control.data_subclass.5gendc",
+               FT_BOOLEAN, 32, TFS(&tfs_supported_not_supported), 0x00000001,
+              NULL, HFILL }
+        },
+        { &hf_mbim_data_subclass_5gnr,
+            { "5G NR", "mbim.control.data_subclass.5gnr",
+               FT_BOOLEAN, 32, TFS(&tfs_supported_not_supported), 0x00000002,
+              NULL, HFILL }
+        },
+        { &hf_mbim_data_subclass_5gnedc,
+            { "5G NE-DC", "mbim.control.data_subclass.5gnedc",
+               FT_BOOLEAN, 32, TFS(&tfs_supported_not_supported), 0x00000004,
+              NULL, HFILL }
+        },
+        { &hf_mbim_data_subclass_5gelte,
+            { "5G eLTE", "mbim.control.data_subclass.5gelte",
+               FT_BOOLEAN, 32, TFS(&tfs_supported_not_supported), 0x00000008,
+              NULL, HFILL }
+        },
+        { &hf_mbim_data_subclass_5gngendc,
+            { "5G NG-EN-DC", "mbim.control.data_subclass.5gngendc",
+               FT_BOOLEAN, 32, TFS(&tfs_supported_not_supported), 0x00000010,
+              NULL, HFILL }
+        },
+        { &hf_mbim_device_caps_info_wcdma_band_class,
+            { "WCDMA Band Class", "mbim.control.device_caps_info.wcdma_band_class",
                FT_UINT32, BASE_DEC, NULL, 0,
               NULL, HFILL }
         },
@@ -7573,13 +10718,38 @@ proto_register_mbim(void)
                FT_UINT32, BASE_DEC, VALS(mbim_subscr_ready_status_ready_state_vals), 0,
               NULL, HFILL }
         },
+        { &hf_mbim_subscr_ready_status_flags,
+            { "Flags", "mbim.control.subscriber_ready_status.flags",
+               FT_UINT32, BASE_HEX, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_subscr_ready_status_flag_esim,
+            { "ESIM", "mbim.control.subscriber_ready_status.flags.esim",
+               FT_BOOLEAN, 32, TFS(&tfs_yes_no), 0x00000001,
+              NULL, HFILL }
+        },
+        { &hf_mbim_subscr_ready_status_flag_sim_removability_known,
+            { "SIM Removability Known", "mbim.control.subscriber_ready_status.flags.sim_removability_known",
+               FT_BOOLEAN, 32, TFS(&tfs_yes_no), 0x00000002,
+              NULL, HFILL }
+        },
+        { &hf_mbim_subscr_ready_status_flag_sim_removable,
+            { "SIM Removable", "mbim.control.subscriber_ready_status.flags.sim_removable",
+               FT_BOOLEAN, 32, TFS(&tfs_yes_no), 0x00000004,
+              NULL, HFILL }
+        },
+        { &hf_mbim_subscr_ready_status_flag_sim_slot_active,
+            { "SIM Slot Active", "mbim.control.subscriber_ready_status.flags.sim_slot_active",
+               FT_BOOLEAN, 32, TFS(&tfs_yes_no), 0x00000008,
+              NULL, HFILL }
+        },
         { &hf_mbim_subscr_ready_status_susbcr_id_offset,
-            { "Subscriber Id Offset", "mbim.control.subscriber_ready_status.susbcriber_id.offset",
+            { "Subscriber Id Offset", "mbim.control.subscriber_ready_status.subscriber_id.offset",
                FT_UINT32, BASE_DEC, NULL, 0,
               NULL, HFILL }
         },
         { &hf_mbim_subscr_ready_status_susbcr_id_size,
-            { "Subscriber Id Size", "mbim.control.subscriber_ready_status.susbcriber_id.size",
+            { "Subscriber Id Size", "mbim.control.subscriber_ready_status.subscriber_id.size",
                FT_UINT32, BASE_DEC, NULL, 0,
               NULL, HFILL }
         },
@@ -7614,7 +10784,7 @@ proto_register_mbim(void)
               NULL, HFILL }
         },
         { &hf_mbim_subscr_ready_status_susbcr_id,
-            { "Subscriber Id", "mbim.control.device_caps_info.subscriber_ready_status.susbcriber_id",
+            { "Subscriber Id", "mbim.control.device_caps_info.subscriber_ready_status.subscriber_id",
                FT_STRING, BASE_NONE, NULL, 0,
               NULL, HFILL }
         },
@@ -7913,6 +11083,11 @@ proto_register_mbim(void)
                FT_BOOLEAN, 32, TFS(&tfs_yes_no), 0x00000002,
               NULL, HFILL }
         },
+        { &hf_mbim_registration_state_info_preferred_data_class,
+            { "Preferred Data Class", "mbim.control.registration_state_info.preferred_data_class",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
         { &hf_mbim_registration_state_info_provider_id,
             { "Provider Id", "mbim.control.registration_state_info.provider_id",
                FT_STRING, BASE_NONE, NULL, 0,
@@ -7933,6 +11108,36 @@ proto_register_mbim(void)
                FT_UINT32, BASE_DEC, VALS(mbim_packet_service_action_vals), 0,
               NULL, HFILL }
         },
+        { &hf_mbim_ms_plmn_mcc,
+            { "Mobile Country Code", "mbim.control.ms_plmn.mcc",
+               FT_UINT16, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_plmn_mnc,
+            { "Mobile Network Code", "mbim.control.ms_plmn.mnc",
+               FT_UINT16, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_tai_tac,
+            { "Tracking Area Code", "mbim.control.ms_tai.tac",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_tai_list_type,
+            { "TAI List Type", "mbim.control.ms_tai.list_type",
+               FT_UINT8, BASE_DEC, VALS(mbim_tai_list_type_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_tai_list_single_plmn_tac_element,
+            { "TAC Element", "mbim.control.ms_tai.tac_element",
+               FT_UINT8, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_tai_list_multi_plmn_tai_element,
+            { "TAI Element", "mbim.control.ms_tai.tai_element",
+               FT_UINT8, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
         { &hf_mbim_packet_service_info_nw_error,
             { "Network Error", "mbim.control.packet_service_info.nw_error",
                FT_UINT32, BASE_DEC|BASE_EXT_STRING, &nas_eps_emm_cause_values_ext, 0,
@@ -7948,19 +11153,34 @@ proto_register_mbim(void)
                FT_UINT32, BASE_HEX, NULL, 0,
               NULL, HFILL }
         },
+        { &hf_mbim_packet_service_info_current_data_class,
+            { "Current Data Class", "mbim.control.packet_service_info.current_data_class",
+               FT_UINT32, BASE_HEX, NULL, 0,
+              NULL, HFILL }
+        },
         { &hf_mbim_packet_service_info_uplink_speed,
             { "Uplink Speed", "mbim.control.packet_service_info.uplink_speed",
-               FT_UINT64, BASE_DEC|BASE_UNIT_STRING, &units_bit_sec, 0,
+               FT_UINT64, BASE_DEC|BASE_UNIT_STRING, UNS(&units_bit_sec), 0,
               NULL, HFILL }
         },
         { &hf_mbim_packet_service_info_downlink_speed,
             { "Downlink Speed", "mbim.control.packet_service_info.downlink_speed",
-               FT_UINT64, BASE_DEC|BASE_UNIT_STRING, &units_bit_sec, 0,
+               FT_UINT64, BASE_DEC|BASE_UNIT_STRING, UNS(&units_bit_sec), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_packet_service_info_frequency_range,
+            { "Frequency Range", "mbim.control.packet_service_info.frequency_range",
+               FT_UINT32, BASE_DEC, VALS(mbim_packet_service_info_frequency_range_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_packet_service_info_data_subclass,
+            { "Data Subclass", "mbim.control.packet_service_info.data_subclass",
+               FT_UINT32, BASE_HEX, NULL, 0,
               NULL, HFILL }
         },
         { &hf_mbim_set_signal_state_signal_strength_interval,
             { "Signal Strength Interval", "mbim.control.set_signal_state.signal_strength_interval",
-               FT_UINT32, BASE_DEC|BASE_UNIT_STRING, &units_seconds, 0,
+               FT_UINT32, BASE_DEC|BASE_UNIT_STRING, UNS(&units_seconds), 0,
               NULL, HFILL }
         },
         { &hf_mbim_set_signal_state_rssi_threshold,
@@ -7971,6 +11191,31 @@ proto_register_mbim(void)
         { &hf_mbim_set_signal_state_error_rate_threshold,
             { "Error Rate Threshold", "mbim.control.set_signal_state.error_rate_threshold",
                FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_signal_state_element_rsrp,
+            { "RSRP", "mbim.control.signal_state_element.rsrp",
+               FT_UINT32, BASE_CUSTOM, CF_FUNC(mbim_rsrp_signal_state_fmt), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_signal_state_element_snr,
+            { "SNR", "mbim.control.signal_state_element.snr",
+               FT_UINT32, BASE_CUSTOM, CF_FUNC(mbim_snr_signal_state_fmt), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_signal_state_element_rsrp_threshold,
+            { "RSRP Threshold", "mbim.control.signal_state_element.rsrp_threshold",
+               FT_UINT32, BASE_DEC|BASE_UNIT_STRING, UNS(&units_dbm), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_signal_state_element_snr_threshold,
+            { "SNR Threshold", "mbim.control.signal_state_element.snr_threshold",
+               FT_UINT32, BASE_DEC|BASE_UNIT_STRING, UNS(&units_decibels), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_signal_state_element_system_type,
+            { "System Type", "mbim.control.signal_state_element.system_type",
+               FT_UINT32, BASE_HEX, NULL, 0,
               NULL, HFILL }
         },
         { &hf_mbim_signal_state_info_rssi,
@@ -7985,7 +11230,7 @@ proto_register_mbim(void)
         },
         { &hf_mbim_signal_state_info_signal_strength_interval,
             { "Signal Strength Interval", "mbim.control.signal_state_info.signal_strength_interval",
-               FT_UINT32, BASE_DEC|BASE_UNIT_STRING, &units_seconds, 0,
+               FT_UINT32, BASE_DEC|BASE_UNIT_STRING, UNS(&units_seconds), 0,
               NULL, HFILL }
         },
         { &hf_mbim_signal_state_info_rssi_threshold,
@@ -7995,6 +11240,21 @@ proto_register_mbim(void)
         },
         { &hf_mbim_signal_state_info_error_rate_threshold,
             { "Error Rate Threshold", "mbim.control.signal_state_info.error_rate_threshold",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_signal_state_info_rsrp_snr_offset,
+            { "Rsrp Snr Offset", "mbim.control.signal_state_info.rsrp_snr_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_signal_state_info_rsrp_snr_size,
+            { "Rsrp Snr Size", "mbim.control.signal_state_info.rsrp_snr_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_signal_state_info_elem_count,
+            { "Element Count", "mbim.control.signal_state_info.elem_count",
                FT_UINT32, BASE_DEC, NULL, 0,
               NULL, HFILL }
         },
@@ -8011,6 +11271,11 @@ proto_register_mbim(void)
         { &hf_mbim_set_connect_activation_command,
             { "Activation Command", "mbim.control.set_connect.activation_command",
                FT_UINT32, BASE_DEC, VALS(mbim_activation_command_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_set_connect_activation_option,
+            { "Activation Option", "mbim.control.set_connect.activation_option",
+               FT_UINT32, BASE_DEC, VALS(mbim_activation_option_vals), 0,
               NULL, HFILL }
         },
         { &hf_mbim_set_connect_access_string_offset,
@@ -8073,6 +11338,11 @@ proto_register_mbim(void)
                FT_STRING, BASE_NONE, NULL, 0,
               NULL, HFILL }
         },
+        { &hf_mbim_set_connect_media_preference,
+            { "Media Preference", "mbim.control.set_connect.media_preference",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
         { &hf_mbim_connect_info_session_id,
             { "Session Id", "mbim.control.connect_info.session_id",
                FT_UINT32, BASE_DEC, NULL, 0,
@@ -8096,6 +11366,11 @@ proto_register_mbim(void)
         { &hf_mbim_connect_info_nw_error,
             { "Network Error", "mbim.control.connect_info.nw_error",
                FT_UINT32, BASE_DEC|BASE_EXT_STRING, &nas_eps_emm_cause_values_ext, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_connect_info_access_media,
+            { "Access Media", "mbim.control.connect_info.access_media",
+               FT_UINT32, BASE_DEC, NULL, 0,
               NULL, HFILL }
         },
         { &hf_mbim_context_context_id,
@@ -8508,6 +11783,11 @@ proto_register_mbim(void)
                FT_UINT32, BASE_DEC, NULL, 0,
               NULL, HFILL }
         },
+        { &hf_mbim_single_packet_filter_filter_id,
+            { "Filter ID", "mbim.control.single_packet_filter.filter_id",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
         { &hf_mbim_single_packet_filter_packet_filter,
             { "Packet Filter", "mbim.control.single_packet_filter.packet_filter",
                FT_BYTES, BASE_NONE, NULL, 0,
@@ -8695,7 +11975,7 @@ proto_register_mbim(void)
         },
         { &hf_mbim_sms_cdma_record_encoded_message_text,
             { "Text", "mbim.control.sms_cdma_record.encoded_message.text",
-            FT_STRING, STR_UNICODE, NULL, 0,
+            FT_STRING, BASE_NONE, NULL, 0,
             NULL, HFILL }
         },
         { &hf_mbim_sms_read_req_format,
@@ -8800,7 +12080,7 @@ proto_register_mbim(void)
         },
         { &hf_mbim_sms_send_cdma_encoded_message_text,
             { "Text", "mbim.control.sms_send_cdma.encoded_message.text",
-            FT_STRING, STR_UNICODE, NULL, 0,
+            FT_STRING, BASE_NONE, NULL, 0,
             NULL, HFILL }
         },
         { &hf_mbim_set_sms_send_format,
@@ -8870,7 +12150,7 @@ proto_register_mbim(void)
         },
         { &hf_mbim_set_ussd_ussd_payload_text,
             { "USSD Payload Text", "mbim.control.set_ussd.ussd_payload.text",
-               FT_STRING, STR_UNICODE, NULL, 0,
+               FT_STRING, BASE_NONE, NULL, 0,
               NULL, HFILL }
         },
         { &hf_mbim_ussd_info_ussd_response,
@@ -8905,7 +12185,7 @@ proto_register_mbim(void)
         },
         { &hf_mbim_ussd_info_ussd_payload_text,
             { "USSD Payload Text", "mbim.control.ussd_info.ussd_payload.text",
-               FT_STRING, STR_UNICODE, NULL, 0,
+               FT_STRING, BASE_NONE, NULL, 0,
               NULL, HFILL }
         },
         { &hf_mbim_phonebook_configuration_info_phonebook_state,
@@ -9833,6 +13113,61 @@ proto_register_mbim(void)
                FT_UINT32, BASE_DEC, NULL, 0,
               NULL, HFILL }
         },
+        { &hf_mbim_ms_sar_config_sar_mode,
+            { "SAR Mode", "mbim.control.ms_sar_config.sar_mode",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_sar_config_sar_mode_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_sar_config_sar_backoff_status,
+            { "SAR Backoff Status", "mbim.control.ms_sar_config.sar_backoff_status",
+               FT_BOOLEAN, BASE_NONE, TFS(&tfs_enabled_disabled), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_sar_config_sar_wifi_Integration,
+            { "SAR Wifi Integration", "mbim.control.ms_sar_config.sar_wifi_integration",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_sar_config_sar_wifi_integration_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_sar_config_element_count,
+            { "Element Count", "mbim.control.ms_sar_config.element_count",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_sar_config_element_offset,
+            { "Element Offset", "mbim.control.ms_sar_config.element_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_sar_config_element_size,
+            { "Element Size", "mbim.control.ms_sar_config.element_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_sar_config_state_sar_antenna_index,
+            { "SAR Antenna Index", "mbim.control.ms_sar_config.sar_antenna_index",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_sar_config_state_sar_backoff_index,
+            { "SAR Backoff Index", "mbim.control.ms_sar_config.sar_backoff_index",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_transmission_status_channel_notification,
+            { "Transmission Channel Notification", "mbim.control.ms_transmission_status.channel_notification",
+               FT_BOOLEAN, BASE_NONE, TFS(&tfs_enabled_disabled), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_transmission_status_transmission_status,
+            { "Transmission Status", "mbim.control.ms_transmission_status.transmission_status",
+               FT_BOOLEAN, BASE_NONE, TFS(&tfs_active_inactive), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_transmission_status_hysteresis_timer,
+            { "Hysteresis Timer", "mbim.control.ms_transmission_status.hysteresis_timer",
+               FT_UINT32, BASE_DEC|BASE_UNIT_STRING, UNS(&units_seconds), 0,
+              NULL, HFILL }
+        },
         { &hf_mbim_adpclk_activate_state,
             { "State", "mbim.control.adpclk_activate.state",
                FT_UINT32, BASE_DEC, VALS(mbim_adpclk_activate_state_vals), 0,
@@ -9855,22 +13190,22 @@ proto_register_mbim(void)
         },
         { &hf_mbim_adpclk_freq_info_adpclk_freq_value_center_freq,
             { "Center Frequency", "mbim.control.adpclk_freq_info.adpclk_freq_value.center_freq",
-               FT_UINT64, BASE_DEC|BASE_UNIT_STRING, &units_hz, 0,
+               FT_UINT64, BASE_DEC|BASE_UNIT_STRING, UNS(&units_hz), 0,
               NULL, HFILL }
         },
         { &hf_mbim_adpclk_freq_info_adpclk_freq_value_freq_spread,
             { "Frequency Spread", "mbim.control.adpclk_freq_info.adpclk_freq_value.freq_spread",
-               FT_UINT32, BASE_DEC|BASE_UNIT_STRING, &units_hz, 0,
+               FT_UINT32, BASE_DEC|BASE_UNIT_STRING, UNS(&units_hz), 0,
               NULL, HFILL }
         },
         { &hf_mbim_adpclk_freq_info_adpclk_freq_value_noise_power,
             { "Noise Power", "mbim.control.adpclk_freq_info.adpclk_freq_value.noise_power",
-               FT_UINT32, BASE_DEC|BASE_UNIT_STRING, &units_dbm, 0,
+               FT_UINT32, BASE_DEC|BASE_UNIT_STRING, UNS(&units_dbm), 0,
               NULL, HFILL }
         },
         { &hf_mbim_adpclk_freq_info_adpclk_freq_value_rssi,
             { "Relative Signal Strength Indication", "mbim.control.adpclk_freq_info.adpclk_freq_value.rssi",
-               FT_UINT32, BASE_DEC|BASE_UNIT_STRING, &units_dbm, 0,
+               FT_UINT32, BASE_DEC|BASE_UNIT_STRING, UNS(&units_dbm), 0,
               NULL, HFILL }
         },
         { &hf_mbim_adpclk_freq_info_adpclk_freq_value_connect_status,
@@ -9885,12 +13220,12 @@ proto_register_mbim(void)
         },
         { &hf_mbim_nrtc_app_info_period,
             { "Period", "mbim.control.nrtc_app_info.period",
-               FT_UINT16, BASE_DEC|BASE_UNIT_STRING, &units_milliseconds, 0,
+               FT_UINT16, BASE_DEC|BASE_UNIT_STRING, UNS(&units_milliseconds), 0,
               NULL, HFILL }
         },
         { &hf_mbim_nrtc_app_info_duration,
             { "Duration", "mbim.control.nrtc_app_info.duration",
-               FT_UINT16, BASE_DEC|BASE_UNIT_STRING, &units_milliseconds, 0,
+               FT_UINT16, BASE_DEC|BASE_UNIT_STRING, UNS(&units_milliseconds), 0,
               NULL, HFILL }
         },
         { &hf_mbim_nrtcws_config_mode,
@@ -9930,22 +13265,22 @@ proto_register_mbim(void)
         },
         { &hf_mbim_nrtcws_info_wlan_safe_rx_min,
             { "WLAN Safe Rx Min", "mbim.control.nrtcws_info.wlan_safe_rx_min",
-               FT_UINT16, BASE_DEC|BASE_UNIT_STRING, &units_mhz, 0,
+               FT_UINT16, BASE_DEC|BASE_UNIT_STRING, UNS(&units_mhz), 0,
               NULL, HFILL }
         },
         { &hf_mbim_nrtcws_info_wlan_safe_rx_max,
             { "WLAN Safe Rx Max", "mbim.control.nrtcws_info.wlan_safe_rx_max",
-               FT_UINT16, BASE_DEC|BASE_UNIT_STRING, &units_mhz, 0,
+               FT_UINT16, BASE_DEC|BASE_UNIT_STRING, UNS(&units_mhz), 0,
               NULL, HFILL }
         },
         { &hf_mbim_nrtcws_info_bt_safe_rx_min,
             { "BT Safe Rx Min", "mbim.control.nrtcws_info.bt_safe_rx_min",
-               FT_UINT16, BASE_DEC|BASE_UNIT_STRING, &units_mhz, 0,
+               FT_UINT16, BASE_DEC|BASE_UNIT_STRING, UNS(&units_mhz), 0,
               NULL, HFILL }
         },
         { &hf_mbim_nrtcws_info_bt_safe_rx_max,
             { "BT Safe Rx Max", "mbim.control.nrtcws_info.bt_safe_rx_max",
-               FT_UINT16, BASE_DEC|BASE_UNIT_STRING, &units_mhz, 0,
+               FT_UINT16, BASE_DEC|BASE_UNIT_STRING, UNS(&units_mhz), 0,
               NULL, HFILL }
         },
         { &hf_mbim_nrtcws_info_lte_sps_period,
@@ -10130,7 +13465,7 @@ proto_register_mbim(void)
         },
         { &hf_mbim_atds_projection_table_bar5min,
             { "Bar5 Min", "mbim.control.atds_projection_table.bar5min",
-               FT_INT32, BASE_DEC|BASE_UNIT_STRING, &units_dbm, 0,
+               FT_INT32, BASE_DEC|BASE_UNIT_STRING, UNS(&units_dbm), 0,
               NULL, HFILL }
         },
         { &hf_mbim_atds_projection_table_a5,
@@ -10145,7 +13480,7 @@ proto_register_mbim(void)
         },
         { &hf_mbim_atds_projection_table_bar4min,
             { "Bar4 Min", "mbim.control.atds_projection_table.bar4min",
-               FT_INT32, BASE_DEC|BASE_UNIT_STRING, &units_dbm, 0,
+               FT_INT32, BASE_DEC|BASE_UNIT_STRING, UNS(&units_dbm), 0,
               NULL, HFILL }
         },
         { &hf_mbim_atds_projection_table_a4,
@@ -10160,7 +13495,7 @@ proto_register_mbim(void)
         },
         { &hf_mbim_atds_projection_table_bar3min,
             { "Bar3 Min", "mbim.control.atds_projection_table.bar3min",
-               FT_INT32, BASE_DEC|BASE_UNIT_STRING, &units_dbm, 0,
+               FT_INT32, BASE_DEC|BASE_UNIT_STRING, UNS(&units_dbm), 0,
               NULL, HFILL }
         },
         { &hf_mbim_atds_projection_table_a3,
@@ -10175,7 +13510,7 @@ proto_register_mbim(void)
         },
         { &hf_mbim_atds_projection_table_bar2min,
             { "Bar2 Min", "mbim.control.atds_projection_table.bar2min",
-               FT_INT32, BASE_DEC|BASE_UNIT_STRING, &units_dbm, 0,
+               FT_INT32, BASE_DEC|BASE_UNIT_STRING, UNS(&units_dbm), 0,
               NULL, HFILL }
         },
         { &hf_mbim_atds_projection_table_a2,
@@ -10190,7 +13525,7 @@ proto_register_mbim(void)
         },
         { &hf_mbim_atds_projection_table_bar1min,
             { "Bar1 Min", "mbim.control.atds_projection_table.bar1min",
-               FT_INT32, BASE_DEC|BASE_UNIT_STRING, &units_dbm, 0,
+               FT_INT32, BASE_DEC|BASE_UNIT_STRING, UNS(&units_dbm), 0,
               NULL, HFILL }
         },
         { &hf_mbim_atds_projection_table_a1,
@@ -10205,7 +13540,7 @@ proto_register_mbim(void)
         },
         { &hf_mbim_atds_projection_table_bar0min,
             { "Bar0 Min", "mbim.control.atds_projection_table.bar0min",
-               FT_INT32, BASE_DEC|BASE_UNIT_STRING, &units_dbm, 0,
+               FT_INT32, BASE_DEC|BASE_UNIT_STRING, UNS(&units_dbm), 0,
               NULL, HFILL }
         },
         { &hf_mbim_atds_projection_table_a0,
@@ -10448,6 +13783,101 @@ proto_register_mbim(void)
                FT_UINT64, BASE_HEX, NULL, 0,
               NULL, HFILL }
         },
+        { &hf_mbim_ms_set_lte_attach_operation,
+            { "Operation", "mbim.control.set_lte_attach.operation",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_set_lte_attach_operations_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_count,
+            { "Context Count", "mbim.control.ms_lte_attach_context.count",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_offset,
+            { "Context Offset", "mbim.control.ms_lte_attach_context.offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_size,
+            { "Context Size", "mbim.control.ms_lte_attach_context.size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_ip_type,
+            { "IP Type", "mbim.control.ms_lte_attach_context.ip_type",
+               FT_UINT32, BASE_DEC, VALS(mbim_context_ip_type_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_roaming,
+            { "Roaming", "mbim.control.ms_lte_attach_context.roaming",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_context_roaming_control_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_source,
+            { "Source", "mbim.control.ms_lte_attach_context.source",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_context_source_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_access_string,
+            { "Access String", "mbim.control.ms_lte_attach_context.access_string",
+               FT_STRING, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_access_string_offset,
+            { "Access String Offset", "mbim.control.ms_lte_attach_context.access_string_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_access_string_size,
+            { "Access String Size", "mbim.control.ms_lte_attach_context.access_string_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_user_name,
+            { "User Name", "mbim.control.ms_lte_attach_context.user_name",
+               FT_STRING, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_user_name_offset,
+            { "User Name Offset", "mbim.control.ms_lte_attach_context.user_name_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_user_name_size,
+            { "User Name Size", "mbim.control.ms_lte_attach_context.user_name_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_password,
+            { "Password", "mbim.control.ms_lte_attach_context.password",
+               FT_STRING, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_password_offset,
+            { "Password Offset", "mbim.control.ms_lte_attach_context.password_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_password_size,
+            { "Password Size", "mbim.control.ms_lte_attach_context.password_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_compression,
+            { "Compression", "mbim.control.ms_lte_attach_context.compression",
+               FT_UINT32, BASE_DEC, VALS(mbim_compression_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_context_auth_protocol,
+            { "Auth Protocol", "mbim.control.ms_lte_attach_context.auth_protocol",
+               FT_UINT32, BASE_DEC, VALS(mbim_auth_protocol_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_lte_attach_state,
+            { "Auth Protocol", "mbim.control.ms_lte_attach.state",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_lte_attach_state_vals), 0,
+              NULL, HFILL }
+        },
         { &hf_mbim_ms_device_slot_mapping_info_map_count,
             { "Map Count", "mbim.control.ms_device_slot_mapping_info.map_count",
                FT_UINT32, BASE_DEC, NULL, 0,
@@ -10483,6 +13913,551 @@ proto_register_mbim(void)
                FT_UINT32, BASE_DEC, VALS(mbim_ms_uiccslot_state_vals), 0,
               NULL, HFILL }
         },
+        { &hf_mbim_base_station_max_gsm_count,
+            { "Max GSM Count", "mbim.control.base_station.max_gsm_count",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_max_umts_count,
+            { "Max UMTS Count", "mbim.control.base_station.max_umts_count",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_max_td_scdma_count,
+            { "Max TD-SCDMA Count", "mbim.control.base_station.max_td_scdma_count",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_max_lte_count,
+            { "Max LTE Count", "mbim.control.base_station.max_lte_count",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_max_cdma_count,
+            { "Max CDMA Count", "mbim.control.base_station.max_cdma_count",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_max_nr_count,
+            { "Max NR Count", "mbim.control.base_station.max_nr_count",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_provider_id_offset,
+            { "Provider Id Offset", "mbim.control.base_station.provider_id_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_provider_id_size,
+            { "Provider Id Size", "mbim.control.base_station.provider_id_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_location_area_code,
+            { "Location Area Code", "mbim.control.base_station.location_area_code",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_cell_id,
+            { "Cell Id", "mbim.control.base_station.cell_id",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_timing_advance,
+            { "Timing Advance", "mbim.control.base_station.provider_timing_advance",
+               FT_UINT64, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_arfcn,
+            { "ARFCN", "mbim.control.base_station.arfcn",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_base_station_id,
+            { "Base Station Id", "mbim.control.base_station.base_station_id",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_rx_level,
+            { "Rx Level", "mbim.control.base_station.rx_level",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_provider_id,
+            { "Provider Id", "mbim.control.base_station.provider_id",
+               FT_STRING, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_frequency_info_ul,
+            { "Frequency Info Ul", "mbim.control.base_station.frequency_info_ul",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_frequency_info_dl,
+            { "Frequency Info Dl", "mbim.control.base_station.frequency_info_dl",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_frequency_info_nt,
+            { "Frequency Info Nt", "mbim.control.base_station.frequency_info_nt",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_uarfcn,
+            { "UARFCN", "mbim.control.base_station.uarfcn",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_primary_scrambling_code,
+            { "Primary Scrambling Code", "mbim.control.base_station.primary_scrambling_code",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_ecno,
+            { "EcNo", "mbim.control.base_station.ecno",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_rscp,
+            { "RSCP", "mbim.control.base_station.rscp",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_path_loss,
+            { "Path Loss", "mbim.control.base_station.path_loss",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_call_parameter,
+            { "Call Parameter", "mbim.control.base_station.call_parameter",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_earfcn,
+            { "EARFCN", "mbim.control.base_station.earfcn",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_physical_cell_id,
+            { "Physical Cell Id", "mbim.control.base_station.physical_cell_id",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_tac,
+            { "TAC", "mbim.control.base_station.tac",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_rsrp,
+            { "RSRP", "mbim.control.base_station.rsrp",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_rsrq,
+            { "RSRQ", "mbim.control.base_station.rsrq",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_serving_cell_flag,
+            { "Serving Cell Flag", "mbim.control.ms_slot_info.serving_cell_flag",
+               FT_UINT32, BASE_DEC, VALS(mbim_base_station_serving_cell_flag_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_nid,
+            { "NID", "mbim.control.base_station.nid",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_sid,
+            { "SID", "mbim.control.base_station.sid",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_base_latitude,
+            { "Base Latitude", "mbim.control.base_station.base_latitude",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_base_longitude,
+            { "Base Longitude", "mbim.control.base_station.base_longitude",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_ref_pn,
+            { "Ref PN", "mbim.control.base_station.ref_pn",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_gps_seconds,
+            { "GPS Seconds", "mbim.control.base_station.gps_seconds",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_pilot_strength,
+            { "Pilot Strength", "mbim.control.base_station.pilot_strength",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_nci,
+            { "NCI", "mbim.control.base_station.nci",
+               FT_UINT64, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_sinr,
+            { "SINR", "mbim.control.base_station.sinr",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_cell_id_offset,
+            { "Cell Id Offset", "mbim.control.base_station.cell_id_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_cell_id_size,
+            { "Cell Id Size", "mbim.control.base_station.cell_id_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_cell_id_string,
+            { "Cell Id", "mbim.control.ms_app_info.cell_id",
+               FT_STRING, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_system_type,
+            { "System Type", "mbim.control.base_station.system_type",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_system_sub_type,
+            { "System Sub Type", "mbim.control.base_station.system_sub_type",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_gsm_serving_cell_offset,
+            { "GSM Serving Cell Offset", "mbim.control.base_station.gsm_serving_cell_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_gsm_serving_cell_size,
+            { "GSM Serving Cell size", "mbim.control.base_station.gsm_serving_cell_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_umts_serving_cell_offset,
+            { "UMTS Serving Cell Offset", "mbim.control.base_station.umts_serving_cell_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_umts_serving_cell_size,
+            { "UMTS Serving Cell Size", "mbim.control.base_station.umts_serving_cell_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_td_scdma_serving_cell_offset,
+            { "TD-SCDMA Serving Cell Offset", "mbim.control.base_station.td_scdma_serving_cell_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_td_scdma_serving_cell_size,
+            { "TD-SCDMA Serving Cell Size", "mbim.control.base_station.td_scdma_serving_cell_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_lte_serving_cell_offset,
+            { "LTE Serving Cell Offset", "mbim.control.base_station.lte_serving_cell_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_lte_serving_cell_size,
+            { "LTE Serving Cell Size", "mbim.control.base_station.lte_serving_cell_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_gsm_nmr_offset,
+            { "GSM NMR Offset", "mbim.control.base_station.gsm_nmr_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_gsm_nmr_size,
+            { "GSM NMR Size", "mbim.control.base_station.gsm_nmr_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_umts_mrl_offset,
+            { "UMTS MRL Offset", "mbim.control.base_station.umts_mrl_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_umts_mrl_size,
+            { "UMTS MRL Size", "mbim.control.base_station.umts_mrl_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_td_scdma_mrl_offset,
+            { "TD-SCDMA MRL Offset", "mbim.control.base_station.td_scdma_mrl_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_td_scdma_mrl_size,
+            { "TD-SCDMA MRL Offset", "mbim.control.base_station.td_scdma_mrl_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_lte_mrl_offset,
+            { "LTE MRL Offset", "mbim.control.base_station.lte_mrl_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_lte_mrl_size,
+            { "LTE MRL Size", "mbim.control.base_station.lte_mrl_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_cdma_mrl_offset,
+            { "CDMA MRL Offset", "mbim.control.base_station.cdma_mrl_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_cdma_mrl_size,
+            { "CDMA MRL Size", "mbim.control.base_station.cdma_mrl_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_nr_serving_cell_offset,
+            { "NR Serving Cell Offset", "mbim.control.base_station.nr_serving_cell_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_nr_serving_cell_size,
+            { "NR Serving Cell Size", "mbim.control.base_station.nr_serving_cell_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_nr_neighbor_cells_offset,
+            { "NR Neighbor Cells Offset", "mbim.control.base_station.nr_neighbor_cells_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_nr_neighbor_cells_size,
+            { "NR Neighbor Cells Size", "mbim.control.base_station.nr_neighbor_cells_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_base_station_count,
+            { "Count", "mbim.control.base_station.count",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_version,
+            { "MBIM Version", "mbim.control.bcd_mbim_version",
+               FT_UINT16, BASE_CUSTOM, CF_FUNC(mbim_version_fmt), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_extended_version,
+            { "MBIM Extended Version", "mbim.control.bcd_mbim_extended_version",
+               FT_UINT16, BASE_CUSTOM, CF_FUNC(mbim_version_fmt), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_modem_config_config_status,
+            { "Config Status", "mbim.control.ms_modem_config.config_status",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_modem_config_status_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_registration_params_info_mico_mode,
+            { "Mico Mode", "mbim.control.ms_registration_params_info.mico_mode",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_mico_mode_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_registration_params_info_drx_params,
+            { "DRX Params", "mbim.control.ms_registration_params_info.drx_params",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_drx_params_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_registration_params_info_ladn_info,
+            { "LADN Info", "mbim.control.ms_registration_params_info.ladn_info",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_ladn_ind_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_registration_params_info_default_pdu_hint,
+            { "Default PDU Hint", "mbim.control.ms_registration_params_info.default_pdu_hint",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_default_pdu_hint_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_registration_params_info_re_register_if_needed,
+            { "Reregister If Needed", "mbim.control.ms_registration_params_info.re_register_if_needed",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_network_params_info_mico_indication,
+            { "MICO indication", "mbim.control.ms_network_params_info.mico_indication",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_mico_indication_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_network_params_info_drx_params,
+            { "DRX Params", "mbim.control.ms_network_params_info.drx_params",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_drx_params_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_wake_reason_wake_type,
+            { "Wake Type", "mbim.control.ms_wake_reason.wake_type",
+               FT_UINT32, BASE_DEC, VALS(hf_mbim_ms_wake_reason_wake_type_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_wake_reason_session_id,
+            { "Session ID", "mbim.control.ms_wake_reason.session_id",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_wake_reason_command_payload_offset,
+            { "Payload Offset", "mbim.control.ms_wake_reason.command_payload_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_wake_reason_command_payload_size,
+            { "Payload Size", "mbim.control.ms_wake_reason.command_payload_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_wake_reason_command_payload,
+            { "Payload", "mbim.control.ms_wake_reason.command_payload",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_wake_reason_packet_original_size,
+            { "Original Size", "mbim.control.ms_wake_reason.packet_original_size",
+                FT_UINT32, BASE_DEC, NULL, 0,
+                NULL, HFILL }
+        },
+        { &hf_mbim_ms_wake_reason_packet_saved_offset,
+            { "Saved Offset", "mbim.control.ms_wake_reason.packet_saved_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_wake_reason_packet_saved_size,
+            { "Saved Size", "mbim.control.ms_wake_reason.packet_saved_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_wake_reason_packet_saved_data,
+            { "Saved Data", "mbim.control.ms_wake_reason.packet_saved_data",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_slot_id,
+            { "Slot Id", "mbim.control.ms_dual_sim.slot_id",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_open_channel_app_id_size,
+            { "App Id Size", "mbim.control.ms_open_channel.app_id_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_open_channel_app_id_offset,
+            { "App Id Offset", "mbim.control.ms_open_channel.app_id_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_open_channel_select_p2_arg,
+            { "Select P2 Arg", "mbim.control.ms_open_channel.select_p2_arg",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_uicc_channel_group,
+            { "Channel Group", "mbim.control.ms_uicc.channel_group",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_open_channel_app_id,
+            { "App Id", "mbim.control.ms_open_channel.app_id",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_uicc_status,
+            { "Status", "mbim.control.ms_uicc.status",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_uicc_channel,
+            { "Channel", "mbim.control.ms_uicc.channel",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_uicc_response_length,
+            { "Response Length", "mbim.control.ms_uicc.response_length",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_uicc_response_offset,
+            { "Response Offset", "mbim.control.ms_uicc.response_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_uicc_response,
+            { "Response", "mbim.control.ms_uicc.response",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_uicc_padding,
+            { "Response Padding", "mbim.control.ms_uicc.padding",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_apdu_secure_messaging,
+            { "Secure messaging", "mbim.control.ms_apdu.secure_messaging",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_apdu_secure_messaging_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_apdu_type,
+            { "Type", "mbim.control.ms_apdu.type",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_apdu_type_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_apdu_command_size,
+            { "Command Size", "mbim.control.ms_apdu.command_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_apdu_command_offset,
+            { "Command Offset", "mbim.control.ms_apdu.command_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_apdu_command,
+            { "Command", "mbim.control.ms_apdu.command",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_apdu_padding,
+            { "Command Padding", "mbim.control.ms_apdu.padding",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_terminal_capability_count,
+            { "Capability Count", "mbim.control.ms_terminal_capability.count",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_terminal_capability_offset,
+            { "Capability offset", "mbim.control.ms_terminal_capability.offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_terminal_capability_size,
+            { "Capability size", "mbim.control.ms_terminal_capability.size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_terminal_capability,
+            { "Capability", "mbim.control.ms_terminal_capability.capability",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_reset_pass_through_action,
+            { "Type", "mbim.control.ms_reset.pass_through_action",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_reset_pass_through_action_vals), 0,
+              NULL, HFILL }
+        },
         { &hf_mbim_ms_atr_info_atr_offset,
             { "ATR Offset", "mbim.control.ms_atr_info.atr_offset",
                FT_UINT32, BASE_DEC, NULL, 0,
@@ -10491,6 +14466,391 @@ proto_register_mbim(void)
         { &hf_mbim_ms_atr_info_atr_size,
             { "ATR Size", "mbim.control.ms_atr_info.atr_size",
                FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_info_app_type,
+            { "App Type", "mbim.control.ms_app_info.app_type",
+               FT_UINT32, BASE_DEC, VALS(mbim_ms_uicc_app_type_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_info_app_id_offset,
+            { "App ID Offset", "mbim.control.ms_app_info.app_id_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_info_app_id_size,
+            { "App ID Size", "mbim.control.ms_app_info.app_id_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_info_app_id,
+            { "App ID", "mbim.control.ms_app_info.app_id",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_info_app_name_offset,
+            { "App Name Offset", "mbim.control.ms_app_info.app_name_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_info_app_name_size,
+            { "App Name Size", "mbim.control.ms_app_info.app_name_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_info_app_name,
+            { "App Name", "mbim.control.ms_app_info.app_name",
+               FT_STRING, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_info_num_pins,
+            { "Num Pins", "mbim.control.ms_app_info.num_pins",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_info_pin_ref_offset,
+            { "Pin Ref Offset", "mbim.control.ms_app_info.pin_ref_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_info_pin_ref_size,
+            { "Pin Ref Size", "mbim.control.ms_app_info.pin_ref_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_info_pin_ref,
+            { "Pin Ref", "mbim.control.ms_app_info.pin_ref",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_list_version,
+            { "Version", "mbim.control.ms_app_list.version",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_list_app_count,
+            { "App Count", "mbim.control.ms_app_list.app_count",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_list_active_app_index,
+            { "Active App Index", "mbim.control.ms_app_list.active_app_index",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_list_size,
+            { "App List Size", "mbim.control.ms_app_list.app_list_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_list_app_info_offset,
+            { "App Info Offset", "mbim.control.ms_app_list.app_info_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_app_list_app_info_size,
+            { "App Info Size", "mbim.control.ms_app_list.app_info_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_file_path_version,
+            { "Version", "mbim.control.ms_file_path.version",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_file_path_app_id_offset,
+            { "App ID Offset", "mbim.control.ms_file_path.app_id_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_file_path_app_id_size,
+            { "App ID Size", "mbim.control.ms_file_path.app_id_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_file_path_file_path_offset,
+            { "File Path Offset", "mbim.control.ms_file_path.file_path_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_file_path_file_path_size,
+            { "File Path Size", "mbim.control.ms_file_path.file_path_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_file_path_app_id,
+            { "App ID", "mbim.control.ms_file_path.app_id",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_file_path_file_path,
+            { "File Path", "mbim.control.ms_file_path.file_path",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_file_status_version,
+            { "Version", "mbim.control.ms_file_status.version",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_file_status_status_word_1,
+            { "Status Word 1", "mbim.control.ms_file_status.status_word_1",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_file_status_status_word_2,
+            { "Status Word 2", "mbim.control.ms_file_status.status_word_2",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_file_status_file_accessibility,
+            { "File Accessibility", "mbim.control.ms_file_status.file_accessibility",
+               FT_UINT32, BASE_DEC, VALS(mbim_uicc_file_accessibility_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_file_status_file_type,
+            { "File Type", "mbim.control.ms_file_status.file_type",
+               FT_UINT32, BASE_DEC, VALS(mbim_uicc_file_type_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_file_status_file_structure,
+            { "File Structure", "mbim.control.ms_file_status.file_structure",
+               FT_UINT32, BASE_DEC, VALS(mbim_uicc_file_structure_vals), 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_file_status_item_count,
+            { "Item Count", "mbim.control.ms_file_status.item_count",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_file_status_size,
+            { "Size", "mbim.control.ms_file_status.size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_file_status_file_lock_status,
+            { "File Lock Status", "mbim.control.ms_file_status.file_lock_status",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_response_version,
+            { "Version", "mbim.control.ms_response.version",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_response_status_word_1,
+            { "Status Word 1", "mbim.control.ms_response.status_word_1",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_response_status_word_2,
+            { "Status Word 2", "mbim.control.ms_response.status_word_2",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_response_response_data_offset,
+            { "Data Offset", "mbim.control.ms_response.response_data_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_response_response_data_size,
+            { "Data Size", "mbim.control.ms_response.response_data_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_response_response_data,
+            { "Response Data", "mbim.control.ms_response.response_data",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_binary_version,
+            { "Version", "mbim.control.ms_access_binary.version",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_binary_app_id_offset,
+            { "App ID Offset", "mbim.control.ms_access_binary.app_id_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_binary_app_id_size,
+            { "App ID Size", "mbim.control.ms_access_binary.app_id_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_binary_file_path_offset,
+            { "File Path Offset", "mbim.control.ms_access_binary.file_path_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_binary_file_path_size,
+            { "File Path Size", "mbim.control.ms_access_binary.file_path_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_binary_file_offset,
+            { "File Offset", "mbim.control.ms_access_binary.file_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_binary_number_of_bytes,
+            { "Number of Bytes", "mbim.control.ms_access_binary.number_of_bytes",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_binary_local_pin_offset,
+            { "Local Pin Offset", "mbim.control.ms_access_binary.local_pin_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_binary_local_pin_size,
+            { "Local Pin Size", "mbim.control.ms_access_binary.local_pin_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_binary_binary_data_offset,
+            { "Binary Data Offset", "mbim.control.ms_access_binary.binary_data_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_binary_binary_data_size,
+            { "Binary Data Size", "mbim.control.ms_access_binary.binary_data_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_binary_app_id,
+            { "App ID", "mbim.control.ms_access_binary.app_id",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_binary_file_path,
+            { "File Path", "mbim.control.ms_access_binary.file_path",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_binary_local_pin,
+            { "Local Pin", "mbim.control.ms_access_binary.local_pin",
+               FT_STRING, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_binary_binary_data,
+            { "Binary Data", "mbim.control.ms_access_binary.binary_data",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_record_version,
+            { "Version", "mbim.control.ms_access_record.version",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_record_app_id_offset,
+            { "App ID Offset", "mbim.control.ms_access_record.app_id_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_record_app_id_size,
+            { "App ID Size", "mbim.control.ms_access_record.app_id_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_record_file_path_offset,
+            { "File Path Offset", "mbim.control.ms_access_record.file_path_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_record_file_path_size,
+            { "File Path Size", "mbim.control.ms_access_record.file_path_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_record_record_number,
+            { "Record Number", "mbim.control.ms_access_record.record_number",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_record_local_pin_offset,
+            { "Local Pin Offset", "mbim.control.ms_access_record.local_pin_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_record_local_pin_size,
+            { "Local Pin Size", "mbim.control.ms_access_record.local_pin_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_record_record_data_offset,
+            { "Record Data Offset", "mbim.control.ms_access_record.record_data_offset",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_record_record_data_size,
+            { "Record Data Size", "mbim.control.ms_access_record.record_data_size",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_record_app_id,
+            { "App ID", "mbim.control.ms_access_record.app_id",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_record_file_path,
+            { "File Path", "mbim.control.ms_access_record.file_path",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_record_local_pin,
+            { "Local Pin", "mbim.control.ms_access_record.local_pin",
+               FT_STRING, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_ms_access_record_record_data,
+            { "Record_Data", "mbim.control.ms_access_record.record_data",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_nitz_year,
+            { "Year", "mbim.control.nitz.year",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_nitz_month,
+            { "Month", "mbim.control.nitz.month",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_nitz_day,
+            { "Day", "mbim.control.nitz.day",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_nitz_hour,
+            { "Hour", "mbim.control.nitz.hour",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_nitz_minute,
+            { "Minute", "mbim.control.nitz.minute",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_nitz_second,
+            { "Second", "mbim.control.nitz.second",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_nitz_timezone_offset_minutes,
+            { "Timezone Offset Minutes", "mbim.control.nitz.timezone_offset_minutes",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_nitz_daylight_saving_time_offset_minutes,
+            { "Daylight Saving Time Offset Minutes", "mbim.control.nitz.daylight_saving_time_offset_minutes",
+               FT_UINT32, BASE_DEC, NULL, 0,
+              NULL, HFILL }
+        },
+        { &hf_mbim_nitz_data_class,
+            { "Data Class", "mbim.control.nitz.data_class",
+               FT_UINT32, BASE_HEX, NULL, 0,
               NULL, HFILL }
         },
         { &hf_mbim_fragmented_payload,
@@ -10683,6 +15043,11 @@ proto_register_mbim(void)
                FT_BYTES, BASE_NONE, NULL, 0,
               NULL, HFILL }
         },
+        { &hf_mbim_bulk_ndp_padding,
+            { "Padding", "mbim.bulk.ndp.padding",
+               FT_BYTES, BASE_NONE, NULL, 0,
+              NULL, HFILL }
+        },
         { &hf_mbim_bulk_ndp_nb_datagrams,
             { "Number Of Datagrams", "mbim.bulk.ndp.nb_datagrams",
                FT_UINT32, BASE_DEC, NULL, 0,
@@ -10780,7 +15145,7 @@ proto_register_mbim(void)
         }
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_mbim,
         &ett_mbim_msg_header,
         &ett_mbim_frag_header,
@@ -10863,17 +15228,27 @@ proto_register_mbim(void)
     prefs_register_enum_preference(mbim_module, "sms_pdu_format",
         "SMS PDU format",
         "Format used for SMS PDU decoding",
-        &mbim_sms_pdu_format, mbim_sms_pdu_format_vals, FALSE);
+        &mbim_sms_pdu_format, mbim_sms_pdu_format_vals, false);
+    prefs_register_enum_preference(mbim_module, "extended_version",
+        "Preferred MBIM Extended Version for decoding when MBIM_CID_VERSION not captured",
+        NULL,
+        &preferred_mbim_extended_version, preferred_mbim_extended_version_vals, false);
+    prefs_register_enum_preference(mbim_module, "uicc_apdu_dissector",
+        "Dissector used for UICC APDU decoding",
+        NULL,
+        &mbim_uicc_apdu_dissector, mbim_uicc_apdu_dissector_vals, false);
 }
 
 void
 proto_reg_handoff_mbim(void)
 {
-    static gboolean initialized = FALSE, mbim_control_decode_unknown_itf_prev = FALSE;
+    static bool initialized = false, mbim_control_decode_unknown_itf_prev = false;
 
     if (!initialized) {
         dissector_handle_t mbim_decode_as_handle = create_dissector_handle(dissect_mbim_decode_as, proto_mbim);
         bertlv_handle = find_dissector_add_dependency("gsm_sim.bertlv", proto_mbim);
+        gsm_sim_cmd_handle = find_dissector_add_dependency("gsm_sim.command", proto_mbim);
+        gsm_sim_rsp_handle = find_dissector_add_dependency("gsm_sim.response", proto_mbim);
         etsi_cat_handle = find_dissector_add_dependency("etsi_cat", proto_mbim);
         gsm_sms_handle = find_dissector_add_dependency("gsm_sms", proto_mbim);
         cdma_sms_handle = find_dissector_add_dependency("ansi_637_trans", proto_mbim);
@@ -10881,13 +15256,14 @@ proto_reg_handoff_mbim(void)
         eth_fcs_handle = find_dissector_add_dependency("eth_withfcs", proto_mbim);
         ip_handle = find_dissector_add_dependency("ip", proto_mbim);
         iso7816_atr_handle = find_dissector_add_dependency("iso7816.atr", proto_mbim);
+        iso7816_handle = find_dissector_add_dependency("iso7816", proto_mbim);
         data_handle = find_dissector("data");
         bulk_ndp_ctrl_handle = create_dissector_handle(dissect_mbim_bulk_ndp_ctrl, proto_mbim);
         heur_dissector_add("usb.bulk", dissect_mbim_bulk_heur, "MBIM USB bulk endpoint", "mbim_usb_bulk", proto_mbim, HEURISTIC_ENABLE);
         dissector_add_for_decode_as("usb.device", mbim_decode_as_handle);
         dissector_add_for_decode_as("usb.product", mbim_decode_as_handle);
         dissector_add_for_decode_as("usb.protocol", mbim_decode_as_handle);
-        initialized = TRUE;
+        initialized = true;
     }
     if (mbim_control_decode_unknown_itf != mbim_control_decode_unknown_itf_prev) {
         if (mbim_control_decode_unknown_itf) {

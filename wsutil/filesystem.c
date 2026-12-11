@@ -8,14 +8,15 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include <config.h>
+#include "config.h"
+#define WS_LOG_DOMAIN LOG_DOMAIN_WSUTIL
+
+#include "filesystem.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
-
-#include <glib.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -23,43 +24,49 @@
 #include <shlobj.h>
 #include <wsutil/unicode-utils.h>
 #else /* _WIN32 */
-#ifdef __APPLE__
+/* Unix-like enough for our purposes */
+#ifdef ENABLE_APPLICATION_BUNDLE
 #include <mach-o/dyld.h>
-#endif
-#ifdef __linux__
-#include <sys/utsname.h>
-#endif
+#endif /* ENABLE_APPLICATION_BUNDLE */
 #ifdef __FreeBSD__
 #include <sys/types.h>
 #include <sys/sysctl.h>
-#endif
+#endif /* __FreeBSD__ */
 #ifdef HAVE_DLGET
 #include <dlfcn.h>
-#endif
+#endif /* HAVE_DLGET */
 #include <pwd.h>
+#ifdef __HAIKU__
+#include <FindDirectory.h>
+#include <fs_info.h>
+#endif /* __HAIKU__ */
 #endif /* _WIN32 */
 
-#include "filesystem.h"
-#include <wsutil/report_message.h>
-#include <wsutil/privileges.h>
 #include <wsutil/file_util.h>
+#include <wsutil/privileges.h>
+#include <wsutil/report_message.h>
 #include <wsutil/utf8_entities.h>
+#include <ws_exit_codes.h>
 
-#include <wiretap/wtap.h>   /* for WTAP_ERR_SHORT_WRITE */
+#include "path_config.h"
 
 #define PROFILES_DIR    "profiles"
 #define PLUGINS_DIR_NAME    "plugins"
-#define PROFILES_INFO_NAME  "profile_files.txt"
+#define EXTCAP_DIR_NAME     "extcap"
 
-#define ENV_CONFIG_PATH_VAR  "WIRESHARK_CONFIG_DIR"
+static char *persconffile_dir;
+static char *datafile_dir;
+static char *persdatafile_dir;
+static char *persconfprofile;
+static char *doc_dir;
+static char *current_working_dir;
 
-char *persconffile_dir = NULL;
-char *datafile_dir = NULL;
-char *persdatafile_dir = NULL;
-char *persconfprofile = NULL;
+/* Directory from which the executable came. */
+static char *progfile_dir;
+static char *install_prefix;
 
-static gboolean do_store_persconffiles = FALSE;
-static GHashTable *profile_files = NULL;
+static bool do_store_persconffiles;
+static GHashTable *profile_files;
 
 /*
  * Given a pathname, return a pointer to the last pathname separator
@@ -104,7 +111,7 @@ get_basename(const char *path)
 {
     const char *filename;
 
-    g_assert(path != NULL);
+    ws_assert(path != NULL);
     filename = find_last_pathname_separator(path);
     if (filename == NULL) {
         /*
@@ -131,7 +138,7 @@ get_dirname(char *path)
 {
     char *separator;
 
-    g_assert(path != NULL);
+    ws_assert(path != NULL);
     separator = find_last_pathname_separator(path);
     if (separator == NULL) {
         /*
@@ -194,12 +201,22 @@ test_for_fifo(const char *path)
         return 0;
 }
 
-/*
- * Directory from which the executable came.
- */
-static char *progfile_dir;
+bool
+test_for_regular_file(const char *path)
+{
+    ws_statb64 statb;
 
-#ifdef __APPLE__
+    if (!path) {
+        return false;
+    }
+
+    if (ws_stat64(path, &statb) != 0)
+        return false;
+
+    return S_ISREG(statb.st_mode);
+}
+
+#ifdef ENABLE_APPLICATION_BUNDLE
 /*
  * Directory of the application bundle in which we're contained,
  * if we're contained in an application bundle.  Otherwise, NULL.
@@ -227,7 +244,7 @@ static char *progfile_dir;
  *
  *    Contains loadable bundles that extend the basic features of your
  *    application. You use this directory to include code modules that
- *    must be loaded into your applicationbs process space in order to
+ *    must be loaded into your application's process space in order to
  *    be used. You would not use this directory to store standalone
  *    executables.
  *
@@ -255,10 +272,14 @@ static char *appbundle_dir;
 #endif
 
 /*
- * TRUE if we're running from the build directory and we aren't running
+ * true if we're running from the build directory and we aren't running
  * with special privileges.
  */
-static gboolean running_in_build_directory_flag = FALSE;
+static bool running_in_build_directory_flag;
+
+#ifdef HAVE_MSYSTEM
+static bool running_in_posix_directory_flag;
+#endif
 
 #ifndef _WIN32
 /*
@@ -304,7 +325,7 @@ static gboolean running_in_build_directory_flag = FALSE;
  * So, on platforms where we know of a mechanism to get that path
  * (where getting that path doesn't involve argv[0], which is not
  * guaranteed to reflect the path to the binary), this routine
- * attempsts to use that platform's mechanism.  On other platforms,
+ * attempts to use that platform's mechanism.  On other platforms,
  * it just returns NULL.
  *
  * This is not guaranteed to return an absolute path; if it doesn't,
@@ -317,9 +338,9 @@ static gboolean running_in_build_directory_flag = FALSE;
  */
 #define xx_free free  /* hack so checkAPIs doesn't complain */
 static const char *
-get_executable_path(void)
+get_current_executable_path(void)
 {
-#if defined(__APPLE__)
+#if defined(ENABLE_APPLICATION_BUNDLE)
     static char *executable_path;
     uint32_t path_buf_size;
 
@@ -354,24 +375,11 @@ get_executable_path(void)
      * of the dynamic linker, and this will get a better answer on
      * those versions.
      *
-     * It only works on Linux 2.2 or later, so we just give up on
-     * earlier versions.
-     *
      * XXX - are there OS versions that support "exe" but not "self"?
      */
-    struct utsname name;
     static char executable_path[PATH_MAX + 1];
     ssize_t r;
 
-    if (uname(&name) == -1)
-        return NULL;
-    if (strncmp(name.release, "1.", 2) == 0)
-        return NULL; /* Linux 1.x */
-    if (strcmp(name.release, "2.0") == 0 ||
-        strncmp(name.release, "2.0.", 4) == 0 ||
-        strcmp(name.release, "2.1") == 0 ||
-        strncmp(name.release, "2.1.", 4) == 0)
-        return NULL; /* Linux 2.0.x or 2.1.x */
     if ((r = readlink("/proc/self/exe", executable_path, PATH_MAX)) == -1)
         return NULL;
     executable_path[r] = '\0';
@@ -463,26 +471,99 @@ get_executable_path(void)
 }
 #endif /* _WIN32 */
 
+/* Extcap executables are in their own subdirectory. This trims that off and
+ * reduces progfile_dir to the common program file directory. */
+static void trim_progfile_dir(const char* app_flavor_lower _U_)
+{
+    char *progfile_last_dir = find_last_pathname_separator(progfile_dir);
+
+#ifdef _WIN32
+    /*
+     * Check the flavor of our extcap subdirectory.
+     * XXX - Do we only need to do this on Windows, or on other platforms too?
+     */
+    if (progfile_last_dir && strncmp(progfile_last_dir + 1, app_flavor_lower, strlen(app_flavor_lower)) == 0) {
+        char* flavor_last_dir = find_last_pathname_separator(progfile_dir);
+        char flavor_sep = *flavor_last_dir;
+        *flavor_last_dir = '\0';
+
+        progfile_last_dir = find_last_pathname_separator(progfile_dir);
+
+        if (!(progfile_last_dir && strncmp(progfile_last_dir + 1, "extcap", sizeof("extcap")) == 0)) {
+            /*
+             * Not an extcap, restore the flavor separator (it might have been
+             * some other "wireshark" directory, especially on case insensitive
+             * filesystems.)
+             */
+            *flavor_last_dir = flavor_sep;
+            return;
+        }
+    } else
+#endif
+    if (! (progfile_last_dir && strncmp(progfile_last_dir + 1, "extcap", sizeof("extcap")) == 0)) {
+        /* Check for an unflavored extcap directory. */
+        return;
+    }
+
+    *progfile_last_dir = '\0';
+    char *extcap_progfile_dir = progfile_dir;
+    progfile_dir = g_strdup(extcap_progfile_dir);
+    g_free(extcap_progfile_dir);
+}
+
+#if !defined(_WIN32) || defined(HAVE_MSYSTEM)
+static char *
+trim_last_dir_from_path(const char *_path)
+{
+    char *path = ws_strdup(_path);
+    char *last_dir = find_last_pathname_separator(path);
+    if (last_dir) {
+        *last_dir = '\0';
+    }
+    return path;
+}
+#endif
+
+/*
+ * Construct the path name of a non-extcap Wireshark executable file,
+ * given the program name.  The executable name doesn't include ".exe";
+ * append it on Windows, so that callers don't have to worry about that.
+ *
+ * This presumes that all non-extcap executables are in the same directory.
+ *
+ * The returned file name was g_malloc()'d so it must be g_free()d when the
+ * caller is done with it.
+ */
+char *
+get_executable_path(const char *program_name)
+{
+    /*
+     * Fail if we don't know what directory contains the executables.
+     */
+    if (progfile_dir == NULL)
+        return NULL;
+
+#ifdef _WIN32
+    return ws_strdup_printf("%s\\%s.exe", progfile_dir, program_name);
+#else
+    return ws_strdup_printf("%s/%s", progfile_dir, program_name);
+#endif
+}
+
 /*
  * Get the pathname of the directory from which the executable came,
  * and save it for future use.  Returns NULL on success, and a
  * g_mallocated string containing an error on failure.
  */
-char *
-init_progfile_dir(
 #ifdef _WIN32
-    const char* arg0 _U_
-#else
-    const char* arg0
-#endif
-)
+static char *
+configuration_init_w32(const char* app_flavor, const char* arg0 _U_)
 {
-#ifdef _WIN32
     TCHAR prog_pathname_w[_MAX_PATH+2];
     char *prog_pathname;
     DWORD error;
     TCHAR *msg_w;
-    guchar *msg;
+    char *msg;
     size_t msglen;
 
     /*
@@ -501,12 +582,27 @@ init_progfile_dir(
          */
         progfile_dir = g_path_get_dirname(prog_pathname);
         if (progfile_dir != NULL) {
-            return NULL;    /* we succeeded */
+            /* We succeeded. */
+            trim_progfile_dir(app_flavor);
+            /*
+             * Now try to figure out if we're running in a build directory.
+             * Look for the static ui library, which is built next to the
+             * executables but never installed.
+             */
+#ifdef HAVE_MSYSTEM
+            char *ui_lib = g_build_filename(progfile_dir, "libui.a", (char *)NULL);
+#else
+            char *ui_lib = g_build_filename(progfile_dir, "ui.lib", (char *)NULL);
+#endif /* HAVE_MSYSTEM */
+            if (file_exists(ui_lib)) {
+                running_in_build_directory_flag = true;
+            }
+            g_free(ui_lib);
         } else {
             /*
              * OK, no. What do we do now?
              */
-            return g_strdup_printf("No \\ in executable pathname \"%s\"",
+            return ws_strdup_printf("No \\ in executable pathname \"%s\"",
                 prog_pathname);
         }
     } else {
@@ -519,7 +615,7 @@ init_progfile_dir(
             /*
              * Gak.  We can't format the message.
              */
-            return g_strdup_printf("GetModuleFileName failed: %u (FormatMessage failed: %u)",
+            return ws_strdup_printf("GetModuleFileName failed: %lu (FormatMessage failed: %lu)",
                 error, GetLastError());
         }
         msg = utf_16to8(msg_w);
@@ -533,10 +629,37 @@ init_progfile_dir(
             msg[msglen - 1] = '\0';
             msg[msglen - 2] = '\0';
         }
-        return g_strdup_printf("GetModuleFileName failed: %s (%u)",
+        return ws_strdup_printf("GetModuleFileName failed: %s (%lu)",
             msg, error);
     }
-#else
+
+#ifdef HAVE_MSYSTEM
+    /*
+     * If we're not running in the build directory, we could either be running
+     * from the result of "ninja install" in the MSYS2 POSIX environment with
+     * a UN*X-like directory structure, or running from a NSIS install with a
+     * Windows-like directory structure. We already have the program_dir.
+     * If the program_dir ends with "bin" then assume we are running with a
+     * UN*X-like directory layout, and vice versa.
+     */
+    if (strcmp(get_basename(progfile_dir), "bin") == 0) {
+        running_in_posix_directory_flag = true;
+        install_prefix = trim_last_dir_from_path(progfile_dir);
+    }
+    else {
+        install_prefix = g_strdup(progfile_dir);
+        running_in_posix_directory_flag = false;
+    }
+#endif /* HAVE_MSYSTEM */
+
+    return NULL;
+}
+
+#else /* !_WIN32 */
+
+static char *
+configuration_init_posix(const char* app_flavor, const char* arg0)
+{
     const char *execname;
     char *prog_pathname;
     char *curdir;
@@ -548,8 +671,11 @@ init_progfile_dir(
     char *path;
     char *dir_end;
 
+    /* Hard-coded value used if we cannot obtain the path of the running executable. */
+    install_prefix = g_strdup(INSTALL_PREFIX);
+
     /*
-     * Check whether WIRESHARK_RUN_FROM_BUILD_DIRECTORY is set in the
+     * Check whether XXX_RUN_FROM_BUILD_DIRECTORY is set in the
      * environment; if so, set running_in_build_directory_flag if we
      * weren't started with special privileges.  (If we were started
      * with special privileges, it's not safe to allow the user to point
@@ -557,11 +683,15 @@ init_progfile_dir(
      * set, causes us to look for plugins and the like in the build
      * directory.)
      */
-    if (g_getenv("WIRESHARK_RUN_FROM_BUILD_DIRECTORY") != NULL
-        && !started_with_special_privs())
-        running_in_build_directory_flag = TRUE;
+    char* upper_app_flavor = g_ascii_strup(app_flavor, -1);
+    char *run_from_envar = g_strdup_printf("%s_RUN_FROM_BUILD_DIRECTORY", upper_app_flavor);
+    if (g_getenv(run_from_envar) != NULL && !started_with_special_privs()) {
+        running_in_build_directory_flag = true;
+    }
+    g_free(run_from_envar);
+    g_free(upper_app_flavor);
 
-    execname = get_executable_path();
+    execname = get_current_executable_path();
     if (execname == NULL) {
         /*
          * OK, guess based on argv[0].
@@ -596,20 +726,20 @@ init_progfile_dir(
              * We have no idea how big a buffer to
              * allocate for the current directory.
              */
-            return g_strdup_printf("pathconf failed: %s\n",
+            return ws_strdup_printf("pathconf failed: %s\n",
                 g_strerror(errno));
         }
-        curdir = (char *)g_malloc(path_max);
-        if (getcwd(curdir, path_max) == NULL) {
+        curdir = (char *)g_malloc((size_t)path_max);
+        if (getcwd(curdir, (size_t)path_max) == NULL) {
             /*
              * It failed - give up, and just stick
              * with DATA_DIR.
              */
             g_free(curdir);
-            return g_strdup_printf("getcwd failed: %s\n",
+            return ws_strdup_printf("getcwd failed: %s\n",
                 g_strerror(errno));
         }
-        path = g_strdup_printf("%s/%s", curdir, execname);
+        path = ws_strdup_printf("%s/%s", curdir, execname);
         g_free(curdir);
         prog_pathname = path;
     } else {
@@ -626,14 +756,14 @@ init_progfile_dir(
                 path_end = strchr(path_start, ':');
                 if (path_end == NULL)
                     path_end = path_start + strlen(path_start);
-                path_component_len = path_end - path_start;
+                path_component_len = (size_t)(path_end - path_start);
                 path_len = path_component_len + 1
                     + strlen(execname) + 1;
                 path = (char *)g_malloc(path_len);
                 memcpy(path, path_start, path_component_len);
                 path[path_component_len] = '\0';
-                g_strlcat(path, "/", path_len);
-                g_strlcat(path, execname, path_len);
+                (void) g_strlcat(path, "/", path_len);
+                (void) g_strlcat(path, execname, path_len);
                 if (access(path, X_OK) == 0) {
                     /*
                      * Found it!
@@ -655,7 +785,7 @@ init_progfile_dir(
                 /*
                  * Program not found in path.
                  */
-                return g_strdup_printf("\"%s\" not found in \"%s\"",
+                return ws_strdup_printf("\"%s\" not found in \"%s\"",
                     execname, pathstr);
             }
         } else {
@@ -666,6 +796,15 @@ init_progfile_dir(
             return g_strdup("PATH isn't set");
         }
     }
+
+#if defined(__HAIKU__)
+    char buffer[PATH_MAX + 1];
+
+    char *res = realpath(prog_pathname, buffer);
+    if (res != NULL) {
+        prog_pathname = g_strdup(buffer);
+    }
+#endif
 
     /*
      * OK, we have what we think is the pathname
@@ -694,15 +833,15 @@ init_progfile_dir(
                  * CMakeCache.txt file before assuming a CMake output dir.
                  */
                 if (strcmp(dir_end, "/run") == 0) {
-                    gchar *cmake_file;
-                    cmake_file = g_strdup_printf("%.*s/CMakeCache.txt",
+                    char *cmake_file;
+                    cmake_file = ws_strdup_printf("%.*s/CMakeCache.txt",
                                                  (int)(dir_end - prog_pathname),
                                                  prog_pathname);
                     if (file_exists(cmake_file))
-                        running_in_build_directory_flag = TRUE;
+                        running_in_build_directory_flag = true;
                     g_free(cmake_file);
                 }
-#ifdef __APPLE__
+#ifdef ENABLE_APPLICATION_BUNDLE
                 {
                     /*
                      * Scan up the path looking for a component
@@ -753,17 +892,45 @@ init_progfile_dir(
          * OK, we have the path we want.
          */
         progfile_dir = prog_pathname;
-        return NULL;
+        trim_progfile_dir(app_flavor);
     } else {
         /*
          * This "shouldn't happen"; we apparently
          * have no "/" in the pathname.
          * Just free up prog_pathname.
          */
-        retstr = g_strdup_printf("No / found in \"%s\"", prog_pathname);
+        retstr = ws_strdup_printf("No / found in \"%s\"", prog_pathname);
         g_free(prog_pathname);
         return retstr;
     }
+
+    /*
+     * We already have the program_dir. Find the installation prefix.
+     * This is one level up from the bin_dir. If the program_dir does
+     * not end with "bin" then assume we are running in the build directory
+     * and the "installation prefix" (staging directory) is the same as
+     * the program_dir.
+     */
+    g_free(install_prefix);
+    if (strcmp(get_basename(progfile_dir), "bin") == 0) {
+        install_prefix = trim_last_dir_from_path(progfile_dir);
+    }
+    else {
+        install_prefix = g_strdup(progfile_dir);
+        running_in_build_directory_flag = true;
+    }
+
+    return NULL;
+}
+#endif /* ?_WIN32 */
+
+char *
+configuration_init(const char* arg0, const char* app_flavor_lower)
+{
+#ifdef _WIN32
+    return configuration_init_w32(app_flavor_lower, arg0);
+#else
+    return configuration_init_posix(app_flavor_lower, arg0);
 #endif
 }
 
@@ -774,6 +941,33 @@ const char *
 get_progfile_dir(void)
 {
     return progfile_dir;
+}
+
+extern const char *
+get_current_working_dir(void)
+{
+    if (current_working_dir != NULL) {
+        return current_working_dir;
+    }
+
+    /*
+     * It's good to cache this because on Windows Microsoft cautions
+     * against using GetCurrentDirectory except early on, e.g. when
+     * parsing command line options.
+     */
+    current_working_dir = g_get_current_dir();
+    /*
+     * The above always returns something, with a fallback, e.g., on macOS
+     * if the program is run from Finder, of G_DIR_SEPARATOR_S.
+     * On Windows when run from a shortcut / taskbar it returns whatever
+     * the "run in" directory is on the shortcut, which is usually the
+     * directory where the program resides, which isn't that useful.
+     * Should we set it to the home directory on macOS or the
+     * "My Documents" folder on Windows in those cases,
+     * as we do in get_persdatafile_dir()? This isn't the default preference
+     * setting so perhaps caveat emptor is ok.
+     */
+    return current_working_dir;
 }
 
 /*
@@ -812,46 +1006,24 @@ get_progfile_dir(void)
  * example).
  */
 const char *
-get_datafile_dir(void)
+get_datafile_dir(const char* app_env_var_prefix)
 {
     if (datafile_dir != NULL)
         return datafile_dir;
 
-#ifdef _WIN32
-    /*
-     * Do we have the pathname of the program?  If so, assume we're
-     * running an installed version of the program.  If we fail,
-     * we don't change "datafile_dir", and thus end up using the
-     * default.
-     *
-     * XXX - does NSIS put the installation directory into
-     * "\HKEY_LOCAL_MACHINE\SOFTWARE\Wireshark\InstallDir"?
-     * If so, perhaps we should read that from the registry,
-     * instead.
-     */
-    if (progfile_dir != NULL) {
-        /*
-         * Yes, we do; use that.
-         */
-        datafile_dir = g_strdup(progfile_dir);
-    } else {
-        /*
-         * No, we don't.
-         * Fall back on the default installation directory.
-         */
-        datafile_dir = g_strdup("C:\\Program Files\\Wireshark\\");
-    }
-#else
-
-    if (g_getenv("WIRESHARK_DATA_DIR") && !started_with_special_privs()) {
+    char *data_dir_envar = g_strdup_printf("%s_DATA_DIR", app_env_var_prefix);
+    char* app_lower = g_ascii_strdown(app_env_var_prefix, -1);
+    if (g_getenv(data_dir_envar) && !started_with_special_privs()) {
         /*
          * The user specified a different directory for data files
          * and we aren't running with special privileges.
+         * Let {WIRESHARK,STRATOSHARK}_DATA_DIR take precedence.
          * XXX - We might be able to dispense with the priv check
          */
-        datafile_dir = g_strdup(g_getenv("WIRESHARK_DATA_DIR"));
+        datafile_dir = g_strdup(g_getenv(data_dir_envar));
     }
-#ifdef __APPLE__
+    /* You are in a maze of twisty little #ifdefs, all different. */
+#ifdef ENABLE_APPLICATION_BUNDLE
     /*
      * If we're running from an app bundle and weren't started
      * with special privileges, use the Contents/Resources/share/wireshark
@@ -862,30 +1034,132 @@ get_datafile_dir(void)
      * it; we don't need to call started_with_special_privs().)
      */
     else if (appbundle_dir != NULL) {
-        datafile_dir = g_strdup_printf("%s/Contents/Resources/share/wireshark",
-                                       appbundle_dir);
+        datafile_dir = ws_strdup_printf("%s/Contents/Resources/share/%s",
+                                        appbundle_dir, app_lower);
     }
 #endif
+#if defined(_WIN32)
+    else
+#if defined(HAVE_MSYSTEM)
+    if (!running_in_posix_directory_flag)
+#endif // HAVE_SYSTEM
+    {
+        /*
+         * Do we have the pathname of the program?  If so, assume we're
+         * running an installed version of the program.  If we fail,
+         * we don't change "datafile_dir", and thus end up using the
+         * default.
+         *
+         * XXX - does NSIS put the installation directory into
+         * "\HKEY_LOCAL_MACHINE\SOFTWARE\Wireshark\InstallDir"?
+         * If so, perhaps we should read that from the registry,
+         * instead.
+         */
+        if (progfile_dir != NULL && running_in_build_directory_flag) {
+            /*
+             * We're running from the build directory, where
+             * each application has its own share/<app> data
+             * subdirectory.
+             */
+            datafile_dir = g_build_filename(progfile_dir, "share", app_lower, (char *)NULL);
+        } else if (progfile_dir != NULL) {
+            /*
+             * Yes, we do; use that.
+             */
+            datafile_dir = g_strdup(progfile_dir);
+        } else {
+            /*
+             * No, we don't.
+             * Fall back on the default installation directory.
+             */
+            datafile_dir = g_strdup("C:\\Program Files\\Wireshark\\");
+        }
+    }
+#endif // _WIN32
+#if defined(HAVE_MSYSTEM) || !defined(_WIN32)
     else if (running_in_build_directory_flag && progfile_dir != NULL) {
         /*
          * We're (probably) being run from the build directory and
          * weren't started with special privileges.
          *
-         * (running_in_build_directory_flag is never set to TRUE
+         * (running_in_build_directory_flag is never set to true
          * if we're started with special privileges, so we need
          * only check it; we don't need to call started_with_special_privs().)
          *
-         * Data files (console.lua, radius/, etc.) are copied to the build
-         * directory during the build which also contains executables. A special
-         * exception is macOS (when built with an app bundle).
+         * Data files (dtds/, radius/, etc.) are copied to the share/<app>
+         * subdirectory of the build directory during the build. The
+         * build directory also contains executables, and is shared by
+         * all applications. A special exception is macOS (when built with
+         * an app bundle).
          */
-        datafile_dir = g_strdup(progfile_dir);
+        datafile_dir = g_build_filename(progfile_dir, "share", app_lower, (char *)NULL);
     } else {
-        datafile_dir = g_strdup(DATA_DIR);
+        if (g_path_is_absolute(DATA_DIR)) {
+            datafile_dir = g_build_filename(DATA_DIR, app_lower, (char *)NULL);
+        } else {
+            datafile_dir = g_build_filename(install_prefix, DATA_DIR, app_lower, (char *)NULL);
+        }
     }
-
-#endif
+#endif // HAVE_MSYSTEM || !_WIN32
+    g_free(app_lower);
+    g_free(data_dir_envar);
     return datafile_dir;
+}
+
+const char *
+get_doc_dir(const char* app_env_var_prefix _U_)
+{
+    if (doc_dir != NULL)
+        return doc_dir;
+
+    /* No environment variable for this. */
+    if (false) {
+        ;
+    }
+#ifdef ENABLE_APPLICATION_BUNDLE
+    /*
+     * If we're running from an app bundle and weren't started
+     * with special privileges, use the Contents/Resources/share/wireshark
+     * subdirectory of the app bundle.
+     *
+     * (appbundle_dir is not set to a non-null value if we're
+     * started with special privileges, so we need only check
+     * it; we don't need to call started_with_special_privs().)
+     */
+    else if (appbundle_dir != NULL) {
+        doc_dir = g_strdup(get_datafile_dir(app_env_var_prefix));
+    }
+#endif
+#if defined(_WIN32)
+    else
+#if defined(HAVE_MSYSTEM)
+    if (!running_in_posix_directory_flag)
+#endif // HAVE_MSYSTEM
+    {
+        if (progfile_dir != NULL) {
+            doc_dir = g_strdup(progfile_dir);
+        } else {
+            /* Fall back on the default installation directory. */
+            doc_dir = g_strdup("C:\\Program Files\\Wireshark\\");
+        }
+    }
+#endif // _WIN32
+#if defined(HAVE_MSYSTEM) || !defined(_WIN32)
+    else if (running_in_build_directory_flag && progfile_dir != NULL) {
+        /*
+         * We're (probably) being run from the build directory and
+         * weren't started with special privileges.
+         */
+        doc_dir = g_strdup(progfile_dir);
+    } else {
+        if (g_path_is_absolute(DOC_DIR)) {
+            doc_dir = g_strdup(DOC_DIR);
+        } else {
+            doc_dir = g_build_filename(install_prefix, DOC_DIR, (char *)NULL);
+        }
+    }
+#endif // HAVE_MSYSTEM || !_WIN32
+    return doc_dir;
 }
 
 /*
@@ -910,94 +1184,85 @@ get_datafile_dir(void)
  *    otherwise, we use the PLUGIN_DIR value supplied by the
  *    configure script.
  */
-static char *plugin_dir = NULL;
-static char *plugin_dir_with_version = NULL;
-static char *plugin_pers_dir = NULL;
-static char *plugin_pers_dir_with_version = NULL;
+static char *plugin_dir;
+static char *plugin_dir_with_version;
+static char *plugin_pers_dir;
+static char *plugin_pers_dir_with_version;
+static char *extcap_pers_dir;
 
 static void
-init_plugin_dir(void)
+init_plugin_dir(const char* app_env_var_prefix)
 {
-#if defined(HAVE_PLUGINS) || defined(HAVE_LUA)
-#ifdef _WIN32
-    /*
-     * On Windows, the data file directory is the installation
-     * directory; the plugins are stored under it.
-     *
-     * Assume we're running the installed version of Wireshark;
-     * on Windows, the data file directory is the directory
-     * in which the Wireshark binary resides.
-     */
-    plugin_dir = g_build_filename(get_datafile_dir(), "plugins", (gchar *)NULL);
-
-    /*
-     * Make sure that pathname refers to a directory.
-     */
-    if (test_for_directory(plugin_dir) != EISDIR) {
+    char* plugin_dir_envar = g_strdup_printf("%s_PLUGIN_DIR", app_env_var_prefix);
+    char* app_lower = g_ascii_strdown(app_env_var_prefix, -1);
+    if (g_getenv(plugin_dir_envar) && !started_with_special_privs()) {
         /*
-         * Either it doesn't refer to a directory or it
-         * refers to something that doesn't exist.
-         *
-         * Assume that means we're running a version of
-         * Wireshark we've built in a build directory,
-         * in which case {datafile dir}\plugins is the
-         * top-level plugins source directory, and use
-         * that directory and set the "we're running in
-         * a build directory" flag, so the plugin
-         * scanner will check all subdirectories of that
-         * directory for plugins.
+         * The user specified a different directory for plugins
+         * and we aren't running with special privileges.
+         * Let {WIRESHARK,STRATOSHARK}_PLUGIN_DIR take precedence.
          */
-        g_free(plugin_dir);
-        plugin_dir = g_build_filename(get_datafile_dir(), "plugins", (gchar *)NULL);
-        running_in_build_directory_flag = TRUE;
+        plugin_dir = g_strdup(g_getenv(plugin_dir_envar));
     }
-#else
-    if (running_in_build_directory_flag) {
+
+#if defined(HAVE_PLUGINS) || defined(HAVE_LUA)
+#ifdef ENABLE_APPLICATION_BUNDLE
+    /*
+     * If we're running from an app bundle and weren't started
+     * with special privileges, use the Contents/PlugIns/wireshark
+     * subdirectory of the app bundle.
+     *
+     * (appbundle_dir is not set to a non-null value if we're
+     * started with special privileges, so we need only check
+     * it; we don't need to call started_with_special_privs().)
+     */
+    else if (appbundle_dir != NULL) {
+        plugin_dir = g_build_filename(appbundle_dir, "Contents/PlugIns",
+                                      app_lower, (char *)NULL);
+    }
+#endif // ENABLE_APPLICATION_BUNDLE
+    else if (running_in_build_directory_flag) {
         /*
          * We're (probably) being run from the build directory and
          * weren't started with special privileges, so we'll use
          * the "plugins" subdirectory of the directory where the program
          * we're running is (that's the build directory).
          */
-        plugin_dir = g_build_filename(get_progfile_dir(), "plugins", (gchar *)NULL);
-    } else {
-        if (g_getenv("WIRESHARK_PLUGIN_DIR") && !started_with_special_privs()) {
-            /*
-             * The user specified a different directory for plugins
-             * and we aren't running with special privileges.
-             */
-            plugin_dir = g_strdup(g_getenv("WIRESHARK_PLUGIN_DIR"));
-        }
-#ifdef __APPLE__
-        /*
-         * If we're running from an app bundle and weren't started
-         * with special privileges, use the Contents/PlugIns/wireshark
-         * subdirectory of the app bundle.
-         *
-         * (appbundle_dir is not set to a non-null value if we're
-         * started with special privileges, so we need only check
-         * it; we don't need to call started_with_special_privs().)
-         */
-        else if (appbundle_dir != NULL) {
-            plugin_dir = g_build_filename(appbundle_dir, "Contents/PlugIns/wireshark", (gchar *)NULL);
-        }
-#endif
-        else {
+        plugin_dir = g_build_filename(get_progfile_dir(), "plugins", app_lower, (char *)NULL);
+    }
+#if defined(_WIN32)
+    else
+#if defined(HAVE_MSYSTEM)
+    if (!running_in_posix_directory_flag)
+#endif // HAVE_MSYSTEM
+    {
+        plugin_dir = g_build_filename(get_progfile_dir(), "plugins", (char *)NULL);
+    }
+#endif // _WIN32
+#if defined(HAVE_MSYSTEM) || !defined(_WIN32)
+    else {
+        if (g_path_is_absolute(PLUGIN_DIR)) {
             plugin_dir = g_strdup(PLUGIN_DIR);
+        } else {
+            plugin_dir = g_build_filename(install_prefix, PLUGIN_DIR, (char *)NULL);
         }
     }
-#endif
+#endif /* defined(HAVE_MSYSTEM) || !defined(_WIN32) */
 #endif /* defined(HAVE_PLUGINS) || defined(HAVE_LUA) */
+    g_free(app_lower);
+    g_free(plugin_dir_envar);
 }
 
 static void
-init_plugin_pers_dir(void)
+init_plugin_pers_dir(const char* app_env_var_prefix _U_)
 {
 #if defined(HAVE_PLUGINS) || defined(HAVE_LUA)
-#ifdef _WIN32
-    plugin_pers_dir = get_persconffile_path(PLUGINS_DIR_NAME, FALSE);
+#if defined(_WIN32) || defined(__HAIKU__)
+    plugin_pers_dir = get_persconffile_path(PLUGINS_DIR_NAME, false, app_env_var_prefix);
 #else
-    plugin_pers_dir = g_build_filename(g_get_home_dir(), ".local/lib/wireshark/" PLUGINS_DIR_NAME, (gchar *)NULL);
+    char* app_lower = g_ascii_strdown(app_env_var_prefix, -1);
+    plugin_pers_dir = g_build_filename(g_get_home_dir(), ".local/lib",
+                                       app_lower, PLUGINS_DIR_NAME, (char *)NULL);
+    g_free(app_lower);
 #endif
 #endif /* defined(HAVE_PLUGINS) || defined(HAVE_LUA) */
 }
@@ -1006,39 +1271,39 @@ init_plugin_pers_dir(void)
  * Get the directory in which the plugins are stored.
  */
 const char *
-get_plugins_dir(void)
+get_plugins_dir(const char* app_env_var_prefix)
 {
     if (!plugin_dir)
-        init_plugin_dir();
+        init_plugin_dir(app_env_var_prefix);
     return plugin_dir;
 }
 
 const char *
-get_plugins_dir_with_version(void)
+get_plugins_dir_with_version(const char* app_env_var_prefix)
 {
     if (!plugin_dir)
-        init_plugin_dir();
+        init_plugin_dir(app_env_var_prefix);
     if (plugin_dir && !plugin_dir_with_version)
-        plugin_dir_with_version = g_build_filename(plugin_dir, PLUGIN_PATH_ID, (gchar *)NULL);
+        plugin_dir_with_version = g_build_filename(plugin_dir, PLUGIN_PATH_ID, (char *)NULL);
     return plugin_dir_with_version;
 }
 
 /* Get the personal plugin dir */
 const char *
-get_plugins_pers_dir(void)
+get_plugins_pers_dir(const char* app_env_var_prefix)
 {
     if (!plugin_pers_dir)
-        init_plugin_pers_dir();
+        init_plugin_pers_dir(app_env_var_prefix);
     return plugin_pers_dir;
 }
 
 const char *
-get_plugins_pers_dir_with_version(void)
+get_plugins_pers_dir_with_version(const char* app_env_var_prefix)
 {
     if (!plugin_pers_dir)
-        init_plugin_pers_dir();
+        init_plugin_pers_dir(app_env_var_prefix);
     if (plugin_pers_dir && !plugin_pers_dir_with_version)
-        plugin_pers_dir_with_version = g_build_filename(plugin_pers_dir, PLUGIN_PATH_ID, (gchar *)NULL);
+        plugin_pers_dir_with_version = g_build_filename(plugin_pers_dir, PLUGIN_PATH_ID, (char *)NULL);
     return plugin_pers_dir_with_version;
 }
 
@@ -1048,7 +1313,7 @@ get_plugins_pers_dir_with_version(void)
  * If the WIRESHARK_EXTCAP_DIR environment variable is set and we are not
  * running with special privileges, use that. Otherwise:
  *
- * On Windows, we use the "extcap" subdirectory of the datafile directory.
+ * On Windows, we use the "extcap" subdirectory of the program directory.
  *
  * On UN*X:
  *
@@ -1060,39 +1325,21 @@ get_plugins_pers_dir_with_version(void)
  *
  *    otherwise, we use the EXTCAP_DIR value supplied by CMake.
  */
-static char *extcap_dir = NULL;
+static char *extcap_dir;
 
-static void init_extcap_dir(void) {
-    if (g_getenv("WIRESHARK_EXTCAP_DIR") && !started_with_special_privs()) {
+static void
+init_extcap_dir(const char* app_env_var_prefix, const char* dir_extcap _U_)
+{
+    char *extcap_dir_envar = g_strdup_printf("%s_EXTCAP_DIR", app_env_var_prefix);
+    char* app_lower = g_ascii_strdown(app_env_var_prefix, -1);
+    if (g_getenv(extcap_dir_envar) && !started_with_special_privs()) {
         /*
          * The user specified a different directory for extcap hooks
          * and we aren't running with special privileges.
          */
-        extcap_dir = g_strdup(g_getenv("WIRESHARK_EXTCAP_DIR"));
+        extcap_dir = g_strdup(g_getenv(extcap_dir_envar));
     }
-#ifdef _WIN32
-    else {
-        /*
-         * On Windows, the data file directory is the installation
-         * directory; the extcap hooks are stored under it.
-         *
-         * Assume we're running the installed version of Wireshark;
-         * on Windows, the data file directory is the directory
-         * in which the Wireshark binary resides.
-         */
-        extcap_dir = g_build_filename(get_datafile_dir(), "extcap", (gchar *)NULL);
-    }
-#else
-    else if (running_in_build_directory_flag) {
-        /*
-         * We're (probably) being run from the build directory and
-         * weren't started with special privileges, so we'll use
-         * the "extcap hooks" subdirectory of the directory where the program
-         * we're running is (that's the build directory).
-         */
-        extcap_dir = g_build_filename(get_progfile_dir(), "extcap", (gchar *)NULL);
-    }
-#ifdef __APPLE__
+#ifdef ENABLE_APPLICATION_BUNDLE
     else if (appbundle_dir != NULL) {
         /*
          * If we're running from an app bundle and weren't started
@@ -1103,12 +1350,56 @@ static void init_extcap_dir(void) {
          * started with special privileges, so we need only check
          * it; we don't need to call started_with_special_privs().)
          */
-        extcap_dir = g_build_filename(appbundle_dir, "Contents/MacOS/extcap", (gchar *)NULL);
+        extcap_dir = g_build_filename(appbundle_dir, "Contents/MacOS/extcap", (char *)NULL);
     }
-#endif
+#endif // ENABLE_APPLICATION_BUNDLE
+    else if (running_in_build_directory_flag) {
+        /*
+         * We're (probably) being run from the build directory and
+         * weren't started with special privileges, so we'll use
+         * the "extcap hooks" subdirectory of the directory where the program
+         * we're running is (that's the build directory).
+         */
+        extcap_dir = g_build_filename(get_progfile_dir(), EXTCAP_DIR_NAME,
+            app_lower, (char *)NULL);
+    }
+#if defined(_WIN32)
+    else
+#if defined(HAVE_MSYSTEM)
+    if (!running_in_posix_directory_flag)
+#endif // HAVE_MSYSTEM
+    /*
+     * On Windows, extcap utilities are stored in "extcap/<program name>"
+     * in the build directory and in "extcap" in the installation
+     * directory.
+     */
+    {
+        extcap_dir = g_build_filename(get_progfile_dir(), EXTCAP_DIR_NAME,
+            (char *)NULL);
+    }
+#endif // defined(_WIN32)
+#if defined(HAVE_MSYSTEM) || !defined(_WIN32)
     else {
-        extcap_dir = g_strdup(EXTCAP_DIR);
+        if (g_path_is_absolute(EXTCAP_DIR))
+            extcap_dir = g_strdup(dir_extcap);
+        else
+            extcap_dir = g_build_filename(install_prefix, dir_extcap, (char*)NULL);
     }
+#endif /* defined(HAVE_MSYSTEM) || !defined(_WIN32) */
+    g_free(app_lower);
+    g_free(extcap_dir_envar);
+}
+
+static void
+init_extcap_pers_dir(const char* app_env_var_prefix)
+{
+#ifdef _WIN32
+    extcap_pers_dir = get_persconffile_path(EXTCAP_DIR_NAME, false, app_env_var_prefix);
+#else
+    char* app_lower = g_ascii_strdown(app_env_var_prefix, -1);
+    extcap_pers_dir = g_build_filename(g_get_home_dir(), ".local/lib",
+        app_lower, EXTCAP_DIR_NAME, (char *)NULL);
+    g_free(app_lower);
 #endif
 }
 
@@ -1117,18 +1408,27 @@ static void init_extcap_dir(void) {
  *
  */
 const char *
-get_extcap_dir(void)
+get_extcap_dir(const char* app_env_var_prefix, const char* dir_extcap)
 {
     if (!extcap_dir)
-        init_extcap_dir();
+        init_extcap_dir(app_env_var_prefix, dir_extcap);
     return extcap_dir;
+}
+
+/* Get the personal plugin dir */
+const char *
+get_extcap_pers_dir(const char* app_env_var_prefix)
+{
+    if (!extcap_pers_dir)
+        init_extcap_pers_dir(app_env_var_prefix);
+    return extcap_pers_dir;
 }
 
 /*
  * Get the flag indicating whether we're running from a build
  * directory.
  */
-gboolean
+bool
 running_in_build_directory(void)
 {
     return running_in_build_directory_flag;
@@ -1141,17 +1441,19 @@ running_in_build_directory(void)
  * configuration and data file directory.
  */
 const char *
-get_systemfile_dir(void)
+get_systemfile_dir(const char* app_env_var_prefix _U_)
 {
-#ifdef _WIN32
-    return get_datafile_dir();
+#if defined(_WIN32)
+    return get_datafile_dir(app_env_var_prefix);
+#elif defined(__HAIKU__)
+    return "/boot/system/settings/etc";
 #else
     return "/etc";
 #endif
 }
 
 void
-set_profile_name(const gchar *profilename)
+set_profile_name(const char *profilename)
 {
     g_free (persconfprofile);
 
@@ -1174,29 +1476,29 @@ get_profile_name(void)
     }
 }
 
-gboolean
+bool
 is_default_profile(void)
 {
-    return (!persconfprofile || strcmp(persconfprofile, DEFAULT_PROFILE) == 0) ? TRUE : FALSE;
+    return (!persconfprofile || strcmp(persconfprofile, DEFAULT_PROFILE) == 0) ? true : false;
 }
 
-gboolean
-has_global_profiles(void)
+bool
+has_global_profiles(const char* app_env_var_prefix)
 {
     WS_DIR *dir;
     WS_DIRENT *file;
-    gchar *global_dir = get_global_profiles_dir();
-    gchar *filename;
-    gboolean has_global = FALSE;
+    char *global_dir = get_global_profiles_dir(app_env_var_prefix);
+    char *filename;
+    bool has_global = false;
 
     if ((test_for_directory(global_dir) == EISDIR) &&
         ((dir = ws_dir_open(global_dir, 0, NULL)) != NULL))
     {
         while ((file = ws_dir_read_name(dir)) != NULL) {
-            filename = g_strdup_printf ("%s%s%s", global_dir, G_DIR_SEPARATOR_S,
+            filename = ws_strdup_printf ("%s%s%s", global_dir, G_DIR_SEPARATOR_S,
                             ws_dir_get_name(file));
             if (test_for_directory(filename) == EISDIR) {
-                has_global = TRUE;
+                has_global = true;
                 g_free (filename);
                 break;
             }
@@ -1209,12 +1511,21 @@ has_global_profiles(void)
 }
 
 void
-profile_store_persconffiles(gboolean store)
+profile_store_persconffiles(bool store)
 {
     if (store) {
         profile_files = g_hash_table_new (g_str_hash, g_str_equal);
     }
     do_store_persconffiles = store;
+}
+
+void
+profile_register_persconffile(const char *filename)
+{
+    if (do_store_persconffiles && !g_hash_table_lookup (profile_files, filename)) {
+        /* Store filenames so we know which filenames belongs to a configuration profile */
+        g_hash_table_insert (profile_files, g_strdup(filename), g_strdup(filename));
+    }
 }
 
 /*
@@ -1236,8 +1547,41 @@ profile_store_persconffiles(gboolean store)
  * XXX - what about stuff that shouldn't be shared between machines,
  * such as plugins in the form of shared loadable images?
  */
+#ifdef _WIN32
+/*
+ * If the program is in a PortableApps.com package, return the package's
+ * Data directory, which is where the PortableApps.com Launcher points
+ * WIRESHARK_APPDATA; otherwise return NULL. The programs are in
+ * App\<name>, next to App\AppInfo\appinfo.ini, which the PortableApps.com
+ * Format requires. The Data directory might not exist yet, if the launcher
+ * hasn't been run; it's created when something is saved there, like any
+ * other personal configuration directory.
+ */
+static char *
+get_portableapps_data_dir(void)
+{
+    const char *progfile = get_progfile_dir();
+    char *app_dir, *appinfo, *package_dir;
+    char *data_dir = NULL;
+
+    if (progfile == NULL)
+        return NULL;
+
+    app_dir = g_path_get_dirname(progfile);
+    appinfo = g_build_filename(app_dir, "AppInfo", "appinfo.ini", (char *)NULL);
+    if (g_ascii_strcasecmp(get_basename(app_dir), "App") == 0 && file_exists(appinfo)) {
+        package_dir = g_path_get_dirname(app_dir);
+        data_dir = g_build_filename(package_dir, "Data", (char *)NULL);
+        g_free(package_dir);
+    }
+    g_free(appinfo);
+    g_free(app_dir);
+    return data_dir;
+}
+#endif
+
 static const char *
-get_persconffile_dir_no_profile(void)
+get_persconffile_dir_no_profile(const char* app_env_var_prefix)
 {
     const char *env;
 
@@ -1248,19 +1592,38 @@ get_persconffile_dir_no_profile(void)
     /*
      * See if the user has selected an alternate environment.
      */
-    env = g_getenv(ENV_CONFIG_PATH_VAR);
+    char* config_dir_envar = g_strdup_printf("%s_CONFIG_DIR", app_env_var_prefix);
+    env = g_getenv(config_dir_envar);
+    g_free(config_dir_envar);
+    char* app_lower = g_ascii_strdown(app_env_var_prefix, -1);
+    char* app_proper = g_strdup(app_lower);
+    app_proper[0] = g_ascii_toupper(app_proper[0]);
+
 #ifdef _WIN32
     if (env == NULL) {
-        /* for backward compatibility */
+        /*
+         * The PortableApps.com Launcher sets this environment variable
+         * when it starts Wireshark.
+         */
         env = g_getenv("WIRESHARK_APPDATA");
     }
 #endif
     if (env != NULL) {
         persconffile_dir = g_strdup(env);
-        return persconffile_dir;
+        goto return_dir;
     }
 
-#ifdef _WIN32
+#if defined(_WIN32)
+    /*
+     * The launcher only starts Wireshark, but the command line tools
+     * in the package, such as TShark, should use the same directory
+     * when they're run directly. (#20095)
+     */
+    persconffile_dir = get_portableapps_data_dir();
+    if (persconffile_dir != NULL) {
+        goto return_dir;
+    }
+
     /*
      * Use %APPDATA% or %USERPROFILE%, so that configuration
      * files are stored in the user profile, rather than in
@@ -1272,10 +1635,10 @@ get_persconffile_dir_no_profile(void)
     env = g_getenv("APPDATA");
     if (env != NULL) {
         /*
-         * Concatenate %APPDATA% with "\Wireshark".
+         * Concatenate %APPDATA% with "\Wireshark" or "\Stratoshark".
          */
-        persconffile_dir = g_build_filename(env, "Wireshark", NULL);
-        return persconffile_dir;
+        persconffile_dir = g_build_filename(env, app_proper, NULL);
+        goto return_dir;
     }
 
     /*
@@ -1283,14 +1646,20 @@ get_persconffile_dir_no_profile(void)
      */
     env = g_getenv("USERPROFILE");
     if (env != NULL) {
-        persconffile_dir = g_build_filename(env, "Application Data", "Wireshark", NULL);
-        return persconffile_dir;
+        persconffile_dir = g_build_filename(env, "Application Data", app_proper, NULL);
+        goto return_dir;
     }
 
     /*
      * Give up and use "C:".
      */
-    persconffile_dir = g_build_filename("C:", "Wireshark", NULL);
+    persconffile_dir = g_build_filename("C:", app_proper, NULL);
+    goto return_dir;
+#elif defined(__HAIKU__)
+    char buffer[B_PATH_NAME_LENGTH+B_FILE_NAME_LENGTH];
+
+    find_directory(B_USER_SETTINGS_DIRECTORY, dev_for_path("/boot"), true, buffer, sizeof(buffer));
+    persconffile_dir = g_build_filename(buffer, app_lower, NULL);
     return persconffile_dir;
 #else
     char *xdg_path, *path;
@@ -1300,10 +1669,10 @@ get_persconffile_dir_no_profile(void)
     /*
      * Check if XDG_CONFIG_HOME/wireshark exists and is a directory.
      */
-    xdg_path = g_build_filename(g_get_user_config_dir(), "wireshark", NULL);
+    xdg_path = g_build_filename(g_get_user_config_dir(), app_lower, NULL);
     if (g_file_test(xdg_path, G_FILE_TEST_IS_DIR)) {
         persconffile_dir = xdg_path;
-        return persconffile_dir;
+        goto return_dir;
     }
 
     /*
@@ -1331,11 +1700,13 @@ get_persconffile_dir_no_profile(void)
             homedir = "/tmp";
         }
     }
-    path = g_build_filename(homedir, ".wireshark", NULL);
+    char *dotted_app = g_strdup_printf(".%s", app_lower);
+    path = g_build_filename(homedir, dotted_app, NULL);
+    g_free(dotted_app);
     if (g_file_test(path, G_FILE_TEST_IS_DIR)) {
         g_free(xdg_path);
         persconffile_dir = path;
-        return persconffile_dir;
+        goto return_dir;
     }
 
     /*
@@ -1344,8 +1715,12 @@ get_persconffile_dir_no_profile(void)
      */
     g_free(path);
     persconffile_dir = xdg_path;
-    return persconffile_dir;
 #endif
+return_dir:
+    //Clean up before exiting
+    g_free(app_lower);
+    g_free(app_proper);
+    return persconffile_dir;
 }
 
 void
@@ -1356,14 +1731,40 @@ set_persconffile_dir(const char *p)
 }
 
 char *
-get_profiles_dir(void)
+get_profiles_dir(const char* app_env_var_prefix)
 {
-    return g_strdup_printf ("%s%s%s", get_persconffile_dir_no_profile (),
+    return ws_strdup_printf ("%s%s%s", get_persconffile_dir_no_profile (app_env_var_prefix),
                     G_DIR_SEPARATOR_S, PROFILES_DIR);
 }
 
+static char *
+get_profiles_dir_with_trailing_sep(const char* app_env_var_prefix, bool is_global)
+{
+    /* We use this for prefix comparison so we always want the canonical
+     * directory separator (G_DIR_SEPARATOR_S). The second parameter in
+     * g_canonicalize_filename has to be an absolute path, or NULL (for
+     * current directory), though it's not used if the first parameter is
+     * an absolute path.
+     *
+     * We don't currently guarantee that get_datafile_dir and
+     * get_persconffile_dir_no_profile return canonicalized paths with the
+     * platform default directory separator or even absolute paths, but
+     * we might want to do so. Since they're not, we can't necessarily use
+     * them as the second parameter here with PROFILES_DIR as the first
+     * parameter, so we do this. Note that g_canonicalize_filename never
+     * returns a string with a trailing dir sep, so we have to add it
+     * separately anyway. */
+    char *canonical_conf_dir = g_canonicalize_filename(is_global ? get_datafile_dir(app_env_var_prefix) :
+                                        get_persconffile_dir_no_profile(app_env_var_prefix), NULL);
+
+    char *dir_with_sep = g_build_filename(canonical_conf_dir, PROFILES_DIR,
+                                        G_DIR_SEPARATOR_S, NULL);
+    g_free(canonical_conf_dir);
+    return dir_with_sep;
+}
+
 int
-create_profiles_dir(char **pf_dir_path_return)
+create_profiles_dir(const char* app_env_var_prefix, char **pf_dir_path_return)
 {
     char *pf_dir_path;
     ws_statb64 s_buf;
@@ -1371,7 +1772,7 @@ create_profiles_dir(char **pf_dir_path_return)
     /*
      * Create the "Default" personal configuration files directory, if necessary.
      */
-    if (create_persconffile_profile (NULL, pf_dir_path_return) == -1) {
+    if (create_persconffile_profile(app_env_var_prefix, NULL, pf_dir_path_return) == -1) {
         return -1;
     }
 
@@ -1379,7 +1780,7 @@ create_profiles_dir(char **pf_dir_path_return)
      * Check if profiles directory exists.
      * If not then create it.
      */
-    pf_dir_path = get_profiles_dir ();
+    pf_dir_path = get_profiles_dir(app_env_var_prefix);
     if (ws_stat64(pf_dir_path, &s_buf) != 0) {
         if (errno != ENOENT) {
             /* Some other problem; give up now. */
@@ -1402,98 +1803,204 @@ create_profiles_dir(char **pf_dir_path_return)
 }
 
 char *
-get_global_profiles_dir(void)
+get_global_profiles_dir(const char* app_env_var_prefix)
 {
-    return g_strdup_printf ("%s%s%s", get_datafile_dir(),
+    return ws_strdup_printf ("%s%s%s", get_datafile_dir(app_env_var_prefix),
                                G_DIR_SEPARATOR_S, PROFILES_DIR);
 }
 
 static char *
-get_persconffile_dir(const gchar *profilename)
+get_profile_dir_internal(const char* app_env_var_prefix, const char *profilename, bool is_global, bool *ok)
 {
-    char *persconffile_profile_dir = NULL, *profile_dir;
+    char *profile_dir = NULL, *profiles_dir;
 
+    if (ok) {
+        *ok = true;
+    }
     if (profilename && strlen(profilename) > 0 &&
         strcmp(profilename, DEFAULT_PROFILE) != 0) {
-      profile_dir = get_profiles_dir();
-      persconffile_profile_dir = g_strdup_printf ("%s%s%s", profile_dir,
-                              G_DIR_SEPARATOR_S, profilename);
-      g_free(profile_dir);
-    } else {
-      persconffile_profile_dir = g_strdup (get_persconffile_dir_no_profile ());
+        /* Test to make sure we haven't left the profiles directory sandbox.
+         * g_canonicalize_filename never returns a string with a trailing
+         * directory separator, so checking to see if it has as prefix the
+         * profiles directory _with_ the separator prevents, e.g., "." resolving
+         * to the profiles directory itself. */
+        profiles_dir = get_profiles_dir_with_trailing_sep(app_env_var_prefix, is_global);
+        profile_dir = g_canonicalize_filename(profilename, profiles_dir);
+        if (!g_str_has_prefix(profile_dir, profiles_dir)) {
+            /* Report this as invalid and provide the default directory as a
+             * fallback for callers that expect some result. */
+            if (ok) {
+                *ok = false;
+            }
+            g_free(profile_dir);
+            profile_dir = NULL;
+        }
+        g_free(profiles_dir);
     }
 
-    return persconffile_profile_dir;
-}
-
-char *
-get_profile_dir(const char *profilename, gboolean is_global)
-{
-    gchar *profile_dir;
-
-    if (is_global) {
-        if (profilename && strlen(profilename) > 0 &&
-            strcmp(profilename, DEFAULT_PROFILE) != 0)
-        {
-            gchar *global_path = get_global_profiles_dir();
-            profile_dir = g_build_filename(global_path, profilename, NULL);
-            g_free(global_path);
-        } else {
-            profile_dir = g_strdup(get_datafile_dir());
-        }
-    } else {
-        /*
-         * If we didn't supply a profile name, i.e. if profilename is
-         * null, get_persconffile_dir() returns the default profile.
-         */
-        profile_dir = get_persconffile_dir(profilename);
+    if (profile_dir == NULL) {
+        profile_dir = g_strdup(is_global ? get_datafile_dir(app_env_var_prefix) :
+                               get_persconffile_dir_no_profile(app_env_var_prefix));
     }
 
     return profile_dir;
 }
 
-gboolean
-profile_exists(const gchar *profilename, gboolean global)
+static char *
+get_persconffile_dir(const char* app_env_var_prefix, const char *profilename, bool *ok)
 {
-    gchar *path = NULL;
-    gboolean exists;
+    return get_profile_dir_internal(app_env_var_prefix, profilename, false, ok);
+}
+
+char *
+get_profile_dir(const char* app_env_var_prefix, const char *profilename, bool is_global)
+{
+    return get_profile_dir_internal(app_env_var_prefix, profilename, is_global, NULL);
+}
+
+bool
+profile_exists(const char* app_env_var_prefix, const char *profilename, bool global)
+{
+    char *path = NULL;
+    bool exists;
 
     /*
      * If we're looking up a global profile, we must have a
      * profile name.
      */
     if (global && !profilename)
-        return FALSE;
+        return false;
 
-    path = get_profile_dir(profilename, global);
-    exists = (test_for_directory(path) == EISDIR) ? TRUE : FALSE;
+    path = get_profile_dir_internal(app_env_var_prefix, profilename, global, &exists);
+    if (exists) {
+        exists = (test_for_directory(path) == EISDIR) ? true : false;
+    }
+    /* XXX - else a separate error message for "that's not a valid name?" */
 
     g_free(path);
     return exists;
 }
 
+char *
+profile_canonical_name(const char *profilename)
+{
+    if (!profilename)
+        return NULL;
+
+    /* Drop empty parts, e.g. from a trailing separator added by tab completion */
+    char **parts = g_strsplit_set(profilename, "/" G_DIR_SEPARATOR_S, -1);
+    GString *name = g_string_new(NULL);
+    bool valid = true;
+    for (char **part = parts; *part; part++) {
+        if (**part == '\0')
+            continue;
+        if (strcmp(*part, ".") == 0 || strcmp(*part, "..") == 0)
+            valid = false;
+        if (name->len > 0)
+            g_string_append_c(name, '/');
+        g_string_append(name, *part);
+    }
+    g_strfreev(parts);
+
+    if (!valid || name->len == 0) {
+        g_string_free(name, TRUE);
+        return NULL;
+    }
+    return g_string_free(name, FALSE);
+}
+
+bool
+copy_global_profile(const char* app_env_var_prefix, const char *profilename, char **err_info)
+{
+    char **parts = g_strsplit(profilename, "/", -1);
+    GString *name = g_string_new(NULL);
+    bool ok = true;
+
+    /* Copy the global parents without a personal profile as well, as their
+     * directories are created, and would hide the global parents */
+    for (char **part = parts; ok && *part; part++) {
+        if (name->len > 0)
+            g_string_append_c(name, '/');
+        g_string_append(name, *part);
+
+        if (profile_exists(app_env_var_prefix, name->str, false) ||
+            !profile_exists(app_env_var_prefix, name->str, true))
+            continue;
+
+        char *pf_dir_path, *pf_dir_path2, *pf_filename;
+        if (create_persconffile_profile(app_env_var_prefix, name->str, &pf_dir_path) == -1) {
+            *err_info = ws_strdup_printf("Can't create directory\n\"%s\":\n%s.",
+                    pf_dir_path, g_strerror(errno));
+            g_free(pf_dir_path);
+            ok = false;
+        } else if (copy_persconffile_profile(app_env_var_prefix, name->str, name->str, true,
+                    &pf_filename, &pf_dir_path, &pf_dir_path2) == -1) {
+            *err_info = ws_strdup_printf("Can't copy file \"%s\" in directory\n\"%s\" to\n\"%s\":\n%s.",
+                    pf_filename, pf_dir_path2, pf_dir_path, g_strerror(errno));
+            g_free(pf_filename);
+            g_free(pf_dir_path);
+            g_free(pf_dir_path2);
+            ok = false;
+        }
+    }
+
+    g_strfreev(parts);
+    g_string_free(name, TRUE);
+    return ok;
+}
+
+int
+set_profile_from_option(const char* app_env_var_prefix, const char *profilename, char **err_info)
+{
+    char *name = profile_canonical_name(profilename);
+    int exit_status = EXIT_SUCCESS;
+
+    if (name && profile_exists(app_env_var_prefix, name, false)) {
+        set_profile_name(name);
+    } else if (name && profile_exists(app_env_var_prefix, name, true)) {
+        if (copy_global_profile(app_env_var_prefix, name, err_info))
+            set_profile_name(name);
+        else
+            exit_status = WS_EXIT_INVALID_FILE;
+    } else {
+        *err_info = ws_strdup_printf("Configuration Profile \"%s\" does not exist", profilename);
+        exit_status = WS_EXIT_INVALID_OPTION;
+    }
+
+    g_free(name);
+    return exit_status;
+}
+
+/* Delete a profile directory, including sub-profiles. Symbolic links are
+ * removed, not followed. */
 static int
+// NOLINTNEXTLINE(misc-no-recursion)
 delete_directory (const char *directory, char **pf_dir_path_return)
 {
     WS_DIR *dir;
     WS_DIRENT *file;
-    gchar *filename;
+    char *filename;
     int ret = 0;
 
     if ((dir = ws_dir_open(directory, 0, NULL)) != NULL) {
         while ((file = ws_dir_read_name(dir)) != NULL) {
-            filename = g_strdup_printf ("%s%s%s", directory, G_DIR_SEPARATOR_S,
+            filename = ws_strdup_printf ("%s%s%s", directory, G_DIR_SEPARATOR_S,
                             ws_dir_get_name(file));
-            if (test_for_directory(filename) != EISDIR) {
+            if (g_file_test(filename, G_FILE_TEST_IS_SYMLINK) || test_for_directory(filename) != EISDIR) {
                 ret = ws_remove(filename);
-#if 0
             } else {
-                /* The user has manually created a directory in the profile directory */
-                /* I do not want to delete the directory recursively yet */
                 ret = delete_directory (filename, pf_dir_path_return);
-#endif
+                if (ret != 0) {
+                    /* The error path has already been returned */
+                    g_free (filename);
+                    break;
+                }
             }
             if (ret != 0) {
+                /* XXX - Should we always return the directory name? The message
+                 * boxes that the callers spawn expect the directory name, not
+                 * the filename that couldn't be removed.
+                 * reset_default_profile() always returns the directory name. */
                 *pf_dir_path_return = filename;
                 break;
             }
@@ -1509,26 +2016,69 @@ delete_directory (const char *directory, char **pf_dir_path_return)
     return ret;
 }
 
+/* Copy files from one directory to another. Does not recursively copy directories */
 static int
-reset_default_profile(char **pf_dir_path_return)
+copy_directory(const char *from_dir, const char *to_dir, char **pf_filename_return)
 {
-    char *profile_dir = get_persconffile_dir(NULL);
-    gchar *filename, *del_file;
+    int ret = 0;
+    char *from_file, *to_file;
+    const char *filename;
+    WS_DIR *dir;
+    WS_DIRENT *file;
+
+    if ((dir = ws_dir_open(from_dir, 0, NULL)) != NULL) {
+        while ((file = ws_dir_read_name(dir)) != NULL) {
+            filename = ws_dir_get_name(file);
+            from_file = ws_strdup_printf ("%s%s%s", from_dir, G_DIR_SEPARATOR_S, filename);
+            if (test_for_directory(from_file) != EISDIR) {
+                to_file =  ws_strdup_printf ("%s%s%s", to_dir, G_DIR_SEPARATOR_S, filename);
+                if (!copy_file_binary_mode(from_file, to_file)) {
+                    *pf_filename_return = g_strdup(filename);
+                    g_free (from_file);
+                    g_free (to_file);
+                    ret = -1;
+                    break;
+                }
+                g_free (to_file);
+#if 0
+            } else {
+                /* The user has manually created a directory in the profile
+                 * directory. Do not copy the directory recursively (yet?)
+                 *
+                 * Note that not copying directories prevents some unexpected
+                 * behavior if the from or to directory is the default path
+                 * (the personal configuration directory.)
+                 */
+#endif
+            }
+            g_free (from_file);
+        }
+        ws_dir_close(dir);
+    }
+
+    return ret;
+}
+
+static int
+reset_default_profile(const char* app_env_var_prefix, char **pf_dir_path_return)
+{
+    const char *profile_dir = get_persconffile_dir_no_profile(app_env_var_prefix);
+    char *filename, *del_file;
     GList *files, *file;
     int ret = 0;
 
     files = g_hash_table_get_keys(profile_files);
     file = g_list_first(files);
     while (file) {
-        filename = (gchar *)file->data;
-        del_file = g_strdup_printf("%s%s%s", profile_dir, G_DIR_SEPARATOR_S, filename);
+        filename = (char *)file->data;
+        del_file = ws_strdup_printf("%s%s%s", profile_dir, G_DIR_SEPARATOR_S, filename);
 
         if (file_exists(del_file)) {
             ret = ws_remove(del_file);
             if (ret != 0) {
-                *pf_dir_path_return = profile_dir;
+                *pf_dir_path_return = g_strdup(profile_dir);
                 g_free(del_file);
-                return ret;
+                break;
             }
         }
 
@@ -1537,21 +2087,33 @@ reset_default_profile(char **pf_dir_path_return)
     }
     g_list_free(files);
 
-    g_free(profile_dir);
-    return 0;
+    return ret;
 }
 
 int
-delete_persconffile_profile(const char *profilename, char **pf_dir_path_return)
+delete_persconffile_profile(const char* app_env_var_prefix, const char *profilename, char **pf_dir_path_return)
 {
-    if (strcmp(profilename, DEFAULT_PROFILE) == 0) {
-        return reset_default_profile(pf_dir_path_return);
+    bool ok;
+    if (!profilename || strcmp(profilename, DEFAULT_PROFILE) == 0) {
+        return reset_default_profile(app_env_var_prefix, pf_dir_path_return);
     }
 
-    char *profile_dir = get_persconffile_dir(profilename);
+    char *profile_dir = get_persconffile_dir(app_env_var_prefix, profilename, &ok);
+    if (!ok) {
+        *pf_dir_path_return = profile_dir;
+        errno = EINVAL;
+        return -1;
+    }
     int ret = 0;
 
-    if (test_for_directory (profile_dir) == EISDIR) {
+    if (g_file_test(profile_dir, G_FILE_TEST_IS_SYMLINK)) {
+        /* Remove only the link, not the folder it points to */
+        ret = ws_remove(profile_dir);
+        if (ret != 0) {
+            *pf_dir_path_return = profile_dir;
+            return ret;
+        }
+    } else if (test_for_directory (profile_dir) == EISDIR) {
         ret = delete_directory (profile_dir, pf_dir_path_return);
     }
 
@@ -1560,12 +2122,28 @@ delete_persconffile_profile(const char *profilename, char **pf_dir_path_return)
 }
 
 int
-rename_persconffile_profile(const char *fromname, const char *toname,
+rename_persconffile_profile(const char* app_env_var_prefix, const char *fromname, const char *toname,
                 char **pf_from_dir_path_return, char **pf_to_dir_path_return)
 {
-    char *from_dir = get_persconffile_dir(fromname);
-    char *to_dir = get_persconffile_dir(toname);
+    /* We don't need to check if these fail; if either from_dir or to_dir is
+     * the default profile directory (the personal configuration directory),
+     * then one of the following conditions must hold:
+     * 1. to_dir and from_dir are the same (both are persconffile_dir)
+     * 2. to_dir has from_dir as a path prefix (from is persconffile_dir)
+     * 3. to_dir exists and is not empty (to is persconffile_dir, from exists)
+     * 4. from_dir does not exist (to is persconffile_dir and from DNE.)
+     * ws_rename will definitely fail in conditions 2-4; condition 1 may,
+     * depending on the OS, either silently succeed as a a no-op or fail,
+     * but either way it's not a problem. (We could have some extra logging.)
+     */
+    char *from_dir = get_persconffile_dir(app_env_var_prefix, fromname, NULL);
+    char *to_dir = get_persconffile_dir(app_env_var_prefix, toname, NULL);
     int ret = 0;
+
+    /* Create the parent directory when moving a profile into a new parent */
+    char *to_parent = g_path_get_dirname(to_dir);
+    g_mkdir_with_parents(to_parent, 0755);
+    g_free(to_parent);
 
     ret = ws_rename (from_dir, to_dir);
     if (ret != 0) {
@@ -1588,7 +2166,7 @@ rename_persconffile_profile(const char *fromname, const char *toname,
  * return 0.
  */
 int
-create_persconffile_profile(const char *profilename, char **pf_dir_path_return)
+create_persconffile_profile(const char* app_env_var_prefix, const char *profilename, char **pf_dir_path_return)
 {
     char *pf_dir_path;
 #ifdef _WIN32
@@ -1598,17 +2176,24 @@ create_persconffile_profile(const char *profilename, char **pf_dir_path_return)
 #endif
     ws_statb64 s_buf;
     int ret;
+    bool ok;
 
     if (profilename) {
         /*
          * Create the personal profiles directory, if necessary.
          */
-        if (create_profiles_dir(pf_dir_path_return) == -1) {
+        if (create_profiles_dir(app_env_var_prefix, pf_dir_path_return) == -1) {
             return -1;
         }
     }
 
-    pf_dir_path = get_persconffile_dir(profilename);
+    pf_dir_path = get_persconffile_dir(app_env_var_prefix, profilename, &ok);
+    if (!ok) {
+        g_free(pf_dir_path);
+        *pf_dir_path_return = ws_strdup_printf("%s (invalid profile name)", profilename);
+        errno = EINVAL;
+        return -1;
+    }
     if (ws_stat64(pf_dir_path, &s_buf) != 0) {
         if (errno != ENOENT) {
             /* Some other problem; give up now. */
@@ -1657,7 +2242,7 @@ create_persconffile_profile(const char *profilename, char **pf_dir_path_return)
             }
         }
         g_free(pf_dir_path_copy);
-        ret = ws_mkdir(pf_dir_path, 0755);
+        ret = g_mkdir_with_parents(pf_dir_path, 0755);
 #else
         ret = g_mkdir_with_parents(pf_dir_path, 0755);
 #endif
@@ -1666,7 +2251,7 @@ create_persconffile_profile(const char *profilename, char **pf_dir_path_return)
          * Something with that pathname exists; if it's not
          * a directory, we'll get an error if we try to put
          * something in it, so we don't fail here, we wait
-         * for that attempt fo fail.
+         * for that attempt to fail.
          */
         ret = 0;
     }
@@ -1685,80 +2270,125 @@ allowed_profile_filenames(void)
 }
 
 int
-create_persconffile_dir(char **pf_dir_path_return)
+create_persconffile_dir(const char* app_env_var_prefix, char **pf_dir_path_return)
 {
-    return create_persconffile_profile(persconfprofile, pf_dir_path_return);
+    return create_persconffile_profile(app_env_var_prefix, persconfprofile, pf_dir_path_return);
 }
 
 int
-copy_persconffile_profile(const char *toname, const char *fromname, gboolean from_global,
+copy_persconffile_profile(const char* app_env_var_prefix, const char *toname, const char *fromname, bool from_global,
               char **pf_filename_return, char **pf_to_dir_path_return, char **pf_from_dir_path_return)
 {
-    gchar *from_dir;
-    gchar *to_dir = get_persconffile_dir(toname);
-    gchar *filename, *from_file, *to_file;
-    GList *files, *file;
+    int ret = 0;
+    bool from_ok, to_ok;
+    char *from_dir;
+    char *to_dir;
+    char *from_file, *to_file;
+    const char *filename;
+    GHashTableIter files;
+    void * file;
 
-    from_dir = get_profile_dir(fromname, from_global);
+    from_dir = get_profile_dir_internal(app_env_var_prefix, fromname, from_global, &from_ok);
+    to_dir = get_persconffile_dir(app_env_var_prefix, toname, &to_ok);
+    if (!from_ok) {
+        /* This shouldn't happen, because all the callers call
+         * profile_exists first or otherwise ensure that the
+         * first profile exists. */
+        *pf_filename_return = ws_strdup_printf("<invalid old profile name %s>", fromname);
+        ret = -1;
+        errno = EINVAL;
+    } else if (!to_ok) {
+        /* This shouldn't happen, because all the callers call
+         * create_persconffile_profile first. */
+        *pf_filename_return = ws_strdup_printf("<invalid new profile name %s>", toname);
+        ret = -1;
+        errno = EINVAL;
+    } else if (!profile_files || do_store_persconffiles) {
+        /* Either the profile_files hashtable does not exist yet
+         * (this is very early in startup) or we are still adding
+         * files to it. Just copy all the non-directories.
+         */
+        ret = copy_directory(from_dir, to_dir, pf_filename_return);
+    } else {
 
-    files = g_hash_table_get_keys(profile_files);
-    file = g_list_first(files);
-    while (file) {
-        filename = (gchar *)file->data;
-        from_file = g_strdup_printf ("%s%s%s", from_dir, G_DIR_SEPARATOR_S, filename);
-        to_file =  g_strdup_printf ("%s%s%s", to_dir, G_DIR_SEPARATOR_S, filename);
+        g_hash_table_iter_init(&files, profile_files);
+        while (g_hash_table_iter_next(&files, &file, NULL)) {
+            filename = (const char *)file;
+            from_file = ws_strdup_printf ("%s%s%s", from_dir, G_DIR_SEPARATOR_S, filename);
+            to_file = ws_strdup_printf ("%s%s%s", to_dir, G_DIR_SEPARATOR_S, filename);
 
-        if (file_exists(from_file) && !copy_file_binary_mode(from_file, to_file)) {
-            *pf_filename_return = g_strdup(filename);
-            *pf_to_dir_path_return = to_dir;
-            *pf_from_dir_path_return = from_dir;
-            g_free (from_file);
+            if (test_for_regular_file(from_file) && !copy_file_binary_mode(from_file, to_file)) {
+                *pf_filename_return = g_strdup(filename);
+                g_free (from_file);
+                g_free (to_file);
+                ret = -1;
+                break;
+            }
+
             g_free (to_file);
-            return -1;
+            g_free (from_file);
         }
-
-        g_free (from_file);
-        g_free (to_file);
-
-        file = g_list_next(file);
     }
 
-    g_list_free (files);
-    g_free (from_dir);
-    g_free (to_dir);
+    if (ret != 0) {
+        *pf_to_dir_path_return = to_dir;
+        *pf_from_dir_path_return = from_dir;
+    } else {
+        g_free (to_dir);
+        g_free (from_dir);
+    }
 
-    return 0;
+    return ret;
 }
 
 /*
  * Get the (default) directory in which personal data is stored.
  *
- * On Win32, this is the "My Documents" folder in the personal profile.
- * On UNIX this is simply the current directory.
+ * On Win32, this is the "Documents" folder in the personal profile.
+ * On UNIX this is simply the current directory, unless that's "/",
+ * which it will be, for example, when Wireshark is run from the
+ * Finder in macOS, in which case we use the user's home directory.
  */
-/* XXX - should this and the get_home_dir() be merged? */
 extern const char *
 get_persdatafile_dir(void)
 {
-#ifdef _WIN32
-    TCHAR tszPath[MAX_PATH];
-
     /* Return the cached value, if available */
     if (persdatafile_dir != NULL)
         return persdatafile_dir;
 
+#ifdef _WIN32
+    TCHAR tszPath[MAX_PATH];
+
     /*
-     * Hint: SHGetFolderPath is not available on MSVC 6 - without
-     * Platform SDK
+     * We should SHGetKnownFolderPath instead, but that appears to require
+     * a desktop session.
      */
-    if (SHGetSpecialFolderPath(NULL, tszPath, CSIDL_PERSONAL, FALSE)) {
+    if (SHGetSpecialFolderPath(NULL, tszPath, CSIDL_PERSONAL, false)) {
         persdatafile_dir = g_utf16_to_utf8(tszPath, -1, NULL, NULL, NULL);
         return persdatafile_dir;
     } else {
         return "";
     }
 #else
-    return "";
+    /*
+     * Get the current directory.
+     */
+    persdatafile_dir = g_get_current_dir();
+    if (persdatafile_dir == NULL) {
+      /* XXX - can this fail? */
+      /*
+       * g_get_home_dir() returns a const gchar *; g_strdup() it
+       * so that it's something that can be freed.
+       */
+      persdatafile_dir = g_strdup(g_get_home_dir());
+    } else if (strcmp(persdatafile_dir, "/") == 0) {
+        g_free(persdatafile_dir);
+        /*
+         * See above.
+         */
+        persdatafile_dir = g_strdup(g_get_home_dir());
+    }
+    return persdatafile_dir;
 #endif
 }
 
@@ -1769,67 +2399,11 @@ set_persdatafile_dir(const char *p)
     persdatafile_dir = g_strdup(p);
 }
 
-#ifdef _WIN32
-/*
- * Returns the user's home directory on Win32.
- */
-static const char *
-get_home_dir(void)
-{
-    static const char *home = NULL;
-    const char *homedrive, *homepath;
-    char *homestring;
-    char *lastsep;
-
-    /* Return the cached value, if available */
-    if (home)
-        return home;
-
-    /*
-     * XXX - should we use USERPROFILE anywhere in this process?
-     * Is there a chance that it might be set but one or more of
-     * HOMEDRIVE or HOMEPATH isn't set?
-     */
-    homedrive = g_getenv("HOMEDRIVE");
-    if (homedrive != NULL) {
-        homepath = g_getenv("HOMEPATH");
-        if (homepath != NULL) {
-            /*
-             * This is cached, so we don't need to worry about
-             * allocating multiple ones of them.
-             */
-            homestring = g_strdup_printf("%s%s", homedrive, homepath);
-
-            /*
-             * Trim off any trailing slash or backslash.
-             */
-            lastsep = find_last_pathname_separator(homestring);
-            if (lastsep != NULL && *(lastsep + 1) == '\0') {
-                /*
-                 * Last separator is the last character
-                 * in the string.  Nuke it.
-                 */
-                *lastsep = '\0';
-            }
-            home = homestring;
-        } else
-            home = homedrive;
-    } else {
-        /*
-         * Give up and use C:.
-         */
-        home = "C:";
-    }
-
-    return home;
-}
-#endif
-
 /*
  * Construct the path name of a personal configuration file, given the
  * file name.
  *
- * On Win32, if "for_writing" is FALSE, we check whether the file exists
+ * On Win32, if "for_writing" is false, we check whether the file exists
  * and, if not, construct a path name relative to the ".wireshark"
  * subdirectory of the user's home directory, and check whether that
  * exists; if it does, we return that, so that configuration files
@@ -1839,19 +2413,17 @@ get_home_dir(void)
  * caller is done with it.
  */
 char *
-get_persconffile_path(const char *filename, gboolean from_profile)
+get_persconffile_path(const char *filename, bool from_profile, const char* app_env_var_prefix)
 {
     char *path, *dir = NULL;
 
-    if (do_store_persconffiles && from_profile && !g_hash_table_lookup (profile_files, filename)) {
-        /* Store filenames so we know which filenames belongs to a configuration profile */
-        g_hash_table_insert (profile_files, g_strdup(filename), g_strdup(filename));
-    }
-
     if (from_profile) {
-        dir = get_persconffile_dir(persconfprofile);
+        /* Store filenames so we know which filenames belongs to a configuration profile */
+        profile_register_persconffile(filename);
+        /* If this fails, just use the default directory. */
+        dir = get_persconffile_dir(app_env_var_prefix, persconfprofile, NULL);
     } else {
-        dir = get_persconffile_dir(NULL);
+        dir = g_strdup(get_persconffile_dir_no_profile(app_env_var_prefix));
     }
     path = g_build_filename(dir, filename, NULL);
 
@@ -1867,11 +2439,9 @@ get_persconffile_path(const char *filename, gboolean from_profile)
  * caller is done with it.
  */
 char *
-get_datafile_path(const char *filename)
+get_datafile_path(const char *filename, const char* app_env_var_prefix)
 {
-    if (running_in_build_directory_flag &&
-        (!strcmp(filename, "AUTHORS-SHORT") ||
-         !strcmp(filename, "hosts"))) {
+    if (running_in_build_directory_flag && !strcmp(filename, "hosts")) {
         /* We're running in the build directory and the requested file is a
          * generated (or a test) file.  Return the file name in the build
          * directory (not in the source/data directory).
@@ -1879,7 +2449,29 @@ get_datafile_path(const char *filename)
          */
         return g_build_filename(get_progfile_dir(), filename, (char *)NULL);
     } else {
-        return g_build_filename(get_datafile_dir(), filename, (char *)NULL);
+        return g_build_filename(get_datafile_dir(app_env_var_prefix), filename, (char *)NULL);
+    }
+}
+
+/*
+ * Construct the path name of a global documentation file, given the
+ * file name.
+ *
+ * The returned file name was g_malloc()'d so it must be g_free()d when the
+ * caller is done with it.
+ */
+char *
+get_docfile_path(const char *filename, const char* app_env_var_prefix)
+{
+    if (running_in_build_directory_flag) {
+        /* We're running in the build directory and the requested file is a
+         * generated (or a test) file.  Return the file name in the build
+         * directory (not in the source/data directory).
+         * (Oh the things we do to keep the source directory pristine...)
+         */
+        return g_build_filename(get_progfile_dir(), filename, (char *)NULL);
+    } else {
+        return g_build_filename(get_doc_dir(app_env_var_prefix), filename, (char *)NULL);
     }
 }
 
@@ -1888,10 +2480,10 @@ get_datafile_path(const char *filename)
  * create operations.
  */
 const char *
-file_open_error_message(int err, gboolean for_writing)
+file_open_error_message(int err, bool for_writing)
 {
     const char *errmsg;
-    static char errmsg_errno[1024+1];
+    static WS_THREAD_LOCAL char errmsg_errno[1024+1];
 
     switch (err) {
 
@@ -1955,7 +2547,7 @@ file_open_error_message(int err, gboolean for_writing)
          * You need to make the pagefile bigger.
          */
 #define ENOMEM_REASON "the pagefile is too small"
-#elif defined(__APPLE__)
+#elif defined(ENABLE_APPLICATION_BUNDLE)
         /*
          * dynamic_pager couldn't, or wouldn't, create more swap files.
          */
@@ -1978,7 +2570,7 @@ file_open_error_message(int err, gboolean for_writing)
         break;
 
     default:
-        g_snprintf(errmsg_errno, sizeof(errmsg_errno),
+        snprintf(errmsg_errno, sizeof(errmsg_errno),
                "The file \"%%s\" could not be %s: %s.",
                for_writing ? "created" : "opened",
                g_strerror(err));
@@ -1996,7 +2588,7 @@ const char *
 file_write_error_message(int err)
 {
     const char *errmsg;
-    static char errmsg_errno[1024+1];
+    static WS_THREAD_LOCAL char errmsg_errno[1024+1];
 
     switch (err) {
 
@@ -2011,7 +2603,7 @@ file_write_error_message(int err)
 #endif
 
     default:
-        g_snprintf(errmsg_errno, sizeof(errmsg_errno),
+        snprintf(errmsg_errno, sizeof(errmsg_errno),
                "An error occurred while writing to the file \"%%s\": %s.",
                g_strerror(err));
         errmsg = errmsg_errno;
@@ -2021,41 +2613,50 @@ file_write_error_message(int err)
 }
 
 
-gboolean
+bool
 file_exists(const char *fname)
 {
     ws_statb64 file_stat;
 
     if (!fname) {
-        return FALSE;
+        return false;
     }
 
     if (ws_stat64(fname, &file_stat) != 0 && errno == ENOENT) {
-        return FALSE;
+        return false;
     } else {
-        return TRUE;
+        return true;
     }
 }
 
-gboolean config_file_exists_with_entries(const char *fname, char comment_char)
+char *
+filename_sanitize(const char *name, char replacement)
 {
-    gboolean start_of_line = TRUE;
-    gboolean has_entries = FALSE;
+    if (!name) {
+        return NULL;
+    }
+    return g_strdelimit(g_strdup(name), WS_FILENAME_RESERVED_CHARS, replacement);
+}
+
+bool config_file_exists_with_entries(const char *fname, char comment_char)
+{
+    bool start_of_line = true;
+    bool has_entries = false;
     FILE *file;
     int c;
 
     if (!fname) {
-        return FALSE;
+        return false;
     }
 
     if ((file = ws_fopen(fname, "r")) == NULL) {
-        return FALSE;
+        return false;
     }
 
     do {
         c = ws_getc_unlocked(file);
         if (start_of_line && c != comment_char && !g_ascii_isspace(c) && g_ascii_isprint(c)) {
-            has_entries = TRUE;
+            has_entries = true;
             break;
         }
         if (c == '\n' || !g_ascii_isspace(c)) {
@@ -2074,56 +2675,108 @@ gboolean config_file_exists_with_entries(const char *fname, char comment_char)
  * name and the read file name may be relative (if supplied on
  * the command line), so we can't just compare paths. From Joerg Mayer.
  */
-gboolean
-files_identical(const char *fname1, const char *fname2)
+
+typedef struct {
+#ifdef _WIN32
+    FILE_ID_128 id;
+    ULONGLONG serial_number;
+#else
+    dev_t dev;
+    ino_t ino;
+#endif
+} file_hash_key;
+
+static bool
+files_identical_key(const void* fname, file_hash_key *key)
 {
-    /* Two different implementations, because:
-     *
-     * - _fullpath is not available on UN*X, so we can't get full
-     *   paths and compare them (which wouldn't work with hard links
-     *   in any case);
-     *
-     * - st_ino isn't filled in with a meaningful value on Windows.
+    /*
+     * The key is hashed and compared as bytes, so zero the padding, such
+     * as between a 32-bit dev_t and a 64-bit ino_t on macOS.
+     */
+    memset(key, 0, sizeof(*key));
+
+    /* Two different implementations, because st_ino isn't filled in with
+     * a meaningful value on Windows. Use the Windows API and FILE_ID_INFO
+     * instead.
      */
 #ifdef _WIN32
-    char full1[MAX_PATH], full2[MAX_PATH];
+     /*
+      * Compare VolumeSerialNumber and FileId.
+      */
 
-    /*
-     * Get the absolute full paths of the file and compare them.
-     * That won't work if you have hard links, but those aren't
-     * much used on Windows, even though NTFS supports them.
-     *
-     * XXX - will _fullpath work with UNC?
-     */
-    if( _fullpath( full1, fname1, MAX_PATH ) == NULL ) {
-        return FALSE;
+      /*
+       * "You must set [FILE_FLAG_BACKUP_SEMANTICS] to obtain a handle to a
+       * directory." - Otherwise, CreateFile returns an invalid value.
+       *
+       * "The system ensures that the calling process overrides file security
+       * checks when the process has SE_BACKUP_NAME and SE_RESTORE_NAME
+       * privileges." - That shouldn't have any effect, because we open the
+       * file with neither GENERIC_READ nor GENERIC_WRITE access, only get file
+       * information and then close the handle.
+       *
+       * https://learn.microsoft.com/en-us/windows/win32/fileio/obtaining-a-handle-to-a-directory
+       * https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilea
+       */
+    FILE_ID_INFO filestat;
+
+    HANDLE h = CreateFile(utf_8to16((const char*)fname), 0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+
+    if (h == INVALID_HANDLE_VALUE) {
+        return false;
     }
 
-    if( _fullpath( full2, fname2, MAX_PATH ) == NULL ) {
-        return FALSE;
+    if (!GetFileInformationByHandleEx(h, FileIdInfo, &filestat, sizeof(FILE_ID_INFO))) {
+        CloseHandle(h);
+        return false;
     }
+    CloseHandle(h);
 
-    if(strcmp(full1, full2) == 0) {
-        return TRUE;
-    } else {
-        return FALSE;
-    }
+    memcpy(&key->id, &filestat.FileId, sizeof(FILE_ID_128));
+    key->serial_number = filestat.VolumeSerialNumber;
 #else
-    ws_statb64 filestat1, filestat2;
+     /*
+      * Compare st_dev and st_ino.
+      */
+    ws_statb64 filestat;
 
-    /*
-     * Compare st_dev and st_ino.
-     */
-    if (ws_stat64(fname1, &filestat1) == -1)
-        return FALSE;   /* can't get info about the first file */
-    if (ws_stat64(fname2, &filestat2) == -1)
-        return FALSE;   /* can't get info about the second file */
-    return (filestat1.st_dev == filestat2.st_dev &&
-        filestat1.st_ino == filestat2.st_ino);
+    if (ws_stat64((const char*)fname, &filestat) == -1)
+        return false;   /* can't get info about the file */
+
+    key->dev = filestat.st_dev;
+    key->ino = filestat.st_ino;
 #endif
+
+    return true;
 }
 
-gboolean
+unsigned
+files_identical_hash(const void* fname)
+{
+    file_hash_key key;
+    if (!files_identical_key(fname, &key))
+        return 0;
+
+    const uint8_t* p = (const uint8_t*)&key;
+    return wmem_strong_hash(p, sizeof(key));
+}
+
+bool
+files_identical(const char* fname1, const char* fname2)
+{
+    file_hash_key key1, key2;
+
+    /* If we can't get info about a file, say they are different. */
+    if (!files_identical_key(fname1, &key1))
+        return false;
+    if (!files_identical_key(fname2, &key2))
+        return false;
+
+    return memcmp(&key1, &key2, sizeof key1) == 0;
+}
+
+bool
 file_needs_reopen(int fd, const char* filename)
 {
 #ifdef _WIN32
@@ -2143,13 +2796,11 @@ file_needs_reopen(int fd, const char* filename)
     HANDLE current_handle = CreateFile(utf_8to16(filename), FILE_READ_ATTRIBUTES,
                             FILE_SHARE_DELETE | FILE_SHARE_READ | FILE_SHARE_WRITE,
                             NULL, OPEN_EXISTING, 0, NULL);
-    BY_HANDLE_FILE_INFORMATION open_info, current_info;
 
     if (current_handle == INVALID_HANDLE_VALUE) {
-        return TRUE;
+        return true;
     }
 
-#if (_WIN32_WINNT >= _WIN32_WINNT_WIN8)
     FILE_ID_INFO open_id, current_id;
     if (GetFileInformationByHandleEx(open_handle, FileIdInfo, &open_id, sizeof(open_id)) &&
         GetFileInformationByHandleEx(current_handle, FileIdInfo, &current_id, sizeof(current_id))) {
@@ -2158,34 +2809,79 @@ file_needs_reopen(int fd, const char* filename)
         return open_id.VolumeSerialNumber != current_id.VolumeSerialNumber ||
                memcmp(&open_id.FileId, &current_id.FileId, sizeof(open_id.FileId)) != 0;
     }
-#endif /* _WIN32_WINNT >= _WIN32_WINNT_WIN8 */
-    if (GetFileInformationByHandle(open_handle, &open_info) &&
-        GetFileInformationByHandle(current_handle, &current_info)) {
-        /* Fallback to 64-bit identifier */
-        CloseHandle(current_handle);
-        guint64 open_size = (((guint64)open_info.nFileSizeHigh) << 32) | open_info.nFileSizeLow;
-        guint64 current_size = (((guint64)current_info.nFileSizeHigh) << 32) | current_info.nFileSizeLow;
-        return open_info.dwVolumeSerialNumber != current_info.dwVolumeSerialNumber ||
-               open_info.nFileIndexHigh != current_info.nFileIndexHigh ||
-               open_info.nFileIndexLow != current_info.nFileIndexLow ||
-               open_size > current_size;
-    }
     CloseHandle(current_handle);
-    return TRUE;
+    return true;
 #else
     ws_statb64 open_stat, current_stat;
 
     /* consider a file deleted when stat fails for either file,
      * or when the residing device / inode has changed. */
     if (0 != ws_fstat64(fd, &open_stat))
-        return TRUE;
+        return true;
     if (0 != ws_stat64(filename, &current_stat))
-        return TRUE;
+        return true;
 
     return open_stat.st_dev != current_stat.st_dev ||
            open_stat.st_ino != current_stat.st_ino ||
            open_stat.st_size > current_stat.st_size;
 #endif
+}
+
+bool
+write_file_binary_mode(const char *filename, const void *content, size_t content_len)
+{
+    int fd;
+    size_t bytes_left;
+    unsigned int bytes_to_write;
+    ssize_t bytes_written;
+    const uint8_t *ptr;
+    int err;
+
+    fd = ws_open(filename, O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0644);
+    if (fd == -1) {
+        report_open_failure(filename, errno, true);
+        return false;
+    }
+
+    /*
+     * The third argument to _write() on Windows is an unsigned int,
+     * so, on Windows, that's the size of the third argument to
+     * ws_write().
+     *
+     * The third argument to write() on UN*X is a size_t, although
+     * the return value is an ssize_t, so one probably shouldn't
+     * write more than the max value of an ssize_t.
+     *
+     * In either case, there's no guarantee that a size_t such as
+     * content_len can be passed to ws_write(), so we write in
+     * chunks of at most 2^31 bytes.
+     */
+
+    ptr = (const uint8_t *)content;
+    bytes_left = content_len;
+    while (bytes_left != 0) {
+        if (bytes_left > 0x40000000) {
+            bytes_to_write = 0x40000000;
+        } else {
+            bytes_to_write = (unsigned int)bytes_left;
+        }
+        bytes_written = ws_write(fd, ptr, bytes_to_write);
+        if (bytes_written <= 0) {
+            if (bytes_written < 0) {
+                err = errno;
+            } else {
+                err = FILE_ERR_SHORT_WRITE;
+            }
+            report_write_failure(filename, err);
+            ws_close(fd);
+            return false;
+        }
+        bytes_left -= (size_t)bytes_written;
+        ptr += bytes_written;
+    }
+
+    ws_close(fd);
+    return true;
 }
 
 /*
@@ -2194,21 +2890,26 @@ file_needs_reopen(int fd, const char* filename)
  * we'll copy the raw bytes, and we don't look at the bytes as we copy
  * them.
  *
- * Returns TRUE on success, FALSE on failure. If a failure, it also
+ * Returns true on success, false on failure. If a failure, it also
  * displays a simple dialog window with the error message.
  */
-gboolean
+bool
 copy_file_binary_mode(const char *from_filename, const char *to_filename)
 {
     int           from_fd, to_fd, err;
-    ssize_t       nread, nwritten;
-    guint8        *pd = NULL;
+    ws_file_ssize_t nread, nwritten;
+    uint8_t       *pd = NULL;
 
     /* Copy the raw bytes of the file. */
     from_fd = ws_open(from_filename, O_RDONLY | O_BINARY, 0000 /* no creation so don't matter */);
     if (from_fd < 0) {
-        report_open_failure(from_filename, errno, FALSE);
+        report_open_failure(from_filename, errno, false);
         goto done;
+    }
+
+    /* Avoid truncating the file if they are the same. */
+    if (files_identical(from_filename, to_filename)) {
+        report_open_failure(to_filename, EINVAL, true);
     }
 
     /* Use open() instead of creat() so that we can pass the O_BINARY
@@ -2218,20 +2919,22 @@ copy_file_binary_mode(const char *from_filename, const char *to_filename)
        to be open in binary mode. */
     to_fd = ws_open(to_filename, O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0644);
     if (to_fd < 0) {
-        report_open_failure(to_filename, errno, TRUE);
+        report_open_failure(to_filename, errno, true);
         ws_close(from_fd);
         goto done;
     }
 
+    /* TODO - Use copy_file_range on Linux and FreeBSD, [f]copyfile on macOS,
+     * and CopyFileEx on Windows to perform in-kernel copies, */
 #define FS_READ_SIZE 65536
-    pd = (guint8 *)g_malloc(FS_READ_SIZE);
+    pd = (uint8_t *)g_malloc(FS_READ_SIZE);
     while ((nread = ws_read(from_fd, pd, FS_READ_SIZE)) > 0) {
-        nwritten = ws_write(to_fd, pd, nread);
+        nwritten = ws_write(to_fd, pd, (size_t)nread);
         if (nwritten < nread) {
             if (nwritten < 0)
                 err = errno;
             else
-                err = WTAP_ERR_SHORT_WRITE;
+                err = FILE_ERR_SHORT_WRITE;
             report_write_failure(to_filename, err);
             ws_close(from_fd);
             ws_close(to_fd);
@@ -2253,24 +2956,45 @@ copy_file_binary_mode(const char *from_filename, const char *to_filename)
 
     g_free(pd);
     pd = NULL;
-    return TRUE;
+    return true;
 
 done:
     g_free(pd);
-    return FALSE;
+    return false;
 }
 
-gchar *
-data_file_url(const gchar *filename)
+char *
+data_file_url(const char *filename, const char* app_env_var_prefix)
 {
-    gchar *file_path;
-    gchar *uri;
+    char *file_path;
+    char *uri;
 
     /* Absolute path? */
     if(g_path_is_absolute(filename)) {
         file_path = g_strdup(filename);
     } else {
-        file_path = g_strdup_printf("%s/%s", get_datafile_dir(), filename);
+        file_path = ws_strdup_printf("%s/%s", get_datafile_dir(app_env_var_prefix), filename);
+    }
+
+    /* XXX - check, if the file is really existing, otherwise display a simple_dialog about the problem */
+
+    /* convert filename to uri */
+    uri = g_filename_to_uri(file_path, NULL, NULL);
+    g_free(file_path);
+    return uri;
+}
+
+char *
+doc_file_url(const char *filename, const char* app_env_var_prefix)
+{
+    char *file_path;
+    char *uri;
+
+    /* Absolute path? */
+    if(g_path_is_absolute(filename)) {
+        file_path = g_strdup(filename);
+    } else {
+        file_path = ws_strdup_printf("%s/%s", get_doc_dir(app_env_var_prefix), filename);
     }
 
     /* XXX - check, if the file is really existing, otherwise display a simple_dialog about the problem */
@@ -2294,6 +3018,12 @@ free_progdirs(void)
     persconfprofile = NULL;
     g_free(progfile_dir);
     progfile_dir = NULL;
+    g_free(doc_dir);
+    doc_dir = NULL;
+    g_free(install_prefix);
+    install_prefix = NULL;
+    g_free(current_working_dir);
+    current_working_dir = NULL;
 #if defined(HAVE_PLUGINS) || defined(HAVE_LUA)
     g_free(plugin_dir);
     plugin_dir = NULL;
@@ -2306,6 +3036,8 @@ free_progdirs(void)
 #endif
     g_free(extcap_dir);
     extcap_dir = NULL;
+    g_free(extcap_pers_dir);
+    extcap_pers_dir = NULL;
 }
 
 /*

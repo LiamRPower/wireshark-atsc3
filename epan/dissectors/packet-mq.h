@@ -14,44 +14,6 @@
 #ifndef __PACKET_MQ_H__
 #define __PACKET_MQ_H__
 
-#define GET_VALSV(A) mq_##A##_vals
-#define GET_VALSV2(A) GET_VALSV(A)
-#define DEF_VALSX(A) extern value_string GET_VALSV(A)[]
- /* This Macro is used to cast a value_string to a const gchar *
- *  Used in value_string MQCFINT_Parse, because this value_string
- *  don't return a string for a specific value, but a value_string
- *  that can be used in another call to try_val_to_str
- */
-#define GET_VALSP(F) (const gchar *)GET_VALSV(F)
-#define DEF_VALSB(A) static const value_string GET_VALSV(A)[] = \
-{
-#define DEF_VALSBX(A) value_string GET_VALSV(A)[] = \
-{
-#define DEF_VALS1(A)    { (guint32)MQ_##A, #A }
-#define DEF_VALS2(A, B) { (guint32)MQ_##A, B }
-#define DEF_VALSE \
-{ 0, NULL } \
-}
-
- /* VALS_EXT_STRING */
-#define GET_VALS_EXTV(A) mq_##A##_xvals
-#define GET_VALS_EXTP(A) (value_string_ext *)&GET_VALS_EXTV(A)
-#define DEF_VALS_EXTB(A) static value_string_ext GET_VALS_EXTV(A) = VALUE_STRING_EXT_INIT(mq_##A##_vals)
-#define DEF_VALS_EXTBX(A) value_string_ext GET_VALS_EXTV(A) = VALUE_STRING_EXT_INIT(mq_##A##_vals)
-#define DEF_VALS_EXTX(A)  extern value_string_ext GET_VALS_EXTV(A)
-
-/* | BASE_RANGE_STRING, GET_VALRV(RVALS(aaa)) */
-#define GET_VALRV(A) mq_##A##_rvals
-#define DEF_VALRX(A) extern const range_string GET_VALRV(A)[]
-#define GET_VALRP(F) (gchar *)GET_VALRV(F)
-#define DEF_VALRB(A) const range_string GET_VALRV(A)[] = \
-{
-#define DEF_VALR1(A)       { (guint32)MQ_##A, (guint32)MQ_##A, #A }
-#define DEF_VALR3(A, B, C) { (guint32)MQ_##A, (guint32)MQ_##B, C }
-#define DEF_VALRE \
-{ 0, 0, NULL } \
-}
-
 #define IS_EBCDIC(a) ((a == 500) || (a == 1047))
 
 #define MQ_PORT_TCP    1414
@@ -59,12 +21,14 @@
 
 #define MQ_STRUCTID_NULL          0x00000000
 
+#define MQ_STRUCTID_BNO           0x424E4F00
 #define MQ_STRUCTID_CAUT          0x43415554
 #define MQ_STRUCTID_CIH           0x43494820
 #define MQ_STRUCTID_DH            0x44482020
 #define MQ_STRUCTID_DLH           0x444C4820
 #define MQ_STRUCTID_FCNO          0x46434E4F
 #define MQ_STRUCTID_FOPA          0x464F5041
+#define MQ_STRUCTID_FCMI          0x46434D49
 #define MQ_STRUCTID_GMO           0x474D4F20
 #define MQ_STRUCTID_ID            0x49442020
 #define MQ_STRUCTID_IIH           0x49494820
@@ -109,12 +73,14 @@
 #define MQ_STRUCTID_WIH           0x57494820
 #define MQ_STRUCTID_XQH           0x58514820
 
+#define MQ_STRUCTID_BNO_EBCDIC    0xC2D5D600
 #define MQ_STRUCTID_CAUT_EBCDIC   0xC3C1E4E3
 #define MQ_STRUCTID_CIH_EBCDIC    0xC3C9C840
 #define MQ_STRUCTID_DH_EBCDIC     0xC4C84040
 #define MQ_STRUCTID_DLH_EBCDIC    0xC4D3C840
 #define MQ_STRUCTID_FCNO_EBCDIC   0xC6C3D5D6
 #define MQ_STRUCTID_FOPA_EBCDIC   0xC6D6D7C1
+#define MQ_STRUCTID_FCMI_EBCDIC   0xC6C3D4C9
 #define MQ_STRUCTID_GMO_EBCDIC    0xC7D4D640
 #define MQ_STRUCTID_ID_EBCDIC     0xC9C44040
 #define MQ_STRUCTID_IIH_EBCDIC    0xC9C9C840
@@ -258,29 +224,30 @@
 #define MQ_TCF2_CSH               0x04
 #define MQ_TCF2_CMIT_INTERVAL     0x08
 
-#define MQ_ICF1_MSG_SEQ            0x01
-#define MQ_ICF1_CONVERSION_CAPABLE 0x02
-#define MQ_ICF1_SPLIT_MESSAGE      0x04
-#define MQ_ICF1_REQUEST_INITIATION 0x08
-#define MQ_ICF1_REQUEST_SECURITY   0x10
-#define MQ_ICF1_MQREQUEST          0x20
-#define MQ_ICF1_SVRCONN_SECURITY   0x40
-#define MQ_ICF1_RUNTIME            0x80
+#define MQ_CF1_MSG_SEQ            0x01
+#define MQ_CF1_CONVERSION_CAPABLE 0x02
+#define MQ_CF1_SPLIT_MESSAGE      0x04
+#define MQ_CF1_REQUEST_INITIATION 0x08
+#define MQ_CF1_REQUEST_SECURITY   0x10
+#define MQ_CF1_MQREQUEST          0x20
+#define MQ_CF1_SVRCONN_SECURITY   0x40
+#define MQ_CF1_RUNTIME            0x80
 
-#define MQ_ICF2_DIST_LIST_CAPABLE      0x01
-#define MQ_ICF2_FAST_MESSAGES_REQUIRED 0x02
-#define MQ_ICF2_RESPONDER_CONVERSION   0x04
-#define MQ_ICF2_DUAL_UOW               0x08
-#define MQ_ICF2_XAREQUEST              0x10
-#define MQ_ICF2_XARUNTIME_APP          0x20
-#define MQ_ICF2_SPIREQUEST             0x40
-#define MQ_ICF2_TRACE_ROUTE_CAPABLE    0x80
+#define MQ_CF2_DIST_LIST_CAPABLE      0x01
+#define MQ_CF2_FAST_MESSAGES_REQUIRED 0x02
+#define MQ_CF2_RESPONDER_CONVERSION   0x04
+#define MQ_CF2_DUAL_UOW               0x08
+#define MQ_CF2_XAREQUEST              0x10
+#define MQ_CF2_XARUNTIME_APP          0x20
+#define MQ_CF2_SPIREQUEST             0x40
+#define MQ_CF2_TRACE_ROUTE_CAPABLE    0x80
 
-#define MQ_ICF3_MSG_PROP_CAPABLE      0x01
-#define MQ_ICF3_MULTICAST_CAPABLE     0x02
-#define MQ_ICF3_MSG_PROP_INT_SEPARATE 0x04
-#define MQ_ICF3_MULTIPLEX_SYNCGET     0x08
-#define MQ_ICF3_PROT_ALGORITHMS       0x10
+#define MQ_CF3_MSG_PROP_CAPABLE      0x01
+#define MQ_CF3_MULTICAST_CAPABLE     0x02
+#define MQ_CF3_MSG_PROP_INT_SEPARATE 0x04
+#define MQ_CF3_MULTIPLEX_SYNCGET     0x08
+#define MQ_CF3_PROT_ALGORITHMS       0x10
+#define MQ_CF3_GEN_CONNTAG_CAP       0x20
 
 #define MQ_IEF1_CCSID_NOT_SUPPORTED   0x01
 #define MQ_IEF1_ENCODING_INVALID      0x02
@@ -294,12 +261,6 @@
 #define MQ_IEF2_HDRCOMPLIST           0x01
 #define MQ_IEF2_MSGCOMPLIST           0x02
 #define MQ_IEF2_SSL_RESET             0x04
-
-#define MQ_IEF3_MSG_PROP_CAPABLE      0x01
-#define MQ_IEF3_MULTICAST_CAPABLE     0x02
-#define MQ_IEF3_MSG_PROP_INT_SEPARATE 0x04
-#define MQ_IEF3_MULTIPLEX_SYNCGET     0x08
-#define MQ_IEF3_PROT_ALGORITHMS       0x10
 
 #define MQ_BIG_ENDIAN          0x01
 #define MQ_LITTLE_ENDIAN       0x02
@@ -381,12 +342,12 @@
 
 /* These flags are documented in javax.transaction.xa.XAResource */
 #define MQ_XA_TMNOFLAGS     0
-#define MQ_XA_TMJOIN        0x200000
-#define MQ_XA_TMENDRSCAN    0x800000
-#define MQ_XA_TMSTARTRSCAN  0x1000000
-#define MQ_XA_TMSUSPEND     0x2000000
-#define MQ_XA_TMSUCCESS     0x4000000
-#define MQ_XA_TMRESUME      0x8000000
+#define MQ_XA_TMJOIN        0x00200000
+#define MQ_XA_TMENDRSCAN    0x00800000
+#define MQ_XA_TMSTARTRSCAN  0x01000000
+#define MQ_XA_TMSUSPEND     0x02000000
+#define MQ_XA_TMSUCCESS     0x04000000
+#define MQ_XA_TMRESUME      0x08000000
 #define MQ_XA_TMFAIL        0x20000000
 #define MQ_XA_TMONEPHASE    0x40000000
 
@@ -404,6 +365,7 @@
 #define MQ_TEXT_TSHM                    "Transmission Segment Header Multiplexed"
 #define MQ_TEXT_FCNO                    "F Connect Option"
 #define MQ_TEXT_API                     "API Header"
+#define MQ_TEXT_BNO                     "Balancing Option"
 #define MQ_TEXT_SOCKET                  "Socket Action"
 #define MQ_TEXT_ID                      "Initial Data"
 #define MQ_TEXT_UID                     "User Id Data"
@@ -420,6 +382,7 @@
 #define MQ_TEXT_IMMEDIATE_NONE          "Close Immediate/No option"
 #define MQ_TEXT_MQPMO_NONE              "Resp as Q Def/Resp as Topic Def/None"
 #define MQ_TEXT_MQGMO_NONE              "No Wait/Prop as Q Def/None"
+#define MQ_TEXT_FCNO_OPT_NONE           "STANDARD_BINDING/RECONNECT_AS_DEF/NONE"
 #define MQ_TEXT_MQMO_NONE               "None"
 #define MQ_TEXT_LPOOOPT_NONE            "None"
 
@@ -448,6 +411,7 @@
 #define MQ_TEXT_SPOO  "SPI Out"
 #define MQ_TEXT_LPOO  "LPOO"
 #define MQ_TEXT_FOPA  "FOPA"
+#define MQ_TEXT_FCMI  "FCMI"
 
 /* Documented structures with structid */
 #define MQ_TEXT_CIH  "CICS bridge Header"
@@ -491,21 +455,28 @@
 
 typedef struct _mq_ccsid_t
 {
-    guint32 encod;
-    guint32 ccsid;
+    uint32_t encod;
+    uint32_t ccsid;
 } mq_ccsid_t;
 
 typedef struct _mq_parm_t
 {
-    guint32    mq_convID;
-    guint32    mq_rqstID;
-    guint32    mq_strucID;
-    guint32    mq_int_enc;
-    guint32    mq_str_enc;
-    guint32    mq_FAPLvl;
-    guint8     mq_ctlf1;
-    guint8     mq_ctlf2;
-    guint8     mq_opcode;
+    uint32_t   mq_convID;
+    uint32_t   mq_rqstID;
+    uint32_t   mq_strucID;
+    uint32_t   mq_int_enc;
+    uint32_t   mq_str_enc;
+    uint32_t   mq_FAPLvl;
+    uint32_t   mq_API_Len;
+    uint32_t   mq_API_CC;
+    uint32_t   mq_API_RC;
+    uint32_t   mq_API_Hdl;
+    uint32_t   mq_MsgTotLen;
+    uint32_t   mq_MsgActLen;
+    uint32_t   mq_AsyMsgRsn;
+    uint8_t    mq_ctlf1;
+    uint8_t    mq_ctlf2;
+    uint8_t    mq_opcode;
     mq_ccsid_t mq_tsh_ccsid;
     mq_ccsid_t mq_id_ccsid;
     mq_ccsid_t mq_md_ccsid;
@@ -513,10 +484,10 @@ typedef struct _mq_parm_t
     mq_ccsid_t mq_head_ccsid;
     mq_ccsid_t mq_msgreq_ccsid;
     mq_ccsid_t mq_cur_ccsid;
-    guint8     mq_format[8];
-    gint32     iOfsEnc;     /* Offset to Message encoding */
-    gint32     iOfsCcs;     /* Offset to Message character set */
-    gint32     iOfsFmt;     /* Offset to Message format */
+    uint8_t    mq_format[8];
+    int32_t    iOfsEnc;     /* Offset to Message encoding */
+    int32_t    iOfsCcs;     /* Offset to Message character set */
+    int32_t    iOfsFmt;     /* Offset to Message format */
 } mq_parm_t;
 
 #define MQ_MQCA_XR_VERSION2 2120
@@ -538,6 +509,20 @@ typedef struct _mq_parm_t
 #define MQ_MQAIT_OCSP                     2
 #define MQ_MQAIT_IDPW_OS                  3
 #define MQ_MQAIT_IDPW_LDAP                4
+
+ /* MQ Balancing Options */
+#define MQ_MQBNO_OPTIONS_NONE             0x00000000
+#define MQ_MQBNO_OPTIONS_IGNORE_TRANS     0x00000001
+
+/* MQ Balancing Application Type */
+#define MQ_MQBNO_BALTYPE_SIMPLE           0x00000000
+#define MQ_MQBNO_BALTYPE_REQREP           0x00000001
+#define MQ_MQBNO_BALTYPE_RA_MANAGED       0x00010000
+
+/* MQ Balancing Timeout */
+#define MQ_MQBNO_TIMEOUT_AS_DEFAULT       (-1)
+#define MQ_MQBNO_TIMEOUT_IMMEDIATE        0
+#define MQ_MQBNO_TIMEOUT_NEVER            (-2)
 
 /* Buffer To Message Handle Options */
 #define MQ_MQBMHO_NONE                    0x00000000
@@ -687,10 +672,24 @@ typedef struct _mq_parm_t
 #define MQ_MQ_CERT_VAL_POLICY_DEFAULT     0
 #define MQ_MQ_CERT_VAL_POLICY_ANY         0
 #define MQ_MQ_CERT_VAL_POLICY_RFC5280     1
+#define MQ_MQ_CERT_VAL_POLICY_NONE        2
+
+ /* HTTPS Certificate Validation Type */
+#define MQ_MQ_HTTPSCERTVAL_DEFAULT        0
+#define MQ_MQ_HTTPSCERTVAL_ANY            1
+#define MQ_MQ_HTTPSCERTVAL_NONE           2
+#define MQ_MQ_HTTPSCERTVAL_HOSTNAMECN     3
+
+/* HTTPS Certificate Revocation Type */
+#define MQ_MQ_HTTPSCERTREV_DEFAULT        0
+#define MQ_MQ_HTTPSCERTREV_REQUIRED       1
+#define MQ_MQ_HTTPSCERTREV_DISABLED       2
+#define MQ_MQ_HTTPSCERTREV_OPTIONAL       3
 
 /* Authentication Types */
 #define MQ_MQCSP_AUTH_NONE                0
 #define MQ_MQCSP_AUTH_USER_ID_AND_PWD     1
+#define MQ_MQCSP_AUTH_ID_TOKEN            2
 
 /* Connect Options */
 #define MQ_MQCNO_STANDARD_BINDING         0x00000000
@@ -714,6 +713,7 @@ typedef struct _mq_parm_t
 #define MQ_MQCNO_ALL_CONVS_SHARE          0x00040000
 #define MQ_MQCNO_CD_FOR_OUTPUT_ONLY       0x00080000
 #define MQ_MQCNO_USE_CD_SELECTION         0x00100000
+#define MQ_MQCNO_GENERATE_CONN_TAG        0x00200000
 #define MQ_MQCNO_RECONNECT_AS_DEF         0x00000000
 #define MQ_MQCNO_RECONNECT                0x01000000
 #define MQ_MQCNO_RECONNECT_DISABLED       0x02000000
@@ -925,6 +925,7 @@ typedef struct _mq_parm_t
 #define MQ_MQFB_LENGTH_OFF_BY_ONE         295
 #define MQ_MQFB_IIH_ERROR                 296
 #define MQ_MQFB_NOT_AUTHORIZED_FOR_IMS    298
+#define MQ_MQFB_DATA_LENGTH_TOO_SHORT     299
 #define MQ_MQFB_IMS_ERROR                 300
 #define MQ_MQFB_IMS_FIRST                 301
 #define MQ_MQFB_IMS_LAST                  399
@@ -1265,7 +1266,46 @@ typedef struct _mq_parm_t
 #define MQ_MQHC_UNASSOCIATED_HCONN        (-3)
 
 /* String Lengths */
-#define MQ_MQ_OPERATOR_MESSAGE_LENGTH     4
+#define MQ_MQ_ARCHIVE_PFX_LENGTH          36
+#define MQ_MQ_ARCHIVE_UNIT_LENGTH         8
+#define MQ_MQ_ASID_LENGTH                 4
+#define MQ_MQ_AUTH_PROFILE_NAME_LENGTH    48
+#define MQ_MQ_CF_LEID_LENGTH              12
+#define MQ_MQ_COMMAND_MQSC_LENGTH         32768
+#define MQ_MQ_DATA_SET_NAME_LENGTH        44
+#define MQ_MQ_DB2_NAME_LENGTH             4
+#define MQ_MQ_DSG_NAME_LENGTH             8
+#define MQ_MQ_ENTITY_NAME_LENGTH          1024
+#define MQ_MQ_ENV_INFO_LENGTH             96
+#define MQ_MQ_GROUP_ADDRESS_LENGTH        264
+#define MQ_MQ_HOST_NAME_LENGTH            256
+#define MQ_MQ_IP_ADDRESS_LENGTH           48
+#define MQ_MQ_LOG_CORREL_ID_LENGTH        8
+#define MQ_MQ_LOG_EXTENT_NAME_LENGTH      24
+#define MQ_MQ_LOG_PATH_LENGTH             1024
+#define MQ_MQ_LRSN_LENGTH                 12
+#define MQ_MQ_LSN_LENGTH                  64
+#define MQ_MQ_NHA_REPL_ADDRESS_LENGTH     264
+#define MQ_MQ_ORIGIN_NAME_LENGTH          8
+#define MQ_MQ_PSB_NAME_LENGTH             8
+#define MQ_MQ_PST_ID_LENGTH               8
+#define MQ_MQ_Q_MGR_CPF_LENGTH            4
+#define MQ_MQ_Q_MGR_DATA_PATH_LENGTH      1024
+#define MQ_MQ_RESPONSE_ID_LENGTH          24
+#define MQ_MQ_RBA_LENGTH                  16
+#define MQ_MQ_REMOTE_PRODUCT_LENGTH       4
+#define MQ_MQ_REMOTE_VERSION_LENGTH       8
+#define MQ_MQ_SECURITY_PROFILE_LENGTH     40
+#define MQ_MQ_SERVICE_COMPONENT_LENGTH    48
+#define MQ_MQ_SUB_NAME_LENGTH             10240
+#define MQ_MQ_SYSP_SERVICE_LENGTH         32
+#define MQ_MQ_SYSTEM_NAME_LENGTH          8
+#define MQ_MQ_TASK_NUMBER_LENGTH          8
+#define MQ_MQ_TPIPE_PFX_LENGTH            4
+#define MQ_MQ_UOW_ID_LENGTH               256
+#define MQ_MQ_USER_DATA_LENGTH            10240
+#define MQ_MQ_VOLSER_LENGTH               6
+
 #define MQ_MQ_ABEND_CODE_LENGTH           4
 #define MQ_MQ_ACCOUNTING_TOKEN_LENGTH     32
 #define MQ_MQ_APPL_DESC_LENGTH            64
@@ -1305,6 +1345,7 @@ typedef struct _mq_parm_t
 #define MQ_MQ_CREATION_DATE_LENGTH        12
 #define MQ_MQ_CREATION_TIME_LENGTH        8
 #define MQ_MQ_CSP_PASSWORD_LENGTH         256
+#define MQ_MQ_CSP_TOKEN_LENGTH            8192
 #define MQ_MQ_DATE_LENGTH                 12
 #define MQ_MQ_DISTINGUISHED_NAME_LENGTH   1024
 #define MQ_MQ_DNS_GROUP_NAME_LENGTH       18
@@ -1319,9 +1360,11 @@ typedef struct _mq_parm_t
 #define MQ_MQ_FUNCTION_LENGTH             4
 #define MQ_MQ_GROUP_ID_LENGTH             24
 #define MQ_MQ_APPL_FUNCTION_NAME_LENGTH   10
+#define MQ_MQ_INITIAL_KEY_LENGTH          256
 #define MQ_MQ_INSTALLATION_DESC_LENGTH    64
 #define MQ_MQ_INSTALLATION_NAME_LENGTH    16
 #define MQ_MQ_INSTALLATION_PATH_LENGTH    256
+#define MQ_MQ_ISOTIME_LENGTH              64
 #define MQ_MQ_JAAS_CONFIG_LENGTH          1024
 #define MQ_MQ_LDAP_PASSWORD_LENGTH        32
 #define MQ_MQ_LDAP_BASE_DN_LENGTH         1024
@@ -1350,8 +1393,11 @@ typedef struct _mq_parm_t
 #define MQ_MQ_MSG_TOKEN_LENGTH            16
 #define MQ_MQ_NAMELIST_DESC_LENGTH        64
 #define MQ_MQ_NAMELIST_NAME_LENGTH        48
+#define MQ_MQ_NHA_GROUP_NAME_LENGTH       48
+#define MQ_MQ_NHA_INSTANCE_NAME_LENGTH    48
 #define MQ_MQ_OBJECT_INSTANCE_ID_LENGTH   24
 #define MQ_MQ_OBJECT_NAME_LENGTH          48
+#define MQ_MQ_OPERATOR_MESSAGE_LENGTH     4
 #define MQ_MQ_PASS_TICKET_APPL_LENGTH     8
 #define MQ_MQ_PASSWORD_LENGTH             12
 #define MQ_MQ_PROCESS_APPL_ID_LENGTH      256
@@ -1383,10 +1429,12 @@ typedef struct _mq_parm_t
 #define MQ_MQ_SSL_CIPHER_SPEC_LENGTH      32
 #define MQ_MQ_SSL_CIPHER_SUITE_LENGTH     32
 #define MQ_MQ_SSL_CRYPTO_HARDWARE_LENGTH  256
+#define MQ_MQ_SSL_ENCRYP_KEY_REPO_PWD_LEN 1536
 #define MQ_MQ_SSL_HANDSHAKE_STAGE_LENGTH  32
 #define MQ_MQ_SSL_KEY_LIBRARY_LENGTH      44
 #define MQ_MQ_SSL_KEY_MEMBER_LENGTH       8
 #define MQ_MQ_SSL_KEY_REPOSITORY_LENGTH   256
+#define MQ_MQ_SSL_KEY_REPO_PWD_LEN        1024
 #define MQ_MQ_SSL_PEER_NAME_LENGTH        1024
 #define MQ_MQ_SSL_SHORT_PEER_NAME_LENGTH  256
 #define MQ_MQ_START_CODE_LENGTH           4
@@ -1395,6 +1443,7 @@ typedef struct _mq_parm_t
 #define MQ_MQ_SUB_IDENTITY_LENGTH         128
 #define MQ_MQ_SUB_POINT_LENGTH            128
 #define MQ_MQ_TCP_NAME_LENGTH             8
+#define MQ_MQ_TEMPORARY_Q_PREFIX_LENGTH   32
 #define MQ_MQ_TIME_LENGTH                 8
 #define MQ_MQ_TOPIC_DESC_LENGTH           64
 #define MQ_MQ_TOPIC_NAME_LENGTH           48
@@ -1487,6 +1536,7 @@ typedef struct _mq_parm_t
 #define MQ_MQRC_REPORT_OPTIONS_ERROR      2061
 #define MQ_MQRC_SECOND_MARK_NOT_ALLOWED   2062
 #define MQ_MQRC_SECURITY_ERROR            2063
+#define MQ_MQRC_TOKEN_TIMESTAMP_NOT_VALID 2064
 #define MQ_MQRC_SELECTOR_COUNT_ERROR      2065
 #define MQ_MQRC_SELECTOR_LIMIT_EXCEEDED   2066
 #define MQ_MQRC_SELECTOR_ERROR            2067
@@ -1563,6 +1613,7 @@ typedef struct _mq_parm_t
 #define MQ_MQRC_TARGET_LENGTH_ERROR       2144
 #define MQ_MQRC_SOURCE_BUFFER_ERROR       2145
 #define MQ_MQRC_TARGET_BUFFER_ERROR       2146
+#define MQ_MQRC_INCOMPLETE_TRANSACTION    2147
 #define MQ_MQRC_IIH_ERROR                 2148
 #define MQ_MQRC_PCF_ERROR                 2149
 #define MQ_MQRC_DBCS_ERROR                2150
@@ -1858,6 +1909,7 @@ typedef struct _mq_parm_t
 #define MQ_MQRC_OPERATION_ERROR           2488
 #define MQ_MQRC_BMHO_ERROR                2489
 #define MQ_MQRC_UNSUPPORTED_PROPERTY      2490
+#define MQ_MQRC_MSG_LENGTH_ERROR          2491
 #define MQ_MQRC_PROP_NAME_NOT_CONVERTED   2492
 #define MQ_MQRC_GET_ENABLED               2494
 #define MQ_MQRC_MODULE_NOT_FOUND          2495
@@ -1959,6 +2011,16 @@ typedef struct _mq_parm_t
 #define MQ_MQRC_ADMIN_TOPIC_STRING_ERROR  2598
 #define MQ_MQRC_AMQP_NOT_AVAILABLE        2599
 #define MQ_MQRC_CCDT_URL_ERROR            2600
+#define MQ_MQRC_Q_MGR_RECONNECT_REQUESTED 2601
+#define MQ_MQRC_BNO_ERROR                 2602
+#define MQ_MQRC_OUTBOUND_SNI_NOT_VALID    2603
+#define MQ_MQRC_HTTPS_KEYSTORE_ERROR      2604
+#define MQ_MQRC_LIBRARY_LOAD_ERROR        6000
+#define MQ_MQRC_CLASS_LIBRARY_ERROR       6001
+#define MQ_MQRC_STRING_LENGTH_TOO_BIG     6002
+#define MQ_MQRC_WRITE_VALUE_ERROR         6003
+#define MQ_MQRC_PACKED_DECIMAL_ERROR      6004
+#define MQ_MQRC_FLOAT_CONVERSION_ERROR    6005
 #define MQ_MQRC_REOPEN_EXCL_INPUT_ERROR   6100
 #define MQ_MQRC_REOPEN_INQUIRE_ERROR      6101
 #define MQ_MQRC_REOPEN_SAVED_CONTEXT_ERR  6102
@@ -2089,6 +2151,14 @@ typedef struct _mq_parm_t
 #define MQ_MQREORG_DISABLED               0
 #define MQ_MQREORG_ENABLED                1
 
+/* Max queue file size values */
+#define MQ_MQQFS_DEFAULT                  (-1)
+
+/* Queue cap expiry values */
+#define MQ_MQCEX_NOLIMIT                  (-1)
+#define NQ_MQCEX_AS_PARENT                (-2)
+
+
 /* Read Ahead Values */
 #define MQ_MQREADA_NO                     0
 #define MQ_MQREADA_YES                    1
@@ -2102,6 +2172,10 @@ typedef struct _mq_parm_t
 #define MQ_MQPROP_ALL                     2
 #define MQ_MQPROP_FORCE_MQRFH2            3
 #define MQ_MQPROP_V6COMPAT                4
+
+/* Streaming Queue Quality of Service Values */
+#define MQ_MQST_BEST_EFFORT               0
+#define MQ_MQST_MUST_DUP                  1
 
 /****************************************************************/
 /* Values Related to Namelist Attributes                        */
@@ -2210,7 +2284,26 @@ typedef struct _mq_parm_t
 #define MQ_MQCMDL_LEVEL_904               904
 #define MQ_MQCMDL_LEVEL_905               905
 #define MQ_MQCMDL_LEVEL_910               910
-#define MQ_MQCMDL_CURRENT_LEVEL           910
+#define MQ_MQCMDL_LEVEL_911               911
+#define MQ_MQCMDL_LEVEL_912               912
+#define MQ_MQCMDL_LEVEL_913               913
+#define MQ_MQCMDL_LEVEL_914               914
+#define MQ_MQCMDL_LEVEL_915               915
+#define MQ_MQCMDL_LEVEL_920               920
+#define MQ_MQCMDL_LEVEL_921               921
+#define MQ_MQCMDL_LEVEL_922               922
+#define MQ_MQCMDL_LEVEL_923               923
+#define MQ_MQCMDL_LEVEL_924               924
+#define MQ_MQCMDL_LEVEL_925               925
+#define MQ_MQCMDL_LEVEL_930               930
+#define MQ_MQCMDL_LEVEL_931               931
+#define MQ_MQCMDL_LEVEL_932               932
+#define MQ_MQCMDL_LEVEL_933               933
+#define MQ_MQCMDL_LEVEL_934               934
+#define MQ_MQCMDL_LEVEL_935               935
+#define MQ_MQCMDL_LEVEL_940               940
+#define MQ_MQCMDL_LEVEL_941               941
+#define MQ_MQCMDL_LEVEL_942               942
 
 /* Key reuse count */
 #define MQ_MQKEY_REUSE_DISABLED           0
@@ -2616,14 +2709,17 @@ typedef struct _mq_parm_t
 #define MQ_MQCA_DEF_XMIT_Q_NAME           2025
 #define MQ_MQCA_DNS_GROUP                 2071
 #define MQ_MQCA_ENV_DATA                  2007
-#define MQ_MQCA_FIRST                     2001
+// Comment out as not used?
+// // Causes (mq.inq.sel) has a conflicting entry in its value_string: 2001 is at indices 240 (MQCA_APPL_ID) and 241 (MQCA_FIRST)
+//#define MQ_MQCA_FIRST                     2001
 #define MQ_MQCA_IGQ_USER_ID               2041
+#define MQ_MQCA_INITIAL_KEY               2054
 #define MQ_MQCA_INITIATION_Q_NAME         2008
 #define MQ_MQCA_INSTALLATION_DESC         2115
 #define MQ_MQCA_INSTALLATION_NAME         2116
 #define MQ_MQCA_INSTALLATION_PATH         2117
 #define MQ_MQCA_LAST                      4000
-#define MQ_MQCA_LAST_USED                 2137
+#define MQ_MQCA_LAST_USED                 2138
 #define MQ_MQCA_LDAP_BASE_DN_GROUPS       2132
 #define MQ_MQCA_LDAP_BASE_DN_USERS        2126
 #define MQ_MQCA_LDAP_FIND_GROUP_FIELD     2135
@@ -2675,10 +2771,12 @@ typedef struct _mq_parm_t
 #define MQ_MQCA_SSL_KEY_LIBRARY           2069
 #define MQ_MQCA_SSL_KEY_MEMBER            2070
 #define MQ_MQCA_SSL_KEY_REPOSITORY        2049
+#define MQ_MQCA_SSL_KEY_REPO_PASSWORD     2055
 #define MQ_MQCA_STDERR_DESTINATION        2084
 #define MQ_MQCA_STDOUT_DESTINATION        2083
 #define MQ_MQCA_STORAGE_CLASS             2022
 #define MQ_MQCA_STORAGE_CLASS_DESC        2042
+#define MQ_MQCA_STREAM_QUEUE_NAME         2138
 #define MQ_MQCA_SYSTEM_LOG_Q_NAME         2065
 #define MQ_MQCA_TCP_NAME                  2075
 #define MQ_MQCA_TOPIC_DESC                2093
@@ -2727,6 +2825,7 @@ typedef struct _mq_parm_t
 #define MQ_MQIA_BASE_TYPE                 193
 #define MQ_MQIA_BATCH_INTERFACE_AUTO      86
 #define MQ_MQIA_BRIDGE_EVENT              74
+#define MQ_MQIA_CAP_EXPIRY                276
 #define MQ_MQIA_CERT_VAL_POLICY           252
 #define MQ_MQIA_CF_CFCONLOS               246
 #define MQ_MQIA_CF_LEVEL                  70
@@ -2798,7 +2897,7 @@ typedef struct _mq_parm_t
 #define MQ_MQIA_IP_ADDRESS_VERSION        93
 #define MQ_MQIA_KEY_REUSE_COUNT           267
 #define MQ_MQIA_LAST                      2000
-#define MQ_MQIA_LAST_USED                 272
+#define MQ_MQIA_LAST_USED                 276
 #define MQ_MQIA_LDAP_AUTHORMD             263
 #define MQ_MQIA_LDAP_NESTGRP              264
 #define MQ_MQIA_LDAP_SECURE_COMM          261
@@ -2818,6 +2917,7 @@ typedef struct _mq_parm_t
 #define MQ_MQIA_MAX_PRIORITY              14
 #define MQ_MQIA_MAX_PROPERTIES_LENGTH     192
 #define MQ_MQIA_MAX_Q_DEPTH               15
+#define MQ_MQIA_MAX_Q_FILE_SIZE           274
 #define MQ_MQIA_MAX_Q_TRIGGERS            90
 #define MQ_MQIA_MAX_RECOVERY_TASKS        171
 #define MQ_MQIA_MAX_RESPONSES             230
@@ -2827,6 +2927,7 @@ typedef struct _mq_parm_t
 #define MQ_MQIA_MEDIA_IMAGE_LOG_LENGTH    270
 #define MQ_MQIA_MEDIA_IMAGE_RECOVER_OBJ   271
 #define MQ_MQIA_MEDIA_IMAGE_RECOVER_Q     272
+#define MQ_MQIA_ADVANCED_CAPABILITY       273
 #define MQ_MQIA_MEDIA_IMAGE_SCHEDULING    268
 #define MQ_MQIA_MONITORING_AUTO_CLUSSDR   124
 #define MQ_MQIA_MONITORING_CHANNEL        122
@@ -2918,6 +3019,7 @@ typedef struct _mq_parm_t
 #define MQ_MQIA_STATISTICS_INTERVAL       131
 #define MQ_MQIA_STATISTICS_MQI            127
 #define MQ_MQIA_STATISTICS_Q              128
+#define MQ_MQIA_STREAM_QUEUE_QOS          275
 #define MQ_MQIA_SUB_CONFIGURATION_EVENT   242
 #define MQ_MQIA_SUB_COUNT                 204
 #define MQ_MQIA_SUB_SCOPE                 218
@@ -3245,6 +3347,10 @@ typedef struct _mq_parm_t
 #define MQ_MQCMD_INQUIRE_XR_CAPABILITY    214
 #define MQ_MQCMD_INQUIRE_AMQP_CAPABILITY  216
 #define MQ_MQCMD_AMQP_DIAGNOSTICS         217
+#define MQ_MQCMD_INTER_Q_MGR_STATUS       218
+#define MQ_MQCMD_INTER_Q_MGR_BALANCE      219
+#define MQ_MQCMD_INQUIRE_APPL_STATUS      220
+
 
 /* Control Options */
 #define MQ_MQCFC_LAST                     1
@@ -3477,7 +3583,8 @@ typedef struct _mq_parm_t
 #define MQ_MQRCCF_WRONG_CHLAUTH_MATCH     3342
 #define MQ_MQRCCF_IPADDR_RANGE_CONFLICT   3343
 #define MQ_MQRCCF_CHLAUTH_MAX_EXCEEDED    3344
-#define MQ_MQRCCF_IPADDR_ERROR            3345
+/* #define MQ_MQRCCF_IPADDR_ERROR            3345*/
+#define MQ_MQRCCF_ADDRESS_ERROR           3345
 #define MQ_MQRCCF_IPADDR_RANGE_ERROR      3346
 #define MQ_MQRCCF_PROFILE_NAME_MISSING    3347
 #define MQ_MQRCCF_CHLAUTH_CLNTUSER_ERROR  3348
@@ -3515,6 +3622,12 @@ typedef struct _mq_parm_t
 #define MQ_MQRCCF_LOG_NOT_REDUCED         3380
 #define MQ_MQRCCF_LOG_EXTENT_ERROR        3381
 #define MQ_MQRCCF_ACCESS_BLOCKED          3382
+#define MQ_MQRCCF_PS_REQUIRED_MQUC        3383
+#define MQ_MQRCCF_STREAMQ_DEST_NOT_SUPP   3384
+#define MQ_MQRCCF_STREAMQ_DEST_CONFLICT   3385
+#define MQ_MQRCCF_STREAMQ_NOT_SUPPORTED   3386
+#define MQ_MQRCCF_STREAMQ_CONFLICT        3387
+#define MQ_MQRCCF_INCOMPATIBLE_QM_IN_QSG  3389
 #define MQ_MQRCCF_OBJECT_ALREADY_EXISTS   4001
 #define MQ_MQRCCF_OBJECT_WRONG_TYPE       4002
 #define MQ_MQRCCF_LIKE_OBJECT_WRONG_TYPE  4003
@@ -3605,6 +3718,10 @@ typedef struct _mq_parm_t
 #define MQ_MQRCCF_SSL_PEER_NAME_ERROR     4093
 #define MQ_MQRCCF_SSL_CLIENT_AUTH_ERROR   4094
 #define MQ_MQRCCF_RETAINED_NOT_SUPPORTED  4095
+#define MQ_MQRCCF_KWD_VALUE_WRONG_TYPE    4096
+#define MQ_MQRCCF_APPL_STATUS_NOT_FOUND   4097
+#define MQ_MQRCCF_NHA_NOT_AVAILABLE       4098
+#define MQ_MQRCCF_Q_MGR_STATUS_NOT_FOUND  4099
 
 /* Flags */
 #define MQ_MQEPH_NONE                     0x00000000
@@ -3623,6 +3740,10 @@ typedef struct _mq_parm_t
 #define MQ_MQCFOP_EXCLUDES                13
 #define MQ_MQCFOP_CONTAINS_GEN            26
 #define MQ_MQCFOP_EXCLUDES_GEN            29
+
+ /* Major Release Function */
+#define MQ_MQOPMODE_COMPAT                0
+#define MQ_MQOPMODE_NEW_FUNCTION          1
 
 /* Types of Structure */
 #define MQ_MQCFT_NONE                     0
@@ -3650,6 +3771,35 @@ typedef struct _mq_parm_t
 #define MQ_MQCFT_INTEGER64                23
 #define MQ_MQCFT_INTEGER64_LIST           25
 #define MQ_MQCFT_APP_ACTIVITY             26
+#define MQ_MQCFT_STATUS                   27
+
+/* Types of Structure reduced name for PrmTyp2 */
+#define MQ_MQCFT_NONE  0
+#define MQ_MQCFT_CMD   1
+#define MQ_MQCFT_RSP   2
+#define MQ_MQCFT_INT   3
+#define MQ_MQCFT_STR   4
+#define MQ_MQCFT_INTL  5
+#define MQ_MQCFT_STRL  6
+#define MQ_MQCFT_EVT   7
+#define MQ_MQCFT_USR   8
+#define MQ_MQCFT_BSTR  9
+#define MQ_MQCFT_TRC   10
+#define MQ_MQCFT_RPT   12
+#define MQ_MQCFT_INTF  13
+#define MQ_MQCFT_STRF  14
+#define MQ_MQCFT_BSTF  15
+#define MQ_MQCFT_CMDX  16
+#define MQ_MQCFT_XMSG  17
+#define MQ_MQCFT_XITM  18
+#define MQ_MQCFT_XSUM  19
+#define MQ_MQCFT_GRP   20
+#define MQ_MQCFT_STAT  21
+#define MQ_MQCFT_ACNT  22
+#define MQ_MQCFT_I64   23
+#define MQ_MQCFT_I64L  25
+#define MQ_MQCFT_APP_ACTIVITY             26
+#define MQ_MQCFT_STATUS                   27
 
 /* Major Release Function */
 #define MQ_MQOPMODE_COMPAT                0
@@ -3694,7 +3844,11 @@ typedef struct _mq_parm_t
 #define MQ_MQBACF_XA_XID                  7033
 #define MQ_MQBACF_XQH_CORREL_ID           7034
 #define MQ_MQBACF_XQH_MSG_ID              7035
-#define MQ_MQBACF_LAST_USED               7035
+#define MQ_MQBACF_REQUEST_ID              7036
+#define MQ_MQBACF_PROPERTIES_DATA         7037
+#define MQ_MQBACF_CONN_TAG                7038
+#define MQ_MQBACF_MQBNO_STRUCT            7039
+#define MQ_MQBACF_LAST_USED               7039
 
 /****************************************************************/
 /* Values Related to Integer Parameter Structures               */
@@ -3855,6 +4009,7 @@ typedef struct _mq_parm_t
 /* Defined values for MQIAMO_MONITOR_DATATYPE */
 #define MQ_MQIAMO_MONITOR_UNIT            1
 #define MQ_MQIAMO_MONITOR_DELTA           2
+#define MQ_MQIAMO_MONITOR_LSN             3
 #define MQ_MQIAMO_MONITOR_HUNDREDTHS      100
 #define MQ_MQIAMO_MONITOR_KB              1024
 #define MQ_MQIAMO_MONITOR_PERCENT         10000
@@ -4019,6 +4174,7 @@ typedef struct _mq_parm_t
 #define MQ_MQIACF_SYSP_SMF_ACCOUNTING     1197
 #define MQ_MQIACF_SYSP_SMF_STATS          1198
 #define MQ_MQIACF_SYSP_SMF_INTERVAL       1199
+#define MQ_MQIACF_SYSP_SMF_STAT_TIME_MINS 1199
 #define MQ_MQIACF_SYSP_TRACE_CLASS        1200
 #define MQ_MQIACF_SYSP_TRACE_SIZE         1201
 #define MQ_MQIACF_SYSP_WLM_INTERVAL       1202
@@ -4219,7 +4375,61 @@ typedef struct _mq_parm_t
 #define MQ_MQIACF_LOG_IN_USE              1420
 #define MQ_MQIACF_LOG_UTILIZATION         1421
 #define MQ_MQIACF_LOG_REDUCTION           1422
-#define MQ_MQIACF_LAST_USED               1422
+#define MQ_MQIACF_IGNORE_STATE            1423
+#define MQ_MQIACF_MOVABLE_APPL_COUNT      1424
+#define MQ_MQIACF_APPL_INFO_ATTRS         1425
+#define MQ_MQIACF_APPL_MOVABLE            1426
+#define MQ_MQIACF_REMOTE_QMGR_ACTIVE      1427
+#define MQ_MQIACF_APPL_INFO_TYPE          1428
+#define MQ_MQIACF_APPL_INFO_APPL          1429
+#define MQ_MQIACF_APPL_INFO_QMGR          1430
+#define MQ_MQIACF_APPL_INFO_LOCAL         1431
+#define MQ_MQIACF_APPL_IMMOVABLE_COUNT    1432
+#define MQ_MQIACF_BALANCED                1433
+#define MQ_MQIACF_BALSTATE                1434
+#define MQ_MQIACF_APPL_IMMOVABLE_REASON   1435
+#define MQ_MQIACF_DS_ENCRYPTED            1436
+#define MQ_MQIACF_CUR_Q_FILE_SIZE         1437
+#define MQ_MQIACF_CUR_MAX_FILE_SIZE       1438
+#define MQ_MQIACF_BALANCING_TYPE          1439
+#define MQ_MQIACF_BALANCING_OPTIONS       1440
+#define MQ_MQIACF_BALANCING_TIMEOUT       1441
+#define MQ_MQIACF_SYSP_SMF_STAT_TIME_SECS 1442
+#define MQ_MQIACF_SYSP_SMF_ACCT_TIME_MINS 1443
+#define MQ_MQIACF_SYSP_SMF_ACCT_TIME_SECS 1444
+#define MQ_MQIACF_Q_MGR_STATUS_INFO_TYPE  1445
+#define MQ_MQIACF_Q_MGR_STATUS_INFO_Q_MGR 1446
+#define MQ_MQIACF_Q_MGR_STATUS_INFO_NHA   1447
+#define MQ_MQIACF_AUTO_CLUSTER_TYPE       1448
+#define MQ_MQIACF_DATA_FS_IN_USE          1449
+#define MQ_MQIACF_DATA_FS_SIZE            1450
+#define MQ_MQIACF_LOG_EXTENT_SIZE         1451
+#define MQ_MQIACF_LOG_FS_IN_USE           1452
+#define MQ_MQIACF_LOG_FS_SIZE             1453
+#define MQ_MQIACF_LOG_PRIMARIES           1454
+#define MQ_MQIACF_LOG_SECONDARIES         1455
+#define MQ_MQIACF_LOG_TYPE                1456
+#define MQ_MQIACF_NHA_INSTANCE_ACTV_CONNS 1457
+#define MQ_MQIACF_NHA_INSTANCE_BACKLOG    1458
+#define MQ_MQIACF_NHA_INSTANCE_IN_SYNC    1459
+#define MQ_MQIACF_NHA_INSTANCE_ROLE       1460
+#define MQ_MQIACF_NHA_IN_SYNC_INSTANCES   1461
+#define MQ_MQIACF_NHA_TOTAL_INSTANCES     1462
+#define MQ_MQIACF_Q_MGR_FS_ENCRYPTED      1463
+#define MQ_MQIACF_Q_MGR_FS_IN_USE         1464
+#define MQ_MQIACF_Q_MGR_FS_SIZE           1465
+#define MQ_MQIACF_SYSP_ZHYPERLINK         1466
+#define MQ_MQIACF_CHECKPOINT_COUNT        1468
+#define MQ_MQIACF_CHECKPOINT_OPERATIONS   1469
+#define MQ_MQIACF_CHECKPOINT_SIZE         1470
+#define MQ_MQIACF_NHA_GROUP_BACKLOG       1471
+#define MQ_MQIACF_NHA_GROUP_CONNECTED     1472
+#define MQ_MQIACF_NHA_GROUP_IN_SYNC       1473
+#define MQ_MQIACF_NHA_GROUP_ROLE          1474
+#define MQ_MQIACF_NHA_GROUP_STATUS        1475
+#define MQ_MQIACF_NHA_INSTANCE_STATUS     1476
+#define MQ_MQIACF_NHA_TYPE                1477
+#define MQ_MQIACF_LAST_USED               1477
 
 /* Access Options */
 #define MQ_MQCFACCESS_ENABLED             0
@@ -4389,7 +4599,8 @@ typedef struct _mq_parm_t
 #define MQ_MQIACH_PROTOCOL                1643
 #define MQ_MQIACH_AMQP_KEEP_ALIVE         1644
 #define MQ_MQIACH_SECURITY_PROTOCOL       1645
-#define MQ_MQIACH_LAST_USED               1645
+#define MQ_MQIACH_SPL_PROTECTION          1646
+#define MQ_MQIACH_LAST_USED               1646
 
 
 /****************************************************************/
@@ -4617,7 +4828,30 @@ typedef struct _mq_parm_t
 #define MQ_MQCACF_CSP_USER_IDENTIFIER     3206
 #define MQ_MQCACF_AMQP_CLIENT_ID          3207
 #define MQ_MQCACF_ARCHIVE_LOG_EXTENT_NAME 3208
-#define MQ_MQCACF_LAST_USED               3208
+#define MQ_MQCACF_APPL_IMMOVABLE_DATE     3209
+#define MQ_MQCACF_APPL_IMMOVABLE_TIME     3210
+#define MQ_MQCACF_NHA_INSTANCE_NAME       3211
+#define MQ_MQCACF_Q_MGR_DATA_PATH         3212
+#define MQ_MQCACF_UNIFORM_CLUSTER_NAME    3213
+#define MQ_MQCACF_LOG_START_DATE          3214
+#define MQ_MQCACF_LOG_START_LSN           3215
+#define MQ_MQCACF_LOG_START_TIME          3216
+#define MQ_MQCACF_NHA_GROUP_INITIAL_DATE  3217
+#define MQ_MQCACF_NHA_GROUP_INITIAL_LSN   3218
+#define MQ_MQCACF_NHA_GROUP_INITIAL_TIME  3219
+#define MQ_MQCACF_NHA_REPL_ADDRESS        3220
+#define MQ_MQCACF_DISK_WRITTEN_LSN        3221
+#define MQ_MQCACF_NHA_ACKNOWLEDGED_LSN    3222
+#define MQ_MQCACF_NHA_GROUP_ADDRESS       3223
+#define MQ_MQCACF_NHA_GROUP_SYNC_ISOTIME  3224
+#define MQ_MQCACF_NHA_GROUP_INIT_ISOTIME  3225
+#define MQ_MQCACF_NHA_GROUP_LIVE_ISOTIME  3226
+#define MQ_MQCACF_NHA_GROUP_LSN           3227
+#define MQ_MQCACF_NHA_GROUP_NAME          3228
+#define MQ_MQCACF_NHA_GROUP_RECOV_LSN     3229
+#define MQ_MQCACF_NHA_GROUP_RECOV_ISOTIME 3230
+#define MQ_MQCACF_NHA_SYNC_ISOTIME        3231
+#define MQ_MQCACF_LAST_USED               3231
 
 /* Character Channel Parameter Types */
 #define MQ_MQCACH_FIRST                   3501
@@ -4680,7 +4914,10 @@ typedef struct _mq_parm_t
 #define MQ_MQCACH_SSL_CIPHER_SUITE        3569
 #define MQ_MQCACH_WEBCONTENT_PATH         3570
 #define MQ_MQCACH_TOPIC_ROOT              3571
-#define MQ_MQCACH_LAST_USED               3571
+#define MQ_MQCACH_TEMPORARY_MODEL_Q       3572
+#define MQ_MQCACH_TEMPORARY_Q_PREFIX      3573
+#define MQ_MQCACH_LAST_USED               3573
+
 
 /****************************************************************/
 /* Values Related to Group Parameter Structures                 */
@@ -4705,7 +4942,11 @@ typedef struct _mq_parm_t
 #define MQ_MQGACF_MONITOR_CLASS           8015
 #define MQ_MQGACF_MONITOR_TYPE            8016
 #define MQ_MQGACF_MONITOR_ELEMENT         8017
-#define MQ_MQGACF_LAST_USED               8017
+#define MQ_MQGACF_APPL_STATUS             8018
+#define MQ_MQGACF_CHANGED_APPLS           8019
+#define MQ_MQGACF_ALL_APPLS               8020
+#define MQ_MQGACF_APPL_BALANCE            8021
+#define MQ_MQGACF_LAST_USED               8021
 
 
 /****************************************************************/
@@ -4724,6 +4965,43 @@ typedef struct _mq_parm_t
 #define MQ_MQACT_FAIL                     9
 #define MQ_MQACT_REDUCE_LOG               10
 #define MQ_MQACT_ARCHIVE_LOG              11
+
+
+ /* State Options */
+#define MQIS_NO                        0
+#define MQIS_YES                       1
+
+/* Movable Options */
+#define MQAPPL_IMMOVABLE               0
+#define MQAPPL_MOVABLE                 1
+
+/* Active Options */
+#define MQ_MQACTIVE_NO                    0
+#define MQ_MQACTIVE_YES                   1
+
+/* Balance Options */
+#define MQ_MQBALANCED_NO                  0
+#define MQ_MQBALANCED_YES                 1
+#define MQ_MQBALANCED_NOT_APPLICABLE      2
+#define MQ_MQBALANCED_UNKNOWN             3
+
+/* Balance State */
+#define MQ_MQBALSTATE_NOT_APPLICABLE      0
+#define MQ_MQBALSTATE_LOW                 1
+#define MQ_MQBALSTATE_OK                  2
+#define MQ_MQBALSTATE_HIGH                3
+#define MQ_MQBALSTATE_UNKNOWN             4
+#define MQ_MQIMMREASON_IN_TRANSACTION     5
+#define MQ_MQIMMREASON_AWAITS_REPLY       6
+#define MQ_MQIMMREASON_NO_REDIRECT        7
+
+
+/* Immovable Reasons */
+#define MQ_MQIMMREASON_NONE               0
+#define MQ_MQIMMREASON_NOT_CLIENT         1
+#define MQ_MQIMMREASON_NOT_RECONNECTABLE  2
+#define MQ_MQIMMREASON_MOVING             3
+#define MQ_MQIMMREASON_APPLNAME_CHANGED   4
 
 /* Asynchronous State Values */
 #define MQ_MQAS_NONE                      0
@@ -5095,6 +5373,7 @@ typedef struct _mq_parm_t
 #define MQ_MQRQ_FAILOVER_PERMITTED        30
 #define MQ_MQRQ_FAILOVER_NOT_PERMITTED    31
 #define MQ_MQRQ_STANDBY_ACTIVATED         32
+#define MQ_MQRQ_REPLICA_ACTIVATED         33
 
 /* Refresh Types */
 #define MQ_MQRT_CONFIGURATION             1
@@ -5319,6 +5598,69 @@ typedef struct _mq_parm_t
 #define MQ_MQLR_AUTO                      (-1)
 #define MQ_MQLR_MAX                       (-2)
 
+
+/* Automatic Cluster Types */
+#define MQ_MQAUTOCLUS_TYPE_NONE           0
+#define MQ_MQAUTOCLUS_TYPE_UNIFORM        1
+
+/* File System Sharing Values */
+#define MQ_MQFS_SHARED                    (-1)
+
+/* File System Encryption Values */
+#define MQ_MQFSENC_NO                     0
+#define MQ_MQFSENC_YES                    1
+#define MQ_MQFSENC_UNKNOWN                2
+
+/* Log Types */
+#define MQ_MQLOGTYPE_CIRCULAR             0
+#define MQ_MQLOGTYPE_LINEAR               1
+#define MQ_MQLOGTYPE_REPLICATED           2
+
+/* Native HA Active Connection Values */
+#define MQ_MQNHACONNACTV_NO               0
+#define MQ_MQNHACONNACTV_YES              1
+
+/* Native HA Backlog Values */
+#define MQ_MQNHABACKLOG_UNKNOWN           (-1)
+
+/* Native HA Group Connected Values */
+#define MQ_MQNHACONNGRP_NO                0
+#define MQ_MQNHACONNGRP_YES               1
+#define MQ_MQNHACONNGRP_SUSPENDED         2
+
+/* Native HA Group Roles */
+#define MQ_MQNHAGRPROLE_UNKNOWN           0
+#define MQ_MQNHAGRPROLE_NOT_CONFIGURED    1
+#define MQ_MQNHAGRPROLE_LIVE              2
+#define MQ_MQNHAGRPROLE_RECOVERY          3
+#define MQ_MQNHAGRPROLE_PENDING_LIVE      4
+#define MQ_MQNHAGRPROLE_PENDING_RECOVERY  5
+
+/* Native HA Instance Roles */
+#define MQ_MQNHAROLE_UNKNOWN              0
+#define MQ_MQNHAROLE_ACTIVE               1
+#define MQ_MQNHAROLE_REPLICA              2
+#define MQ_MQNHAROLE_LEADER               3
+
+/* Native HA In Sync Values */
+#define MQ_MQNHAINSYNC_NO                 0
+#define MQ_MQNHAINSYNC_YES                1
+
+/* Native HA Status Values */
+#define MQ_MQNHASTATUS_UNKNOWN            0
+#define MQ_MQNHASTATUS_NORMAL             1
+#define MQ_MQNHASTATUS_CHECKING           2
+#define MQ_MQNHASTATUS_SYNCHRONIZING      3
+#define MQ_MQNHASTATUS_REBASING           4
+#define MQ_MQNHASTATUS_DISK_FULL          5
+#define MQ_MQNHASTATUS_DISCONNECTED       6
+#define MQ_MQNHASTATUS_PARTITIONED        7
+
+/* Native HA Types */
+#define MQ_MQNHATYPE_INSTANCE             0
+#define MQ_MQNHATYPE_GROUP                1
+#define MQ_MQNHATYPE_ALL                  (-1)
+
 /* Activity Operations */
 #define MQ_MQOPER_UNKNOWN                 0
 #define MQ_MQOPER_BROWSE                  1
@@ -5426,6 +5768,8 @@ typedef struct _mq_parm_t
 #define MQ_MQCOMPRESS_ZLIBFAST            2
 #define MQ_MQCOMPRESS_ZLIBHIGH            4
 #define MQ_MQCOMPRESS_SYSTEM              8
+#define MQ_MQCOMPRESS_LZ4FAST             16
+#define MQ_MQCOMPRESS_LZ4HIGH             32
 #define MQ_MQCOMPRESS_ANY                 0x0FFFFFFF
 
 /* Transport Types */
@@ -5488,41 +5832,46 @@ typedef struct _mq_parm_t
 
 #endif
 
-extern gint32  strip_trailing_blanks(guint8 *a_str,
-                                     guint32 a_size);
-extern void    dissect_mqpcf_parm(tvbuff_t *tvb, packet_info *pinfo, proto_tree *mq_tree,
-                                  guint offset, guint32 uCount, guint bLittleEndian, gboolean bParse);
+extern wmem_strbuf_t* mqpcf_get_encoding(wmem_allocator_t* allocator, const unsigned uEnc);
+extern int32_t strip_trailing_blanks(uint8_t *a_str, uint32_t a_size);
+extern const char* dissect_mqpcf_parm_getintval(unsigned uPrm, unsigned uVal);
+extern uint32_t dissect_mqpcf_parm(tvbuff_t *tvb, packet_info *pinfo, proto_tree *mq_tree,
+    unsigned offset, uint32_t uCount, unsigned bLittleEndian, bool bParse);
+extern int dissect_mqpcf_parm_grp(tvbuff_t* tvb, packet_info* pinfo, proto_tree* mq_tree,
+    unsigned offset, unsigned bLittleEndian, bool bParse);
 
-DEF_VALSX(mqcc);
+extern void mq_setup_MQCFINT_Parse_data(GHashTable* table);
 
-DEF_VALS_EXTX(MQAT);
-DEF_VALS_EXTX(MQCMD);
-DEF_VALS_EXTX(MQRC);
-DEF_VALS_EXTX(objtype);
-DEF_VALS_EXTX(PrmId);
-DEF_VALS_EXTX(PrmTyp);
-DEF_VALS_EXTX(selector);
-DEF_VALS_EXTX(MQCFINT_Parse);
+extern value_string mq_MQCC_vals[];
 
-DEF_VALSX(CtlOpt);
-DEF_VALSX(mqcft);
+extern value_string_ext mq_MQAT_xvals;
+extern value_string_ext mq_MQCMD_xvals;
+extern value_string_ext mq_MQRC_xvals;
+extern value_string_ext mq_MQOT_xvals;
+extern value_string_ext mq_PrmId_xvals;
+extern value_string_ext mq_PrmTyp_xvals;
+extern value_string_ext mq_PrmTyp2_xvals;
+extern value_string_ext mq_selector_xvals;
 
-DEF_VALSX(MQPER);
-DEF_VALSX(MQPRT);
-DEF_VALSX(MQREADA);
-DEF_VALSX(MQPROP);
-DEF_VALSX(MQMT);
+extern value_string mq_MQCFC_vals[];
+extern value_string mq_MQCFT_vals[];
 
-DEF_VALSX(FilterOP);
-DEF_VALSX(UOWControls);
-DEF_VALSX(LinkType);
-DEF_VALSX(ADSDescr);
-DEF_VALSX(ConvTaskOpt);
-DEF_VALSX(TaskEndStatus);
+extern value_string mq_MQPER_vals[];
+extern value_string mq_MQPRT_vals[];
+extern value_string mq_MQREADA_vals[];
+extern value_string mq_MQPROP_vals[];
+extern value_string mq_MQMT_vals[];
 
-DEF_VALRX(ccsid);
-DEF_VALRX(WaitIntv);
-DEF_VALRX(OutDataLen);
+extern value_string mq_MQCFOP_vals[];
+extern value_string mq_MQCUOWC_vals[];
+extern value_string mq_MQCLT_vals[];
+extern value_string mq_MQCADSD_vals[];
+extern value_string mq_MQCCT_vals[];
+extern value_string mq_MQCTES_vals[];
+
+extern const range_string mq_MQCCSI_rvals[];
+extern const range_string mq_MQWI_rvals[];
+extern const range_string mq_MQCODL_rvals[];
 
 /*
  * Editor modelines - https://www.wireshark.org/tools/modelines.html

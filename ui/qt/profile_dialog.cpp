@@ -8,45 +8,42 @@
  */
 
 #include "config.h"
-#include <glib.h>
 
-#include "wsutil/filesystem.h"
-#include "wsutil/utf8_entities.h"
-#include "epan/prefs.h"
+#include <wsutil/filesystem.h>
 
 #include <ui/qt/utils/qt_ui_utils.h>
+#include <ui/qt/utils/themes/themed_icon.h>
 
 #include "ui/profile.h"
 #include "ui/recent.h"
-#include "ui/last_open_dir.h"
 
 #include <ui/qt/utils/variant_pointer.h>
 #include <ui/qt/models/profile_model.h>
 
 #include "profile_dialog.h"
 #include <ui_profile_dialog.h>
-#include "wireshark_application.h"
+#include "main_application.h"
 #include <ui/qt/utils/color_utils.h>
 #include <ui/qt/simple_dialog.h>
+#include <ui/qt/widgets/wireshark_file_dialog.h>
+#include <app/application_flavor.h>
 
 #include <QBrush>
 #include <QDir>
 #include <QFont>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QToolButton>
 #include <QTreeWidgetItem>
 #include <QUrl>
 #include <QComboBox>
 #include <QLineEdit>
-#include <QFileDialog>
 #include <QStandardPaths>
 #include <QKeyEvent>
 #include <QMenu>
+#include <QTimer>
 #include <QMessageBox>
 
-#define PROFILE_EXPORT_PROPERTY "export"
-#define PROFILE_EXPORT_ALL "all"
-#define PROFILE_EXPORT_SELECTED "selected"
 
 ProfileDialog::ProfileDialog(QWidget *parent) :
     GeometryStateDialog(parent),
@@ -57,61 +54,93 @@ ProfileDialog::ProfileDialog(QWidget *parent) :
     sort_model_(Q_NULLPTR)
 {
     pd_ui_->setupUi(this);
+    commit_editor_on_click(pd_ui_->buttonBox);
     loadGeometry();
-    setWindowTitle(wsApp->windowTitleString(tr("Configuration Profiles")));
+    setWindowTitle(mainApp->windowTitleString(tr("Configuration Profiles")));
 
     ok_button_ = pd_ui_->buttonBox->button(QDialogButtonBox::Ok);
 
-    // XXX - Use NSImageNameAddTemplate and NSImageNameRemoveTemplate to set stock
-    // icons on macOS.
-    // Are there equivalent stock icons on Windows?
-    pd_ui_->newToolButton->setStockIcon("list-add");
-    pd_ui_->deleteToolButton->setStockIcon("list-remove");
-    pd_ui_->copyToolButton->setStockIcon("list-copy");
-#ifdef Q_OS_MAC
+    pd_ui_->newToolButton->setIcon(ThemedIcon("list-add"));
+    pd_ui_->deleteToolButton->setIcon(ThemedIcon("list-remove"));
+    pd_ui_->copyToolButton->setIcon(ThemedIcon("list-copy"));
+#ifdef Q_OS_MACOS
     pd_ui_->newToolButton->setAttribute(Qt::WA_MacSmallSize, true);
     pd_ui_->deleteToolButton->setAttribute(Qt::WA_MacSmallSize, true);
     pd_ui_->copyToolButton->setAttribute(Qt::WA_MacSmallSize, true);
     pd_ui_->hintLabel->setAttribute(Qt::WA_MacSmallSize, true);
 #endif
 
+    QString as_tooltip = pd_ui_->autoSwitchLimitLabel->toolTip();
+    pd_ui_->autoSwitchSpinBox->setToolTip(as_tooltip);
+    pd_ui_->autoSwitchSpinBox->setValue(recent.gui_profile_switch_check_count);
+
     import_button_ = pd_ui_->buttonBox->addButton(tr("Import", "noun"), QDialogButtonBox::ActionRole);
 
-#ifdef HAVE_MINIZIP
+#if defined(HAVE_MINIZIP) || defined(HAVE_MINIZIPNG)
     export_button_ = pd_ui_->buttonBox->addButton(tr("Export", "noun"), QDialogButtonBox::ActionRole);
 
     QMenu * importMenu = new QMenu(import_button_);
-    QAction * entry = importMenu->addAction(tr("from zip file"));
-    connect(entry, &QAction::triggered, this, &ProfileDialog::importFromZip);
-    entry = importMenu->addAction(tr("from directory"));
-    connect(entry, &QAction::triggered, this, &ProfileDialog::importFromDirectory);
+    QAction * entry = importMenu->addAction(tr("From Zip File…"));
+    connect(entry, &QAction::triggered, this, [this]() { importFromZip(); }, Qt::QueuedConnection);
+    entry = importMenu->addAction(tr("From Directory…"));
+    connect(entry, &QAction::triggered, this, [this]() { importFromDirectory(); }, Qt::QueuedConnection);
     import_button_->setMenu(importMenu);
 
     QMenu * exportMenu = new QMenu(export_button_);
-    export_selected_entry_ = exportMenu->addAction(tr("%Ln selected personal profile(s)", "", 0));
-    export_selected_entry_->setProperty(PROFILE_EXPORT_PROPERTY, PROFILE_EXPORT_SELECTED);
-    connect(export_selected_entry_, &QAction::triggered, this, &ProfileDialog::exportProfiles);
-    entry = exportMenu->addAction(tr("all personal profiles"));
-    entry->setProperty(PROFILE_EXPORT_PROPERTY, PROFILE_EXPORT_ALL);
-    connect(entry, &QAction::triggered, this, &ProfileDialog::exportProfiles);
+    export_selected_entry_ = exportMenu->addAction(tr("%Ln Personal Profile(s)…", "", 0));
+    connect(export_selected_entry_, &QAction::triggered, this, [this]() { exportProfiles(); }, Qt::QueuedConnection);
+    export_children_entry_ = exportMenu->addAction(tr("%Ln Personal Profile(s) (including sub-profiles)…", "", 0));
+    connect(export_children_entry_, &QAction::triggered, this, [this]() { exportProfiles(false, true); }, Qt::QueuedConnection);
+    entry = exportMenu->addAction(tr("All Personal Profiles…"));
+    connect(entry, &QAction::triggered, this, [this]() { exportProfiles(true); }, Qt::QueuedConnection);
     export_button_->setMenu(exportMenu);
 #else
-    connect(import_button_, &QPushButton::clicked, this, &ProfileDialog::importFromDirectory);
+    connect(import_button_, &QPushButton::clicked, this, [this]() { importFromDirectory(); });
 #endif
 
-    resetTreeView();
+    model_ = new ProfileModel(pd_ui_->profileTreeView);
+    sort_model_ = new ProfileSortModel(pd_ui_->profileTreeView);
+    sort_model_->setSourceModel(model_);
+    pd_ui_->profileTreeView->setModel(sort_model_);
+    pd_ui_->profileTreeView->expandAll();
 
-    /* Select the row for the currently selected profile or the first row if non is selected*/
+    connect(model_, &ProfileModel::dataChanged, this, &ProfileDialog::dataChanged, Qt::QueuedConnection);
+    // Show a moved profile, also when its new parent is collapsed
+    connect(model_, &ProfileModel::rowsAboutToBeMoved, this, [this](const QModelIndex &parent, int start) {
+        moved_ = model_->index(start, ProfileModel::COL_NAME, parent);
+    });
+    connect(model_, &ProfileModel::rowsMoved, this, [this]() {
+        QTimer::singleShot(0, this, [this]() {
+            QModelIndex idx = sort_model_->mapFromSource(moved_);
+            if (idx.isValid()) {
+                pd_ui_->profileTreeView->setCurrentIndex(idx);
+                pd_ui_->profileTreeView->scrollTo(idx);
+            }
+        });
+    });
+    QItemSelectionModel* selModel = pd_ui_->profileTreeView->selectionModel();
+    connect(selModel, &QItemSelectionModel::selectionChanged, this, &ProfileDialog::selectionChanged);
+
+    pd_ui_->profileTreeView->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(pd_ui_->profileTreeView, &QTreeView::customContextMenuRequested, this, &ProfileDialog::profileContextMenu);
+
+    // Select the row for the currently selected profile or the first row if non is selected
     selectProfile();
 
+    // Setup filtering
     pd_ui_->cmbProfileTypes->addItems(ProfileSortModel::filterTypes());
+    connect(pd_ui_->cmbProfileTypes, &QComboBox::currentTextChanged, this, &ProfileDialog::filterChanged);
+    connect(pd_ui_->lineProfileFilter, &QLineEdit::textChanged, this, &ProfileDialog::filterChanged);
 
-    connect (pd_ui_->cmbProfileTypes, SIGNAL(currentTextChanged(const QString &)),
-              this, SLOT(filterChanged(const QString &)));
-    connect (pd_ui_->lineProfileFilter, SIGNAL(textChanged(const QString &)),
-              this, SLOT(filterChanged(const QString &)));
+    // Setup button handling
+    connect(pd_ui_->newToolButton, &QToolButton::clicked, this, &ProfileDialog::newToolButtonClicked);
+    connect(pd_ui_->deleteToolButton, &QToolButton::clicked, this, &ProfileDialog::deleteToolButtonClicked);
+    connect(pd_ui_->copyToolButton, &QToolButton::clicked, this, &ProfileDialog::copyToolButtonClicked);
+    connect(pd_ui_->buttonBox, &QDialogButtonBox::accepted, this, &ProfileDialog::buttonBoxAccepted);
+    connect(pd_ui_->buttonBox, &QDialogButtonBox::helpRequested, this, &ProfileDialog::buttonBoxHelpRequested);
 
-    currentItemChanged();
+    pd_ui_->profileTreeView->resizeColumnToContents(ProfileModel::COL_NAME);
+    pd_ui_->profileTreeView->resizeColumnToContents(ProfileModel::COL_TYPE);
 
     pd_ui_->profileTreeView->setFocus();
 }
@@ -119,7 +148,11 @@ ProfileDialog::ProfileDialog(QWidget *parent) :
 ProfileDialog::~ProfileDialog()
 {
     delete pd_ui_;
-    empty_profile_list (TRUE);
+}
+
+QLabel* ProfileDialog::autoSwitchLimitLabel() const
+{
+    return pd_ui_->autoSwitchLimitLabel;
 }
 
 void ProfileDialog::keyPressEvent(QKeyEvent *evt)
@@ -134,10 +167,8 @@ void ProfileDialog::selectProfile(QString profile)
     if (profile.isEmpty())
         profile = QString(get_profile_name());
 
-    int row = model_->findByName(profile);
-    QModelIndex idx = sort_model_->mapFromSource(model_->index(row, ProfileModel::COL_NAME));
-    if (idx.isValid())
-        pd_ui_->profileTreeView->selectRow(idx.row());
+    QModelIndex idx = sort_model_->mapFromSource(model_->findByName(profile));
+    pd_ui_->profileTreeView->selectIndex(idx.isValid() ? idx : sort_model_->index(0, ProfileModel::COL_NAME));
 }
 
 int ProfileDialog::execAction(ProfileDialog::ProfileAction profile_action)
@@ -150,11 +181,11 @@ int ProfileDialog::execAction(ProfileDialog::ProfileAction profile_action)
         ret = exec();
         break;
     case NewProfile:
-        on_newToolButton_clicked();
+        newToolButtonClicked();
         ret = exec();
         break;
     case ImportZipProfile:
-#ifdef HAVE_MINIZIP
+#if defined(HAVE_MINIZIP) || defined(HAVE_MINIZIPNG)
         importFromZip();
 #endif
         break;
@@ -162,12 +193,17 @@ int ProfileDialog::execAction(ProfileDialog::ProfileAction profile_action)
         importFromDirectory();
         break;
     case ExportSingleProfile:
-#ifdef HAVE_MINIZIP
+#if defined(HAVE_MINIZIP) || defined(HAVE_MINIZIPNG)
         exportProfiles();
 #endif
         break;
+    case ExportSingleProfileWithChildren:
+#if defined(HAVE_MINIZIP) || defined(HAVE_MINIZIPNG)
+        exportProfiles(false, true);
+#endif
+        break;
     case ExportAllProfiles:
-#ifdef HAVE_MINIZIP
+#if defined(HAVE_MINIZIP) || defined(HAVE_MINIZIPNG)
         exportProfiles(true);
 #endif
         break;
@@ -179,10 +215,23 @@ int ProfileDialog::execAction(ProfileDialog::ProfileAction profile_action)
         ret = exec();
         break;
     case DeleteCurrentProfile:
-        if (delete_current_profile()) {
-            wsApp->setConfigurationProfile (Q_NULLPTR);
+    {
+        // A profile with sub-profiles is deleted in the dialog, to show what is deleted
+        if (model_->rowCount(model_->findByName(get_profile_name())) > 0) {
+            deleteToolButtonClicked();
+            ret = exec();
+            break;
+        }
+
+        char* err = NULL;
+        if (profile_delete_current(application_configuration_environment_prefix(), &err)) {
+            mainApp->setConfigurationProfile (Q_NULLPTR);
+        } else if (err != NULL) {
+            simple_dialog(ESD_TYPE_ERROR, ESD_BTN_OK, "%s", err);
+            g_free(err);
         }
         break;
+    }
     }
     return ret;
 }
@@ -205,225 +254,238 @@ QModelIndexList ProfileDialog::selectedProfiles()
 
 void ProfileDialog::selectionChanged()
 {
-    if (selectedProfiles().count() == 0)
-        pd_ui_->profileTreeView->selectRow(0);
-
-    updateWidgets();
-}
-
-void ProfileDialog::updateWidgets()
-{
-    bool enable_del = true;
-    bool enable_ok = true;
-    bool multiple = false;
-    bool enable_import = true;
-    int user_profiles = 0;
-
-    QString msg;
-    QModelIndex index = sort_model_->mapToSource(pd_ui_->profileTreeView->currentIndex());
     QModelIndexList profiles = selectedProfiles();
+    qsizetype numSelected = profiles.count();
 
-    /* Ensure that the index is always the name column */
+    QModelIndex index = sort_model_->mapToSource(pd_ui_->profileTreeView->currentIndex());
+    // Ensure that the index is always the name column
     if (index.column() != ProfileModel::COL_NAME)
         index = index.sibling(index.row(), ProfileModel::COL_NAME);
 
-    /* check if more than one viable profile is selected, and inform the sorting model */
-    if (profiles.count() > 1)
-        multiple = true;
-
-    /* Check if user profiles have been selected and allow export if it is so */
-    for (int cnt = 0; cnt < profiles.count(); cnt++)
+    // multiple profiles are being selected, copy is no longer allowed
+    // A copy inside a deleted profile would be deleted with it
+    bool enable_copy = (numSelected == 1);
+    const ProfileItem* selected = model_->getProfile(index);
+    for (const ProfileItem* p = selected ? selected->parent() : Q_NULLPTR; p; p = p->parent())
     {
-        if (! profiles[cnt].data(ProfileModel::DATA_IS_GLOBAL).toBool() && ! profiles[cnt].data(ProfileModel::DATA_IS_DEFAULT).toBool())
+        if (p->isDeleted())
+            enable_copy = false;
+    }
+    pd_ui_->copyToolButton->setEnabled(enable_copy);
+
+    // Walk the selected profiles to collect information to use for buttons and labels
+    bool enable_del = false;
+    int user_profiles = 0;
+    for (const QModelIndex& profile_index : profiles)
+    {
+        const ProfileItem* profile = model_->getProfile(profile_index);
+        if (profile == Q_NULLPTR)
+            continue;   //Pacify the static analyzer, but this should never happen.
+
+        // Count the number of user profiles selected
+        if (!profile->isGlobal() && !profile->isDefault())
             user_profiles++;
+
+        // Delete the selected personal profiles, ignoring global and deleted profiles
+        if (!profile->isGlobal() && !profile->isDeleted())
+            enable_del = true;
     }
-    if (model_->changesPending())
+    pd_ui_->deleteToolButton->setEnabled(enable_del);
+
+    // Handle hints
+    QString hintUrl, msg;
+    if (numSelected > 1)
     {
-        enable_import = false;
-        msg = tr("An import of profiles is not allowed, while changes are pending");
-    }
-    else if (model_->importPending())
-    {
-        enable_import = false;
-        msg = tr("An import is pending to be saved. Additional imports are not allowed");
-    }
-    import_button_->setToolTip(msg);
-    import_button_->setEnabled(enable_import);
-
-#ifdef HAVE_MINIZIP
-    bool contains_user = false;
-    bool enable_export = false;
-
-    if (user_profiles > 0)
-        contains_user = true;
-
-    /* enable export if no changes are pending */
-    if (! model_->changesPending())
-        enable_export = true;
-
-    export_button_->setEnabled(enable_export);
-    if (! enable_export)
-    {
-        if (! contains_user)
-            export_button_->setToolTip(tr("An export of profiles is only allowed for personal profiles"));
-        else
-            export_button_->setToolTip(tr("An export of profiles is not allowed, while changes are pending"));
-    }
-    export_selected_entry_->setVisible(contains_user);
-#endif
-
-    /* if the current profile is default with reset pending or a global one, deactivate delete */
-    if (! multiple)
-    {
-        if (index.isValid())
-        {
-            if (index.data(ProfileModel::DATA_IS_GLOBAL).toBool())
-                enable_del = false;
-            else if (index.data(ProfileModel::DATA_IS_DEFAULT).toBool() && model_->resetDefault())
-                enable_del = false;
-        }
-        else if (! index.isValid())
-            enable_del = false;
-    }
-
-    QString hintUrl;
-    msg.clear();
-    if (multiple)
-    {
-        /* multiple profiles are being selected, copy is no longer allowed */
-        pd_ui_->copyToolButton->setEnabled(false);
-
-        msg = tr("%Ln selected personal profile(s)", "", user_profiles);
-        pd_ui_->hintLabel->setText(msg);
-#ifdef HAVE_MINIZIP
-        export_selected_entry_->setText(msg);
-#endif
+        msg = tr("%Ln Personal Profile(s)…", "", user_profiles);
+        hintUrl = tr("%Ln personal profile(s) selected", "", user_profiles);
     }
     else
     {
-        /* if only one profile is selected, display it's path in the hint label and activate link (if allowed) */
-        if (index.isValid())
+        const ProfileItem* profile = model_->getProfile(index);
+        if (profile != Q_NULLPTR)
         {
-            QString temp = index.data(ProfileModel::DATA_PATH).toString();
-            if (index.data(ProfileModel::DATA_PATH_IS_NOT_DESCRIPTION).toBool() && QFileInfo(temp).isDir())
-                hintUrl = QUrl::fromLocalFile(temp).toString();
-            pd_ui_->hintLabel->setText(temp);
-            pd_ui_->hintLabel->setToolTip(index.data(Qt::ToolTipRole).toString());
+            // If only one profile is selected, display it's path in the hint label and activate link (if allowed)
+            QString profilePath;
+            QString temp = model_->dataPath(index, profilePath).toString();
+            if (!profilePath.isEmpty())
+                pd_ui_->hintLabel->setUrl(QUrl::fromLocalFile(profilePath).toString());
+            else
+                pd_ui_->hintLabel->setUrl("");
 
-            if (! index.data(ProfileModel::DATA_IS_GLOBAL).toBool() && ! index.data(ProfileModel::DATA_IS_DEFAULT).toBool())
-                msg = tr("%Ln selected personal profile(s)", "", 1);
+            hintUrl = temp;
+
+            if (!profile->isGlobal() && !profile->isDefault())
+                msg = tr("%Ln Personal Profile(s)…", "", 1);
         }
+    }
 
-        pd_ui_->copyToolButton->setEnabled(true);
-#ifdef HAVE_MINIZIP
-        export_selected_entry_->setText(msg);
+    pd_ui_->hintLabel->setText(hintUrl);
+    pd_ui_->hintLabel->setToolTip(index.data(Qt::ToolTipRole).toString());
+
+    QString ignore;
+    ok_button_->setEnabled(model_->isDataValid(ignore));
+
+
+#if defined(HAVE_MINIZIP) || defined(HAVE_MINIZIPNG)
+    export_selected_entry_->setText(msg);
+    export_selected_entry_->setVisible(user_profiles > 0);
+
+    qsizetype with_children = exportItems(profiles, true).count();
+    export_children_entry_->setText(tr("%Ln Personal Profile(s) (including sub-profiles)…", "", static_cast<int>(with_children)));
+    export_children_entry_->setVisible(with_children > user_profiles);
 #endif
-    }
-
-    /* Ensure, that the ok button is disabled, if an invalid name is used or if duplicate global profiles exist */
-    if (model_ && model_->rowCount() > 0)
-    {
-        msg.clear();
-        for (int row = 0; row < model_->rowCount() && enable_ok; row++)
-        {
-            QModelIndex idx = model_->index(row, ProfileModel::COL_NAME);
-            QString name = idx.data().toString();
-
-            if (! ProfileModel::checkNameValidity(name, &msg))
-            {
-                if (idx == index || selectedProfiles().contains(idx))
-                {
-                    hintUrl.clear();
-                    pd_ui_->hintLabel->setText(msg);
-                }
-
-                enable_ok = false;
-                continue;
-            }
-
-            if (model_->checkInvalid(idx) || (! idx.data(ProfileModel::DATA_IS_GLOBAL).toBool() && model_->checkIfDeleted(idx)) )
-            {
-                if (idx == index)
-                    hintUrl.clear();
-                enable_ok = false;
-                continue;
-            }
-
-            if (idx != index && idx.data().toString().compare(index.data().toString()) == 0)
-            {
-                if (idx.data(ProfileModel::DATA_IS_GLOBAL).toBool() == index.data(ProfileModel::DATA_IS_GLOBAL).toBool())
-                    enable_ok = false;
-            }
-
-            QList<int> rows = model_->findAllByNameAndVisibility(name, idx.data(ProfileModel::DATA_IS_GLOBAL).toBool());
-            if (rows.count() > 1)
-                enable_ok = false;
-        }
-    }
-
-    pd_ui_->hintLabel->setUrl(hintUrl);
-
-    /* ensure the name column is resized to it's content */
-    pd_ui_->profileTreeView->resizeColumnToContents(ProfileModel::COL_NAME);
-
-    pd_ui_->deleteToolButton->setEnabled(enable_del);
-    ok_button_->setEnabled(enable_ok);
 }
 
-void ProfileDialog::currentItemChanged(const QModelIndex &, const QModelIndex &)
-{
-    updateWidgets();
-}
-
-void ProfileDialog::on_newToolButton_clicked()
+void ProfileDialog::clearFilter()
 {
     pd_ui_->lineProfileFilter->setText("");
     pd_ui_->cmbProfileTypes->setCurrentIndex(ProfileSortModel::AllProfiles);
     sort_model_->setFilterString();
+}
 
-    QModelIndex ridx = sort_model_->mapFromSource(model_->addNewProfile(tr("New profile")));
+void ProfileDialog::newToolButtonClicked()
+{
+    // A new profile is created in the same parent as the selected sub-profile
+    QString name = tr("New profile");
+    const ProfileItem* selected = model_->getProfile(sort_model_->mapToSource(pd_ui_->profileTreeView->currentIndex()));
+    const ProfileItem* parent = selected ? selected->parent() : Q_NULLPTR;
+    if (parent && !parent->isGlobal() && !parent->isDeleted())
+        name = QStringLiteral("%1/%2").arg(parent->getName(), name);
+
+    // If not restoring a deleted profile, add a new one
+    if (!restoreSelected())
+        addProfile(name);
+}
+
+bool ProfileDialog::restoreSelected()
+{
+    // Restore deleted profiles with their sub-profiles
+    QModelIndexList deleted;
+    foreach (QModelIndex idx, selectedProfiles())
+    {
+        const ProfileItem* profile = model_->getProfile(idx);
+        if (profile && profile->isDeleted())
+            deleted << idx;
+    }
+
+    bool restored = model_->restoreEntries(model_->withChildren(deleted));
+    if (restored)
+        selectionChanged();
+
+    return restored;
+}
+
+void ProfileDialog::addProfile(const QString &name)
+{
+    clearFilter();
+
+    QModelIndex ridx = sort_model_->mapFromSource(model_->addNewProfile(name));
     if (ridx.isValid())
     {
         pd_ui_->profileTreeView->setCurrentIndex(ridx);
         pd_ui_->profileTreeView->scrollTo(ridx);
         pd_ui_->profileTreeView->edit(ridx);
-        currentItemChanged();
     }
-    else
-        updateWidgets();
 }
 
-void ProfileDialog::on_deleteToolButton_clicked()
+void ProfileDialog::profileContextMenu(const QPoint &pos)
+{
+    QModelIndex idx = sort_model_->mapToSource(pd_ui_->profileTreeView->indexAt(pos));
+    const ProfileItem* profile = model_->getProfile(idx);
+    if (profile == Q_NULLPTR)
+        return;
+
+    QModelIndexList profiles = selectedProfiles();
+
+    QMenu * menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+
+    // A sub-profile of a global or the default profile cannot be stored
+    bool canAddBelow = profiles.count() == 1 && !profile->isGlobal() && !profile->isDeleted() &&
+                       !profile->isDefault() && profile->getName().count('/') + 1 < PROFILE_MAX_DEPTH;
+    QAction * action = menu->addAction(tr("New sub-profile"), this, [this, profile]() {
+        addProfile(QStringLiteral("%1/%2").arg(profile->getName(), tr("New profile")));
+    });
+    action->setEnabled(canAddBelow);
+
+    action = menu->addAction(tr("Duplicate"), this, &ProfileDialog::copyToolButtonClicked);
+    action->setEnabled(pd_ui_->copyToolButton->isEnabled());
+
+    menu->addSeparator();
+    // Deleting the default profile resets it
+    action = menu->addAction((profiles.count() == 1 && profile->isDefault()) ? tr("Reset") : tr("Delete"), this, &ProfileDialog::deleteToolButtonClicked);
+    action->setEnabled(pd_ui_->deleteToolButton->isEnabled());
+
+    foreach (QModelIndex selected, profiles)
+    {
+        const ProfileItem* item = model_->getProfile(selected);
+        if (item && item->isDeleted())
+        {
+            menu->addAction(tr("Restore"), this, &ProfileDialog::restoreSelected);
+            break;
+        }
+    }
+
+    menu->addSeparator();
+    // Import below the selected profile
+    QMenu * importMenu = menu->addMenu(tr("Import"));
+    importMenu->setEnabled(canAddBelow);
+    QString targetName = profile->getName();
+#if defined(HAVE_MINIZIP) || defined(HAVE_MINIZIPNG)
+    importMenu->addAction(tr("From Zip File…"), this, [this, targetName]() { importFromZip(targetName); });
+#endif
+    importMenu->addAction(tr("From Directory…"), this, [this, targetName]() { importFromDirectory(targetName); });
+
+#if defined(HAVE_MINIZIP) || defined(HAVE_MINIZIPNG)
+    QMenu * exportMenu = menu->addMenu(tr("Export"));
+    qsizetype exportCount = exportItems(profiles, false).count();
+    qsizetype exportChildrenCount = exportItems(profiles, true).count();
+    exportMenu->setEnabled(exportCount > 0);
+    exportMenu->addAction(tr("%Ln Personal Profile(s)…", "", static_cast<int>(exportCount)),
+                          this, [this]() { exportProfiles(); });
+    action = exportMenu->addAction(tr("%Ln Personal Profile(s) (including sub-profiles)…", "", static_cast<int>(exportChildrenCount)),
+                                   this, [this]() { exportProfiles(false, true); });
+    action->setEnabled(exportChildrenCount > exportCount);
+#endif
+
+    menu->addSeparator();
+#ifdef Q_OS_MACOS
+    QString show_in_str = tr("Show in Finder");
+#else
+    QString show_in_str = tr("Show in Folder");
+#endif
+    // A new profile has no directory until the changes are applied
+    QString path;
+    model_->dataPath(idx, path);
+    action = menu->addAction(show_in_str, this, [path]() { desktop_show_in_folder(path); });
+    action->setEnabled(!path.isEmpty() && QDir(path).exists());
+
+    menu->popup(pd_ui_->profileTreeView->viewport()->mapToGlobal(pos));
+}
+
+void ProfileDialog::deleteToolButtonClicked()
 {
     QModelIndexList profiles = selectedProfiles();
     if (profiles.count() <= 0)
         return;
 
+    // Show the sub-profiles being deleted, also those the search hides
+    clearFilter();
+    foreach (QModelIndex idx, profiles)
+        pd_ui_->profileTreeView->expandRecursively(sort_model_->mapFromSource(idx));
+
     model_->deleteEntries(profiles);
-
-    bool isGlobal = model_->activeProfile().data(ProfileModel::DATA_IS_GLOBAL).toBool();
-    int row = model_->findByName(model_->activeProfile().data().toString());
-    /* If the active profile is deleted, the default is selected next */
-    if (row < 0)
-        row = 0;
-    QModelIndex newIdx = sort_model_->mapFromSource(model_->index(row, 0));
-    if (newIdx.data(ProfileModel::DATA_IS_GLOBAL).toBool() != isGlobal)
-        newIdx =  sort_model_->mapFromSource(model_->index(0, 0));
-
-    pd_ui_->profileTreeView->setCurrentIndex(newIdx);
-
-    updateWidgets();
+    // Update the buttons, as the selected profiles are now either deleted or invalid
+    selectionChanged();
 }
 
-void ProfileDialog::on_copyToolButton_clicked()
+void ProfileDialog::copyToolButtonClicked()
 {
     QModelIndexList profiles = selectedProfiles();
     if (profiles.count() > 1)
         return;
 
-    pd_ui_->lineProfileFilter->setText("");
-    pd_ui_->cmbProfileTypes->setCurrentIndex(ProfileSortModel::AllProfiles);
-    sort_model_->setFilterString();
+    clearFilter();
 
     QModelIndex current = pd_ui_->profileTreeView->currentIndex();
     if (current.column() != ProfileModel::COL_NAME)
@@ -433,117 +495,112 @@ void ProfileDialog::on_copyToolButton_clicked()
     QModelIndex ridx = model_->duplicateEntry(source);
     if (ridx.isValid())
     {
+        // Show the copied sub-profiles
+        pd_ui_->profileTreeView->expandRecursively(sort_model_->mapFromSource(ridx));
         pd_ui_->profileTreeView->setCurrentIndex(sort_model_->mapFromSource(ridx));
         pd_ui_->profileTreeView->scrollTo(sort_model_->mapFromSource(ridx));
         pd_ui_->profileTreeView->edit(sort_model_->mapFromSource(ridx));
-        currentItemChanged();
     }
-    else
-        updateWidgets();
 }
 
-void ProfileDialog::on_buttonBox_accepted()
+void ProfileDialog::buttonBoxAccepted()
 {
-    bool write_recent = true;
-    bool item_data_removed = false;
+    recent.gui_profile_switch_check_count = pd_ui_->autoSwitchSpinBox->value();
+
+    write_profile_recent();
+
+    model_->applyChanges();
 
     QModelIndex index = sort_model_->mapToSource(pd_ui_->profileTreeView->currentIndex());
 
-    pd_ui_->buttonBox->setFocus();
-
     QModelIndexList profiles = selectedProfiles();
-    if (profiles.count() <= 0)
-        index = QModelIndex();
 
-    QModelIndex default_item = sort_model_->mapFromSource(model_->index(0, ProfileModel::COL_NAME));
-    if (index.isValid() && index.column() != ProfileModel::COL_NAME)
-        index = index.sibling(index.row(), ProfileModel::COL_NAME);
+    // The current profile may be deleted or moved together with a parent profile
+    const ProfileItem* currentProfile = model_->getCurrentProfile();
+    bool currentDeleted = (currentProfile != Q_NULLPTR) && currentProfile->isDeleted();
+    bool currentMoved = (currentProfile != Q_NULLPTR) && !currentDeleted &&
+                        (currentProfile->getName().compare(get_profile_name()) != 0);
 
-    if (default_item.data(ProfileModel::DATA_STATUS).toInt() == PROF_STAT_DEFAULT && model_->resetDefault())
-    {
-        // Reset Default profile.
-        GList *fl_entry = model_->at(0);
-        remove_from_profile_list(fl_entry);
+    // The Default profile is reset, and its entries may be included
+    bool defaultReset = model_->getProfile(model_->index(0, ProfileModel::COL_NAME))->isDeleted();
 
-        // Don't write recent file if leaving the Default profile after this has been reset.
-        write_recent = !is_default_profile();
-
-        // Don't fetch profile data if removed.
-        item_data_removed = (index.row() == 0);
-    }
-
-    if (write_recent) {
-        /* Get the current geometry, before writing it to disk */
-        wsApp->emitAppSignal(WiresharkApplication::ProfileChanging);
-
-        /* Write recent file for current profile now because
-         * the profile may be renamed in apply_profile_changes() */
-        write_profile_recent();
-    }
-
-    gchar * err_msg = Q_NULLPTR;
-    if ((err_msg = apply_profile_changes()) != Q_NULLPTR) {
-        QMessageBox::critical(this, tr("Profile Error"),
-                              err_msg,
-                              QMessageBox::Ok);
-        g_free(err_msg);
-
-        model_->doResetModel();
-        return;
-    }
-
-    model_->doResetModel();
-
+    // If multiple profiles are selected, do not change the selected profile,
+    // unless the current profile has been deleted or moved
     QString profileName;
-
-    if (! index.isValid() && model_->lastSetRow() >= 0)
+    if (profiles.count() == 1 || currentDeleted || currentMoved)
     {
-        QModelIndex original = model_->index(model_->lastSetRow(), ProfileModel::COL_NAME);
-        index = sort_model_->mapFromSource(original);
-    }
+        const ProfileItem* newProfile = (profiles.count() == 1) ? model_->getProfile(index) : currentProfile;
 
-    /* If multiple profiles are selected, do not change the selected profile */
-    if (index.isValid() && ! item_data_removed && profiles.count() <= 1)
+        // Follow the moved current profile instead of switching to a deleted one
+        if ((newProfile != Q_NULLPTR) && newProfile->isDeleted() && currentMoved)
+            newProfile = currentProfile;
+
+        // If the current profile has been deleted, reset to default
+        if ((newProfile == Q_NULLPTR) || (newProfile->isDeleted() && currentDeleted))
+            newProfile = model_->getProfile(model_->index(0, ProfileModel::COL_NAME));
+
+        // Switching profile reapplies the fonts, which lays out every widget,
+        // including this tree view, while the dialog is still open. The dialog
+        // is closing, so detach the view from the model first.
+        pd_ui_->profileTreeView->setModel(Q_NULLPTR);
+
+        if ((currentProfile == Q_NULLPTR) ||
+            (newProfile != currentProfile) ||
+            (newProfile->getName().compare(get_profile_name()) != 0))
+        {
+            // The new profile exists, change. Another profile may have been
+            // given the name of the deleted or moved one, so reload it.
+            mainApp->setConfigurationProfile(newProfile->getName().toUtf8().constData(), false, currentDeleted || currentMoved);
+        }
+        else if (newProfile->isDefault() && currentProfile->isDefault())
+        {
+            // The default profile is resetting, ensure if reloads
+            mainApp->setConfigurationProfile(Q_NULLPTR, false);
+        }
+        else if (defaultReset)
+        {
+            mainApp->setConfigurationProfile(newProfile->getName().toUtf8().constData(), false, true);
+        }
+    }
+    else if (defaultReset)
     {
-        profileName = model_->data(index).toString();
-    }
-
-    if (profileName.length() > 0 && model_->findByName(profileName) >= 0) {
-        // The new profile exists, change.
-        wsApp->setConfigurationProfile (profileName.toUtf8().constData(), FALSE);
-    } else if (!model_->activeProfile().isValid()) {
-        // The new profile does not exist, and the previous profile has
-        // been deleted.  Change to the default profile.
-        wsApp->setConfigurationProfile (Q_NULLPTR, FALSE);
+        pd_ui_->profileTreeView->setModel(Q_NULLPTR);
+        // A copy, as switching profiles frees the current name
+        QByteArray current = QByteArray(get_profile_name());
+        mainApp->setConfigurationProfile(current.constData(), false, true);
     }
 }
 
-void ProfileDialog::on_buttonBox_rejected()
+void ProfileDialog::buttonBoxHelpRequested()
 {
-    QString msg;
-    if (! model_->clearImported(&msg))
-        QMessageBox::critical(this, tr("Error"), msg);
+    mainApp->helpTopicAction(HELP_CONFIG_PROFILES_DIALOG);
 }
 
-void ProfileDialog::on_buttonBox_helpRequested()
+void ProfileDialog::dataChanged(const QModelIndex&)
 {
-    wsApp->helpTopicAction(HELP_CONFIG_PROFILES_DIALOG);
-}
+    QString hintUrl;
 
-void ProfileDialog::dataChanged(const QModelIndex &)
-{
-    pd_ui_->lineProfileFilter->setText("");
-    pd_ui_->cmbProfileTypes->setCurrentIndex(ProfileSortModel::AllProfiles);
+    // Ensure, that the ok button is disabled, if an invalid name is used or if duplicate global profiles exist
+    bool enable_ok = model_->isDataValid(hintUrl);
 
-    pd_ui_->profileTreeView->setFocus();
-    if (model_->lastSetRow() >= 0)
-    {
-        QModelIndex original = model_->index(model_->lastSetRow(), ProfileModel::COL_NAME);
-        pd_ui_->profileTreeView->setCurrentIndex(sort_model_->mapFromSource(original));
-        pd_ui_->profileTreeView->selectRow(sort_model_->mapFromSource(original).row());
-    }
+    // Update the currently selected profile's hint label, as the name or path may have changed
+    QModelIndex index = sort_model_->mapToSource(pd_ui_->profileTreeView->currentIndex());
 
-    updateWidgets();
+    QString profilePath;
+    QString temp = model_->dataPath(index, profilePath).toString();
+    if (!profilePath.isEmpty())
+        pd_ui_->hintLabel->setUrl(QUrl::fromLocalFile(profilePath).toString());
+    else
+        pd_ui_->hintLabel->setUrl("");
+
+    hintUrl = temp;
+
+    pd_ui_->hintLabel->setText(hintUrl);
+    pd_ui_->hintLabel->setToolTip(index.data(Qt::ToolTipRole).toString());
+
+    ok_button_->setEnabled(enable_ok);
+
+    pd_ui_->profileTreeView->viewport()->update();
 }
 
 void ProfileDialog::filterChanged(const QString &text)
@@ -556,52 +613,60 @@ void ProfileDialog::filterChanged(const QString &text)
     else if (qobject_cast<QLineEdit *>(sender()))
         sort_model_->setFilterString(text);
 
-    pd_ui_->profileTreeView->resizeColumnToContents(ProfileModel::COL_NAME);
+    // Rows shown again by the filter come back collapsed
+    pd_ui_->profileTreeView->expandAll();
 
     QModelIndex active = sort_model_->mapFromSource(model_->activeProfile());
     if (active.isValid())
         pd_ui_->profileTreeView->setCurrentIndex(active);
 }
 
-#ifdef HAVE_MINIZIP
-void ProfileDialog::exportProfiles(bool exportAllPersonalProfiles)
+#if defined(HAVE_MINIZIP) || defined(HAVE_MINIZIPNG)
+QModelIndexList ProfileDialog::exportItems(const QModelIndexList &items, bool withChildren) const
 {
-    QAction * action = qobject_cast<QAction *>(sender());
-    if (action && action->property(PROFILE_EXPORT_PROPERTY).isValid())
-        exportAllPersonalProfiles = action->property(PROFILE_EXPORT_PROPERTY).toString().compare(PROFILE_EXPORT_ALL) == 0;
+    QModelIndexList result;
+    foreach (QModelIndex idx, withChildren ? model_->withChildren(items) : items)
+    {
+        if (model_->isExportable(idx))
+            result << idx;
+    }
+    return result;
+}
 
+void ProfileDialog::exportProfiles(bool exportAllPersonalProfiles, bool withChildren)
+{
     QModelIndexList items;
     int skipped = 0;
 
     if (! exportAllPersonalProfiles)
     {
+        // Skip global, default, deleted and imported profiles
         foreach (QModelIndex idx, selectedProfiles())
         {
-            if (! idx.data(ProfileModel::DATA_IS_GLOBAL).toBool() && ! idx.data(ProfileModel::DATA_IS_DEFAULT).toBool())
+            if (! exportItems({idx}, false).isEmpty())
                 items << idx;
             else
                 skipped++;
         }
     }
-    else if (exportAllPersonalProfiles)
+    else
     {
-        for (int cnt = 0; cnt < sort_model_->rowCount(); cnt++)
-        {
-            QModelIndex idx = sort_model_->index(cnt, ProfileModel::COL_NAME);
-            if (! idx.data(ProfileModel::DATA_IS_GLOBAL).toBool() && ! idx.data(ProfileModel::DATA_IS_DEFAULT).toBool())
-                items << sort_model_->mapToSource(idx);
-        }
+        // All profiles, also those hidden by the filter
+        for (int cnt = 0; cnt < model_->rowCount(); cnt++)
+            items << model_->index(cnt, ProfileModel::COL_NAME);
+        withChildren = true;
     }
+    items = exportItems(items, withChildren);
     if (items.count() == 0)
     {
         QString msg = tr("No profiles found for export");
         if (skipped > 0)
-            msg.append(tr(", %Ln profile(s) skipped", "", skipped));
+            msg = tr("The selected profiles cannot be exported. The Default profile, global profiles and deleted or not yet applied profiles are not exported.");
         QMessageBox::critical(this, tr("Exporting profiles"), msg);
         return;
     }
 
-    QString zipFile = QFileDialog::getSaveFileName(this, tr("Select zip file for export"), lastOpenDir(), tr("Zip File (*.zip)"));
+    QString zipFile = WiresharkFileDialog::getSaveFileName(this, tr("Select zip file for export"), openDialogInitialDir(), tr("Zip File (*.zip)"));
 
     if (zipFile.length() > 0)
     {
@@ -610,11 +675,11 @@ void ProfileDialog::exportProfiles(bool exportAllPersonalProfiles)
             zipFile += ".zip";
 
         QString err;
-        if (model_->exportProfiles(zipFile, items, &err))
+        if (model_->exportProfiles(zipFile, items, err))
         {
-            QString msg = tr("%Ln profile(s) exported", "", items.count());
+            QString msg = tr("%Ln profile(s) exported", "", static_cast<int>(items.count()));
             if (skipped > 0)
-                msg.append(tr(", %Ln profile(s) skipped", "", skipped));
+                msg = tr("%Ln profile(s) exported (%1 skipped)", "", static_cast<int>(items.count())).arg(skipped);
             QMessageBox::information(this, tr("Exporting profiles"), msg);
 
             QFileInfo zip(zipFile);
@@ -622,17 +687,16 @@ void ProfileDialog::exportProfiles(bool exportAllPersonalProfiles)
         }
         else
         {
-            QString msg = tr("An error has occurred while exporting profiles");
-             if (err.length() > 0)
-                 msg.append(QString("\n\n%1: %3").arg(tr("Error")).arg(err));
+            QString msg = err.length() > 0 ? tr("Exporting profiles failed: %1").arg(err)
+                                           : tr("Exporting profiles failed");
             QMessageBox::critical(this, tr("Exporting profiles"), msg);
         }
     }
 }
 
-void ProfileDialog::importFromZip()
+void ProfileDialog::importFromZip(const QString &targetParent)
 {
-    QString zipFile = QFileDialog::getOpenFileName(this, tr("Select zip file for import"), lastOpenDir(), tr("Zip File (*.zip)"));
+    QString zipFile = WiresharkFileDialog::getOpenFileName(this, tr("Select zip file for import"), openDialogInitialDir(), tr("Zip File (*.zip)"));
 
     QFileInfo fi(zipFile);
     if (! fi.exists())
@@ -640,15 +704,15 @@ void ProfileDialog::importFromZip()
 
     int skipped = 0;
     QStringList import;
-    int count = model_->importProfilesFromZip(zipFile, &skipped, &import);
+    model_->importProfilesFromZip(zipFile, skipped, import, targetParent);
 
-    finishImport(fi, count, skipped, import);
+    finishImport(fi, skipped, import);
 }
 #endif
 
-void ProfileDialog::importFromDirectory()
+void ProfileDialog::importFromDirectory(const QString &targetParent)
 {
-    QString importDir = QFileDialog::getExistingDirectory(this, tr("Select directory for import"), lastOpenDir());
+    QString importDir = WiresharkFileDialog::getExistingDirectory(this, tr("Select directory for import"), openDialogInitialDir());
 
     QFileInfo fi(importDir);
     if (! fi.isDir())
@@ -656,17 +720,17 @@ void ProfileDialog::importFromDirectory()
 
     int skipped = 0;
     QStringList import;
-    int count = model_->importProfilesFromDir(importDir, &skipped, false, &import);
+    model_->importProfilesFromDir(importDir, skipped, import, false, targetParent);
 
-    finishImport(fi, count, skipped, import);
+    finishImport(fi, skipped, import);
 }
 
-void ProfileDialog::finishImport(QFileInfo fi, int count, int skipped, QStringList import)
+void ProfileDialog::finishImport(QFileInfo fi, int skipped, const QStringList& importedProfiles)
 {
     QString msg;
     QMessageBox::Icon icon;
 
-    if (count == 0 && skipped == 0)
+    if (importedProfiles.count() == 0 && skipped == 0)
     {
         icon = QMessageBox::Warning;
         msg = tr("No profiles found for import in %1").arg(fi.fileName());
@@ -674,112 +738,16 @@ void ProfileDialog::finishImport(QFileInfo fi, int count, int skipped, QStringLi
     else
     {
         icon = QMessageBox::Information;
-        msg = tr("%Ln profile(s) imported", "", count);
+        msg = tr("%Ln profile(s) imported", "", static_cast<int>(importedProfiles.count()));
         if (skipped > 0)
-            msg.append(tr(", %Ln profile(s) skipped", "", skipped));
+            msg = tr("%Ln profile(s) imported (%1 skipped)", "", static_cast<int>(importedProfiles.count())).arg(skipped);
     }
-
-    storeLastDir(fi.absolutePath());
-
-    if (count > 0)
-    {
-        import.sort();
-        resetTreeView();
-        model_->markAsImported(import);
-        int rowFirstImported = model_->findByName(import.at(0));
-        QModelIndex idx = sort_model_->mapFromSource(model_->index(rowFirstImported, ProfileModel::COL_NAME));
-        pd_ui_->profileTreeView->selectRow(idx.isValid() ? idx.row() : 0);
-    }
+    pd_ui_->profileTreeView->expandAll();
+    // Deleted parents may have been restored
+    selectionChanged();
 
     QMessageBox msgBox(icon, tr("Importing profiles"), msg, QMessageBox::Ok, this);
     msgBox.exec();
 
-    updateWidgets();
+    storeLastDir(fi.absolutePath());
 }
-
-QString ProfileDialog::lastOpenDir()
-{
-    QString result;
-
-    switch (prefs.gui_fileopen_style) {
-
-    case FO_STYLE_LAST_OPENED:
-        /* The user has specified that we should start out in the last directory
-           we looked in.  If we've already opened a file, use its containing
-           directory, if we could determine it, as the directory, otherwise
-           use the "last opened" directory saved in the preferences file if
-           there was one. */
-        /* This is now the default behaviour in file_selection_new() */
-        result = QString(get_last_open_dir());
-        break;
-
-    case FO_STYLE_SPECIFIED:
-        /* The user has specified that we should always start out in a
-           specified directory; if they've specified that directory,
-           start out by showing the files in that dir. */
-        if (prefs.gui_fileopen_dir[0] != '\0')
-            result = QString(prefs.gui_fileopen_dir);
-        break;
-    }
-
-    QDir ld(result);
-    if (ld.exists())
-        return result;
-
-    return QString();
-}
-
-void ProfileDialog::storeLastDir(QString dir)
-{
-    if (wsApp && dir.length() > 0)
-        wsApp->setLastOpenDir(dir.toUtf8().constData());
-}
-
-void ProfileDialog::resetTreeView()
-{
-    if (model_)
-    {
-        pd_ui_->profileTreeView->setModel(Q_NULLPTR);
-        sort_model_->setSourceModel(Q_NULLPTR);
-        model_->disconnect();
-        if (pd_ui_->profileTreeView->selectionModel())
-            pd_ui_->profileTreeView->selectionModel()->disconnect();
-        delete sort_model_;
-        delete model_;
-    }
-
-    model_ = new ProfileModel(pd_ui_->profileTreeView);
-    sort_model_ = new ProfileSortModel(pd_ui_->profileTreeView);
-    sort_model_->setSourceModel(model_);
-    pd_ui_->profileTreeView->setModel(sort_model_);
-
-    connect(model_, &ProfileModel::itemChanged, this, &ProfileDialog::dataChanged, Qt::QueuedConnection);
-    QItemSelectionModel *selModel = pd_ui_->profileTreeView->selectionModel();
-    connect(selModel, &QItemSelectionModel::currentChanged,
-            this, &ProfileDialog::currentItemChanged, Qt::QueuedConnection);
-    connect(selModel, SIGNAL(selectionChanged(const QItemSelection &, const QItemSelection &)),
-            this, SLOT(selectionChanged()));
-
-    selectionChanged();
-
-    if (sort_model_->columnCount() <= 1)
-        pd_ui_->profileTreeView->header()->hide();
-    else
-    {
-        pd_ui_->profileTreeView->header()->setStretchLastSection(false);
-        pd_ui_->profileTreeView->header()->setSectionResizeMode(ProfileModel::COL_NAME, QHeaderView::Stretch);
-    }
-}
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

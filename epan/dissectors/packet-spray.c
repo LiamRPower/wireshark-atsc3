@@ -15,16 +15,16 @@
 void proto_register_spray(void);
 void proto_reg_handoff_spray(void);
 
-static int proto_spray = -1;
-static int hf_spray_procedure_v1 = -1;
-static int hf_spray_sprayarr = -1;
-static int hf_spray_counter = -1;
-static int hf_spray_clock = -1;
-static int hf_spray_sec = -1;
-static int hf_spray_usec = -1;
+static int proto_spray;
+static int hf_spray_procedure_v1;
+static int hf_spray_sprayarr;
+static int hf_spray_counter;
+static int hf_spray_clock;
+static int hf_spray_sec;
+static int hf_spray_usec;
 
-static gint ett_spray = -1;
-static gint ett_spray_clock = -1;
+static int ett_spray;
+static int ett_spray_clock;
 
 #define PACKET_SPRAY_H
 
@@ -40,7 +40,7 @@ dissect_get_reply(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, void*
 {
 	proto_item* lock_item = NULL;
 	proto_tree* lock_tree = NULL;
-	int offset = 0;
+	unsigned offset = 0;
 
 	offset = dissect_rpc_uint32(tvb, tree,
 			hf_spray_counter, offset);
@@ -60,9 +60,9 @@ dissect_get_reply(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, void*
 }
 
 static int
-dissect_spray_call(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, void* data _U_)
+dissect_spray_call(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-	return dissect_rpc_data(tvb, tree, hf_spray_sprayarr, 0);
+	return dissect_rpc_data(tvb, pinfo, tree, hf_spray_sprayarr, 0);
 }
 
 /* proc number, "proc name", dissect_request, dissect_reply */
@@ -118,7 +118,7 @@ proto_register_spray(void)
 
 	};
 
-	static gint *ett[] = {
+	static int *ett[] = {
 		&ett_spray,
 		&ett_spray_clock,
 	};

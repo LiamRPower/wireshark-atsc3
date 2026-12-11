@@ -21,6 +21,9 @@
 #include <epan/expert.h>
 #include <epan/packet.h>
 #include <epan/prefs.h>
+#include <epan/proto_data.h>
+
+#include <wsutil/array.h>
 
 #include "packet-raknet.h"
 
@@ -31,54 +34,59 @@
  */
 
 #define MCPE_UDP_PORT_DEFAULT 19132 /* Not IANA registered */
-static guint mcpe_udp_port_requested = MCPE_UDP_PORT_DEFAULT;
 
-static int proto_mcpe = -1;
-static gint ett_mcpe = -1; /* Should this node be expanded */
-static gint ett_mcpe_batch = -1;
-static gint ett_mcpe_batch_record = -1;
-static gint ett_mcpe_login = -1;
-static gint ett_mcpe_string = -1;
+/* How deeply a Batch may be nested in other Batches. */
+#define MCPE_MAX_BATCH_NESTING 16
+
+static unsigned mcpe_udp_port_requested = MCPE_UDP_PORT_DEFAULT;
+
+static int proto_mcpe;
+static int ett_mcpe; /* Should this node be expanded */
+static int ett_mcpe_batch;
+static int ett_mcpe_batch_record;
+static int ett_mcpe_login;
+static int ett_mcpe_string;
 
 /*
  * Dissectors
  */
-static dissector_handle_t mcpe_handle = NULL;
-static dissector_table_t mcpe_packet_dissectors = NULL;
+static dissector_handle_t mcpe_handle;
+static dissector_table_t mcpe_packet_dissectors;
 
 /*
  * Expert fields
  */
-static expert_field ei_mcpe_unknown_packet_id = EI_INIT;
-static expert_field ei_mcpe_decompression_failed = EI_INIT;
-static expert_field ei_mcpe_encrypted_packet = EI_INIT;
+static expert_field ei_mcpe_unknown_packet_id;
+static expert_field ei_mcpe_decompression_failed;
+static expert_field ei_mcpe_encrypted_packet;
+static expert_field ei_mcpe_batch_too_deep;
 
 /*
  * Common Header fields
  */
-static int hf_mcpe_message_id = -1;
-static int hf_mcpe_packet_id = -1;
-static int hf_mcpe_string_length = -1;
-static int hf_mcpe_UTF8_string = -1;
-static int hf_mcpe_byte_string = -1;
+static int hf_mcpe_message_id;
+static int hf_mcpe_packet_id;
+static int hf_mcpe_string_length;
+static int hf_mcpe_UTF8_string;
+static int hf_mcpe_byte_string;
 
 /*
  * Fields specific to a packet ID
  */
-static int hf_mcpe_protocol_version = -1;
-static int hf_mcpe_login_data_length = -1;
-static int hf_mcpe_login_data = -1;
-static int hf_mcpe_login = -1;
-static int hf_mcpe_chain_JSON = -1;
-static int hf_mcpe_client_data_JWT = -1;
-static int hf_mcpe_public_key = -1;
-static int hf_mcpe_server_token = -1;
+static int hf_mcpe_protocol_version;
+static int hf_mcpe_login_data_length;
+static int hf_mcpe_login_data;
+static int hf_mcpe_login;
+static int hf_mcpe_chain_JSON;
+static int hf_mcpe_client_data_JWT;
+static int hf_mcpe_public_key;
+static int hf_mcpe_server_token;
 
-static int hf_mcpe_batch_length = -1;
-static int hf_mcpe_batch_body = -1;
-static int hf_mcpe_batch_records = -1;
-static int hf_mcpe_batch_record_length = -1;
-static int hf_mcpe_batch_record = -1;
+static int hf_mcpe_batch_length;
+static int hf_mcpe_batch_body;
+static int hf_mcpe_batch_records;
+static int hf_mcpe_batch_record_length;
+static int hf_mcpe_batch_record;
 
 /*
  * RakNet Message ID
@@ -123,8 +131,8 @@ static value_string mcpe_packet_names[array_length(mcpe_packet_handlers)+1];
  * Session state
  */
 typedef struct mcpe_session_state {
-    gboolean encrypted;
-    guint32 encryption_starts_after; /* Frame number */
+    bool encrypted;
+    uint32_t encryption_starts_after; /* Frame number */
 } mcpe_session_state_t;
 
 static mcpe_session_state_t*
@@ -136,8 +144,8 @@ mcpe_get_session_state(packet_info *pinfo) {
     state = (mcpe_session_state_t*)conversation_get_proto_data(conversation, proto_mcpe);
 
     if (state == NULL) {
-        state = (mcpe_session_state_t*)wmem_alloc(wmem_file_scope(), sizeof(mcpe_session_state_t));
-        state->encrypted = FALSE;
+        state = wmem_new(wmem_file_scope(), mcpe_session_state_t);
+        state->encrypted = false;
         state->encryption_starts_after = 0;
 
         conversation_add_proto_data(conversation, proto_mcpe, state);
@@ -150,11 +158,11 @@ mcpe_get_session_state(packet_info *pinfo) {
  * Packet dissectors
  */
 static void
-mcpe_dissect_string(proto_tree *tree, int hf, tvbuff_t *tvb, gint *offset, guint encoding) {
+mcpe_dissect_string(packet_info *pinfo, proto_tree *tree, int hf, tvbuff_t *tvb, int *offset, unsigned encoding) {
     proto_item *ti;
     proto_tree *string_tree;
-    guint32 length;
-    guint32 length_width;
+    uint32_t length;
+    uint32_t length_width;
 
     if (encoding & ENC_LITTLE_ENDIAN) {
         /*
@@ -170,9 +178,9 @@ mcpe_dissect_string(proto_tree *tree, int hf, tvbuff_t *tvb, gint *offset, guint
     }
 
     if (encoding & ENC_UTF_8) {
-        guint8 *string;
+        const char *string;
 
-        string = tvb_get_string_enc(wmem_packet_scope(), tvb, *offset + length_width, length, ENC_UTF_8);
+        string = (char*)tvb_get_string_enc(pinfo->pool, tvb, *offset + length_width, length, ENC_UTF_8);
 
         ti = proto_tree_add_string(tree, hf, tvb, *offset, length + length_width, string);
         string_tree = proto_item_add_subtree(ti, ett_mcpe_string);
@@ -182,13 +190,13 @@ mcpe_dissect_string(proto_tree *tree, int hf, tvbuff_t *tvb, gint *offset, guint
         *offset += length_width;
 
         proto_tree_add_item(string_tree, hf_mcpe_UTF8_string, tvb,
-                            *offset, length, ENC_UTF_8|ENC_NA);
+                            *offset, length, ENC_UTF_8);
         *offset += length;
     }
     else {
-        guint8 *bytes;
+        uint8_t *bytes;
 
-        bytes = (guint8*)tvb_memdup(wmem_packet_scope(), tvb, *offset + length_width, length);
+        bytes = (uint8_t*)tvb_memdup(pinfo->pool, tvb, *offset + length_width, length);
 
         ti = proto_tree_add_bytes_with_length(tree, hf, tvb, *offset, length + length_width, bytes, length);
         string_tree = proto_item_add_subtree(ti, ett_mcpe_string);
@@ -204,12 +212,12 @@ mcpe_dissect_string(proto_tree *tree, int hf, tvbuff_t *tvb, gint *offset, guint
 }
 
 static int
-mcpe_dissect_login(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, void* data _U_)
+mcpe_dissect_login(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
     if (tree) {
-        gint item_size;
-        gint offset = 1;
-        guint32 comp_length;
+        int item_size;
+        int offset = 1;
+        uint32_t comp_length;
         proto_item *ti;
         tvbuff_t *login_tvb;
 
@@ -227,9 +235,9 @@ mcpe_dissect_login(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, void
         ti = proto_tree_add_item(tree, hf_mcpe_login_data, tvb,
                                  offset, item_size, ENC_NA);
 
-        login_tvb = tvb_uncompress(tvb, offset, comp_length);
+        login_tvb = tvb_child_uncompress_zlib(tvb, tvb, offset, comp_length);
         if (login_tvb) {
-            guint32 decomp_length;
+            uint32_t decomp_length;
             proto_tree *login_tree;
 
             add_new_data_source(pinfo, login_tvb, "MCPE Decompressed login data");
@@ -243,8 +251,8 @@ mcpe_dissect_login(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, void
             proto_item_append_text(ti, " (%u octets)", decomp_length);
             proto_item_set_generated(ti);
 
-            mcpe_dissect_string(login_tree, hf_mcpe_chain_JSON     , login_tvb, &offset, ENC_LITTLE_ENDIAN | ENC_UTF_8);
-            mcpe_dissect_string(login_tree, hf_mcpe_client_data_JWT, login_tvb, &offset, ENC_LITTLE_ENDIAN | ENC_UTF_8);
+            mcpe_dissect_string(pinfo, login_tree, hf_mcpe_chain_JSON     , login_tvb, &offset, ENC_LITTLE_ENDIAN | ENC_UTF_8);
+            mcpe_dissect_string(pinfo, login_tree, hf_mcpe_client_data_JWT, login_tvb, &offset, ENC_LITTLE_ENDIAN | ENC_UTF_8);
         }
         else {
             expert_add_info(pinfo, ti, &ei_mcpe_decompression_failed);
@@ -257,17 +265,17 @@ static int
 mcpe_dissect_server_to_client_handshake(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
     if (tree) {
-        gint offset = 1;
+        int offset = 1;
         mcpe_session_state_t *state;
 
-        mcpe_dissect_string(tree, hf_mcpe_public_key, tvb, &offset, ENC_BIG_ENDIAN | ENC_UTF_8);
-        mcpe_dissect_string(tree, hf_mcpe_server_token, tvb, &offset, ENC_BIG_ENDIAN);
+        mcpe_dissect_string(pinfo, tree, hf_mcpe_public_key, tvb, &offset, ENC_BIG_ENDIAN | ENC_UTF_8);
+        mcpe_dissect_string(pinfo, tree, hf_mcpe_server_token, tvb, &offset, ENC_BIG_ENDIAN);
 
         /*
          * Everything will be encrypted once the server sends this.
          */
         state = mcpe_get_session_state(pinfo);
-        state->encrypted = TRUE;
+        state->encrypted = true;
         state->encryption_starts_after = pinfo->num;
     }
     return tvb_reported_length(tvb);
@@ -277,10 +285,10 @@ static int
 mcpe_dissect_batch(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
 {
     if (tree) {
-        guint32 item_size;
-        guint32 offset = 1;
+        uint32_t item_size;
+        uint32_t offset = 1;
         proto_item *ti;
-        guint32 comp_length;
+        uint32_t comp_length;
         tvbuff_t *batch_tvb;
 
         item_size = 4;
@@ -292,9 +300,9 @@ mcpe_dissect_batch(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* da
         ti = proto_tree_add_item(tree, hf_mcpe_batch_body, tvb,
                                  offset, item_size, ENC_NA);
 
-        batch_tvb = tvb_uncompress(tvb, offset, comp_length);
+        batch_tvb = tvb_child_uncompress_zlib(tvb, tvb, offset, comp_length);
         if (batch_tvb) {
-            guint32 decomp_length;
+            uint32_t decomp_length;
             proto_tree *batch_tree;
 
             add_new_data_source(pinfo, batch_tvb, "MCPE Decompressed batch");
@@ -310,12 +318,13 @@ mcpe_dissect_batch(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* da
 
             col_append_str(pinfo->cinfo, COL_INFO, " [");
 
-            while (TRUE) {
-                guint32 record_length;
+            while (true) {
+                uint32_t record_length;
                 tvbuff_t *record_tvb;
                 proto_tree *record_tree;
-                guint32 packet_id;
-                gint dissected;
+                uint32_t packet_id;
+                unsigned batch_depth;
+                int dissected;
 
                 item_size = 4;
                 proto_tree_add_item_ret_uint(batch_tree, hf_mcpe_batch_record_length, batch_tvb,
@@ -339,13 +348,23 @@ mcpe_dissect_batch(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* da
                                              record_tvb, 0, 1, ENC_NA, &packet_id);
 
                 proto_item_append_text(ti, " (%s)",
-                                       val_to_str(packet_id, mcpe_packet_names, "Unknown ID: %#x"));
+                                       val_to_str(pinfo->pool, packet_id, mcpe_packet_names, "Unknown ID: %#x"));
                 col_append_str(pinfo->cinfo, COL_INFO,
-                               val_to_str(packet_id, mcpe_packet_names, "Unknown packet ID: %#x"));
+                               val_to_str(pinfo->pool, packet_id, mcpe_packet_names, "Unknown packet ID: %#x"));
 
+                /* A Batch can contain another Batch; bound the nesting. */
+                batch_depth = p_get_proto_depth(pinfo, proto_mcpe);
+                if (batch_depth >= MCPE_MAX_BATCH_NESTING) {
+                    expert_add_info(pinfo, ti, &ei_mcpe_batch_too_deep);
+                    break;
+                }
+                p_set_proto_depth(pinfo, proto_mcpe, batch_depth + 1);
+                increment_dissection_depth(pinfo);
                 dissected =
-                    dissector_try_uint_new(mcpe_packet_dissectors, packet_id,
-                                           record_tvb, pinfo, record_tree, TRUE, data);
+                    dissector_try_uint_with_data(mcpe_packet_dissectors, packet_id,
+                                           record_tvb, pinfo, record_tree, true, data);
+                decrement_dissection_depth(pinfo);
+                p_set_proto_depth(pinfo, proto_mcpe, batch_depth);
                 if (!dissected) {
                     expert_add_info(pinfo, ti, &ei_mcpe_unknown_packet_id);
                 }
@@ -380,8 +399,8 @@ mcpe_init_message_names(void)
     mcpe_packet_names[array_length(mcpe_packet_handlers)].strptr = NULL;
 }
 
-static gboolean
-test_mcpe_heur(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree _U_, void* data _U_)
+static bool
+test_mcpe_heur(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree _U_, void* data)
 {
     /*
      * 0xFE "Wrapper" is the only message ID that MCPE uses. The sole
@@ -397,20 +416,20 @@ test_mcpe_heur(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree _U_, void
              * Inspect the packet ID. If it's known to us the message
              * can be considered to be an MCPE packet.
              */
-            gint8 packet_id = tvb_get_guint8(tvb, 1);
+            uint8_t packet_id = tvb_get_uint8(tvb, 1);
 
             *(dissector_handle_t*)data =
                 dissector_get_uint_handle(mcpe_packet_dissectors, packet_id);
 
             if (*(dissector_handle_t*)data) {
-                return TRUE;
+                return true;
             }
         }
     }
-    return FALSE;
+    return false;
 }
 
-static gboolean
+static bool
 dissect_mcpe_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
     dissector_handle_t handle;
@@ -418,8 +437,8 @@ dissect_mcpe_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *dat
     if (test_mcpe_heur(tvb, pinfo, tree, &handle)) {
         proto_item *ti;
         proto_tree *mcpe_tree;
-        guint32 message_id;
-        guint32 packet_id;
+        uint32_t message_id;
+        uint32_t packet_id;
         tvbuff_t *packet_tvb;
 
         raknet_conversation_set_dissector(pinfo, mcpe_handle);
@@ -433,13 +452,13 @@ dissect_mcpe_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *dat
         mcpe_tree = proto_item_add_subtree(ti, ett_mcpe);
 
         /*
-         * The first octet is always 0xFE (Wrapper). We intentionally
-         * use DISSECTOR_ASSERT() here because test_mcpe_heur() has
-         * already tested it.
+         * The first octet is always 0xFE (Wrapper); test_mcpe_heur()
+         * has already tested it.
          */
         proto_tree_add_item_ret_uint(mcpe_tree, hf_mcpe_message_id,
                                      tvb, 0, 1, ENC_NA, &message_id);
-        DISSECTOR_ASSERT(message_id == 0xFE);
+        if (message_id != 0xFE)
+            return false;
 
         /*
          * The next octet is the packet ID.
@@ -448,15 +467,15 @@ dissect_mcpe_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *dat
                                      tvb, 1, 1, ENC_NA, &packet_id);
 
         proto_item_append_text(ti, " (%s)",
-                               val_to_str(packet_id, mcpe_packet_names, "Unknown ID: %#x"));
+                               val_to_str(pinfo->pool, packet_id, mcpe_packet_names, "Unknown ID: %#x"));
         col_add_str(pinfo->cinfo, COL_INFO,
-                    val_to_str(packet_id, mcpe_packet_names, "Unknown packet ID: %#x"));
+                    val_to_str(pinfo->pool, packet_id, mcpe_packet_names, "Unknown packet ID: %#x"));
 
         packet_tvb = tvb_new_subset_remaining(tvb, 1);
         return call_dissector_only(handle, packet_tvb, pinfo, mcpe_tree, data) > 0;
     }
     else {
-        return FALSE;
+        return false;
     }
 }
 
@@ -473,10 +492,10 @@ dissect_mcpe(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
          * use.
          */
         proto_item *ti;
-        gint packet_size;
+        int packet_size;
 
         col_set_str(pinfo->cinfo, COL_PROTOCOL, "MCPE");
-        col_add_str(pinfo->cinfo, COL_INFO, "Encrypted packet");
+        col_set_str(pinfo->cinfo, COL_INFO, "Encrypted packet");
 
         packet_size = tvb_reported_length(tvb);
         ti = proto_tree_add_item(tree, proto_mcpe, tvb, 0, packet_size, ENC_NA);
@@ -622,7 +641,7 @@ proto_register_mcpe(void)
     /*
      * Setup protocol subtree array
      */
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_mcpe,
         &ett_mcpe_batch,
         &ett_mcpe_batch_record,
@@ -643,6 +662,11 @@ proto_register_mcpe(void)
         { &ei_mcpe_decompression_failed,
           { "mcpe.decompression.failed", PI_MALFORMED, PI_ERROR,
             "MCPE packet decompression failed",
+            EXPFILL }
+        },
+        { &ei_mcpe_batch_too_deep,
+          { "mcpe.batch.too_deep", PI_PROTOCOL, PI_WARN,
+            "MCPE batch nested too deeply",
             EXPFILL }
         },
         { &ei_mcpe_encrypted_packet,
@@ -698,8 +722,8 @@ proto_register_mcpe(void)
 void
 proto_reg_handoff_mcpe(void)
 {
-    static guint last_server_port;
-    static gboolean init_done = FALSE;
+    static unsigned last_server_port;
+    static bool init_done = false;
 
     if (init_done) {
         raknet_delete_udp_dissector(last_server_port, mcpe_handle);
@@ -720,7 +744,7 @@ proto_reg_handoff_mcpe(void)
     }
 
     last_server_port = mcpe_udp_port_requested;
-    init_done = TRUE;
+    init_done = true;
 
     /* MCPE is a protocol that carries RakNet packets over UDP */
     raknet_add_udp_dissector(mcpe_udp_port_requested, mcpe_handle);

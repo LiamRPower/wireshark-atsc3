@@ -1,0 +1,242 @@
+/* collapsible_section.cpp
+ *
+ * Wireshark - Network traffic analyzer
+ * By Gerald Combs <gerald@wireshark.org>
+ * Copyright 1998 Gerald Combs
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+
+#include "collapsible_section.h"
+
+#include <QFont>
+#include <QHBoxLayout>
+#include <QSplitter>
+#include <QSizePolicy>
+
+#include <ui/qt/utils/font_manager.h>
+#include <ui/qt/utils/themes/themed_icon.h>
+#include <ui/qt/utils/zoom_scaling.h>
+
+CollapsibleSection::CollapsibleSection(const QString &title, QWidget *parent)
+    : QWidget(parent), savedHeight(100)
+{
+    // Toggle button with chevron indicator
+    toggleButton = new QToolButton(this);
+    toggleButton->setStyleSheet(
+        QStringLiteral("QToolButton { border: none; font-weight: bold; }"));
+    toggleButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    toggleButton->setIcon(ThemedIcon("section-collapsed"));
+    toggleButton->setText(title);
+    toggleButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+
+    // Horizontal line after header
+    headerLine = new QFrame(this);
+    headerLine->setFrameShape(QFrame::HLine);
+    headerLine->setFrameShadow(QFrame::Sunken);
+    headerLine->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+
+    // Header layout: title, rule, then optional trailing (see setHeaderTrailingWidget)
+    headerLayout_ = new QHBoxLayout();
+    headerLayout_->setContentsMargins(0, 0, 0, 0);
+    headerLayout_->setSpacing(4);
+    ZoomScaling::scaleLayoutMetrics(headerLayout_);
+    headerLayout_->addWidget(toggleButton, 0, Qt::AlignVCenter);
+    headerLayout_->addWidget(headerLine, 1, Qt::AlignVCenter);
+
+    /* Wrap headerLayout_ in a fixed-height container so the row size is
+     * driven by titleH_ rather than by the (variable) max child sizeHint.
+     * This is what stops the HLine from drifting on toggle. */
+    headerContainer_ = new QWidget(this);
+    headerContainer_->setLayout(headerLayout_);
+    headerContainer_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+
+    // Content area - initially hidden
+    contentArea = new QWidget(this);
+    contentArea->setVisible(false);
+    contentArea->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+
+    // Main layout
+    mainLayout = new QVBoxLayout(this);
+    mainLayout->setContentsMargins(0, 0, 0, 0);
+    mainLayout->setSpacing(2);
+    ZoomScaling::scaleLayoutMetrics(mainLayout);
+    mainLayout->addWidget(headerContainer_);
+    mainLayout->addWidget(contentArea, 1);
+
+    applyTitleMetrics();
+
+    /* Size policy in splitter: Expanding-Y so an expanded section actively
+     * pulls surplus vertical space rather than leaving it unallocated; when
+     * collapsed, setMaximumHeight(headerHeight()) in onToggle still caps the
+     * section at hh regardless of policy. */
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+
+    /* The expanded state lives in expanded_, not in a checkable button:
+     * the windows11 style paints the label of a checked tool button in its
+     * text-on-accent colour, which would recolour the title on expand. */
+    connect(toggleButton, &QToolButton::clicked, this,
+            [this]() { onToggle(!expanded_); });
+
+    /* The title font and the title row height derive from the application
+     * font and the zoom level, so measure and pin them again when either
+     * changes. */
+    connect(FontManager::instance(), &FontManager::applicationFontChanged, this,
+            &CollapsibleSection::refreshTitleMetrics);
+    connect(FontManager::instance(), &FontManager::zoomChanged, this,
+            &CollapsibleSection::refreshTitleMetrics);
+}
+
+void CollapsibleSection::applyTitleMetrics()
+{
+    QFont font(FontManager::zoomedFont());
+    font.setBold(true);
+    toggleButton->setFont(font);
+    const int iconSide = ZoomScaling::scaledPixels(16);
+    toggleButton->setIconSize(QSize(iconSide, iconSide));
+
+    /* Cache the title row height and use it to pin headerContainer_, so the
+     * header row, the HLine (AlignVCenter), and
+     * headerHeight()/titleButtonHeight() stay stable. */
+    titleH_ = toggleButton->sizeHint().height();
+
+    headerContainer_->setFixedHeight(titleH_);
+    if (headerTrailingWidget_)
+    {
+        headerTrailingWidget_->setFixedHeight(titleH_);
+    }
+}
+
+void CollapsibleSection::refreshTitleMetrics()
+{
+    applyTitleMetrics();
+    if (!expanded_)
+    {
+        setMinimumHeight(titleH_);
+        setMaximumHeight(titleH_);
+    }
+    emit titleMetricsChanged();
+}
+
+void CollapsibleSection::setContentWidget(QWidget *contentWidget)
+{
+    // Remove old layout if exists
+    if (contentArea->layout())
+    {
+        QLayoutItem *item;
+        while ((item = contentArea->layout()->takeAt(0)) != nullptr)
+        {
+            delete item->widget();
+            delete item;
+        }
+        delete contentArea->layout();
+    }
+
+    // Create new layout with the content widget
+    QVBoxLayout *layout = new QVBoxLayout(contentArea);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(contentWidget);
+}
+
+void CollapsibleSection::setHeaderTrailingWidget(QWidget *widget)
+{
+    if (headerTrailingWidget_)
+    {
+        headerLayout_->removeWidget(headerTrailingWidget_);
+        delete headerTrailingWidget_;
+        headerTrailingWidget_ = nullptr;
+    }
+    if (widget)
+    {
+        headerTrailingWidget_ = widget;
+        widget->setParent(this);
+        /* One line only: do not let controls force a taller header than the title. */
+        widget->setFixedHeight(titleButtonHeight());
+        widget->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+        /* Match vertical centering of the title, rule, and toggle row. */
+        headerLayout_->addWidget(widget, 0, Qt::AlignVCenter);
+    }
+}
+
+void CollapsibleSection::setExpanded(bool expanded)
+{
+    onToggle(expanded);
+}
+
+bool CollapsibleSection::isExpanded() const
+{
+    return expanded_;
+}
+
+void CollapsibleSection::setTitle(const QString &title)
+{
+    toggleButton->setText(title);
+}
+
+int CollapsibleSection::headerHeight() const
+{
+    return titleH_;
+}
+
+int CollapsibleSection::titleButtonHeight() const
+{
+    return titleH_;
+}
+
+QFont CollapsibleSection::titleButtonFont() const
+{
+    return toggleButton->font();
+}
+
+void CollapsibleSection::onToggle(bool checked)
+{
+    expanded_ = checked;
+    toggleButton->setIcon(ThemedIcon(checked ? "section-expanded"
+                                             : "section-collapsed"));
+
+    // Find parent splitter to adjust sizes
+    QSplitter *splitter = qobject_cast<QSplitter *>(parentWidget());
+
+    if (checked)
+    {
+        // Expanding
+        contentArea->setVisible(true);
+        setMinimumHeight(0);
+        setMaximumHeight(QWIDGETSIZE_MAX);
+
+        if (splitter)
+        {
+            int idx = splitter->indexOf(this);
+            if (idx >= 0)
+            {
+                QList<int> sizes = splitter->sizes();
+                // Restore saved height or use reasonable default
+                sizes[idx] = qMax(savedHeight, headerHeight() + 50);
+                splitter->setSizes(sizes);
+            }
+        }
+    }
+    else
+    {
+        // Collapsing - save current height first
+        if (splitter)
+        {
+            int idx = splitter->indexOf(this);
+            if (idx >= 0)
+            {
+                QList<int> sizes = splitter->sizes();
+                if (sizes[idx] > headerHeight())
+                {
+                    savedHeight = sizes[idx];
+                }
+            }
+        }
+
+        contentArea->setVisible(false);
+        int hh = headerHeight();
+        setMinimumHeight(hh);
+        setMaximumHeight(hh);
+    }
+
+    emit toggled(checked);
+}

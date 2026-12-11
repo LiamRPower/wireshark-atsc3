@@ -1,4 +1,4 @@
-/* drag_label.h
+/** @file
  *
  * Wireshark - Network traffic analyzer
  * By Gerald Combs <gerald@wireshark.org>
@@ -15,26 +15,25 @@
 #include <QMimeData>
 #include <QMouseEvent>
 
+/**
+ * @brief A specialized label widget designed to support drag-and-drop operations.
+ */
 class DragLabel: public QLabel
 {
     Q_OBJECT
 
 public:
+    /**
+     * @brief Constructs a new DragLabel.
+     * @param text The text to be displayed on the label.
+     * @param parent The parent widget, defaults to 0.
+     */
     explicit DragLabel(QString text, QWidget * parent = 0);
+
+    /**
+     * @brief Destroys the DragLabel.
+     */
     virtual ~DragLabel();
 };
 
 #endif /* UI_QT_WIDGETS_DRAG_LABEL_H_ */
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

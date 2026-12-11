@@ -10,32 +10,26 @@
 #include "follow_stream_dialog.h"
 #include <ui_follow_stream_dialog.h>
 
+#include "main_application.h"
 #include "main_window.h"
-#include "wireshark_application.h"
 
 #include "epan/follow.h"
-#include "epan/dissectors/packet-tcp.h"
-#include "epan/dissectors/packet-udp.h"
-#include "epan/dissectors/packet-http2.h"
-#include "epan/dissectors/packet-quic.h"
 #include "epan/prefs.h"
 #include "epan/addr_resolv.h"
 #include "epan/charsets.h"
-#include "epan/epan_dissect.h"
-#include "epan/tap.h"
 
-#include "ui/alert_box.h"
-#include "ui/simple_dialog.h"
+#include <ui/recent.h>
 #include <wsutil/utf8_entities.h>
+#include <wsutil/ws_assert.h>
 
-#include "wsutil/file_util.h"
 #include "wsutil/str_util.h"
-#include "version_info.h"
+#include "wsutil/report_message.h"
 
 #include "ws_symbol_export.h"
 
 #include <ui/qt/utils/color_utils.h>
 #include <ui/qt/utils/qt_ui_utils.h>
+#include <ui/qt/utils/theme_manager.h>
 
 #include "progress_frame.h"
 
@@ -43,32 +37,38 @@
 
 #include <QElapsedTimer>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QMessageBox>
+#include <QMutex>
 #include <QPrintDialog>
 #include <QPrinter>
 #include <QScrollBar>
-#include <QTextEdit>
-#include <QTextStream>
+#include <glib.h>
 
 // To do:
 // - Show text while tapping.
 // - Instead of calling QMessageBox, display the error message in the text
 //   box and disable the appropriate controls.
 // - Add a progress bar and connect captureCaptureUpdateContinue to it
-// - User's Guide documents the "Raw" type as "same as ASCII, but saving binary
-//   data". However it currently displays hex-encoded data.
 
 // Matches SplashOverlay.
 static int info_update_freq_ = 100;
 
-FollowStreamDialog::FollowStreamDialog(QWidget &parent, CaptureFile &cf, follow_type_t type) :
+// Handle the loop breaking notification properly
+static QMutex loop_break_mutex;
+
+// Indicates that a Follow Stream is currently running
+static bool isReadRunning;
+
+Q_DECLARE_METATYPE(bytes_show_type)
+
+FollowStreamDialog::FollowStreamDialog(QWidget &parent, CaptureFile &cf, int proto_id, const QString& previous_filter) :
     WiresharkDialog(parent, cf),
     ui(new Ui::FollowStreamDialog),
     b_find_(NULL),
-    follow_type_(type),
     follower_(NULL),
-    show_type_(SHOW_ASCII),
-    truncated_(false),
+    previous_filter_(previous_filter),
+    follow_filter_(),
     client_buffer_count_(0),
     server_buffer_count_(0),
     client_packet_count_(0),
@@ -83,36 +83,25 @@ FollowStreamDialog::FollowStreamDialog(QWidget &parent, CaptureFile &cf, follow_
     ui->setupUi(this);
     loadGeometry(parent.width() * 2 / 3, parent.height());
 
-    switch(type)
-    {
-    case FOLLOW_TCP:
-        follower_ = get_follow_by_name("TCP");
-        break;
-    case FOLLOW_TLS:
-        follower_ = get_follow_by_name("TLS");
-        break;
-    case FOLLOW_UDP:
-        follower_ = get_follow_by_name("UDP");
-        break;
-    case FOLLOW_HTTP:
-        follower_ = get_follow_by_name("HTTP");
-        break;
-    case FOLLOW_HTTP2:
-        follower_ = get_follow_by_name("HTTP2");
-        break;
-    case FOLLOW_QUIC:
-        follower_ = get_follow_by_name("QUIC");
-        break;
-    default :
-        g_assert_not_reached();
+    ui->streamNumberSpinBox->setStyleSheet("QSpinBox { min-width: 2em; }");
+    ui->subStreamNumberSpinBox->setStyleSheet("QSpinBox { min-width: 2em; }");
+    ui->streamNumberSpinBox->setKeyboardTracking(false);
+    ui->subStreamNumberSpinBox->setKeyboardTracking(false);
+
+    follower_ = get_follow_by_proto_id(proto_id);
+    if (follower_ == NULL) {
+        ws_assert_not_reached();
     }
 
     memset(&follow_info_, 0, sizeof(follow_info_));
     follow_info_.show_stream = BOTH_HOSTS;
+    follow_info_.substream_id = SUBSTREAM_UNUSED;
+
+    nstime_set_zero(&last_ts_);
 
     ui->teStreamContent->installEventFilter(this);
 
-    connect(ui->leFind, SIGNAL(useRegexFind(bool)), this, SLOT(useRegexFind(bool)));
+    connect(ui->leFind, &FindLineEdit::useRegexFind, this, &FollowStreamDialog::useRegexFind);
 
     QComboBox *cbcs = ui->cbCharset;
     cbcs->blockSignals(true);
@@ -120,41 +109,91 @@ FollowStreamDialog::FollowStreamDialog(QWidget &parent, CaptureFile &cf, follow_
     cbcs->addItem(tr("C Arrays"), SHOW_CARRAY);
     cbcs->addItem(tr("EBCDIC"), SHOW_EBCDIC);
     cbcs->addItem(tr("Hex Dump"), SHOW_HEXDUMP);
-    cbcs->addItem(tr("UTF-8"), SHOW_UTF8);
-    cbcs->addItem(tr("UTF-16"), SHOW_UTF16);
-    cbcs->addItem(tr("YAML"), SHOW_YAML);
     cbcs->addItem(tr("Raw"), SHOW_RAW);
+    cbcs->addItem(tr("UTF-8"), SHOW_CODEC);
+    cbcs->addItem(tr("YAML"), SHOW_YAML);
+    cbcs->setCurrentIndex(cbcs->findData(recent.gui_follow_show));
     cbcs->blockSignals(false);
 
-    b_filter_out_ = ui->buttonBox->addButton(tr("Filter Out This Stream"), QDialogButtonBox::ActionRole);
-    connect(b_filter_out_, SIGNAL(clicked()), this, SLOT(filterOut()));
+    ui->deltaComboBox->setCurrentIndex(recent.gui_follow_delta);
+
+    QMenu *filter_menu = new QMenu(this);
+    connect(filter_menu, &QMenu::aboutToShow, this, [this, filter_menu]() {
+        this->filterMenuAboutToShow(filter_menu, true);
+    });
+    b_filter_prepare_ = ui->buttonBox->addButton(tr("Prepare as Filter"), QDialogButtonBox::ActionRole);
+    b_filter_prepare_->setMenu(filter_menu);
+
+    filter_menu = new QMenu(this);
+    connect(filter_menu, &QMenu::aboutToShow, this, [this, filter_menu]() {
+        this->filterMenuAboutToShow(filter_menu, false);
+    });
+    b_filter_apply_ = ui->buttonBox->addButton(tr("Apply as Filter"), QDialogButtonBox::ActionRole);
+    b_filter_apply_->setMenu(filter_menu);
 
     b_print_ = ui->buttonBox->addButton(tr("Print"), QDialogButtonBox::ActionRole);
-    connect(b_print_, SIGNAL(clicked()), this, SLOT(printStream()));
+    connect(b_print_, &QPushButton::clicked, this, &FollowStreamDialog::printStream);
 
-    b_save_ = ui->buttonBox->addButton(tr("Save as" UTF8_HORIZONTAL_ELLIPSIS), QDialogButtonBox::ActionRole);
-    connect(b_save_, SIGNAL(clicked()), this, SLOT(saveAs()));
+    b_save_ = ui->buttonBox->addButton(tr("Save as…"), QDialogButtonBox::ActionRole);
+    connect(b_save_, &QPushButton::clicked, this, &FollowStreamDialog::saveAs);
 
     b_back_ = ui->buttonBox->addButton(tr("Back"), QDialogButtonBox::ActionRole);
-    connect(b_back_, SIGNAL(clicked()), this, SLOT(backButton()));
+    connect(b_back_, &QPushButton::clicked, this, &FollowStreamDialog::backButton);
 
     ProgressFrame::addToButtonBox(ui->buttonBox, &parent);
 
-    connect(ui->buttonBox, SIGNAL(helpRequested()), this, SLOT(helpButton()));
-    connect(ui->teStreamContent, SIGNAL(mouseMovedToTextCursorPosition(int)),
-            this, SLOT(fillHintLabel(int)));
-    connect(ui->teStreamContent, SIGNAL(mouseClickedOnTextCursorPosition(int)),
-            this, SLOT(goToPacketForTextPos(int)));
-    connect(&cap_file_, SIGNAL(captureEvent(CaptureEvent)),
-            this, SLOT(captureEvent(CaptureEvent)));
+    connect(ui->cbDirections, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged),
+            this, &FollowStreamDialog::cbDirectionsCurrentIndexChanged);
+    connect(ui->cbCharset, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged),
+            this, &FollowStreamDialog::cbCharsetCurrentIndexChanged);
+    connect(ui->deltaComboBox, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged),
+            this, &FollowStreamDialog::deltaComboBoxCurrentIndexChanged);
 
-    fillHintLabel(-1);
+    connect(ui->streamNumberSpinBox, static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged),
+            this, &FollowStreamDialog::streamNumberSpinBoxValueChanged);
+    connect(ui->subStreamNumberSpinBox, static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged),
+            this, &FollowStreamDialog::subStreamNumberSpinBoxValueChanged);
+
+    connect(ui->buttonBox, &QDialogButtonBox::helpRequested, this, &FollowStreamDialog::helpButton);
+    connect(ui->teStreamContent, &FollowStreamText::mouseMovedToPacket,
+            this, &FollowStreamDialog::fillHintLabel);
+    connect(ui->teStreamContent, &FollowStreamText::mouseClickedOnPacket,
+            this, &FollowStreamDialog::goToPacketForTextPos);
+
+    connect(ui->bFind, &QPushButton::clicked, this, &FollowStreamDialog::bFindClicked);
+    connect(ui->leFind, &FindLineEdit::returnPressed, this, &FollowStreamDialog::leFindReturnPressed);
+
+    connect(ui->buttonBox, &QDialogButtonBox::rejected, this, &FollowStreamDialog::buttonBoxRejected);
+
+    // QTextDocument freezes each span's QTextCharFormat at insert time, so a
+    // theme flip cannot retint already-rendered text.  Rebuild the stream
+    // (and the hint, which also embeds theme colors).  No-op until a stream
+    // has actually been followed — readStream short-circuits if follow_info_
+    // is empty.
+    connect(ThemeManager::instance(), &ThemeManager::themeChanged, this, [this]() {
+        readStream();
+        fillHintLabel();
+    });
+
+    fillHintLabel();
 }
 
 FollowStreamDialog::~FollowStreamDialog()
 {
     delete ui;
     resetStream(); // Frees payload
+}
+
+void FollowStreamDialog::addCodecs(const QMap<QString, const char *> &codecMap)
+{
+    // Make the combobox respect max visible items?
+    //ui->cbCharset->setStyleSheet("QComboBox { combobox-popup: 0;}");
+    ui->cbCharset->insertSeparator(ui->cbCharset->count());
+    for (const auto &encoding : codecMap) {
+        QString name = QString::fromUtf8(encoding);
+        if (name != "US-ASCII" && name != "UTF-8")
+            ui->cbCharset->addItem(name, SHOW_CODEC);
+    }
 }
 
 void FollowStreamDialog::printStream()
@@ -167,32 +206,35 @@ void FollowStreamDialog::printStream()
 #endif
 }
 
-void FollowStreamDialog::fillHintLabel(int text_pos)
+QString FollowStreamDialog::labelHint(int pkt)
 {
     QString hint;
-    int pkt = -1;
 
-    if (text_pos >= 0) {
-        QMap<int, guint32>::iterator it = text_pos_to_packet_.upperBound(text_pos);
-        if (it != text_pos_to_packet_.end()) {
-            pkt = it.value();
+        if (pkt > 0) {
+            hint = tr("Packet %1. ").arg(pkt);
         }
-    }
+
+        ThemeManager *tm = ThemeManager::instance();
+        QColor clientBg = tm->color(ThemeManager::ConversationClient);
+        QColor clientFg = tm->color(ThemeManager::ConversationClientText);
+        QColor serverBg = tm->color(ThemeManager::ConversationServer);
+        QColor serverFg = tm->color(ThemeManager::ConversationServerText);
+
+        hint += tr("%Ln <span style=\"color: %1; background-color:%2\">client</span> pkt(s), ", "", client_packet_count_)
+                .arg(clientFg.name(), clientBg.name())
+                + tr("%Ln <span style=\"color: %1; background-color:%2\">server</span> pkt(s), ", "", server_packet_count_)
+                .arg(serverFg.name(), serverBg.name())
+                + tr("%Ln turn(s).", "", turns_);
+
+    return hint;
+}
+
+void FollowStreamDialog::fillHintLabel(int pkt)
+{
+    QString hint = labelHint(pkt);
 
     if (pkt > 0) {
-        hint = QString(tr("Packet %1. ")).arg(pkt);
-    }
-
-    hint += tr("%Ln <span style=\"color: %1; background-color:%2\">client</span> pkt(s), ", "", client_packet_count_)
-            .arg(ColorUtils::fromColorT(prefs.st_client_fg).name())
-            .arg(ColorUtils::fromColorT(prefs.st_client_bg).name())
-            + tr("%Ln <span style=\"color: %1; background-color:%2\">server</span> pkt(s), ", "", server_packet_count_)
-            .arg(ColorUtils::fromColorT(prefs.st_server_fg).name())
-            .arg(ColorUtils::fromColorT(prefs.st_server_bg).name())
-            + tr("%Ln turn(s).", "", turns_);
-
-    if (pkt > 0) {
-        hint.append(QString(tr(" Click to select.")));
+        hint.append(tr(" Click to select."));
     }
 
     hint.prepend("<small><i>");
@@ -200,18 +242,10 @@ void FollowStreamDialog::fillHintLabel(int text_pos)
     ui->hintLabel->setText(hint);
 }
 
-void FollowStreamDialog::goToPacketForTextPos(int text_pos)
+void FollowStreamDialog::goToPacketForTextPos(int pkt)
 {
-    int pkt = -1;
     if (file_closed_) {
         return;
-    }
-
-    if (text_pos >= 0) {
-        QMap<int, guint32>::iterator it = text_pos_to_packet_.upperBound(text_pos);
-        if (it != text_pos_to_packet_.end()) {
-            pkt = it.value();
-        }
     }
 
     if (pkt > 0) {
@@ -219,8 +253,17 @@ void FollowStreamDialog::goToPacketForTextPos(int text_pos)
     }
 }
 
+void FollowStreamDialog::filterMenuAboutToShow(QMenu *menu, bool prepare)
+{
+    menu->clear();
+    QActionGroup * group = FilterAction::createFilterGroup(follow_filter_, prepare, !follow_filter_.isEmpty(), menu);
+    menu->addActions(group->actions());
+}
+
 void FollowStreamDialog::updateWidgets(bool follow_in_progress)
 {
+    // XXX: If follow_in_progress set cursor to Qt::BusyCursor or WaitCursor,
+    // otherwise unset cursor?
     bool enable = !follow_in_progress;
     if (file_closed_) {
         ui->teStreamContent->setEnabled(true);
@@ -229,10 +272,14 @@ void FollowStreamDialog::updateWidgets(bool follow_in_progress)
 
     ui->cbDirections->setEnabled(enable);
     ui->cbCharset->setEnabled(enable);
-    ui->streamNumberSpinBox->setEnabled(enable);
+    ui->streamNumberSpinBox->setReadOnly(!enable);
+    if (get_follow_sub_stream_id_func(follower_) != NULL) {
+        ui->subStreamNumberSpinBox->setReadOnly(!enable);
+    }
     ui->leFind->setEnabled(enable);
     ui->bFind->setEnabled(enable);
-    b_filter_out_->setEnabled(enable);
+    b_filter_prepare_->setEnabled(enable);
+    b_filter_apply_->setEnabled(enable);
     b_print_->setEnabled(enable);
     b_save_->setEnabled(enable);
 
@@ -248,16 +295,32 @@ void FollowStreamDialog::useRegexFind(bool use_regex)
         ui->lFind->setText(tr("Find:"));
 }
 
+// This only calls itself with go_back false, so never recurses more than once.
+// NOLINTNEXTLINE(misc-no-recursion)
 void FollowStreamDialog::findText(bool go_back)
 {
     if (ui->leFind->text().isEmpty()) return;
 
     bool found;
+
+    QTextDocument::FindFlags options;
+    if (ui->caseCheckBox->isChecked()) {
+        options |= QTextDocument::FindCaseSensitively;
+    }
     if (use_regex_find_) {
-        QRegExp regex(ui->leFind->text());
-        found = ui->teStreamContent->find(regex);
+        // https://bugreports.qt.io/browse/QTBUG-88721
+        // QPlainTextEdit::find() searches case-insensitively unless
+        // QTextDocument::FindCaseSensitively is explicitly given.
+        // This *does* apply to QRegularExpression (overriding
+        // CaseInsensitiveOption), but not QRegExp.
+        //
+        // QRegularExpression and QRegExp do not support Perl's /i, but
+        // the former at least does support the mode modifiers (?i) and
+        // (?-i), which can override QTextDocument::FindCaseSensitively.
+        QRegularExpression regex(ui->leFind->text(), QRegularExpression::UseUnicodePropertiesOption);
+        found = ui->teStreamContent->find(regex, options);
     } else {
-        found = ui->teStreamContent->find(ui->leFind->text());
+        found = ui->teStreamContent->find(ui->leFind->text(), options);
     }
 
     if (found) {
@@ -270,32 +333,34 @@ void FollowStreamDialog::findText(bool go_back)
 
 void FollowStreamDialog::saveAs()
 {
-    QString file_name = WiresharkFileDialog::getSaveFileName(this, wsApp->windowTitleString(tr("Save Stream Content As" UTF8_HORIZONTAL_ELLIPSIS)));
+    QString file_name = WiresharkFileDialog::getSaveFileName(this, mainApp->windowTitleString(tr("Save Stream Content As…")));
     if (file_name.isEmpty()) {
         return;
     }
 
     QFile file(file_name);
     if (!file.open(QIODevice::WriteOnly)) {
-        open_failure_alert_box(file_name.toUtf8().constData(), errno, TRUE);
+        report_open_failure(file_name.toUtf8().constData(), errno, true);
         return;
     }
 
-    // Unconditionally save data as UTF-8 (even if data is decoded as UTF-16).
+    // XXX: What if truncated_ is true? We should save the entire stream.
+    // Unconditionally save data as UTF-8 (even if data is decoded otherwise).
     QByteArray bytes = ui->teStreamContent->toPlainText().toUtf8();
-    if (show_type_ == SHOW_RAW) {
+    if (recent.gui_follow_show == SHOW_RAW) {
         // The "Raw" format is currently displayed as hex data and needs to be
-        // converted to binary data.
+        // converted to binary data. fromHex() skips over non hex characters
+        // including line breaks, which is what we want.
         bytes = QByteArray::fromHex(bytes);
     }
 
     QDataStream out(&file);
-    out.writeRawData(bytes.constData(), bytes.size());
+    out.writeRawData(bytes.constData(), static_cast<int>(bytes.size()));
 }
 
 void FollowStreamDialog::helpButton()
 {
-    wsApp->helpTopicAction(HELP_FOLLOW_STREAM_DIALOG);
+    mainApp->helpTopicAction(HELP_FOLLOW_STREAM_DIALOG);
 }
 
 void FollowStreamDialog::backButton()
@@ -308,30 +373,19 @@ void FollowStreamDialog::backButton()
     close();
 }
 
-void FollowStreamDialog::filterOut()
-{
-    if (terminating_)
-        return;
-
-    output_filter_ = filter_out_filter_;
-
-    close();
-}
-
 void FollowStreamDialog::close()
 {
     terminating_ = true;
 
     // Update filter - Use:
-    //     previous_filter if 'Close' (passed in follow() method)
-    //     filter_out_filter_ if 'Filter Out This Stream' (built by appending !current_stream to previous_filter)
+    //     previous_filter if 'Back' (passed in constructor)
     //     leave filter alone if window closed. (current stream)
-    emit updateFilter(output_filter_, TRUE);
+    emit updateFilter(output_filter_, true);
 
     WiresharkDialog::close();
 }
 
-void FollowStreamDialog::on_cbDirections_currentIndexChanged(int idx)
+void FollowStreamDialog::cbDirectionsCurrentIndexChanged(int idx)
 {
     switch(idx)
     {
@@ -351,24 +405,43 @@ void FollowStreamDialog::on_cbDirections_currentIndexChanged(int idx)
     readStream();
 }
 
-void FollowStreamDialog::on_cbCharset_currentIndexChanged(int idx)
+void FollowStreamDialog::cbCharsetCurrentIndexChanged(int idx)
 {
     if (idx < 0) return;
-    show_type_ = static_cast<show_type_t>(ui->cbCharset->itemData(idx).toInt());
+    recent.gui_follow_show = ui->cbCharset->currentData().value<bytes_show_type>();
+
+    switch (recent.gui_follow_show) {
+    case SHOW_EBCDIC:
+    case SHOW_ASCII:
+    case SHOW_CODEC:
+        ui->deltaComboBox->setEnabled(true);
+        break;
+    default:
+        ui->deltaComboBox->setEnabled(false);
+    }
+
     readStream();
 }
 
-void FollowStreamDialog::on_bFind_clicked()
+void FollowStreamDialog::deltaComboBoxCurrentIndexChanged(int idx)
+{
+    if (idx < 0) return;
+    recent.gui_follow_delta = static_cast<follow_delta_type>(ui->deltaComboBox->currentIndex());
+
+    readStream();
+}
+
+void FollowStreamDialog::bFindClicked()
 {
     findText();
 }
 
-void FollowStreamDialog::on_leFind_returnPressed()
+void FollowStreamDialog::leFindReturnPressed()
 {
     findText();
 }
 
-void FollowStreamDialog::on_streamNumberSpinBox_valueChanged(int stream_num)
+void FollowStreamDialog::streamNumberSpinBoxValueChanged(int stream_num)
 {
     if (file_closed_) return;
 
@@ -377,17 +450,53 @@ void FollowStreamDialog::on_streamNumberSpinBox_valueChanged(int stream_num)
     sub_stream_num = ui->subStreamNumberSpinBox->value();
     ui->subStreamNumberSpinBox->blockSignals(false);
 
-    if (sub_stream_num < 0) {
-        sub_stream_num = 0;
+    bool ok;
+    if (ui->subStreamNumberSpinBox->isVisible()) {
+        /* We need to find a suitable sub stream for the new stream */
+        follow_sub_stream_id_func sub_stream_func;
+        sub_stream_func = get_follow_sub_stream_id_func(follower_);
+
+        if (sub_stream_func == NULL) {
+            // Should not happen, this field is only visible for suitable protocols.
+            return;
+        }
+
+        unsigned sub_stream_num_new = static_cast<unsigned>(sub_stream_num);
+        if (sub_stream_num < 0) {
+            // Stream ID 0 should always exist as it is used for control messages.
+            // XXX: That is only guaranteed for HTTP2. For example, in QUIC,
+            // stream ID 0 is a normal stream used by the first standard client-
+            // initiated bidirectional stream (if it exists, and it might not)
+            // and we might have a stream (connection) but only the CRYPTO
+            // stream, which does not have a (sub) stream ID.
+            // What should we do if there is a stream with no substream to
+            // follow? Right now the substream spinbox is left active and
+            // the user can change the value to no effect.
+            sub_stream_num_new = 0;
+            ok = true;
+        } else {
+            ok = sub_stream_func(static_cast<unsigned>(stream_num), sub_stream_num_new, false, &sub_stream_num_new);
+            if (!ok) {
+                ok = sub_stream_func(static_cast<unsigned>(stream_num), sub_stream_num_new, true, &sub_stream_num_new);
+            }
+        }
+        sub_stream_num = static_cast<int>(sub_stream_num_new);
+    } else {
+        /* XXX: For HTTP and TLS, we use the TCP stream index, and really should
+         * return false if the TCP stream doesn't have HTTP or TLS. (Or we could
+         * switch to having separate HTTP and TLS stream numbers.)
+         */
+        ok = true;
     }
 
-    if (stream_num >= 0) {
-        follow(previous_filter_, true, stream_num, sub_stream_num);
+    if (stream_num >= 0 && ok) {
+        follow(true, stream_num, sub_stream_num);
+        previous_sub_stream_num_ = sub_stream_num;
     }
 }
 
 
-void FollowStreamDialog::on_subStreamNumberSpinBox_valueChanged(int sub_stream_num)
+void FollowStreamDialog::subStreamNumberSpinBoxValueChanged(int sub_stream_num)
 {
     if (file_closed_) return;
 
@@ -396,35 +505,36 @@ void FollowStreamDialog::on_subStreamNumberSpinBox_valueChanged(int sub_stream_n
     stream_num = ui->streamNumberSpinBox->value();
     ui->streamNumberSpinBox->blockSignals(false);
 
-    guint sub_stream_num_new = static_cast<guint>(sub_stream_num);
-    gboolean ok;
-    /* previous_sub_stream_num_ is a hack to track which buttons was pressed without event handling */
-    if (sub_stream_num < 0) {
-        // Stream ID 0 should always exist as it is used for control messages.
-        sub_stream_num_new = 0;
-        ok = TRUE;
-    } else if (follow_type_ == FOLLOW_HTTP2) {
-        if (previous_sub_stream_num_ < sub_stream_num) {
-            ok = http2_get_stream_id_ge(static_cast<guint>(stream_num), sub_stream_num_new, &sub_stream_num_new);
-        } else {
-            ok = http2_get_stream_id_le(static_cast<guint>(stream_num), sub_stream_num_new, &sub_stream_num_new);
-        }
-    } else if (follow_type_ == FOLLOW_QUIC) {
-        // TODO clamp the stream IDs correctly for QUIC
-        ok = TRUE;
-    } else {
+    follow_sub_stream_id_func sub_stream_func;
+    sub_stream_func = get_follow_sub_stream_id_func(follower_);
+
+    if (sub_stream_func == NULL) {
         // Should not happen, this field is only visible for suitable protocols.
         return;
     }
-    sub_stream_num = static_cast<gint>(sub_stream_num_new);
+
+    unsigned sub_stream_num_new = static_cast<unsigned>(sub_stream_num);
+    bool ok;
+    /* previous_sub_stream_num_ is a hack to track which buttons was pressed without event handling */
+    if (sub_stream_num < 0) {
+        // Stream ID 0 should always exist as it is used for control messages.
+        // XXX: That is only guaranteed for HTTP2, see above.
+        sub_stream_num_new = 0;
+        ok = true;
+    } else if (previous_sub_stream_num_ < sub_stream_num) {
+        ok = sub_stream_func(static_cast<unsigned>(stream_num), sub_stream_num_new, false, &sub_stream_num_new);
+    } else {
+        ok = sub_stream_func(static_cast<unsigned>(stream_num), sub_stream_num_new, true, &sub_stream_num_new);
+    }
+    sub_stream_num = static_cast<int>(sub_stream_num_new);
 
     if (ok) {
-        follow(previous_filter_, true, stream_num, sub_stream_num);
+        follow(true, stream_num, sub_stream_num);
         previous_sub_stream_num_ = sub_stream_num;
     }
 }
 
-void FollowStreamDialog::on_buttonBox_rejected()
+void FollowStreamDialog::buttonBoxRejected()
 {
     // Ignore the close button if FollowStreamDialog::close() is running.
     if (terminating_)
@@ -442,58 +552,50 @@ void FollowStreamDialog::removeStreamControls()
     ui->subStreamNumberSpinBox->setVisible(false);
 }
 
-void FollowStreamDialog::resetStream()
+void FollowStreamDialog::resetStream(void *tap_data)
 {
-    GList *cur;
-    follow_record_t *follow_record;
-
-    filter_out_filter_.clear();
-    text_pos_to_packet_.clear();
-    if (!data_out_filename_.isEmpty()) {
-        ws_unlink(data_out_filename_.toUtf8().constData());
-    }
-    for (cur = follow_info_.payload; cur; cur = gxx_list_next(cur)) {
-        follow_record = gxx_list_data(follow_record_t *, cur);
-        if (follow_record->data) {
-            g_byte_array_free(follow_record->data, TRUE);
-        }
-        g_free(follow_record);
-    }
-    g_list_free(follow_info_.payload);
-
-    //Only TCP stream uses fragments
-    if (follow_type_ == FOLLOW_TCP) {
-        for (cur = follow_info_.fragments[0]; cur; cur = gxx_list_next(cur)) {
-            follow_record = gxx_list_data(follow_record_t *, cur);
-            if (follow_record->data) {
-                g_byte_array_free(follow_record->data, TRUE);
-            }
-            g_free(follow_record);
-        }
-        follow_info_.fragments[0] = Q_NULLPTR;
-        for (cur = follow_info_.fragments[1]; cur; cur = gxx_list_next(cur)) {
-            follow_record = gxx_list_data(follow_record_t *, cur);
-            if (follow_record->data) {
-                g_byte_array_free(follow_record->data, TRUE);
-            }
-            g_free(follow_record);
-        }
-        follow_info_.fragments[1] = Q_NULLPTR;
-    }
-
-    follow_info_.payload = Q_NULLPTR;
-    follow_info_.client_port = 0;
+    follow_info_t *follow_info = static_cast<follow_info_t*>(tap_data);
+    follow_reset_stream(follow_info);
+    // If we ever draw the text while tapping (instead of only after
+    // the tap finishes), reset the GUI here too.
 }
 
-frs_return_t
-FollowStreamDialog::readStream()
+void FollowStreamDialog::resetStream()
+{
+    FollowStreamDialog::resetStream(&follow_info_);
+}
+
+void FollowStreamDialog::readStream()
 {
 
-    ui->teStreamContent->clear();
-    text_pos_to_packet_.clear();
+    // interrupt any reading already running
+    loop_break_mutex.lock();
+    isReadRunning = false;
+    loop_break_mutex.unlock();
 
-    truncated_ = false;
-    frs_return_t ret;
+    double scroll_ratio = 0.0;
+    int doc_length = ui->teStreamContent->verticalScrollBar()->maximum() + ui->teStreamContent->verticalScrollBar()->pageStep();
+    if (doc_length > 0) {
+        scroll_ratio = static_cast<double>(ui->teStreamContent->verticalScrollBar()->value()) / doc_length;
+    }
+
+    ui->teStreamContent->clear();
+    switch (recent.gui_follow_show) {
+
+    case SHOW_CARRAY:
+    case SHOW_HEXDUMP:
+    case SHOW_YAML:
+        /* We control the width and insert line breaks in these formats. */
+        ui->teStreamContent->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        break;
+
+    default:
+        /* Everything else might have extremely long lines without whitespace,
+         * (SHOW_RAW almost surely so), and QTextEdit is O(N^2) trying
+         * to search for word boundaries on long lines when adding text.
+         */
+        ui->teStreamContent->setWordWrapMode(QTextOption::WrapAnywhere);
+    }
 
     client_buffer_count_ = 0;
     server_buffer_count_ = 0;
@@ -502,26 +604,16 @@ FollowStreamDialog::readStream()
     last_packet_ = 0;
     turns_ = 0;
 
-    switch(follow_type_) {
-
-    case FOLLOW_TCP :
-    case FOLLOW_UDP :
-    case FOLLOW_HTTP :
-    case FOLLOW_HTTP2:
-    case FOLLOW_QUIC:
-    case FOLLOW_TLS :
-        ret = readFollowStream();
-        break;
-
-    default :
-        g_assert_not_reached();
-        ret = (frs_return_t)0;
-        break;
+    if (!follower_) {
+        ws_assert_not_reached();
     }
+
+    readFollowStream();
 
     ui->teStreamContent->moveCursor(QTextCursor::Start);
 
-    return ret;
+    doc_length = ui->teStreamContent->verticalScrollBar()->maximum() + ui->teStreamContent->verticalScrollBar()->pageStep();
+    ui->teStreamContent->verticalScrollBar()->setValue(doc_length * scroll_ratio);
 }
 
 void
@@ -530,45 +622,16 @@ FollowStreamDialog::followStream()
     readStream();
 }
 
-const int FollowStreamDialog::max_document_length_ = 500 * 1000 * 1000; // Just a guess
-void FollowStreamDialog::addText(QString text, gboolean is_from_server, guint32 packet_num)
+void FollowStreamDialog::addText(QString text, bool is_from_server, uint32_t packet_num, bool colorize)
 {
-    if (truncated_) {
-        return;
+    bool marked = false;
+    frame_data *fdata = frame_data_sequence_find(cap_file_.capFile()->provider.frames, packet_num);
+    if (fdata) {
+        if (fdata->marked) {
+            marked = true;
+        }
     }
-
-    int char_count = ui->teStreamContent->document()->characterCount();
-    if (char_count + text.length() > max_document_length_) {
-        text.truncate(max_document_length_ - char_count);
-        truncated_ = true;
-    }
-
-    setUpdatesEnabled(false);
-    int cur_pos = ui->teStreamContent->verticalScrollBar()->value();
-    ui->teStreamContent->moveCursor(QTextCursor::End);
-    QTextCharFormat tcf = ui->teStreamContent->currentCharFormat();
-    if (is_from_server) {
-        tcf.setForeground(ColorUtils::fromColorT(prefs.st_server_fg));
-        tcf.setBackground(ColorUtils::fromColorT(prefs.st_server_bg));
-    } else {
-        tcf.setForeground(ColorUtils::fromColorT(prefs.st_client_fg));
-        tcf.setBackground(ColorUtils::fromColorT(prefs.st_client_bg));
-    }
-    ui->teStreamContent->setCurrentCharFormat(tcf);
-
-    ui->teStreamContent->insertPlainText(text);
-    text_pos_to_packet_[ui->teStreamContent->textCursor().anchor()] = packet_num;
-
-    if (truncated_) {
-        tcf = ui->teStreamContent->currentCharFormat();
-        tcf.setBackground(palette().window().color());
-        tcf.setForeground(palette().windowText().color());
-        ui->teStreamContent->insertPlainText("\n" + tr("[Stream output truncated]"));
-        ui->teStreamContent->moveCursor(QTextCursor::End);
-    } else {
-        ui->teStreamContent->verticalScrollBar()->setValue(cur_pos);
-    }
-    setUpdatesEnabled(true);
+    ui->teStreamContent->addText(std::move(text), is_from_server, packet_num, colorize, marked);
 }
 
 // The following keyboard shortcuts should work (although
@@ -619,33 +682,60 @@ void FollowStreamDialog::keyPressEvent(QKeyEvent *event)
     QDialog::keyPressEvent(event);
 }
 
-static inline void sanitize_buffer(char *buffer, size_t nchars) {
-    for (size_t i = 0; i < nchars; i++) {
-        if (buffer[i] == '\n' || buffer[i] == '\r' || buffer[i] == '\t')
+// Replaces non printable ASCII characters in the QByteArray with .
+// Causes buffer to detach/deep copy *only* if a character has to be
+// replaced.
+static inline void sanitize_buffer(QByteArray &buffer, size_t nchars) {
+    for (qsizetype i = 0; i < (qsizetype)nchars; i++) {
+        if (buffer.at(i) == '\n' || buffer.at(i) == '\r' || buffer.at(i) == '\t')
             continue;
-        if (! g_ascii_isprint((guchar)buffer[i])) {
+        if (! g_ascii_isprint((unsigned char)buffer.at(i))) {
             buffer[i] = '.';
         }
     }
 }
 
-frs_return_t
-FollowStreamDialog::showBuffer(char *buffer, size_t nchars, gboolean is_from_server, guint32 packet_num,
-                                guint32 *global_pos)
+void FollowStreamDialog::showBuffer(QByteArray &buffer, size_t nchars, bool is_from_server, uint32_t packet_num,
+                                nstime_t abs_ts, uint32_t *global_pos)
 {
-    gchar initbuf[256];
-    guint32 current_pos;
-    static const gchar hexchars[16] = {'0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f'};
+    char initbuf[256];
+    uint32_t current_pos;
+    static const char hexchars[16] = {'0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f'};
+    bool show_delta = false;
 
-    switch (show_type_) {
+    if (last_packet_ == 0) {
+        last_from_server_ = is_from_server;
+    } else {
+        if (recent.gui_follow_delta == FOLLOW_DELTA_ALL ||
+            (recent.gui_follow_delta == FOLLOW_DELTA_TURN && last_from_server_ != is_from_server)) {
+                show_delta = true;
+        }
+    }
+
+    double delta = 0.0;
+    if (!nstime_is_zero(&abs_ts)) {
+        // packet-tcp.c and possibly other dissectors can return a zero abs_ts when
+        // a fragment is missing.
+        nstime_t delta_ts;
+        nstime_delta(&delta_ts, &abs_ts, &last_ts_);
+        delta = nstime_to_sec(&delta_ts);
+        last_ts_ = abs_ts;
+    }
+
+    switch (recent.gui_follow_show) {
 
     case SHOW_EBCDIC:
     {
         /* If our native arch is ASCII, call: */
-        EBCDIC_to_ASCII((guint8*)buffer, (guint) nchars);
+        EBCDIC_to_ASCII((uint8_t*)buffer.data(), (unsigned) nchars);
+        if (show_delta) {
+            ui->teStreamContent->addDeltaTime(delta);
+        }
+        if (show_delta || last_from_server_ != is_from_server) {
+            addText("\n", is_from_server, packet_num);
+        }
         sanitize_buffer(buffer, nchars);
-        QByteArray ba = QByteArray(buffer, (int)nchars);
-        addText(ba, is_from_server, packet_num);
+        addText(buffer, is_from_server, packet_num);
         break;
     }
 
@@ -654,37 +744,47 @@ FollowStreamDialog::showBuffer(char *buffer, size_t nchars, gboolean is_from_ser
         /* If our native arch is EBCDIC, call:
          * ASCII_TO_EBCDIC(buffer, nchars);
          */
+        if (show_delta) {
+            ui->teStreamContent->addDeltaTime(delta);
+        }
+        if (show_delta || last_from_server_ != is_from_server) {
+            addText("\n", is_from_server, packet_num);
+        }
         sanitize_buffer(buffer, nchars);
-        QByteArray ba = QByteArray(buffer, (int)nchars);
-        addText(ba, is_from_server, packet_num);
+        addText(buffer, is_from_server, packet_num);
         break;
     }
 
-    case SHOW_UTF8:
+    case SHOW_CODEC:
     {
-        // The QString docs say that invalid characters will be replaced with
-        // replacement characters or removed. It would be nice if we could
-        // explicitly choose one or the other.
-        QString utf8 = QString::fromUtf8(buffer, (int)nchars);
-        addText(utf8, is_from_server, packet_num);
-        break;
-    }
-
-    case SHOW_UTF16:
-    {
-        // QString::fromUtf16 calls QUtf16::convertToUnicode, casting buffer
-        // back to a const char * and doubling nchars.
-        QString utf16 = QString::fromUtf16((const unsigned short *)buffer, (int)nchars / 2);
-        addText(utf16, is_from_server, packet_num);
+        if (show_delta) {
+            ui->teStreamContent->addDeltaTime(delta);
+        }
+        if (show_delta || last_from_server_ != is_from_server) {
+            addText("\n", is_from_server, packet_num);
+        }
+        // This assumes that multibyte characters don't span packets in the
+        // stream. To handle that case properly (which might occur with fixed
+        // block sizes, e.g. transferring over TFTP, we would need to create
+        // two stateful decoders, one for each direction.
+        QByteArray encName = ui->cbCharset->currentText().toUtf8();
+        wmem_strbuf_t *utf8 = get_strbuf_enc_iconv(NULL,
+                                             (const uint8_t *)buffer.constData(),
+                                             buffer.size(),
+                                             encName.constData());
+        if (utf8) {
+            addText(QString::fromUtf8(utf8->str, utf8->len), is_from_server, packet_num);
+            wmem_strbuf_destroy(utf8);
+        }
         break;
     }
 
     case SHOW_HEXDUMP:
         current_pos = 0;
         while (current_pos < nchars) {
-            gchar hexbuf[256];
+            char hexbuf[256];
             int i;
-            gchar *cur = hexbuf, *ascii_start;
+            char *cur = hexbuf, *ascii_start;
 
             /* is_from_server indentation : put 4 spaces at the
              * beginning of the string */
@@ -693,14 +793,14 @@ FollowStreamDialog::showBuffer(char *buffer, size_t nchars, gboolean is_from_ser
                 memset(cur, ' ', 4);
                 cur += 4;
             }
-            cur += g_snprintf(cur, 20, "%08X  ", *global_pos);
+            cur += snprintf(cur, 20, "%08X  ", *global_pos);
             /* 49 is space consumed by hex chars */
             ascii_start = cur + 49 + 2;
             for (i = 0; i < 16 && current_pos + i < nchars; i++) {
                 *cur++ =
-                        hexchars[(buffer[current_pos + i] & 0xf0) >> 4];
+                        hexchars[(buffer.at(current_pos + i) & 0xf0) >> 4];
                 *cur++ =
-                        hexchars[buffer[current_pos + i] & 0x0f];
+                        hexchars[buffer.at(current_pos + i) & 0x0f];
                 *cur++ = ' ';
                 if (i == 7)
                     *cur++ = ' ';
@@ -712,8 +812,8 @@ FollowStreamDialog::showBuffer(char *buffer, size_t nchars, gboolean is_from_ser
             /* Now dump bytes as text */
             for (i = 0; i < 16 && current_pos + i < nchars; i++) {
                 *cur++ =
-                        (g_ascii_isprint((guchar)buffer[current_pos + i]) ?
-                            buffer[current_pos + i] : '.');
+                        (g_ascii_isprint((unsigned char)buffer.at(current_pos + i)) ?
+                            buffer.at(current_pos + i) : '.');
                 if (i == 7) {
                     *cur++ = ' ';
                 }
@@ -729,14 +829,14 @@ FollowStreamDialog::showBuffer(char *buffer, size_t nchars, gboolean is_from_ser
 
     case SHOW_CARRAY:
         current_pos = 0;
-        g_snprintf(initbuf, sizeof(initbuf), "char peer%d_%d[] = { /* Packet %u */\n",
+        snprintf(initbuf, sizeof(initbuf), "char peer%d_%d[] = { /* Packet %u */\n",
                    is_from_server ? 1 : 0,
                    is_from_server ? server_buffer_count_++ : client_buffer_count_++,
                    packet_num);
         addText(initbuf, is_from_server, packet_num);
 
         while (current_pos < nchars) {
-            gchar hexbuf[256];
+            char hexbuf[256];
             int i, cur;
 
             cur = 0;
@@ -745,9 +845,9 @@ FollowStreamDialog::showBuffer(char *buffer, size_t nchars, gboolean is_from_ser
                 hexbuf[cur++] = '0';
                 hexbuf[cur++] = 'x';
                 hexbuf[cur++] =
-                        hexchars[(buffer[current_pos + i] & 0xf0) >> 4];
+                        hexchars[(buffer.at(current_pos + i) & 0xf0) >> 4];
                 hexbuf[cur++] =
-                        hexchars[buffer[current_pos + i] & 0x0f];
+                        hexchars[buffer.at(current_pos + i) & 0x0f];
 
                 /* Delimit array entries with a comma */
                 if (current_pos + i + 1 < nchars)
@@ -777,36 +877,80 @@ FollowStreamDialog::showBuffer(char *buffer, size_t nchars, gboolean is_from_ser
         const int base64_raw_len = 57; // Encodes to 76 bytes, common in RFCs
         current_pos = 0;
 
+        if (last_packet_ == 0) {
+            // Header with general info about peers
+            const char *hostname0 = address_to_name(&follow_info_.client_ip);
+            const char *hostname1 = address_to_name(&follow_info_.server_ip);
+
+            char *port0 = get_follow_port_to_display(follower_)(NULL, follow_info_.client_port);
+            char *port1 = get_follow_port_to_display(follower_)(NULL, follow_info_.server_port);
+
+            addText("peers:\n", false, 0, false);
+
+            addText(QStringLiteral(
+                "  - peer: 0\n"
+                "    host: %1\n"
+                "    port: %2\n")
+                .arg(hostname0, port0), false, 0);
+
+            addText(QStringLiteral(
+                "  - peer: 1\n"
+                "    host: %1\n"
+                "    port: %2\n")
+                .arg(hostname1, port1), true, 0);
+
+            wmem_free(NULL, port0);
+            wmem_free(NULL, port1);
+
+            addText("packets:\n", false, 0, false);
+        }
+
         if (packet_num != last_packet_) {
-            yaml_text.append(QString("# Packet %1\npeer%2_%3: !!binary |\n")
-                    .arg(packet_num)
-                    .arg(is_from_server ? 1 : 0)
+            yaml_text.append(QStringLiteral("  - packet: %1\n")
+                    .arg(packet_num));
+            yaml_text.append(QStringLiteral("    peer: %1\n")
+                    .arg(is_from_server ? 1 : 0));
+            yaml_text.append(QStringLiteral("    index: %1\n")
                     .arg(is_from_server ? server_buffer_count_++ : client_buffer_count_++));
+            yaml_text.append(QStringLiteral("    timestamp: %1.%2\n")
+                    .arg(abs_ts.secs)
+                    .arg(abs_ts.nsecs, 9, 10, QChar('0')));
+            yaml_text.append(QStringLiteral("    data: !!binary |\n"));
         }
         while (current_pos < nchars) {
             int len = current_pos + base64_raw_len < nchars ? base64_raw_len : (int) nchars - current_pos;
-            QByteArray base64_data(&buffer[current_pos], len);
+            QByteArray base64_data(&buffer.constData()[current_pos], len);
 
-            yaml_text += "  " + base64_data.toBase64() + "\n";
+            /* XXX: GCC 12.1 has a bogus stringop-overread warning using the Qt
+             * conversions from QByteArray to QString at -O2 and higher due to
+             * computing a branch that will never be taken.
+             */
+#if WS_IS_AT_LEAST_GNUC_VERSION(12,1)
+DIAG_OFF(stringop-overread)
+#endif
+            yaml_text += "      " + base64_data.toBase64() + "\n";
+#if WS_IS_AT_LEAST_GNUC_VERSION(12,1)
+DIAG_ON(stringop-overread)
+#endif
 
             current_pos += len;
             (*global_pos) += len;
         }
-        addText(yaml_text, is_from_server, packet_num);
+        addText(std::move(yaml_text), is_from_server, packet_num);
         break;
     }
 
     case SHOW_RAW:
     {
-        QByteArray ba = QByteArray(buffer, (int)nchars).toHex();
-        ba += '\n';
-        addText(ba, is_from_server, packet_num);
+        addText(buffer.toHex() + '\n', is_from_server, packet_num);
         break;
     }
-    }
 
-    if (last_packet_ == 0) {
-        last_from_server_ = is_from_server;
+    default:
+        /* The other Show types are supported in Show Packet Bytes but
+         * not here in Follow. (XXX: Maybe some could be added?)
+         */
+        ws_assert_not_reached();
     }
 
     if (packet_num != last_packet_) {
@@ -821,21 +965,73 @@ FollowStreamDialog::showBuffer(char *buffer, size_t nchars, gboolean is_from_ser
             turns_++;
         }
     }
-
-    return FRS_OK;
 }
 
-bool FollowStreamDialog::follow(QString previous_filter, bool use_stream_index, guint stream_num, guint sub_stream_num)
+QString FollowStreamDialog::serverToClientString() const
 {
-    QString             follow_filter;
-    const char          *hostname0 = NULL, *hostname1 = NULL;
-    char                *port0 = NULL, *port1 = NULL;
-    QString             server_to_client_string;
-    QString             client_to_server_string;
-    QString             both_directions_string;
-    gboolean            is_follower = FALSE;
+    const char* hostname0 = NULL, * hostname1 = NULL;
+    char* port0 = NULL, * port1 = NULL;
+    QString ret;
 
-    resetStream();
+    hostname0 = address_to_name(&follow_info_.client_ip);
+    hostname1 = address_to_name(&follow_info_.server_ip);
+
+    port0 = get_follow_port_to_display(follower_)(NULL, follow_info_.client_port);
+    port1 = get_follow_port_to_display(follower_)(NULL, follow_info_.server_port);
+
+    ret = QStringLiteral("%1:%2 %3 %4:%5 (%6)")
+        .arg(hostname0, port0)
+        .arg(UTF8_RIGHTWARDS_ARROW)
+        .arg(hostname1, port1)
+        .arg(gchar_free_to_qstring(format_size(
+            follow_info_.bytes_written[0],
+            FORMAT_SIZE_UNIT_BYTES, FORMAT_SIZE_PREFIX_SI)));
+
+    wmem_free(NULL, port0);
+    wmem_free(NULL, port1);
+
+    return ret;
+}
+
+QString FollowStreamDialog::clientToServerString() const
+{
+    const char *hostname0 = NULL, *hostname1 = NULL;
+    char *port0 = NULL, *port1 = NULL;
+    QString ret;
+
+    hostname0 = address_to_name(&follow_info_.client_ip);
+    hostname1 = address_to_name(&follow_info_.server_ip);
+
+    port0 = get_follow_port_to_display(follower_)(NULL, follow_info_.client_port);
+    port1 = get_follow_port_to_display(follower_)(NULL, follow_info_.server_port);
+
+    ret = QStringLiteral("%1:%2 %3 %4:%5 (%6)")
+        .arg(hostname1, port1)
+        .arg(UTF8_RIGHTWARDS_ARROW)
+        .arg(hostname0, port0)
+        .arg(gchar_free_to_qstring(format_size(
+            follow_info_.bytes_written[1],
+            FORMAT_SIZE_UNIT_BYTES, FORMAT_SIZE_PREFIX_SI)));
+
+    wmem_free(NULL, port0);
+    wmem_free(NULL, port1);
+
+    return ret;
+}
+
+QString FollowStreamDialog::bothDirectionsString() const
+{
+    return tr("Entire conversation (%1)")
+        .arg(gchar_free_to_qstring(format_size(
+            follow_info_.bytes_written[0] + follow_info_.bytes_written[1],
+            FORMAT_SIZE_UNIT_BYTES, FORMAT_SIZE_PREFIX_SI)));
+}
+
+bool FollowStreamDialog::follow(bool use_stream_index, unsigned stream_num, unsigned sub_stream_num)
+{
+    bool                is_follower = false;
+    int                 stream_count;
+    follow_stream_count_func stream_count_func = NULL;
 
     if (file_closed_)
     {
@@ -843,13 +1039,12 @@ bool FollowStreamDialog::follow(QString previous_filter, bool use_stream_index, 
         return false;
     }
 
-    if (cap_file_.capFile()->edt == NULL)
-    {
-        QMessageBox::warning(this, tr("Error following stream."), tr("Capture file invalid."));
-        return false;
-    }
-
     if (!use_stream_index) {
+        if (cap_file_.capFile()->edt == NULL)
+        {
+            QMessageBox::warning(this, tr("Error following stream."), tr("Capture file invalid."));
+            return false;
+        }
         is_follower = proto_is_frame_protocol(cap_file_.capFile()->edt->pi.layers, proto_get_protocol_filter_name(get_follow_proto_id(follower_)));
         if (!is_follower) {
             QMessageBox::warning(this, tr("Error following stream."), tr("Please make sure you have a %1 packet selected.").arg
@@ -858,291 +1053,170 @@ bool FollowStreamDialog::follow(QString previous_filter, bool use_stream_index, 
         }
     }
 
-    if (follow_type_ == FOLLOW_TLS || follow_type_ == FOLLOW_HTTP)
-    {
-        /* we got tls/http so we can follow */
-        removeStreamControls();
-    }
-
-    follow_reset_stream(&follow_info_);
-
     /* Create a new filter that matches all packets in the TCP stream,
         and set the display filter entry accordingly */
     if (use_stream_index) {
-        follow_filter = gchar_free_to_qstring(get_follow_index_func(follower_)(stream_num, sub_stream_num));
+        follow_filter_ = gchar_free_to_qstring(get_follow_index_func(follower_)(stream_num, sub_stream_num));
     } else {
-        follow_filter = gchar_free_to_qstring(get_follow_conv_func(follower_)(&cap_file_.capFile()->edt->pi, &stream_num, &sub_stream_num));
+        follow_filter_ = gchar_free_to_qstring(get_follow_conv_func(follower_)(cap_file_.capFile()->edt, &cap_file_.capFile()->edt->pi, &stream_num, &sub_stream_num));
     }
-    if (follow_filter.isEmpty()) {
+    if (follow_filter_.isEmpty()) {
+        // XXX: This error probably has to do with tunneling (#18231), where
+        // the addresses or ports changed after the TCP or UDP layer.
+        // (The appropriate layer must be present, or else the GUI
+        // doesn't allow the option to be selected.)
         QMessageBox::warning(this,
                              tr("Error creating filter for this stream."),
-                             tr("A transport or network layer header is needed."));
+                             tr("%1 stream not found on the selected packet.").arg(proto_get_protocol_short_name(find_protocol_by_id(get_follow_proto_id(follower_)))));
         return false;
     }
 
-    previous_filter_ = previous_filter;
-    /* append the negation */
-    if (!previous_filter.isEmpty()) {
-        filter_out_filter_ = QString("%1 and !(%2)")
-                .arg(previous_filter).arg(follow_filter);
-    }
-    else
-    {
-        filter_out_filter_ = QString("!(%1)").arg(follow_filter);
-    }
+    follow_info_.stream_id = stream_num;
+    follow_info_.substream_id = sub_stream_num;
 
     /* data will be passed via tap callback*/
     if (!registerTapListener(get_follow_tap_string(follower_), &follow_info_,
-                                follow_filter.toUtf8().constData(),
-                                0, NULL, get_follow_tap_handler(follower_), NULL)) {
+                                follow_filter_.toUtf8().constData(),
+                                0, FollowStreamDialog::resetStream,
+                                get_follow_tap_handler(follower_), NULL)) {
         return false;
     }
 
-    /* disable substream spin box for all protocols except HTTP2 and QUIC */
-    ui->subStreamNumberSpinBox->blockSignals(true);
-    ui->subStreamNumberSpinBox->setEnabled(false);
-    ui->subStreamNumberSpinBox->setValue(0);
-    ui->subStreamNumberSpinBox->setKeyboardTracking(false);
-    ui->subStreamNumberSpinBox->blockSignals(false);
-    ui->subStreamNumberSpinBox->setVisible(false);
-    ui->subStreamNumberLabel->setVisible(false);
+    stream_count_func = get_follow_stream_count_func(follower_);
 
-    switch (follow_type_)
-    {
-    case FOLLOW_TCP:
-    {
-        int stream_count = get_tcp_stream_count();
+    if (stream_count_func == NULL) {
+        removeStreamControls();
+    } else {
+        stream_count = stream_count_func();
         ui->streamNumberSpinBox->blockSignals(true);
         ui->streamNumberSpinBox->setMaximum(stream_count-1);
         ui->streamNumberSpinBox->setValue(stream_num);
         ui->streamNumberSpinBox->blockSignals(false);
         ui->streamNumberSpinBox->setToolTip(tr("%Ln total stream(s).", "", stream_count));
         ui->streamNumberLabel->setToolTip(ui->streamNumberSpinBox->toolTip());
-
-        break;
     }
-    case FOLLOW_UDP:
-    {
-        int stream_count = get_udp_stream_count();
-        ui->streamNumberSpinBox->blockSignals(true);
-        ui->streamNumberSpinBox->setMaximum(stream_count-1);
-        ui->streamNumberSpinBox->setValue(stream_num);
-        ui->streamNumberSpinBox->blockSignals(false);
-        ui->streamNumberSpinBox->setToolTip(tr("%Ln total stream(s).", "", stream_count));
-        ui->streamNumberLabel->setToolTip(ui->streamNumberSpinBox->toolTip());
 
-        break;
-    }
-    case FOLLOW_HTTP2:
-    {
-        int stream_count = get_tcp_stream_count();
-        ui->streamNumberSpinBox->blockSignals(true);
-        ui->streamNumberSpinBox->setMaximum(stream_count-1);
-        ui->streamNumberSpinBox->setValue(stream_num);
-        ui->streamNumberSpinBox->blockSignals(false);
-        ui->streamNumberSpinBox->setToolTip(tr("%Ln total stream(s).", "", stream_count));
-        ui->streamNumberLabel->setToolTip(ui->streamNumberSpinBox->toolTip());
-
-        guint substream_max_id = 0;
-        http2_get_stream_id_le(static_cast<guint>(stream_num), G_MAXINT32, &substream_max_id);
-        stream_count = static_cast<gint>(substream_max_id);
+    follow_sub_stream_id_func sub_stream_func;
+    sub_stream_func = get_follow_sub_stream_id_func(follower_);
+    if (sub_stream_func != NULL) {
+        unsigned substream_max_id = 0;
+        sub_stream_func(static_cast<unsigned>(stream_num), INT32_MAX, true, &substream_max_id);
+        stream_count = static_cast<int>(substream_max_id);
         ui->subStreamNumberSpinBox->blockSignals(true);
         ui->subStreamNumberSpinBox->setEnabled(true);
         ui->subStreamNumberSpinBox->setMaximum(stream_count);
         ui->subStreamNumberSpinBox->setValue(sub_stream_num);
         ui->subStreamNumberSpinBox->blockSignals(false);
-        ui->subStreamNumberSpinBox->setToolTip(tr("%Ln total sub stream(s).", "", stream_count));
+        ui->subStreamNumberSpinBox->setToolTip(tr("Max sub stream ID for the selected stream: %Ln", "", stream_count));
         ui->subStreamNumberSpinBox->setToolTip(ui->subStreamNumberSpinBox->toolTip());
         ui->subStreamNumberSpinBox->setVisible(true);
         ui->subStreamNumberLabel->setVisible(true);
+    } else {
+        follow_info_.substream_id = SUBSTREAM_UNUSED;
 
-        break;
-    }
-    case FOLLOW_QUIC:
-    {
-        int stream_count = get_quic_connections_count();
-        ui->streamNumberSpinBox->blockSignals(true);
-        ui->streamNumberSpinBox->setMaximum(stream_count-1);
-        ui->streamNumberSpinBox->setValue(stream_num);
-        ui->streamNumberSpinBox->blockSignals(false);
-        ui->streamNumberSpinBox->setToolTip(tr("%Ln total stream(s).", "", stream_count));
-        ui->streamNumberLabel->setToolTip(ui->streamNumberSpinBox->toolTip());
-
-        // TODO extract number of QUIC streams?
-        stream_count = G_MAXINT32;
+        /* disable substream spin box for protocols without substreams */
         ui->subStreamNumberSpinBox->blockSignals(true);
-        ui->subStreamNumberSpinBox->setEnabled(true);
-        ui->subStreamNumberSpinBox->setMaximum(stream_count);
-        ui->subStreamNumberSpinBox->setValue(sub_stream_num);
+        ui->subStreamNumberSpinBox->setEnabled(false);
+        ui->subStreamNumberSpinBox->setValue(0);
+        ui->subStreamNumberSpinBox->setKeyboardTracking(false);
         ui->subStreamNumberSpinBox->blockSignals(false);
-        ui->subStreamNumberSpinBox->setToolTip(tr("%Ln total sub stream(s).", "", stream_count));
-        ui->subStreamNumberSpinBox->setToolTip(ui->subStreamNumberSpinBox->toolTip());
-        ui->subStreamNumberSpinBox->setVisible(true);
-        ui->subStreamNumberLabel->setVisible(true);
-
-        break;
-    }
-    case FOLLOW_TLS:
-    case FOLLOW_HTTP:
-        /* No extra handling */
-        break;
+        ui->subStreamNumberSpinBox->setVisible(false);
+        ui->subStreamNumberLabel->setVisible(false);
     }
 
-    beginRetapPackets();
     updateWidgets(true);
 
-    /* Run the display filter so it goes in effect - even if it's the
-       same as the previous display filter. */
-    emit updateFilter(follow_filter, TRUE);
-
-    removeTapListeners();
-
-    hostname0 = address_to_name(&follow_info_.client_ip);
-    hostname1 = address_to_name(&follow_info_.server_ip);
-
-    port0 = get_follow_port_to_display(follower_)(NULL, follow_info_.client_port);
-    port1 = get_follow_port_to_display(follower_)(NULL, follow_info_.server_port);
-
-    server_to_client_string =
-            QString("%1:%2 %3 %4:%5 (%6)")
-            .arg(hostname0).arg(port0)
-            .arg(UTF8_RIGHTWARDS_ARROW)
-            .arg(hostname1).arg(port1)
-            .arg(gchar_free_to_qstring(format_size(
-                                            follow_info_.bytes_written[0],
-                                        format_size_unit_bytes|format_size_prefix_si)));
-
-    client_to_server_string =
-            QString("%1:%2 %3 %4:%5 (%6)")
-            .arg(hostname1).arg(port1)
-            .arg(UTF8_RIGHTWARDS_ARROW)
-            .arg(hostname0).arg(port0)
-            .arg(gchar_free_to_qstring(format_size(
-                                            follow_info_.bytes_written[1],
-                                        format_size_unit_bytes|format_size_prefix_si)));
-
-    wmem_free(NULL, port0);
-    wmem_free(NULL, port1);
-
-    both_directions_string = tr("Entire conversation (%1)")
-            .arg(gchar_free_to_qstring(format_size(
-                                            follow_info_.bytes_written[0] + follow_info_.bytes_written[1],
-                    format_size_unit_bytes|format_size_prefix_si)));
-    setWindowSubtitle(tr("Follow %1 Stream (%2)").arg(proto_get_protocol_short_name(find_protocol_by_id(get_follow_proto_id(follower_))))
-                                                 .arg(follow_filter));
-
-    ui->cbDirections->blockSignals(true);
-    ui->cbDirections->clear();
-    ui->cbDirections->addItem(both_directions_string);
-    ui->cbDirections->addItem(client_to_server_string);
-    ui->cbDirections->addItem(server_to_client_string);
-    ui->cbDirections->blockSignals(false);
-
-    followStream();
-    fillHintLabel(-1);
-
-    updateWidgets(false);
-    endRetapPackets();
-
-    if (prefs.restore_filter_after_following_stream) {
-        emit updateFilter(previous_filter_, TRUE);
-    }
+    setWindowSubtitle(tr("Follow %1 Stream (%2)").arg(proto_get_protocol_short_name(find_protocol_by_id(get_follow_proto_id(follower_))),
+                                                follow_filter_));
+    cap_file_.retapPackets();
 
     return true;
 }
 
-void FollowStreamDialog::captureEvent(CaptureEvent e)
+void FollowStreamDialog::endRetapPackets()
 {
-    if ((e.captureContext() == CaptureEvent::File) &&
-            (e.eventType() == CaptureEvent::Closing)) {
-            QString tooltip = tr("File closed.");
-            ui->streamNumberSpinBox->setToolTip(tooltip);
-            ui->streamNumberLabel->setToolTip(tooltip);
-            WiresharkDialog::captureFileClosing();
+    if (listening()) {
+        removeTapListeners();
+
+        ui->cbDirections->blockSignals(true);
+        ui->cbDirections->clear();
+        ui->cbDirections->addItem(bothDirectionsString());
+        ui->cbDirections->addItem(clientToServerString());
+        ui->cbDirections->addItem(serverToClientString());
+        ui->cbDirections->blockSignals(false);
+
+        followStream();
+        fillHintLabel();
+
+        updateWidgets(false);
     }
+
+    WiresharkDialog::endRetapPackets();
 }
 
-/*
- * XXX - the routine pointed to by "print_line_fcn_p" doesn't get handed lines,
- * it gets handed bufferfuls.  That's fine for "follow_write_raw()"
- * and "follow_add_to_gtk_text()", but, as "follow_print_text()" calls
- * the "print_line()" routine from "print.c", and as that routine might
- * genuinely expect to be handed a line (if, for example, it's using
- * some OS or desktop environment's printing API, and that API expects
- * to be handed lines), "follow_print_text()" should probably accumulate
- * lines in a buffer and hand them "print_line()".  (If there's a
- * complete line in a buffer - i.e., there's nothing of the line in
- * the previous buffer or the next buffer - it can just hand that to
- * "print_line()" after filtering out non-printables, as an
- * optimization.)
- *
- * This might or might not be the reason why C arrays display
- * correctly but get extra blank lines very other line when printed.
- */
-frs_return_t
-FollowStreamDialog::readFollowStream()
+void FollowStreamDialog::captureFileClosed()
 {
-    guint32 global_client_pos = 0, global_server_pos = 0;
-    guint32 *global_pos;
-    gboolean skip;
+    QString tooltip = tr("File closed.");
+    ui->streamNumberSpinBox->setToolTip(tooltip);
+    ui->streamNumberLabel->setToolTip(tooltip);
+    WiresharkDialog::captureFileClosed();
+}
+
+void FollowStreamDialog::readFollowStream()
+{
+    uint32_t global_client_pos = 0, global_server_pos = 0;
+    uint32_t *global_pos;
+    bool skip;
     GList* cur;
-    frs_return_t frs_return;
     follow_record_t *follow_record;
     QElapsedTimer elapsed_timer;
+    QByteArray buffer;
 
     elapsed_timer.start();
 
+    loop_break_mutex.lock();
+    isReadRunning = true;
+    loop_break_mutex.unlock();
+
     for (cur = g_list_last(follow_info_.payload); cur; cur = g_list_previous(cur)) {
-        if (dialogClosed()) break;
+        if (dialogClosed() || !isReadRunning) break;
 
         follow_record = (follow_record_t *)cur->data;
-        skip = FALSE;
+        skip = false;
         if (!follow_record->is_server) {
             global_pos = &global_client_pos;
             if (follow_info_.show_stream == FROM_SERVER) {
-                skip = TRUE;
+                skip = true;
             }
         } else {
             global_pos = &global_server_pos;
             if (follow_info_.show_stream == FROM_CLIENT) {
-                skip = TRUE;
+                skip = true;
             }
         }
 
-        QByteArray buffer;
         if (!skip) {
-            // We want a deep copy.
-            buffer.clear();
-            buffer.append((const char *) follow_record->data->data,
-                                     follow_record->data->len);
-            frs_return = showBuffer(
-                        buffer.data(),
-                        follow_record->data->len,
-                        follow_record->is_server,
-                        follow_record->packet_num,
-                        global_pos);
-            if (frs_return == FRS_PRINT_ERROR)
-                return frs_return;
+            // This will only detach / deep copy if the buffer data is
+            // modified. Try to avoid doing that as much as possible
+            // (and avoid new memory allocations that have to be freed).
+            buffer.setRawData((char*)follow_record->data->data, follow_record->data->len);
+            showBuffer(
+                    buffer,
+                    follow_record->data->len,
+                    follow_record->is_server,
+                    follow_record->packet_num,
+                    follow_record->abs_ts,
+                    global_pos);
             if (elapsed_timer.elapsed() > info_update_freq_) {
-                fillHintLabel(ui->teStreamContent->textCursor().position());
-                wsApp->processEvents();
+                fillHintLabel(ui->teStreamContent->currentPacket());
+                mainApp->processEvents();
                 elapsed_timer.start();
             }
         }
     }
 
-    return FRS_OK;
+    loop_break_mutex.lock();
+    isReadRunning = false;
+    loop_break_mutex.unlock();
 }
 
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

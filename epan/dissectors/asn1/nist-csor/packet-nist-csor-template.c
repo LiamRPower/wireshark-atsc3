@@ -12,21 +12,18 @@
 #include <epan/packet.h>
 #include <epan/oids.h>
 #include <epan/asn1.h>
+#include <wsutil/array.h>
 
 #include "packet-nist-csor.h"
 #include "packet-ber.h"
 #include "packet-pkix1explicit.h"
 #include "packet-pkix1implicit.h"
 
-#define PNAME  "NIST_CSOR"
-#define PSNAME "NIST_CSOR"
-#define PFNAME "nist_csor"
-
 void proto_register_nist_csor(void);
 void proto_reg_handoff_nist_csor(void);
 
 /* Initialize the protocol and registered fields */
-static int proto_nist_csor = -1;
+static int proto_nist_csor;
 #include "packet-nist-csor-hf.c"
 
 /* Initialize the subtree pointers */
@@ -43,12 +40,12 @@ void proto_register_nist_csor(void) {
   };
 
   /* List of subtrees */
-  static gint *ett[] = {
+  static int *ett[] = {
 #include "packet-nist-csor-ettarr.c"
   };
 
   /* Register protocol */
-  proto_nist_csor = proto_register_protocol(PNAME, PSNAME, PFNAME);
+  proto_nist_csor = proto_register_protocol("NIST_CSOR", "NIST_CSOR", "nist_csor");
 
   /* Register fields and subtrees */
   proto_register_field_array(proto_nist_csor, hf, array_length(hf));

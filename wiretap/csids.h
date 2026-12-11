@@ -1,4 +1,4 @@
- /* csids.h
+/** @file
  *
  * Copyright (c) 2000 by Mike Hall <mlh@io.com>
  * Copyright (c) Cisco Systems
@@ -9,10 +9,17 @@
 
 #ifndef __CSIDS_H__
 #define __CSIDS_H__
-#include <glib.h>
-#include "wtap.h"
-#include "ws_symbol_export.h"
 
-wtap_open_return_val csids_open(wtap *wth, int *err, gchar **err_info);
+#include "wtap.h"
+
+/**
+ * @brief Open a CSIDS file.
+ *
+ * @param wth Pointer to the wtap structure.
+ * @param err Error code if an error occurs.
+ * @param err_info Error information if an error occurs.
+ * @return wtap_open_return_val The result of opening the file.
+ */
+wtap_open_return_val csids_open(wtap *wth, int *err, char **err_info);
 
 #endif

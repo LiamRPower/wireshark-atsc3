@@ -1,4 +1,4 @@
-/* netscreen.h
+/** @file
  *
  * Juniper NetScreen snoop output parser
  * Created by re-using a lot of code from cosine.c
@@ -14,7 +14,6 @@
 #ifndef __W_NETSCREEN_H__
 #define __W_NETSCREEN_H__
 
-#include <glib.h>
 #include "wtap.h"
 
 /* Magic text to check for NetScreen snoop output */
@@ -31,9 +30,17 @@
 #define NETSCREEN_SPACES_ON_INFO_LINE	14
 #define NETSCREEN_MAX_INT_NAME_LENGTH	16
 
-#define NETSCREEN_INGRESS		FALSE
-#define NETSCREEN_EGRESS		TRUE
+#define NETSCREEN_INGRESS		false
+#define NETSCREEN_EGRESS		true
 
-wtap_open_return_val netscreen_open(wtap *wth, int *err, gchar **err_info);
+/**
+ * @brief Open a NetScreen snoop file.
+ *
+ * @param wth Pointer to the wtap structure.
+ * @param err Error code if an error occurs.
+ * @param err_info Error information if an error occurs.
+ * @return wtap_open_return_val The result of opening the file.
+ */
+wtap_open_return_val netscreen_open(wtap *wth, int *err, char **err_info);
 
 #endif

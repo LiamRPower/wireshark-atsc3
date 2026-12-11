@@ -37,7 +37,7 @@ void AStringListListModel::appendRow(const QStringList & display_strings, const 
 
 int AStringListListModel::rowCount(const QModelIndex &) const
 {
-    return display_data_.count();
+    return static_cast<int>(display_data_.count());
 }
 
 int AStringListListModel::columnCount(const QModelIndex &parent) const
@@ -45,7 +45,7 @@ int AStringListListModel::columnCount(const QModelIndex &parent) const
     if (rowCount(parent) == 0)
         return 0;
 
-    return headerColumns().count();
+    return static_cast<int>(headerColumns().count());
 }
 
 QVariant AStringListListModel::headerData(int section, Qt::Orientation orientation, int role) const
@@ -108,20 +108,27 @@ bool AStringListListSortFilterProxyModel::lessThan(const QModelIndex &left, cons
 
 void AStringListListSortFilterProxyModel::setFilter(const QString & filter)
 {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    beginFilterChange();
+#endif
     filter_ = filter;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
     invalidateFilter();
+#endif
 }
 
 static bool AContainsB(const QVariant &a, const QVariant &b, Qt::CaseSensitivity cs)
 {
-    if (! a.canConvert(QVariant::String) || ! b.canConvert(QVariant::String))
+    if (! a.canConvert<QString>() || ! b.canConvert<QString>())
         return false;
     return a.toString().contains(b.toString(), cs);
 }
 
 static bool AStartsWithB(const QVariant &a, const QVariant &b, Qt::CaseSensitivity cs)
 {
-    if (! a.canConvert(QVariant::String) || ! b.canConvert(QVariant::String))
+    if (! a.canConvert<QString>() || ! b.canConvert<QString>())
         return false;
     return a.toString().startsWith(b.toString(), cs);
 }
@@ -158,7 +165,6 @@ bool AStringListListSortFilterProxyModel::filterAcceptsRow(int sourceRow, const 
                 break;
             case FilterNone:
                 return true;
-                break;
             default:
                 compareFunc = AContainsB;
                 break;
@@ -178,13 +184,27 @@ void AStringListListSortFilterProxyModel::setFilterType(AStringListListFilterTyp
     {
         if (! types_.keys().contains(column))
         {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+            beginFilterChange();
+#endif
             types_.insert(column, type);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+            endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
             invalidateFilter();
+#endif
         }
         else if (types_.keys().contains(column) && type != types_[column])
         {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+            beginFilterChange();
+#endif
             types_[column] = type;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+            endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
             invalidateFilter();
+#endif
         }
     }
 }
@@ -193,29 +213,80 @@ void AStringListListSortFilterProxyModel::setColumnToFilter(int column)
 {
     if (column < columnCount() && ! columnsToFilter_.contains(column))
     {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+        beginFilterChange();
+#endif
         columnsToFilter_.append(column);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+        endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
         invalidateFilter();
+#endif
     }
+}
+
+void AStringListListSortFilterProxyModel::setColumnsToFilter(QList<int> columns)
+{
+    bool hasBeenAdded = false;
+
+    foreach (int column, columns) {
+        if (column < columnCount() && ! columnsToFilter_.contains(column)) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+            if (!hasBeenAdded)
+                beginFilterChange();
+#endif
+            columnsToFilter_.append(column);
+            hasBeenAdded = true;
+        }
+    }
+
+    if (hasBeenAdded)
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+        endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
+        invalidateFilter();
+#endif
 }
 
 void AStringListListSortFilterProxyModel::clearColumnsToFilter()
 {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    beginFilterChange();
+#endif
     columnsToFilter_.clear();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
     invalidateFilter();
+#endif
 }
 
 void AStringListListSortFilterProxyModel::clearHiddenColumns()
 {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    beginFilterChange();
+#endif
     hiddenColumns_.clear();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    endFilterChange(QSortFilterProxyModel::Direction::Columns);
+#else
     invalidateFilter();
+#endif
 }
 
 void AStringListListSortFilterProxyModel::setColumnToHide(int col)
 {
     if (! hiddenColumns_.contains(col) && col > -1 && sourceModel() && sourceModel()->columnCount() > col)
     {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+        beginFilterChange();
+#endif
         hiddenColumns_ << col;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+        endFilterChange(QSortFilterProxyModel::Direction::Columns);
+#else
         invalidateFilter();
+#endif
     }
 }
 
@@ -234,16 +305,30 @@ bool AStringListListSortFilterProxyModel::filterAcceptsColumn(int sourceColumn, 
 
 void AStringListListSortFilterProxyModel::clearNumericColumns()
 {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    beginFilterChange();
+#endif
     numericColumns_.clear();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
     invalidateFilter();
+#endif
 }
 
 void AStringListListSortFilterProxyModel::setColumnAsNumeric(int col)
 {
     if (! numericColumns_.contains(col) && col > -1 && sourceModel() && sourceModel()->columnCount() > col)
     {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+        beginFilterChange();
+#endif
         numericColumns_ << col;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+        endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
         invalidateFilter();
+#endif
     }
 }
 
@@ -267,7 +352,7 @@ QVariant AStringListListUrlProxyModel::data(const QModelIndex &index, int role) 
     QVariant result = QIdentityProxyModel::data(index, role);
 
     if (role == Qt::ForegroundRole && urls_.contains(index.column())
-            && result.canConvert(QVariant::Brush))
+            && result.canConvert<QBrush>())
     {
         QBrush selected = result.value<QBrush>();
         selected.setColor(ColorUtils::themeLinkBrush().color());
@@ -276,16 +361,3 @@ QVariant AStringListListUrlProxyModel::data(const QModelIndex &index, int role) 
 
     return result;
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

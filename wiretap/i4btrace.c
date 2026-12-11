@@ -7,25 +7,28 @@
  */
 
 #include "config.h"
-
-#include <stdlib.h>
-#include <errno.h>
-#include <string.h>
-#include "wtap-int.h"
-#include "file_wrappers.h"
-#include "i4b_trace.h"
 #include "i4btrace.h"
 
+#include <stdlib.h>
+#include <string.h>
+#include "wtap_module.h"
+#include "file_wrappers.h"
+#include "i4b_trace.h"
+
 typedef struct {
-	gboolean byte_swapped;
+	bool byte_swapped;
 } i4btrace_t;
 
-static gboolean i4btrace_read(wtap *wth, wtap_rec *rec, Buffer *buf,
-    int *err, gchar **err_info, gint64 *offset);
-static gboolean i4btrace_seek_read(wtap *wth, gint64 seek_off,
-    wtap_rec *rec, Buffer *buf, int *err, gchar **err_info);
-static int i4b_read_rec(wtap *wth, FILE_T fh, wtap_rec *rec,
-    Buffer *buf, int *err, gchar **err_info);
+static bool i4btrace_read(wtap *wth, wtap_rec *rec,
+    int *err, char **err_info, int64_t *offset);
+static bool i4btrace_seek_read(wtap *wth, int64_t seek_off,
+    wtap_rec *rec, int *err, char **err_info);
+static bool i4b_read_rec(wtap *wth, FILE_T fh, wtap_rec *rec,
+    int *err, char **err_info);
+
+static int i4btrace_file_type_subtype = -1;
+
+void register_i4btrace(void);
 
 /*
  * Byte-swap the header.
@@ -59,10 +62,10 @@ static int i4b_read_rec(wtap *wth, FILE_T fh, wtap_rec *rec,
  */
 #define PACKETS_TO_CHECK	5
 
-wtap_open_return_val i4btrace_open(wtap *wth, int *err, gchar **err_info)
+wtap_open_return_val i4btrace_open(wtap *wth, int *err, char **err_info)
 {
 	i4b_trace_hdr_t hdr;
-	gboolean byte_swapped = FALSE;
+	bool byte_swapped = false;
 	i4btrace_t *i4btrace;
 
 	/* I4B trace files have no magic in the header... Sigh */
@@ -89,7 +92,7 @@ wtap_open_return_val i4btrace_open(wtap *wth, int *err, gchar **err_info)
 		 * It looks valid byte-swapped, so assume it's a
 		 * trace written in the opposite byte order.
 		 */
-		byte_swapped = TRUE;
+		byte_swapped = true;
 	}
 
 	/*
@@ -97,7 +100,7 @@ wtap_open_return_val i4btrace_open(wtap *wth, int *err, gchar **err_info)
 	 * a short read, we don't fail, so that we can report
 	 * the file as a truncated I4B file.
 	 */
-	if (!wtap_read_bytes(wth->fh, NULL, hdr.length - (guint32)sizeof(hdr),
+	if (!wtap_read_bytes(wth->fh, NULL, hdr.length - (uint32_t)sizeof(hdr),
 	    err, err_info)) {
 		if (*err != WTAP_ERR_SHORT_READ)
 			return WTAP_OPEN_ERROR;
@@ -137,7 +140,7 @@ wtap_open_return_val i4btrace_open(wtap *wth, int *err, gchar **err_info)
 			 * we can report the file as a truncated I4B file.
 			 */
 			if (!wtap_read_bytes(wth->fh, NULL,
-			    hdr.length - (guint32)sizeof(hdr), err, err_info)) {
+			    hdr.length - (uint32_t)sizeof(hdr), err, err_info)) {
 				if (*err != WTAP_ERR_SHORT_READ)
 					return WTAP_OPEN_ERROR;
 
@@ -154,8 +157,8 @@ wtap_open_return_val i4btrace_open(wtap *wth, int *err, gchar **err_info)
 
 	/* Get capture start time */
 
-	wth->file_type_subtype = WTAP_FILE_TYPE_SUBTYPE_I4BTRACE;
-	i4btrace = (i4btrace_t *)g_malloc(sizeof(i4btrace_t));
+	wth->file_type_subtype = i4btrace_file_type_subtype;
+	i4btrace = g_new(i4btrace_t, 1);
 	wth->priv = (void *)i4btrace;
 	wth->subtype_read = i4btrace_read;
 	wth->subtype_seek_read = i4btrace_seek_read;
@@ -166,46 +169,53 @@ wtap_open_return_val i4btrace_open(wtap *wth, int *err, gchar **err_info)
 	wth->file_encap = WTAP_ENCAP_ISDN;
 	wth->file_tsprec = WTAP_TSPREC_USEC;
 
+	/*
+	 * Add an IDB; we don't know how many interfaces were
+	 * involved, so we just say one interface, about which
+	 * we only know the link-layer type, snapshot length,
+	 * and time stamp resolution.
+	 */
+	wtap_add_generated_idb(wth);
+
 	return WTAP_OPEN_MINE;
 }
 
 /* Read the next packet */
-static gboolean i4btrace_read(wtap *wth, wtap_rec *rec, Buffer *buf,
-    int *err, gchar **err_info, gint64 *data_offset)
+static bool i4btrace_read(wtap *wth, wtap_rec *rec,
+    int *err, char **err_info, int64_t *data_offset)
 {
 	*data_offset = file_tell(wth->fh);
 
-	return i4b_read_rec(wth, wth->fh, rec, buf, err, err_info);
+	return i4b_read_rec(wth, wth->fh, rec, err, err_info);
 }
 
-static gboolean
-i4btrace_seek_read(wtap *wth, gint64 seek_off, wtap_rec *rec,
-    Buffer *buf, int *err, gchar **err_info)
+static bool
+i4btrace_seek_read(wtap *wth, int64_t seek_off, wtap_rec *rec,
+    int *err, char **err_info)
 {
 	if (file_seek(wth->random_fh, seek_off, SEEK_SET, err) == -1)
-		return FALSE;
+		return false;
 
-	if (!i4b_read_rec(wth, wth->random_fh, rec, buf, err, err_info)) {
+	if (!i4b_read_rec(wth, wth->random_fh, rec, err, err_info)) {
 		/* Read error or EOF */
 		if (*err == 0) {
 			/* EOF means "short read" in random-access mode */
 			*err = WTAP_ERR_SHORT_READ;
 		}
-		return FALSE;
+		return false;
 	}
-	return TRUE;
+	return true;
 }
 
-static gboolean
-i4b_read_rec(wtap *wth, FILE_T fh, wtap_rec *rec, Buffer *buf,
-    int *err, gchar **err_info)
+static bool
+i4b_read_rec(wtap *wth, FILE_T fh, wtap_rec *rec, int *err, char **err_info)
 {
 	i4btrace_t *i4btrace = (i4btrace_t *)wth->priv;
 	i4b_trace_hdr_t hdr;
-	guint32 length;
+	uint32_t length;
 
 	if (!wtap_read_bytes_or_eof(fh, &hdr, sizeof hdr, err, err_info))
-		return FALSE;
+		return false;
 
 	if (i4btrace->byte_swapped) {
 		/*
@@ -216,23 +226,24 @@ i4b_read_rec(wtap *wth, FILE_T fh, wtap_rec *rec, Buffer *buf,
 
 	if (hdr.length < sizeof(hdr)) {
 		*err = WTAP_ERR_BAD_FILE;	/* record length < header! */
-		*err_info = g_strdup_printf("i4btrace: record length %u < header length %lu",
+		*err_info = ws_strdup_printf("i4btrace: record length %u < header length %lu",
 		    hdr.length, (unsigned long)sizeof(hdr));
-		return FALSE;
+		return false;
 	}
-	length = hdr.length - (guint32)sizeof(hdr);
+	length = hdr.length - (uint32_t)sizeof(hdr);
 	if (length > WTAP_MAX_PACKET_SIZE_STANDARD) {
 		/*
 		 * Probably a corrupt capture file; don't blow up trying
 		 * to allocate space for an immensely-large packet.
 		 */
 		*err = WTAP_ERR_BAD_FILE;
-		*err_info = g_strdup_printf("i4btrace: File has %u-byte packet, bigger than maximum of %u",
+		*err_info = ws_strdup_printf("i4btrace: File has %u-byte packet, bigger than maximum of %u",
 		    length, WTAP_MAX_PACKET_SIZE_STANDARD);
-		return FALSE;
+		return false;
 	}
 
-	rec->rec_type = REC_TYPE_PACKET;
+	wtap_setup_packet_rec(rec, wth->file_encap);
+	rec->block = wtap_block_create(WTAP_BLOCK_PACKET);
 	rec->presence_flags = WTAP_HAS_TS;
 
 	rec->rec_header.packet_header.len = length;
@@ -282,7 +293,32 @@ i4b_read_rec(wtap *wth, FILE_T fh, wtap_rec *rec, Buffer *buf,
 	/*
 	 * Read the packet data.
 	 */
-	return wtap_read_packet_bytes(fh, buf, length, err, err_info);
+	return wtap_read_bytes_buffer(fh, &rec->data, length, err, err_info);
+}
+
+static const struct supported_block_type i4btrace_blocks_supported[] = {
+	/*
+	 * We support packet blocks, with no comments or other options.
+	 */
+	{ WTAP_BLOCK_PACKET, MULTIPLE_BLOCKS_SUPPORTED, NO_OPTIONS_SUPPORTED }
+};
+
+static const struct file_type_subtype_info i4btrace_info = {
+	"I4B ISDN trace", "i4btrace", NULL, NULL,
+	false, BLOCKS_SUPPORTED(i4btrace_blocks_supported),
+	NULL, NULL, NULL
+};
+
+void register_i4btrace(void)
+{
+	i4btrace_file_type_subtype = wtap_register_file_type_subtype(&i4btrace_info);
+
+	/*
+	 * Register name for backwards compatibility with the
+	 * wtap_filetypes table in Lua.
+	 */
+	wtap_register_backwards_compatibility_lua_name("I4BTRACE",
+	    i4btrace_file_type_subtype);
 }
 
 /*

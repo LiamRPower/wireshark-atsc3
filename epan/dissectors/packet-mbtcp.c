@@ -58,144 +58,153 @@
 #include <epan/expert.h>
 #include <epan/crc16-tvb.h> /* For CRC verification */
 #include <epan/proto_data.h>
+#include <epan/tfs.h>
+#include <wsutil/array.h>
+#include "packet-tls.h"
 
 void proto_register_modbus(void);
 void proto_reg_handoff_mbtcp(void);
 void proto_reg_handoff_mbrtu(void);
 
 /* Initialize the protocol and registered fields */
-static int proto_mbtcp = -1;
-static int proto_mbudp = -1;
-static int proto_mbrtu = -1;
-static int proto_modbus = -1;
-static int hf_mbtcp_transid = -1;
-static int hf_mbtcp_protid = -1;
-static int hf_mbtcp_len = -1;
-static int hf_mbtcp_unitid = -1;
-static int hf_modbus_request_frame = -1;
-static int hf_modbus_response_time = -1;
-static int hf_modbus_functioncode = -1;
-static int hf_modbus_reference = -1;
-static int hf_modbus_padding = -1;
-static int hf_modbus_lreference = -1;
-static int hf_modbus_reftype = -1;
-static int hf_modbus_readref = -1;
-static int hf_modbus_writeref = -1;
-static int hf_modbus_wordcnt = -1;
-static int hf_modbus_readwordcnt = -1;
-static int hf_modbus_writewordcnt = -1;
-static int hf_modbus_bytecnt = -1;
-static int hf_modbus_lbytecnt = -1;
-static int hf_modbus_bitcnt = -1;
-static int hf_modbus_exceptioncode = -1;
-static int hf_modbus_diag_sf = -1;
-static int hf_modbus_diag_return_query_data_request = -1;
-static int hf_modbus_diag_return_query_data_echo = -1;
-static int hf_modbus_diag_restart_communication_option = -1;
-static int hf_modbus_diag_return_diag_register = -1;
-static int hf_modbus_diag_ascii_input_delimiter = -1;
-static int hf_modbus_diag_clear_ctr_diag_reg = -1;
-static int hf_modbus_diag_return_bus_message_count = -1;
-static int hf_modbus_diag_return_bus_comm_error_count = -1;
-static int hf_modbus_diag_return_bus_exception_error_count = -1;
-static int hf_modbus_diag_return_slave_message_count = -1;
-static int hf_modbus_diag_return_no_slave_response_count = -1;
-static int hf_modbus_diag_return_slave_nak_count = -1;
-static int hf_modbus_diag_return_slave_busy_count = -1;
-static int hf_modbus_diag_return_bus_char_overrun_count = -1;
-static int hf_modbus_status = -1;
-static int hf_modbus_event = -1;
-static int hf_modbus_event_count = -1;
-static int hf_modbus_message_count = -1;
-static int hf_modbus_event_recv_comm_err = -1;
-static int hf_modbus_event_recv_char_over = -1;
-static int hf_modbus_event_recv_lo_mode = -1;
-static int hf_modbus_event_recv_broadcast = -1;
-static int hf_modbus_event_send_read_ex = -1;
-static int hf_modbus_event_send_slave_abort_ex = -1;
-static int hf_modbus_event_send_slave_busy_ex = -1;
-static int hf_modbus_event_send_slave_nak_ex = -1;
-static int hf_modbus_event_send_write_timeout = -1;
-static int hf_modbus_event_send_lo_mode = -1;
-static int hf_modbus_andmask = -1;
-static int hf_modbus_ormask = -1;
-static int hf_modbus_data = -1;
-static int hf_modbus_mei = -1;
-static int hf_modbus_read_device_id = -1;
-static int hf_modbus_object_id = -1;
-static int hf_modbus_num_objects = -1;
-static int hf_modbus_list_object_len = -1;
-static int hf_modbus_conformity_level = -1;
-static int hf_modbus_more_follows = -1;
-static int hf_modbus_next_object_id = -1;
-static int hf_modbus_object_str_value = -1;
-static int hf_modbus_object_value = -1;
-static int hf_modbus_bitnum = -1;
-static int hf_modbus_bitval = -1;
-static int hf_modbus_regnum16 = -1;
-static int hf_modbus_regnum32 = -1;
-static int hf_modbus_regval_uint16 = -1;
-static int hf_modbus_regval_int16 = -1;
-static int hf_modbus_regval_uint32 = -1;
-static int hf_modbus_regval_int32 = -1;
-static int hf_modbus_regval_ieee_float = -1;
-static int hf_modbus_regval_modicon_float = -1;
-static int hf_mbrtu_unitid = -1;
-static int hf_mbrtu_crc16 = -1;
-static int hf_mbrtu_crc16_status = -1;
+static int proto_mbtcp;
+static int proto_mbudp;
+static int proto_mbrtu;
+static int proto_modbus;
+static int hf_mbtcp_transid;
+static int hf_mbtcp_protid;
+static int hf_mbtcp_len;
+static int hf_mbtcp_unitid;
+static int hf_modbus_request_frame;
+static int hf_modbus_response_time;
+static int hf_modbus_exception;
+static int hf_modbus_functioncode;
+static int hf_modbus_reference;
+static int hf_modbus_padding;
+static int hf_modbus_lreference;
+static int hf_modbus_reftype;
+static int hf_modbus_readref;
+static int hf_modbus_writeref;
+static int hf_modbus_wordcnt;
+static int hf_modbus_readwordcnt;
+static int hf_modbus_writewordcnt;
+static int hf_modbus_bytecnt;
+static int hf_modbus_lbytecnt;
+static int hf_modbus_bitcnt;
+static int hf_modbus_exceptioncode;
+static int hf_modbus_diag_sf;
+static int hf_modbus_diag_return_query_data_request;
+static int hf_modbus_diag_return_query_data_echo;
+static int hf_modbus_diag_restart_communication_option;
+static int hf_modbus_diag_return_diag_register;
+static int hf_modbus_diag_ascii_input_delimiter;
+static int hf_modbus_diag_clear_ctr_diag_reg;
+static int hf_modbus_diag_return_bus_message_count;
+static int hf_modbus_diag_return_bus_comm_error_count;
+static int hf_modbus_diag_return_bus_exception_error_count;
+static int hf_modbus_diag_return_slave_message_count;
+static int hf_modbus_diag_return_no_slave_response_count;
+static int hf_modbus_diag_return_slave_nak_count;
+static int hf_modbus_diag_return_slave_busy_count;
+static int hf_modbus_diag_return_bus_char_overrun_count;
+static int hf_modbus_status;
+static int hf_modbus_event;
+static int hf_modbus_event_count;
+static int hf_modbus_message_count;
+static int hf_modbus_event_recv_comm_err;
+static int hf_modbus_event_recv_char_over;
+static int hf_modbus_event_recv_lo_mode;
+static int hf_modbus_event_recv_broadcast;
+static int hf_modbus_event_send_read_ex;
+static int hf_modbus_event_send_slave_abort_ex;
+static int hf_modbus_event_send_slave_busy_ex;
+static int hf_modbus_event_send_slave_nak_ex;
+static int hf_modbus_event_send_write_timeout;
+static int hf_modbus_event_send_lo_mode;
+static int hf_modbus_andmask;
+static int hf_modbus_ormask;
+static int hf_modbus_data;
+static int hf_modbus_mei;
+static int hf_modbus_read_device_id;
+static int hf_modbus_object_id;
+static int hf_modbus_num_objects;
+static int hf_modbus_list_object_len;
+static int hf_modbus_conformity_level;
+static int hf_modbus_more_follows;
+static int hf_modbus_next_object_id;
+static int hf_modbus_object_str_value;
+static int hf_modbus_object_value;
+static int hf_modbus_bitnum;
+static int hf_modbus_bitval;
+static int hf_modbus_regnum16;
+static int hf_modbus_regnum32;
+static int hf_modbus_regval_uint16;
+static int hf_modbus_regval_int16;
+static int hf_modbus_regval_uint32;
+static int hf_modbus_regval_int32;
+static int hf_modbus_regval_ieee_float;
+static int hf_modbus_regval_modicon_float;
+static int hf_mbrtu_unitid;
+static int hf_mbrtu_crc16;
+static int hf_mbrtu_crc16_status;
 
 /* Initialize the subtree pointers */
-static gint ett_mbtcp = -1;
-static gint ett_mbrtu = -1;
-static gint ett_modbus_hdr = -1;
-static gint ett_group_hdr = -1;
-static gint ett_events = -1;
-static gint ett_events_recv = -1;
-static gint ett_events_send = -1;
-static gint ett_device_id_objects = -1;
-static gint ett_device_id_object_items = -1;
-static gint ett_bit = -1;
-static gint ett_register = -1;
+static int ett_mbtcp;
+static int ett_mbrtu;
+static int ett_modbus_hdr;
+static int ett_group_hdr;
+static int ett_events;
+static int ett_events_recv;
+static int ett_events_send;
+static int ett_device_id_objects;
+static int ett_device_id_object_items;
+static int ett_bit;
+static int ett_register;
 
-static expert_field ei_mbrtu_crc16_incorrect = EI_INIT;
-static expert_field ei_modbus_data_decode = EI_INIT;
-static expert_field ei_mbtcp_cannot_classify = EI_INIT;
+static expert_field ei_mbrtu_crc16_incorrect;
+static expert_field ei_modbus_data_decode;
+static expert_field ei_mbtcp_cannot_classify;
+static expert_field ei_mbtcp_invalid_protocol_id;
+static expert_field ei_mbtcp_invalid_length;
 
 static dissector_handle_t modbus_handle;
 static dissector_handle_t mbtcp_handle;
+static dissector_handle_t mbtls_handle;
 static dissector_handle_t mbudp_handle;
 static dissector_handle_t mbrtu_handle;
 
+static dissector_table_t   modbus_func_code_dissector_table;
 static dissector_table_t   modbus_data_dissector_table;
-static dissector_table_t   modbus_dissector_table;
+//static dissector_table_t   modbus_dissector_table;
 
 
 /* Globals for Modbus/TCP Preferences */
-static gboolean mbtcp_desegment = TRUE;
-static guint global_mbus_tcp_port = PORT_MBTCP; /* Port 502, by default */
-static guint global_mbus_udp_port = PORT_MBTCP; /* Port 502, by default */
+static bool mbtcp_desegment = true;
+static range_t *global_mbus_tcp_ports; /* Port 502, by default */
+static range_t *global_mbus_udp_ports; /* Port 502, by default */
+static range_t *global_mbus_tls_ports; /* Port 802, by default */
 
 /* Globals for Modbus RTU over TCP Preferences */
-static gboolean mbrtu_desegment = TRUE;
-static guint global_mbus_tcp_rtu_port = PORT_MBRTU; /* 0, by default        */
-static guint global_mbus_udp_rtu_port = PORT_MBRTU; /* 0, by default        */
-static gboolean mbrtu_crc = FALSE;
+static bool mbrtu_desegment = true;
+static range_t *global_mbus_tcp_rtu_ports = PORT_MBRTU; /* 0, by default     */
+static range_t *global_mbus_udp_rtu_ports = PORT_MBRTU; /* 0, by default     */
+static bool mbrtu_crc;
 
 /* Globals for Modbus Preferences */
-static gint global_mbus_register_format = MODBUS_PREF_REGISTER_FORMAT_UINT16;
+static int global_mbus_register_format = MODBUS_PREF_REGISTER_FORMAT_UINT16;
 
 typedef struct {
-    guint8  function_code;
-    gint    register_format;
-    guint16 reg_base;
-    guint16 num_reg;
-    guint32 req_frame_num;
+    uint8_t function_code;
+    int     register_format;
+    uint16_t reg_base;
+    uint16_t num_reg;
+    uint32_t req_frame_num;
     nstime_t req_time;
-    gboolean request_found;
+    bool request_found;
 } modbus_pkt_info_t;
 
 static int
-classify_mbtcp_packet(packet_info *pinfo, guint port)
+classify_mbtcp_packet(packet_info *pinfo, range_t *ports)
 {
     /* see if nature of packets can be derived from src/dst ports */
     /* if so, return as found */
@@ -204,9 +213,9 @@ classify_mbtcp_packet(packet_info *pinfo, guint port)
     /* the Modbus/TCP transaction ID for each pair of messages would allow for detection based on a new seq. number. */
     /* Otherwise, we can stick with this method; a configurable port option has been added to allow for usage of     */
     /* user ports either than the default of 502.                                                                    */
-    if (( pinfo->srcport == port ) && ( pinfo->destport != port ))
+    if ( (value_is_in_range(ports, pinfo->srcport)) && (!value_is_in_range(ports, pinfo->destport)) )
         return RESPONSE_PACKET;
-    if (( pinfo->srcport != port ) && ( pinfo->destport == port ))
+    if ( (!value_is_in_range(ports, pinfo->srcport)) && (value_is_in_range(ports, pinfo->destport)) )
         return QUERY_PACKET;
 
     /* else, cannot classify */
@@ -214,20 +223,20 @@ classify_mbtcp_packet(packet_info *pinfo, guint port)
 }
 
 static int
-classify_mbrtu_packet(packet_info *pinfo, tvbuff_t *tvb, guint port)
+classify_mbrtu_packet(packet_info *pinfo, tvbuff_t *tvb, range_t *ports)
 {
-    guint8 func, len;
+    uint8_t func;
+    unsigned len;
 
-    func = tvb_get_guint8(tvb, 1);
+    func = tvb_get_uint8(tvb, 1);
     len = tvb_reported_length(tvb);
 
     /* see if nature of packets can be derived from src/dst ports */
     /* if so, return as found */
-    if (( pinfo->srcport == port ) && ( pinfo->destport != port ))
+    if ( (value_is_in_range(ports, pinfo->srcport)) && (!value_is_in_range(ports, pinfo->destport)) )
         return RESPONSE_PACKET;
-    if (( pinfo->srcport != port ) && ( pinfo->destport == port ))
+    if ( (!value_is_in_range(ports, pinfo->srcport)) && (value_is_in_range(ports, pinfo->destport)) )
         return QUERY_PACKET;
-
 
     /* We may not have an Ethernet header or unique ports. */
     /* Dig into these a little deeper to try to guess the message type */
@@ -244,7 +253,7 @@ classify_mbrtu_packet(packet_info *pinfo, tvbuff_t *tvb, guint port)
                 /* If this is, in fact, a response then the data byte count will be 3 */
                 /* This will correctly identify all messages except for those that are discrete or coil polls */
                 /* where the base address range happens to have 0x03 in the upper 16-bit address register     */
-                if (tvb_get_guint8(tvb, 2) == 3) {
+                if (tvb_get_uint8(tvb, 2) == 3) {
                     return RESPONSE_PACKET;
                 }
                 else {
@@ -396,45 +405,56 @@ static const value_string conformity_level_vals[] = {
 };
 
 static const enum_val_t mbus_register_format[] = {
-  { "UINT16     ", "UINT16     ",  MODBUS_PREF_REGISTER_FORMAT_UINT16  },
-  { "INT16      ", "INT16      ",  MODBUS_PREF_REGISTER_FORMAT_INT16   },
-  { "UINT32     ", "UINT32     ",  MODBUS_PREF_REGISTER_FORMAT_UINT32  },
-  { "INT32      ", "INT32      ",  MODBUS_PREF_REGISTER_FORMAT_INT32  },
-  { "IEEE FLT   ", "IEEE FLT   ",  MODBUS_PREF_REGISTER_FORMAT_IEEE_FLOAT  },
-  { "MODICON FLT", "MODICON FLT",  MODBUS_PREF_REGISTER_FORMAT_MODICON_FLOAT  },
+  { "UINT16",      "UINT16     ",  MODBUS_PREF_REGISTER_FORMAT_UINT16  },
+  { "INT16",       "INT16      ",  MODBUS_PREF_REGISTER_FORMAT_INT16   },
+  { "UINT32",      "UINT32     ",  MODBUS_PREF_REGISTER_FORMAT_UINT32  },
+  { "INT32",       "INT32      ",  MODBUS_PREF_REGISTER_FORMAT_INT32  },
+  { "IEEE_FLT",    "IEEE FLT   ",  MODBUS_PREF_REGISTER_FORMAT_IEEE_FLOAT  },
+  { "MODICON_FLT", "MODICON FLT",  MODBUS_PREF_REGISTER_FORMAT_MODICON_FLOAT  },
   { NULL, NULL, 0 }
 };
 
 /* Code to dissect Modbus/TCP packets */
 static int
-dissect_mbtcp_pdu_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int proto, guint port)
+dissect_mbtcp_pdu_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int proto, range_t *ports)
 {
 /* Set up structures needed to add the protocol subtree and manage it */
-    proto_item    *mi;
+    proto_item    *mi, *mbtcp_tree_item;
     proto_tree    *mbtcp_tree;
-    int           offset;
     tvbuff_t      *next_tvb;
-    const char    *func_string = "";
+    const char    *func_string;
     const char    *pkt_type_str = "";
-    const char    *err_str = "";
-    guint16       transaction_id, protocol_id, len;
-    guint8        unit_id, function_code, exception_code, subfunction_code;
+    const char    *err_str = NULL;
+    uint32_t      transaction_id, protocol_id, len, unit_id;
+    uint8_t       function_exception_code, function_code, exception_code = 0, subfunction_code;
     modbus_data_t modbus_data;
 
-    transaction_id = tvb_get_ntohs(tvb, 0);
-    protocol_id = tvb_get_ntohs(tvb, 2);
     len = tvb_get_ntohs(tvb, 4);
 
-    unit_id = tvb_get_guint8(tvb, 6);
-    function_code = tvb_get_guint8(tvb, 7) & 0x7F;
+    /* Create protocol tree */
+    mi = proto_tree_add_item(tree, proto, tvb, 0, len + 6, ENC_NA);
+    mbtcp_tree = proto_item_add_subtree(mi, ett_mbtcp);
 
-    offset = 0;
+    /* Add items to protocol tree specific to Modbus/TCP */
+    proto_tree_add_item_ret_uint(mbtcp_tree, hf_mbtcp_transid, tvb, 0, 2, ENC_BIG_ENDIAN, &transaction_id);
+    mbtcp_tree_item = proto_tree_add_item_ret_uint(mbtcp_tree, hf_mbtcp_protid, tvb, 2, 2, ENC_BIG_ENDIAN, &protocol_id);
+    if (protocol_id != 0)
+        expert_add_info(pinfo, mbtcp_tree_item, &ei_mbtcp_invalid_protocol_id);
+    mbtcp_tree_item = proto_tree_add_uint(mbtcp_tree, hf_mbtcp_len, tvb, 4, 2, len);
+    if (len < 2 || len > 254)
+        expert_add_info(pinfo, mbtcp_tree_item, &ei_mbtcp_invalid_length);
+    if (len < 2)
+        return tvb_captured_length(tvb);
+    proto_tree_add_item_ret_uint(mbtcp_tree, hf_mbtcp_unitid, tvb, 6, 1, ENC_BIG_ENDIAN, &unit_id);
+
+    function_exception_code = tvb_get_uint8(tvb, 7);
+    function_code = function_exception_code & 0x7F;
 
     /* "Request" or "Response" */
-    modbus_data.packet_type = classify_mbtcp_packet(pinfo, port);
+    modbus_data.packet_type = classify_mbtcp_packet(pinfo, ports);
     /* Save the transaction and unit id to find the request to a response */
-    modbus_data.mbtcp_transid = transaction_id;
-    modbus_data.unit_id = unit_id;
+    modbus_data.mbtcp_transid = (uint16_t)transaction_id;
+    modbus_data.unit_id = (uint8_t)unit_id;
 
     switch ( modbus_data.packet_type ) {
         case QUERY_PACKET :
@@ -446,38 +466,35 @@ dissect_mbtcp_pdu_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, in
         case CANNOT_CLASSIFY :
             err_str="Unable to classify as query or response.";
             pkt_type_str="unknown";
+            expert_add_info(pinfo, mi, &ei_mbtcp_cannot_classify);
             break;
         default :
             break;
     }
 
     /* Find exception - last bit set in function code */
-    if (tvb_get_guint8(tvb, 7) & 0x80) {
-        exception_code = tvb_get_guint8(tvb, offset + 8);
-    }
-    else {
-        exception_code = 0;
+    if (function_exception_code & 0x80) {
+        exception_code = tvb_get_uint8(tvb, 8);
+        if (exception_code != 0)
+            err_str = "Exception returned ";
     }
 
     if ((function_code == ENCAP_INTERFACE_TRANSP) && (exception_code == 0))  {
-        func_string = val_to_str_const(tvb_get_guint8(tvb, offset + 8), encap_interface_code_vals, "Encapsulated Interface Transport");
+        func_string = val_to_str_const(tvb_get_uint8(tvb, 8), encap_interface_code_vals, "Encapsulated Interface Transport");
         subfunction_code = 1;
     }
     else if ((function_code == DIAGNOSTICS) && (exception_code == 0))  {
-        func_string = val_to_str_const(tvb_get_ntohs(tvb, offset + 8), diagnostic_code_vals, "Diagnostics");
+        func_string = val_to_str_const(tvb_get_ntohs(tvb, 8), diagnostic_code_vals, "Diagnostics");
         subfunction_code = 1;
     }
     else {
-        func_string = val_to_str(function_code, function_code_vals, "Unknown function (%d)");
+        func_string = val_to_str(pinfo->pool, function_code, function_code_vals, "Unknown function (%d)");
         subfunction_code = 0;
     }
 
-    if ( exception_code != 0 )
-        err_str="Exception returned ";
-
     /* Make entries in Info column on summary display */
     if (subfunction_code == 0) {
-        if (strlen(err_str) > 0) {
+        if (err_str != NULL) {
             col_add_fstr(pinfo->cinfo, COL_INFO,
                     "%8s: Trans: %5u; Unit: %3u, Func: %3u: %s. %s",
                     pkt_type_str, transaction_id, unit_id,
@@ -491,7 +508,7 @@ dissect_mbtcp_pdu_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, in
         }
     }
     else {
-        if (strlen(err_str) > 0) {
+        if (err_str != NULL) {
             col_add_fstr(pinfo->cinfo, COL_INFO,
                     "%8s: Trans: %5u; Unit: %3u, Func: %3u/%3u: %s. %s",
                     pkt_type_str, transaction_id, unit_id,
@@ -505,24 +522,11 @@ dissect_mbtcp_pdu_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, in
         }
     }
 
-    /* Create protocol tree */
-    mi = proto_tree_add_item(tree, proto, tvb, offset, len+6, ENC_NA);
-    mbtcp_tree = proto_item_add_subtree(mi, ett_mbtcp);
-
-    if (modbus_data.packet_type == CANNOT_CLASSIFY)
-        expert_add_info(pinfo, mi, &ei_mbtcp_cannot_classify);
-
-    /* Add items to protocol tree specific to Modbus/TCP */
-    proto_tree_add_uint(mbtcp_tree, hf_mbtcp_transid, tvb, offset, 2, transaction_id);
-    proto_tree_add_uint(mbtcp_tree, hf_mbtcp_protid, tvb, offset + 2, 2, protocol_id);
-    proto_tree_add_uint(mbtcp_tree, hf_mbtcp_len, tvb, offset + 4, 2, len);
-    proto_tree_add_uint(mbtcp_tree, hf_mbtcp_unitid, tvb, offset + 6, 1, unit_id);
-
     /* dissect the Modbus PDU */
-    next_tvb = tvb_new_subset_length( tvb, offset+7, len-1);
+    next_tvb = tvb_new_subset_length( tvb, 7, len-1);
 
     /* Continue with dissection of Modbus data payload following Modbus/TCP frame */
-    if( tvb_reported_length_remaining(tvb, offset) > 0 )
+    if( tvb_reported_length(next_tvb) > 0 )
         call_dissector_with_data(modbus_handle, next_tvb, pinfo, tree, &modbus_data);
 
     return tvb_captured_length(tvb);
@@ -535,23 +539,34 @@ dissect_mbtcp_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* dat
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "Modbus/TCP");
     col_clear(pinfo->cinfo, COL_INFO);
 
-    return dissect_mbtcp_pdu_common(tvb, pinfo, tree, proto_mbtcp, global_mbus_tcp_port);
+    return dissect_mbtcp_pdu_common(tvb, pinfo, tree, proto_mbtcp, global_mbus_tcp_ports);
+}
+
+static int
+dissect_mbtls_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
+{
+    /* Make entries in Protocol column on summary display */
+    col_set_str(pinfo->cinfo, COL_PROTOCOL, "Modbus/TCP Security");
+    col_clear(pinfo->cinfo, COL_INFO);
+
+    return dissect_mbtcp_pdu_common(tvb, pinfo, tree, proto_mbtcp, global_mbus_tls_ports);
 }
 
 /* Code to dissect Modbus RTU */
 static int
-dissect_mbrtu_pdu_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint port)
+dissect_mbrtu_pdu_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, range_t *ports)
 {
 /* Set up structures needed to add the protocol subtree and manage it */
     proto_item    *mi;
     proto_tree    *mbrtu_tree;
     int           offset;
     tvbuff_t      *next_tvb;
-    const char    *func_string = "";
+    const char    *func_string;
     const char    *pkt_type_str = "";
     const char    *err_str = "";
-    guint16       len, calc_crc16;
-    guint8        unit_id, function_code, exception_code, subfunction_code;
+    unsigned      len;
+    uint16_t      calc_crc16;
+    uint8_t       unit_id, function_code, exception_code, subfunction_code;
     modbus_data_t modbus_data;
 
     /* Make entries in Protocol column on summary display */
@@ -559,14 +574,16 @@ dissect_mbrtu_pdu_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gu
     col_clear(pinfo->cinfo, COL_INFO);
 
     len = tvb_reported_length(tvb);
+    if (len < 4)
+        return tvb_captured_length(tvb);
 
-    unit_id = tvb_get_guint8(tvb, 0);
-    function_code = tvb_get_guint8(tvb, 1) & 0x7F;
+    unit_id = tvb_get_uint8(tvb, 0);
+    function_code = tvb_get_uint8(tvb, 1) & 0x7F;
 
     offset = 0;
 
     /* "Request" or "Response" */
-    modbus_data.packet_type = classify_mbrtu_packet(pinfo, tvb, port);
+    modbus_data.packet_type = classify_mbrtu_packet(pinfo, tvb, ports);
     /* Transaction ID is available only in Modbus TCP */
     modbus_data.mbtcp_transid = 0;
     modbus_data.unit_id = unit_id;
@@ -587,15 +604,15 @@ dissect_mbrtu_pdu_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gu
     }
 
     /* Find exception - last bit set in function code */
-    if (tvb_get_guint8(tvb, 1) & 0x80) {
-        exception_code = tvb_get_guint8(tvb, offset + 2);
+    if (tvb_get_uint8(tvb, 1) & 0x80) {
+        exception_code = tvb_get_uint8(tvb, offset + 2);
     }
     else {
         exception_code = 0;
     }
 
     if ((function_code == ENCAP_INTERFACE_TRANSP) && (exception_code == 0))  {
-        func_string = val_to_str_const(tvb_get_guint8(tvb, offset + 2), encap_interface_code_vals, "Encapsulated Interface Transport");
+        func_string = val_to_str_const(tvb_get_uint8(tvb, offset + 2), encap_interface_code_vals, "Encapsulated Interface Transport");
         subfunction_code = 1;
     }
     else if ((function_code == DIAGNOSTICS) && (exception_code == 0))  {
@@ -603,7 +620,7 @@ dissect_mbrtu_pdu_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gu
         subfunction_code = 1;
     }
     else {
-        func_string = val_to_str(function_code, function_code_vals, "Unknown function (%d)");
+        func_string = val_to_str(pinfo->pool, function_code, function_code_vals, "Unknown function (%d)");
         subfunction_code = 0;
     }
 
@@ -676,14 +693,14 @@ dissect_mbrtu_pdu_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gu
 static int
 dissect_mbrtu_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-    return dissect_mbrtu_pdu_common(tvb, pinfo, tree, global_mbus_tcp_rtu_port);
+    return dissect_mbrtu_pdu_common(tvb, pinfo, tree, global_mbus_tcp_rtu_ports);
 }
 
 /* Return length of Modbus/TCP message */
-static guint
+static unsigned
 get_mbtcp_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb, int offset, void *data _U_)
 {
-    guint16 plen;
+    uint16_t plen;
 
     /*
      * Get the length of the data from the encapsulation header.
@@ -698,14 +715,14 @@ get_mbtcp_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb, int offset, void *data 
 }
 
 /* Return length of Modbus RTU over TCP message */
-static guint
+static unsigned
 get_mbrtu_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb,
                   int offset _U_, void *data _U_)
 {
     int packet_type;
-    guint8 function_code;
+    uint8_t function_code;
 
-    function_code = tvb_get_guint8(tvb, 1);
+    function_code = tvb_get_uint8(tvb, 1);
 
     /* Modbus RTU requests do not contain a length field but they are typically a consistent size.
        Responses do contain a usable 'length' byte at offset 2
@@ -713,7 +730,7 @@ get_mbrtu_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb,
              the rest can be added as pcap examples are made available */
 
     /* Determine "Query" or "Response" */
-    packet_type = classify_mbrtu_packet(pinfo, tvb, global_mbus_tcp_rtu_port);
+    packet_type = classify_mbrtu_packet(pinfo, tvb, global_mbus_tcp_rtu_ports);
 
     switch ( packet_type ) {
         case QUERY_PACKET :
@@ -725,14 +742,11 @@ get_mbrtu_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb,
                 case WRITE_SINGLE_COIL:
                 case WRITE_SINGLE_REG:
                     return 8;
-                    break;
                 case WRITE_MULT_REGS:
                 case WRITE_MULT_COILS:
-                    return tvb_get_guint8(tvb, 6) + 9; /* Reported size does not include 2 header, 4 FC15/16-specific, 1 size byte or 2 CRC16 bytes */
-                    break;
+                    return tvb_get_uint8(tvb, 6) + 9; /* Reported size does not include 2 header, 4 FC15/16-specific, 1 size byte or 2 CRC16 bytes */
                 default :
                     return tvb_captured_length(tvb);  /* Fall back on tvb length */
-                    break;
             }
         case RESPONSE_PACKET :
             /* The 'exception' bit is set, so this is a 5-byte response */
@@ -745,81 +759,89 @@ get_mbrtu_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb,
                 case READ_DISCRETE_INPUTS:
                 case READ_HOLDING_REGS:
                 case READ_INPUT_REGS:
-                    return tvb_get_guint8(tvb, 2) + 5;  /* Reported size does not include 2 header, 1 size byte, 2 CRC16 bytes */
-                    break;
+                    return tvb_get_uint8(tvb, 2) + 5;  /* Reported size does not include 2 header, 1 size byte, 2 CRC16 bytes */
                 case WRITE_SINGLE_COIL: /* Response messages of FC5/6/15/16 are always 8 bytes */
                 case WRITE_SINGLE_REG:
                 case WRITE_MULT_REGS:
                 case WRITE_MULT_COILS:
                     return 8;
-                    break;
                 default :
                     return tvb_captured_length(tvb);  /* Fall back on tvb length */
-                    break;
             }
         case CANNOT_CLASSIFY :
         default :
             return tvb_captured_length(tvb);  /* Fall back on tvb length */
-            break;
     }
 
 }
 
-
-/* Code to dissect Modbus/TCP messages */
-static int
-dissect_mbtcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
+static bool
+is_mbtcp(tvbuff_t* tvb, packet_info* pinfo)
 {
+    bool is_mbtcp = true;
 
     /* Make sure there's at least enough data to determine it's a Modbus TCP packet */
     if (!tvb_bytes_exist(tvb, 0, 8))
-        return 0;
+        return false;
 
     /* check that it actually looks like Modbus/TCP */
     /* protocol id == 0 */
-    if(tvb_get_ntohs(tvb, 2) != 0 ){
-        return 0;
-    }
+    if (tvb_get_ntohs(tvb, 2) != 0)
+        is_mbtcp = false;
+
     /* length is at least 2 (unit_id + function_code) */
-    if(tvb_get_ntohs(tvb, 4) < 2 ){
+    if (tvb_get_ntohs(tvb, 4) < 2)
+        is_mbtcp = false;
+
+    /* Since Modbus/TCP is IANA registered on PORT_MBTCP (for both tcp and udp), give it the benefit of the doubt */
+    if ((!is_mbtcp) && (pinfo->srcport != PORT_MBTCP) && (pinfo->destport != PORT_MBTCP))
+        return false;
+
+    return true;
+}
+
+/* Code to dissect Modbus/TCP messages */
+static int
+dissect_mbtcp_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data, dissector_t dissect_pdu)
+{
+    if (!is_mbtcp(tvb, pinfo))
         return 0;
-    }
 
     /* build up protocol tree and iterate over multiple packets */
     tcp_dissect_pdus(tvb, pinfo, tree, mbtcp_desegment, 6,
-                     get_mbtcp_pdu_len, dissect_mbtcp_pdu, data);
+                     get_mbtcp_pdu_len, dissect_pdu, data);
 
     return tvb_captured_length(tvb);
 }
 
 static int
+dissect_mbtcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
+{
+    return dissect_mbtcp_common(tvb, pinfo, tree, data, dissect_mbtcp_pdu);
+}
+
+static int
+dissect_mbtls(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
+{
+    return dissect_mbtcp_common(tvb, pinfo, tree, data, dissect_mbtls_pdu);
+}
+
+static int
 dissect_mbudp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-
-    /* Make sure there's at least enough data to determine it's a Modbus UDP packet */
-    if (!tvb_bytes_exist(tvb, 0, 8))
+    if (!is_mbtcp(tvb, pinfo))
         return 0;
-
-    /* check that it actually looks like Modbus/TCP */
-    /* protocol id == 0 */
-    if(tvb_get_ntohs(tvb, 2) != 0 ){
-        return 0;
-    }
-    /* length is at least 2 (unit_id + function_code) */
-    if(tvb_get_ntohs(tvb, 4) < 2 ){
-        return 0;
-    }
 
     /* Make entries in Protocol column on summary display */
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "Modbus/UDP");
     col_clear(pinfo->cinfo, COL_INFO);
 
-    return dissect_mbtcp_pdu_common(tvb, pinfo, tree, proto_mbudp, global_mbus_udp_port);
+    return dissect_mbtcp_pdu_common(tvb, pinfo, tree, proto_mbudp, global_mbus_udp_ports);
 }
 
 /* Code to dissect Modbus RTU over TCP messages */
 static int
-dissect_mbrtu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
+dissect_mbrtu_tcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
 
     /* Make sure there's at least enough data to determine it's a Modbus packet */
@@ -828,15 +850,28 @@ dissect_mbrtu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
         return 0;
 
     /* For Modbus RTU mode, confirm that the first byte is a valid address (non-zero), */
-    /* so we can eliminate false-posititves on Modbus TCP messages loaded as RTU       */
-    if(tvb_get_guint8(tvb, 0) == 0 )
+    /* so we can eliminate false-positives on Modbus TCP messages loaded as RTU       */
+    if (tvb_get_uint8(tvb, 0) == 0)
         return 0;
 
     /* build up protocol tree and iterate over multiple packets */
     tcp_dissect_pdus(tvb, pinfo, tree, mbrtu_desegment, 5,
-                     get_mbrtu_pdu_len, dissect_mbrtu_pdu, data);
+        get_mbrtu_pdu_len, dissect_mbrtu_pdu, data);
 
     return tvb_captured_length(tvb);
+}
+
+/* Code to dissect raw Modbus RTU messages */
+static int
+dissect_mbrtu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
+{
+
+    /* Make sure there's at least enough data to determine it's a Modbus packet */
+    /* 5 bytes is the smallest possible valid message (exception response) */
+    if (tvb_reported_length(tvb) < 5)
+        return 0;
+
+    return dissect_mbrtu_pdu_common(tvb, pinfo, tree, NULL);
 }
 
 static int
@@ -848,26 +883,27 @@ dissect_mbrtu_udp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *dat
     if (tvb_reported_length(tvb) < 5)
         return 0;
 
-    return dissect_mbrtu_pdu_common(tvb, pinfo, tree, global_mbus_udp_rtu_port);
+    return dissect_mbrtu_pdu_common(tvb, pinfo, tree, global_mbus_udp_rtu_ports);
 }
 
 
 /* Code to allow further dissection of Modbus data payload */
 /* Common to both Modbus/TCP and Modbus RTU dissectors     */
 static void
-dissect_modbus_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint8 function_code,
-                    gint payload_start, gint payload_len, gint register_format, guint16 reg_base, guint16 num_reg)
+dissect_modbus_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, uint8_t function_code,
+                    int payload_start, int payload_len, int register_format, uint16_t reg_base, uint16_t num_reg)
 {
-    gint reported_len, data_offset;
-    guint8   data8, ii;
-    gboolean data_bool;
-    gint16  data16s;
-    gint32  data32s;
-    guint16 data16, modflt_lo, modflt_hi, reg_num=reg_base;
-    guint32 data32, modflt_comb;
-    gfloat data_float, modfloat;
+    int reported_len, data_offset;
+    uint8_t  data8, ii;
+    bool data_bool;
+    int16_t data16s;
+    int32_t data32s;
+    uint16_t data16, modflt_lo, modflt_hi, reg_num=reg_base;
+    uint32_t data32, modflt_comb;
+    float data_float, modfloat;
     proto_tree    *bit_tree = NULL;
     proto_item    *bitnum_ti = NULL;
+    proto_item    *regnum_ti = NULL;
     proto_item    *register_item = NULL;
     proto_tree    *register_tree = NULL;
     tvbuff_t *next_tvb;
@@ -898,21 +934,23 @@ dissect_modbus_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint8 
     }
 
     /* Build a new tvb containing just the data payload   */
-    next_tvb = tvb_new_subset_length_caplen(tvb, payload_start, payload_len, reported_len);
+    next_tvb = tvb_new_subset_length(tvb, payload_start, payload_len);
 
     switch ( function_code ) {
         case READ_COILS:
         case READ_DISCRETE_INPUTS:
+        case WRITE_MULT_COILS:
             /* The bit data is packed, 8 bits per byte of data, loop over each bit */
             while (data_offset < payload_len) {
-                data8 = tvb_get_guint8(next_tvb, data_offset);
+                data8 = tvb_get_uint8(next_tvb, data_offset);
                 for (ii = 0; ii < 8; ii++) {
                     data_bool = (data8 & (1 << ii)) > 0;
                     bit_tree = proto_tree_add_subtree_format(tree, next_tvb, data_offset, 1,
                         ett_bit, NULL, "Bit %u : %u", reg_num, data_bool);
-                    bitnum_ti = proto_tree_add_uint(bit_tree, hf_modbus_bitnum, next_tvb, data_offset, 1, reg_num);
+                    bitnum_ti = proto_tree_add_uint(bit_tree, hf_modbus_bitnum, next_tvb, 0, 0, reg_num);
                     proto_item_set_generated(bitnum_ti);
-                    proto_tree_add_boolean(bit_tree, hf_modbus_bitval, next_tvb, data_offset, 1, data_bool);
+                    proto_tree_add_bits_item(bit_tree, hf_modbus_bitval, next_tvb, (data_offset << 3) + 7 - ii,
+                        1, ENC_NA);
                     reg_num++;
 
                     /* If all the requested bits have been read, stop now */
@@ -926,6 +964,7 @@ dissect_modbus_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint8 
 
         case READ_HOLDING_REGS:
         case READ_INPUT_REGS:
+        case WRITE_SINGLE_REG:
         case WRITE_MULT_REGS:
             while (data_offset < payload_len) {
                 /* Use "Preferences" options to determine decoding format of register data, as no format is implied by the protocol itself. */
@@ -937,7 +976,8 @@ dissect_modbus_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint8 
                         register_tree = proto_tree_add_subtree_format( tree, next_tvb, data_offset, 2,
                             ett_register, NULL, "Register %u (UINT16): %u", reg_num, data16);
 
-                        proto_tree_add_uint(register_tree, hf_modbus_regnum16, next_tvb, data_offset, 2, reg_num);
+                        regnum_ti = proto_tree_add_uint(register_tree, hf_modbus_regnum16, next_tvb, 0, 0, reg_num);
+                        proto_item_set_generated(regnum_ti);
                         proto_tree_add_uint(register_tree, hf_modbus_regval_uint16, next_tvb, data_offset, 2, data16);
 
                         data_offset += 2;
@@ -948,7 +988,8 @@ dissect_modbus_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint8 
                         register_tree = proto_tree_add_subtree_format( tree, next_tvb, data_offset, 2,
                             ett_register, NULL, "Register %u (INT16): %d", reg_num, data16s);
 
-                        proto_tree_add_uint(register_tree, hf_modbus_regnum16, next_tvb, data_offset, 2, reg_num);
+                        regnum_ti = proto_tree_add_uint(register_tree, hf_modbus_regnum16, next_tvb, 0, 0, reg_num);
+                        proto_item_set_generated(regnum_ti);
                         proto_tree_add_int(register_tree, hf_modbus_regval_int16, next_tvb, data_offset, 2, data16s);
 
                         data_offset += 2;
@@ -959,7 +1000,8 @@ dissect_modbus_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint8 
                         register_tree = proto_tree_add_subtree_format( tree, next_tvb, data_offset, 4,
                             ett_register, NULL, "Register %u (UINT32): %u", reg_num, data32);
 
-                        proto_tree_add_uint(register_tree, hf_modbus_regnum32, next_tvb, data_offset, 4, reg_num);
+                        regnum_ti = proto_tree_add_uint(register_tree, hf_modbus_regnum32, next_tvb, 0, 0, reg_num);
+                        proto_item_set_generated(regnum_ti);
                         proto_tree_add_uint(register_tree, hf_modbus_regval_uint32, next_tvb, data_offset, 4, data32);
 
                         data_offset += 4;
@@ -970,7 +1012,8 @@ dissect_modbus_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint8 
                         register_tree = proto_tree_add_subtree_format( tree, next_tvb, data_offset, 4,
                             ett_register, NULL, "Register %u (INT32): %d", reg_num, data32s);
 
-                        proto_tree_add_uint(register_tree, hf_modbus_regnum32, next_tvb, data_offset, 4, reg_num);
+                        regnum_ti = proto_tree_add_uint(register_tree, hf_modbus_regnum32, next_tvb, 0, 0, reg_num);
+                        proto_item_set_generated(regnum_ti);
                         proto_tree_add_int(register_tree, hf_modbus_regval_int32, next_tvb, data_offset, 4, data32s);
 
                         data_offset += 4;
@@ -982,7 +1025,8 @@ dissect_modbus_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint8 
                         register_tree = proto_tree_add_subtree_format( tree, next_tvb, data_offset, 4,
                             ett_register, NULL, "Register %u (IEEE Float): %f", reg_num, data_float);
 
-                        proto_tree_add_uint(register_tree, hf_modbus_regnum32, next_tvb, data_offset, 4, reg_num);
+                        regnum_ti = proto_tree_add_uint(register_tree, hf_modbus_regnum32, next_tvb, 0, 0, reg_num);
+                        proto_item_set_generated(regnum_ti);
                         proto_tree_add_float(register_tree, hf_modbus_regval_ieee_float, next_tvb, data_offset, 4, data_float);
 
                         data_offset += 4;
@@ -1000,13 +1044,14 @@ dissect_modbus_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint8 
 
                         modflt_lo = tvb_get_ntohs(next_tvb, data_offset);
                         modflt_hi = tvb_get_ntohs(next_tvb, data_offset+2);
-                        modflt_comb = (guint32)(modflt_hi<<16) | modflt_lo;
+                        modflt_comb = (uint32_t)(modflt_hi<<16) | modflt_lo;
                         memcpy(&modfloat, &modflt_comb, 4);
 
                         register_tree = proto_tree_add_subtree_format( tree, next_tvb, data_offset, 4,
                             ett_register, NULL, "Register %u (Modicon Float): %f", reg_num, modfloat);
 
-                        proto_tree_add_uint(register_tree, hf_modbus_regnum32, next_tvb, data_offset, 4, reg_num);
+                        regnum_ti = proto_tree_add_uint(register_tree, hf_modbus_regnum32, next_tvb, 0, 0, reg_num);
+                        proto_item_set_generated(regnum_ti);
                         proto_tree_add_float(register_tree, hf_modbus_regval_modicon_float, next_tvb, data_offset, 4, modfloat);
 
                         data_offset += 4;
@@ -1023,7 +1068,9 @@ dissect_modbus_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint8 
                 break;
 
         default:
-            if ( ! dissector_try_string(modbus_data_dissector_table, "data", next_tvb, pinfo, tree, NULL) )
+            // Dissect the data with another dissector
+            if (!dissector_try_string_with_data(modbus_data_dissector_table, "data", next_tvb, pinfo, tree, true, NULL) &&
+                !dissector_try_uint_with_data(modbus_func_code_dissector_table, function_code, next_tvb, pinfo, tree, true, NULL))
                 proto_tree_add_item(tree, hf_modbus_data, tvb, payload_start, payload_len, ENC_NA);
             break;
         }
@@ -1031,13 +1078,17 @@ dissect_modbus_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint8 
 
 /* Code to dissect Modbus request message */
 static int
-dissect_modbus_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tree, guint8 function_code, gint payload_start, gint payload_len, modbus_pkt_info_t *pkt_info)
+dissect_modbus_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tree, uint8_t function_code, int payload_start, int payload_len, modbus_pkt_info_t *pkt_info)
 {
     proto_tree    *group_tree;
-    gint          byte_cnt, group_offset, ii;
-    guint8        mei_code;
-    guint16       reg_base=0, diagnostic_code;
-    guint32       group_byte_cnt, group_word_cnt;
+    int           byte_cnt, num_reg, group_offset, ii;
+    uint8_t       mei_code;
+    uint16_t      reg_base=0, diagnostic_code;
+    uint32_t      group_byte_cnt, group_word_cnt;
+
+    if (!pkt_info) {
+        return 0;
+    }
 
     switch (function_code) {
 
@@ -1060,6 +1111,7 @@ dissect_modbus_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tre
             break;
 
         case WRITE_SINGLE_REG:
+            reg_base = tvb_get_ntohs(tvb, payload_start);
             proto_tree_add_item(modbus_tree, hf_modbus_reference, tvb, payload_start, 2, ENC_BIG_ENDIAN);
             dissect_modbus_data(tvb, pinfo, modbus_tree, function_code, payload_start + 2, 2, pkt_info->register_format, reg_base, 0);
             break;
@@ -1102,24 +1154,26 @@ dissect_modbus_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tre
             }
             break;
         case WRITE_MULT_COILS:
+            reg_base = tvb_get_ntohs(tvb, payload_start);
+            num_reg = tvb_get_ntohs(tvb, payload_start + 2);
             proto_tree_add_item(modbus_tree, hf_modbus_reference, tvb, payload_start, 2, ENC_BIG_ENDIAN);
             proto_tree_add_item(modbus_tree, hf_modbus_bitcnt, tvb, payload_start + 2, 2, ENC_BIG_ENDIAN);
-            byte_cnt = (guint32)tvb_get_guint8(tvb, payload_start + 4);
+            byte_cnt = (uint32_t)tvb_get_uint8(tvb, payload_start + 4);
             proto_tree_add_uint(modbus_tree, hf_modbus_bytecnt, tvb, payload_start + 4, 1, byte_cnt);
-            dissect_modbus_data(tvb, pinfo, modbus_tree, function_code, payload_start + 5, byte_cnt, pkt_info->register_format, reg_base, 0);
+            dissect_modbus_data(tvb, pinfo, modbus_tree, function_code, payload_start + 5, byte_cnt, pkt_info->register_format, reg_base, num_reg);
             break;
 
         case WRITE_MULT_REGS:
             reg_base = tvb_get_ntohs(tvb, payload_start);
             proto_tree_add_item(modbus_tree, hf_modbus_reference, tvb, payload_start, 2, ENC_BIG_ENDIAN);
             proto_tree_add_item(modbus_tree, hf_modbus_wordcnt, tvb, payload_start + 2, 2, ENC_BIG_ENDIAN);
-            byte_cnt = (guint32)tvb_get_guint8(tvb, payload_start + 4);
+            byte_cnt = (uint32_t)tvb_get_uint8(tvb, payload_start + 4);
             proto_tree_add_uint(modbus_tree, hf_modbus_bytecnt, tvb, payload_start + 4, 1, byte_cnt);
             dissect_modbus_data(tvb, pinfo, modbus_tree, function_code, payload_start + 5, byte_cnt, pkt_info->register_format, reg_base, 0);
             break;
 
         case READ_FILE_RECORD:
-            byte_cnt = (guint32)tvb_get_guint8(tvb, payload_start);
+            byte_cnt = (uint32_t)tvb_get_uint8(tvb, payload_start);
             proto_tree_add_uint(modbus_tree, hf_modbus_bytecnt, tvb, payload_start, 1,
                     byte_cnt);
 
@@ -1136,7 +1190,7 @@ dissect_modbus_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tre
             break;
 
         case WRITE_FILE_RECORD:
-            byte_cnt = (guint32)tvb_get_guint8(tvb, payload_start);
+            byte_cnt = (uint32_t)tvb_get_uint8(tvb, payload_start);
             proto_tree_add_uint(modbus_tree, hf_modbus_bytecnt, tvb, payload_start, 1, byte_cnt);
 
             /* add subtrees to describe each group of packet */
@@ -1168,7 +1222,7 @@ dissect_modbus_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tre
             proto_tree_add_item(modbus_tree, hf_modbus_readwordcnt, tvb, payload_start + 2, 2, ENC_BIG_ENDIAN);
             proto_tree_add_item(modbus_tree, hf_modbus_writeref, tvb, payload_start + 4, 2, ENC_BIG_ENDIAN);
             proto_tree_add_item(modbus_tree, hf_modbus_writewordcnt, tvb, payload_start + 6, 2, ENC_BIG_ENDIAN);
-            byte_cnt = (guint32)tvb_get_guint8(tvb, payload_start + 8);
+            byte_cnt = (uint32_t)tvb_get_uint8(tvb, payload_start + 8);
             proto_tree_add_uint(modbus_tree, hf_modbus_bytecnt, tvb, payload_start + 8, 1, byte_cnt);
             dissect_modbus_data(tvb, pinfo, modbus_tree, function_code, payload_start + 9, byte_cnt, pkt_info->register_format, reg_base, 0);
             break;
@@ -1179,7 +1233,7 @@ dissect_modbus_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tre
 
         case ENCAP_INTERFACE_TRANSP:
             proto_tree_add_item(modbus_tree, hf_modbus_mei, tvb, payload_start, 1, ENC_BIG_ENDIAN);
-            mei_code = tvb_get_guint8(tvb, payload_start);
+            mei_code = tvb_get_uint8(tvb, payload_start);
             switch (mei_code)
             {
                 case READ_DEVICE_ID:
@@ -1210,20 +1264,26 @@ dissect_modbus_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tre
 
 /* Code to dissect Modbus Response message */
 static int
-dissect_modbus_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tree, guint8 function_code, gint payload_start, gint payload_len, modbus_pkt_info_t *pkt_info)
+dissect_modbus_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tree, uint8_t function_code, int payload_start, int payload_len, modbus_pkt_info_t *pkt_info)
 {
 
     proto_tree    *group_tree, *event_tree, *event_item_tree, *device_objects_tree, *device_objects_item_tree;
     proto_item    *mei;
-    gint          byte_cnt, group_offset, event_index, object_index, object_len, num_objects, ii;
-    guint8        object_type, mei_code, event_code;
-    guint16       diagnostic_code, num_reg = pkt_info->num_reg;
-    guint32       group_byte_cnt, group_word_cnt;
+    int           byte_cnt, group_offset, event_index, object_index, object_len, num_objects, ii;
+    uint8_t       object_type, mei_code, event_code;
+    uint16_t      diagnostic_code, num_reg;
+    uint32_t      group_byte_cnt, group_word_cnt;
 
     nstime_t      response_time;
     proto_item    *request_frame_item, *response_time_item;
 
-    if (pkt_info->request_found == TRUE) {
+    if (!pkt_info) {
+        return 0;
+    }
+
+    num_reg = pkt_info->num_reg;
+
+    if (pkt_info->request_found == true) {
         request_frame_item = proto_tree_add_uint(modbus_tree, hf_modbus_request_frame, tvb, 0, 0, pkt_info->req_frame_num);
         proto_item_set_generated(request_frame_item);
 
@@ -1236,7 +1296,7 @@ dissect_modbus_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tr
 
         case READ_COILS:
         case READ_DISCRETE_INPUTS:
-            byte_cnt = (guint32)tvb_get_guint8(tvb, payload_start);
+            byte_cnt = (uint32_t)tvb_get_uint8(tvb, payload_start);
             proto_tree_add_uint(modbus_tree, hf_modbus_bytecnt, tvb, payload_start, 1, byte_cnt);
             //if the request wasn't found set number of coils based on byte count
             if (!pkt_info->request_found)
@@ -1246,7 +1306,7 @@ dissect_modbus_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tr
 
         case READ_HOLDING_REGS:
         case READ_INPUT_REGS:
-            byte_cnt = (guint32)tvb_get_guint8(tvb, payload_start);
+            byte_cnt = (uint32_t)tvb_get_uint8(tvb, payload_start);
             proto_tree_add_uint(modbus_tree, hf_modbus_bytecnt, tvb, payload_start, 1, byte_cnt);
             dissect_modbus_data(tvb, pinfo, modbus_tree, function_code, payload_start + 1, byte_cnt, pkt_info->register_format, pkt_info->reg_base, 0);
             break;
@@ -1326,7 +1386,7 @@ dissect_modbus_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tr
             break;
 
         case GET_COMM_EVENT_LOG:
-            byte_cnt = (guint32)tvb_get_guint8(tvb, payload_start);
+            byte_cnt = (uint32_t)tvb_get_uint8(tvb, payload_start);
             proto_tree_add_uint(modbus_tree, hf_modbus_bytecnt, tvb, payload_start, 1, byte_cnt);
             proto_tree_add_item(modbus_tree, hf_modbus_status, tvb, payload_start+1, 2, ENC_BIG_ENDIAN);
             proto_tree_add_item(modbus_tree, hf_modbus_event_count, tvb, payload_start+3, 2, ENC_BIG_ENDIAN);
@@ -1336,7 +1396,7 @@ dissect_modbus_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tr
                 event_index = 0;
                 event_tree = proto_tree_add_subtree(modbus_tree, tvb, payload_start+7, byte_cnt, ett_events, NULL, "Events");
                 while (byte_cnt > 0) {
-                    event_code = tvb_get_guint8(tvb, payload_start+7+event_index);
+                    event_code = tvb_get_uint8(tvb, payload_start+7+event_index);
                     if (event_code == 0) {
                         proto_tree_add_uint_format(event_tree, hf_modbus_event, tvb, payload_start+7+event_index, 1, event_code, "Initiated Communication Restart");
                     }
@@ -1398,7 +1458,7 @@ dissect_modbus_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tr
             break;
 
         case READ_FILE_RECORD:
-            byte_cnt = (guint32)tvb_get_guint8(tvb, payload_start);
+            byte_cnt = (uint32_t)tvb_get_uint8(tvb, payload_start);
             proto_tree_add_uint(modbus_tree, hf_modbus_bytecnt, tvb, payload_start, 1,
                     byte_cnt);
 
@@ -1406,7 +1466,7 @@ dissect_modbus_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tr
             group_offset = payload_start + 1;
             ii = 0;
             while (byte_cnt > 0) {
-                group_byte_cnt = (guint32)tvb_get_guint8(tvb, group_offset);
+                group_byte_cnt = (uint32_t)tvb_get_uint8(tvb, group_offset);
                 group_tree = proto_tree_add_subtree_format( modbus_tree, tvb, group_offset, group_byte_cnt + 1,
                         ett_group_hdr, NULL, "Group %u", ii);
                 proto_tree_add_uint(group_tree, hf_modbus_bytecnt, tvb, group_offset, 1,
@@ -1420,7 +1480,7 @@ dissect_modbus_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tr
             break;
 
         case WRITE_FILE_RECORD:   /* Normal response is echo of request */
-            byte_cnt = (guint32)tvb_get_guint8(tvb, payload_start);
+            byte_cnt = (uint32_t)tvb_get_uint8(tvb, payload_start);
             proto_tree_add_uint(modbus_tree, hf_modbus_bytecnt, tvb, payload_start, 1, byte_cnt);
 
             /* add subtrees to describe each group of packet */
@@ -1448,13 +1508,13 @@ dissect_modbus_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tr
             break;
 
         case READ_WRITE_REG:
-            byte_cnt = (guint32)tvb_get_guint8(tvb, payload_start);
+            byte_cnt = (uint32_t)tvb_get_uint8(tvb, payload_start);
             proto_tree_add_uint(modbus_tree, hf_modbus_bytecnt, tvb, payload_start, 1, byte_cnt);
             dissect_modbus_data(tvb, pinfo, modbus_tree, function_code, payload_start + 1, byte_cnt, pkt_info->register_format, pkt_info->reg_base, 0);
             break;
 
         case READ_FIFO_QUEUE:
-            byte_cnt = (guint32)tvb_get_ntohs(tvb, payload_start);
+            byte_cnt = (uint32_t)tvb_get_ntohs(tvb, payload_start);
             proto_tree_add_uint(modbus_tree, hf_modbus_lbytecnt, tvb, payload_start, 2, byte_cnt);
             proto_tree_add_item(modbus_tree, hf_modbus_wordcnt, tvb, payload_start + 2, 2, ENC_BIG_ENDIAN);
             dissect_modbus_data(tvb, pinfo, modbus_tree, function_code, payload_start + 4, byte_cnt - 2, pkt_info->register_format, pkt_info->reg_base, 0);
@@ -1462,7 +1522,7 @@ dissect_modbus_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tr
 
         case ENCAP_INTERFACE_TRANSP:
             proto_tree_add_item(modbus_tree, hf_modbus_mei, tvb, payload_start, 1, ENC_BIG_ENDIAN);
-            mei_code = tvb_get_guint8(tvb, payload_start);
+            mei_code = tvb_get_uint8(tvb, payload_start);
             switch (mei_code)
             {
                 case READ_DEVICE_ID:
@@ -1470,7 +1530,7 @@ dissect_modbus_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tr
                     proto_tree_add_item(modbus_tree, hf_modbus_conformity_level, tvb, payload_start+2, 1, ENC_BIG_ENDIAN);
                     proto_tree_add_item(modbus_tree, hf_modbus_more_follows, tvb, payload_start+3, 1, ENC_BIG_ENDIAN);
                     proto_tree_add_item(modbus_tree, hf_modbus_next_object_id, tvb, payload_start+4, 1, ENC_BIG_ENDIAN);
-                    num_objects = tvb_get_guint8(tvb, payload_start+5);
+                    num_objects = tvb_get_uint8(tvb, payload_start+5);
                     proto_tree_add_uint(modbus_tree, hf_modbus_num_objects, tvb, payload_start+5, 1, num_objects);
                     device_objects_tree = proto_tree_add_subtree(modbus_tree, tvb, payload_start+6, payload_len-6,
                                                                     ett_device_id_objects, NULL, "Objects");
@@ -1481,8 +1541,8 @@ dissect_modbus_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tr
                         /* add each "object item" as its own subtree */
 
                         /* compute length of object */
-                        object_type = tvb_get_guint8(tvb, payload_start+6+object_index);
-                        object_len = tvb_get_guint8(tvb, payload_start+6+object_index+1);
+                        object_type = tvb_get_uint8(tvb, payload_start+6+object_index);
+                        object_len = tvb_get_uint8(tvb, payload_start+6+object_index+1);
 
                         device_objects_item_tree = proto_tree_add_subtree_format(device_objects_tree, tvb, payload_start+6+object_index, 2+object_len,
                                                     ett_device_id_object_items, NULL, "Object #%d", ii+1);
@@ -1495,7 +1555,7 @@ dissect_modbus_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *modbus_tr
 
                         if (object_type < 7)
                         {
-                            proto_tree_add_item(device_objects_item_tree, hf_modbus_object_str_value, tvb, payload_start+6+object_index, object_len, ENC_ASCII|ENC_NA);
+                            proto_tree_add_item(device_objects_item_tree, hf_modbus_object_str_value, tvb, payload_start+6+object_index, object_len, ENC_ASCII);
                         }
                         else
                         {
@@ -1535,10 +1595,10 @@ dissect_modbus(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
     proto_item          *mi;
     int                 offset = 0;
     modbus_data_t       *modbus_data = (modbus_data_t*)data;
-    gint                payload_start, payload_len, len;
-    guint8              function_code, exception_code;
+    int                 payload_start, payload_len, len;
+    uint8_t             function_code, exception_code;
     modbus_pkt_info_t   *pkt_info;
-    guint32             conv_key;
+    uint32_t            conv_key;
 
     /* Reject the packet if data passed from the mbrtu or mbtcp dissector is NULL */
     if (modbus_data == NULL)
@@ -1554,15 +1614,17 @@ dissect_modbus(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
     mi = proto_tree_add_protocol_format(tree, proto_modbus, tvb, offset, len, "Modbus");
     modbus_tree = proto_item_add_subtree(mi, ett_modbus_hdr);
 
-    function_code = tvb_get_guint8(tvb, offset) & 0x7F;
+    function_code = tvb_get_uint8(tvb, offset) & 0x7F;
+    proto_tree_add_item(modbus_tree, hf_modbus_exception, tvb, offset, 1, ENC_BIG_ENDIAN);
     proto_tree_add_item(modbus_tree, hf_modbus_functioncode, tvb, offset, 1, ENC_BIG_ENDIAN);
 
     /* Conversation support */
     /* Use a combination of unit and transaction-id as key for identifying a request to a response*/
-    conv_key = (guint32)modbus_data->mbtcp_transid | ((guint32)modbus_data->unit_id << 16);
+    conv_key = (uint32_t)modbus_data->mbtcp_transid | ((uint32_t)modbus_data->unit_id << 16);
     if (!pinfo->fd->visited) {
         conversation_t       *conversation = NULL;
         modbus_conversation  *modbus_conv_data = NULL;
+        uint32_t              rkey;
 
         /* Find a conversation, create a new if no one exists */
         conversation = find_or_create_conversation(pinfo);
@@ -1571,17 +1633,18 @@ dissect_modbus(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 
         if (modbus_conv_data == NULL){
            modbus_conv_data = wmem_new(wmem_file_scope(), modbus_conversation);
-           modbus_conv_data->modbus_request_frame_data = wmem_list_new(wmem_file_scope());
+           modbus_conv_data->requests = wmem_map_new(wmem_file_scope(), g_direct_hash, g_direct_equal);
            modbus_conv_data->register_format = global_mbus_register_format;
            conversation_add_proto_data(conversation, proto_modbus, (void *)modbus_conv_data);
         }
 
         pkt_info->register_format = modbus_conv_data->register_format;
+        rkey = conv_key | ((uint32_t)function_code << 24);
 
         if (modbus_data->packet_type == QUERY_PACKET) {
             /*create the modbus_request frame. It holds the request information.*/
             modbus_request_info_t    *frame_ptr = wmem_new0(wmem_file_scope(), modbus_request_info_t);
-            gint captured_length = tvb_captured_length(tvb);
+            int captured_length = tvb_captured_length(tvb);
 
             /* load information into the modbus request frame */
             frame_ptr->fnum = pinfo->num;
@@ -1595,37 +1658,23 @@ dissect_modbus(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
             }
             frame_ptr->req_time = pinfo->abs_ts;
 
-            wmem_list_prepend(modbus_conv_data->modbus_request_frame_data, frame_ptr);
+            /* Keep only the most recent request per key */
+            wmem_map_insert(modbus_conv_data->requests, GUINT_TO_POINTER(rkey), frame_ptr);
         }
         else if (modbus_data->packet_type == RESPONSE_PACKET) {
-            guint8                req_function_code;
-            guint16               req_transaction_id;
-            guint8                req_unit_id;
-            guint32               req_frame_num;
             modbus_request_info_t *request_data;
 
-            wmem_list_frame_t *frame = wmem_list_head(modbus_conv_data->modbus_request_frame_data);
-            /* Step backward through all logged instances of request frames, looking for a request frame number that
-            occurred immediately prior to current frame number that has a matching function code,
-            unit-id and transaction identifier */
-            while (frame && !pkt_info->request_found) {
-                request_data = (modbus_request_info_t *)wmem_list_frame_data(frame);
-                req_frame_num = request_data->fnum;
-                req_function_code = request_data->function_code;
-                req_transaction_id = request_data->mbtcp_transid;
-                req_unit_id = request_data->unit_id;
-                if ((pinfo->num > req_frame_num) && (req_function_code == function_code) &&
-                    (req_transaction_id == modbus_data->mbtcp_transid) && (req_unit_id == modbus_data->unit_id)) {
-                    pkt_info->reg_base = request_data->base_address;
-                    pkt_info->num_reg = request_data->num_reg;
-                    pkt_info->request_found = TRUE;
-                    pkt_info->req_frame_num = req_frame_num;
-                    pkt_info->req_time = request_data->req_time;
-                }
-                frame = wmem_list_frame_next(frame);
+            /* Look up the most recent request with matching function code,
+            unit-id and transaction identifier that precedes this frame */
+            request_data = (modbus_request_info_t *)wmem_map_lookup(modbus_conv_data->requests, GUINT_TO_POINTER(rkey));
+            if (request_data && (pinfo->num > request_data->fnum)) {
+                pkt_info->function_code = request_data->function_code;
+                pkt_info->reg_base = request_data->base_address;
+                pkt_info->num_reg = request_data->num_reg;
+                pkt_info->request_found = true;
+                pkt_info->req_frame_num = request_data->fnum;
+                pkt_info->req_time = request_data->req_time;
             }
-
-
         }
         p_add_proto_data(wmem_file_scope(), pinfo, proto_modbus, conv_key, pkt_info);
 
@@ -1636,8 +1685,8 @@ dissect_modbus(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 
 
     /* Find exception - last bit set in function code */
-    if (tvb_get_guint8(tvb, offset) & 0x80 ) {
-        exception_code = tvb_get_guint8(tvb, offset+1);
+    if (tvb_get_uint8(tvb, offset) & 0x80 ) {
+        exception_code = tvb_get_uint8(tvb, offset+1);
     }
     else {
         exception_code = 0;
@@ -1650,7 +1699,7 @@ dissect_modbus(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
         proto_item_set_text(mi, "Function %u:  %s.  Exception: %s",
                             function_code,
                             val_to_str_const(function_code, function_code_vals, "Unknown Function"),
-                            val_to_str(exception_code,
+                            val_to_str(pinfo->pool, exception_code,
                                        exception_code_vals,
                                        "Unknown Exception Code (%u)"));
         proto_tree_add_uint(modbus_tree, hf_modbus_exceptioncode, tvb, payload_start, 1,
@@ -1675,16 +1724,17 @@ static void
 apply_mbtcp_prefs(void)
 {
     /* Modbus/RTU uses the port preference to determine request/response */
-    global_mbus_tcp_port = prefs_get_uint_value("mbtcp", "tcp.port");
-    global_mbus_udp_port = prefs_get_uint_value("mbudp", "udp.port");
+    global_mbus_tcp_ports = prefs_get_range_value("mbtcp", "tcp.port");
+    global_mbus_udp_ports = prefs_get_range_value("mbudp", "udp.port");
+    global_mbus_tls_ports = prefs_get_range_value("mbtcp", "tls.port");
 }
 
 static void
 apply_mbrtu_prefs(void)
 {
     /* Modbus/RTU uses the port preference to determine request/response */
-    global_mbus_tcp_rtu_port = prefs_get_uint_value("mbrtu", "tcp.port");
-    global_mbus_udp_rtu_port = prefs_get_uint_value("mbrtu", "udp.port");
+    global_mbus_tcp_rtu_ports = prefs_get_range_value("mbrtu", "tcp.port");
+    global_mbus_udp_rtu_ports = prefs_get_range_value("mbrtu", "udp.port");
 }
 
 /* Register the protocol with Wireshark */
@@ -1719,6 +1769,14 @@ proto_register_modbus(void)
         { &ei_mbtcp_cannot_classify,
           { "mbtcp.cannot_classify", PI_PROTOCOL, PI_WARN,
             "Cannot classify packet type. Try setting Modbus/TCP Port preference to this destination or source port", EXPFILL }
+        },
+        { &ei_mbtcp_invalid_protocol_id,
+          { "mbtcp.invalid_prot_id", PI_PROTOCOL, PI_WARN,
+            "Invalid protocol ID", EXPFILL }
+        },
+        { &ei_mbtcp_invalid_length,
+          { "mbtcp.invalid_len", PI_PROTOCOL, PI_WARN,
+            "Invalid length", EXPFILL }
         },
     };
 
@@ -1761,6 +1819,11 @@ proto_register_modbus(void)
             FT_RELATIVE_TIME, BASE_NONE,
             NULL, 0x0,
             "Time between request and reply", HFILL }
+        },
+        { &hf_modbus_exception,
+            { "Exception", "modbus.exception",
+            FT_BOOLEAN, 8, TFS(&tfs_yes_no), 0x80,
+            NULL, HFILL }
         },
         { &hf_modbus_functioncode,
             { "Function Code", "modbus.func_code",
@@ -1824,7 +1887,7 @@ proto_register_modbus(void)
         },
         { &hf_modbus_lbytecnt,
             { "Byte Count (16-bit)", "modbus.byte_cnt_16",
-            FT_UINT8, BASE_DEC, NULL, 0x0,
+            FT_UINT16, BASE_DEC, NULL, 0x0,
             NULL, HFILL }
         },
         { &hf_modbus_exceptioncode,
@@ -2048,7 +2111,7 @@ proto_register_modbus(void)
         },
         { &hf_modbus_bitval,
             { "Bit Value", "modbus.bitval",
-            FT_BOOLEAN, 8, NULL, 0x01,
+            FT_BOOLEAN, BASE_NONE, NULL, 0x0,
             NULL, HFILL }
         },
         { &hf_modbus_regnum16,
@@ -2094,7 +2157,7 @@ proto_register_modbus(void)
         };
 
     /* Setup protocol subtree array */
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_mbtcp,
         &ett_mbrtu,
         &ett_modbus_hdr,
@@ -2130,12 +2193,14 @@ proto_register_modbus(void)
     /* Registering protocol to be called by another dissector */
     modbus_handle = register_dissector("modbus", dissect_modbus, proto_modbus);
     mbtcp_handle = register_dissector("mbtcp", dissect_mbtcp, proto_mbtcp);
+    mbtls_handle = register_dissector("mbtls", dissect_mbtls, proto_mbtcp);
     mbrtu_handle = register_dissector("mbrtu", dissect_mbrtu, proto_mbrtu);
     mbudp_handle = register_dissector("mbudp", dissect_mbudp, proto_mbudp);
 
     /* Registering subdissectors table */
-    modbus_data_dissector_table = register_dissector_table("modbus.data", "Modbus Data", proto_modbus, FT_STRING, BASE_NONE);
-    modbus_dissector_table = register_dissector_table("mbtcp.prot_id", "Modbus/TCP protocol identifier", proto_mbtcp, FT_UINT16, BASE_DEC);
+    modbus_func_code_dissector_table = register_dissector_table("modbus.func_code", "Modbus Function Code", proto_modbus, FT_UINT8, BASE_DEC);
+    modbus_data_dissector_table = register_dissector_table("modbus.data", "Modbus Data", proto_modbus, FT_STRING, STRING_CASE_SENSITIVE);
+    /* modbus_dissector_table = */ register_dissector_table("mbtcp.prot_id", "Modbus/TCP protocol identifier", proto_mbtcp, FT_UINT16, BASE_DEC);
 
     /* Required function calls to register the header fields and subtrees used */
     proto_register_field_array(proto_mbtcp, mbtcp_hf, array_length(mbtcp_hf));
@@ -2155,19 +2220,19 @@ proto_register_modbus(void)
     mbrtu_module = prefs_register_protocol(proto_mbrtu, apply_mbrtu_prefs);
     modbus_module = prefs_register_protocol(proto_modbus, NULL);
 
-    /* Modbus RTU Preference - Desegment, defaults to TRUE for TCP desegmentation */
+    /* Modbus RTU Preference - Desegment, defaults to true for TCP desegmentation */
     prefs_register_bool_preference(mbtcp_module, "desegment",
                                   "Desegment all Modbus RTU packets spanning multiple TCP segments",
                                   "Whether the Modbus RTU dissector should desegment all messages spanning multiple TCP segments",
                                   &mbtcp_desegment);
 
-    /* Modbus RTU Preference - Desegment, defaults to TRUE for TCP desegmentation */
+    /* Modbus RTU Preference - Desegment, defaults to true for TCP desegmentation */
     prefs_register_bool_preference(mbrtu_module, "desegment",
                                   "Desegment all Modbus RTU packets spanning multiple TCP segments",
                                   "Whether the Modbus RTU dissector should desegment all messages spanning multiple TCP segments",
                                   &mbrtu_desegment);
 
-    /* Modbus RTU Preference - CRC verification, defaults to FALSE (no verification)*/
+    /* Modbus RTU Preference - CRC verification, defaults to false (no verification)*/
     prefs_register_bool_preference(mbrtu_module, "crc_verification",
                                   "Validate CRC",
                                   "Whether to validate the CRC",
@@ -2179,7 +2244,7 @@ proto_register_modbus(void)
                                     "Register Format",
                                     &global_mbus_register_format,
                                     mbus_register_format,
-                                    FALSE);
+                                    false);
 
     /* Obsolete Preferences */
     prefs_register_obsolete_preference(mbtcp_module, "mbus_register_addr_type");
@@ -2199,20 +2264,23 @@ proto_reg_handoff_mbtcp(void)
 {
     dissector_add_uint_with_preference("tcp.port", PORT_MBTCP, mbtcp_handle);
     dissector_add_uint_with_preference("udp.port", PORT_MBTCP, mbudp_handle);
+    dissector_add_uint_with_preference("tls.port", PORT_MBTLS, mbtls_handle);
     apply_mbtcp_prefs();
 
     dissector_add_uint("mbtcp.prot_id", MODBUS_PROTOCOL_ID, modbus_handle);
 
+    ssl_dissector_add(PORT_MBTLS, mbtls_handle);
 }
 
 void
 proto_reg_handoff_mbrtu(void)
 {
     dissector_handle_t mbrtu_udp_handle = create_dissector_handle(dissect_mbrtu_udp, proto_mbrtu);
+    dissector_handle_t mbrtu_tcp_handle = create_dissector_handle(dissect_mbrtu_tcp, proto_mbrtu);
 
     /* Make sure to use Modbus RTU Preferences field to determine default TCP port */
     dissector_add_for_decode_as_with_preference("udp.port", mbrtu_udp_handle);
-    dissector_add_for_decode_as_with_preference("tcp.port", mbrtu_handle);
+    dissector_add_for_decode_as_with_preference("tcp.port", mbrtu_tcp_handle);
     apply_mbrtu_prefs();
 
     dissector_add_uint("mbtcp.prot_id", MODBUS_PROTOCOL_ID, modbus_handle);

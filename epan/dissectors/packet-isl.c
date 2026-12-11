@@ -14,10 +14,11 @@
 #include <epan/exceptions.h>
 #include <epan/show_exception.h>
 #include <epan/capture_dissectors.h>
+#include <epan/tfs.h>
+#include <wsutil/array.h>
 
 #include "packet-isl.h"
 #include "packet-eth.h"
-#include "packet-tr.h"
 
 void proto_register_isl(void);
 void proto_reg_handoff_isl(void);
@@ -33,33 +34,33 @@ void proto_reg_handoff_isl(void);
  *
  * for information on ISL.
  */
-static int proto_isl = -1;
-static int hf_isl_dst = -1;
-static int hf_isl_type = -1;
-static int hf_isl_user_eth = -1;
-static int hf_isl_user = -1;
-static int hf_isl_src = -1;
-static int hf_isl_addr = -1;
-static int hf_isl_len = -1;
-static int hf_isl_hsa = -1;
-static int hf_isl_dsap = -1;
-static int hf_isl_ssap = -1;
-static int hf_isl_control = -1;
-static int hf_isl_vlan_id = -1;
-static int hf_isl_bpdu = -1;
-static int hf_isl_index = -1;
-static int hf_isl_reserved = -1;
-/* static int hf_isl_crc = -1; */
-static int hf_isl_src_vlan_id = -1;
-static int hf_isl_explorer = -1;
-static int hf_isl_dst_route_descriptor = -1;
-static int hf_isl_src_route_descriptor = -1;
-static int hf_isl_fcs_not_incl = -1;
-static int hf_isl_esize = -1;
-static int hf_isl_trailer = -1;
+static int proto_isl;
+static int hf_isl_dst;
+static int hf_isl_type;
+static int hf_isl_user_eth;
+static int hf_isl_user;
+static int hf_isl_src;
+static int hf_isl_addr;
+static int hf_isl_len;
+static int hf_isl_hsa;
+static int hf_isl_dsap;
+static int hf_isl_ssap;
+static int hf_isl_control;
+static int hf_isl_vlan_id;
+static int hf_isl_bpdu;
+static int hf_isl_index;
+static int hf_isl_reserved;
+/* static int hf_isl_crc; */
+static int hf_isl_src_vlan_id;
+static int hf_isl_explorer;
+static int hf_isl_dst_route_descriptor;
+static int hf_isl_src_route_descriptor;
+static int hf_isl_fcs_not_incl;
+static int hf_isl_esize;
+static int hf_isl_trailer;
 
-static gint ett_isl = -1;
-static gint ett_isl_dst = -1;
+static int ett_isl;
+static int ett_isl_dst;
 
 #define ISL_HEADER_SIZE 26
 
@@ -79,13 +80,13 @@ static dissector_handle_t tr_handle;
 static capture_dissector_handle_t eth_cap_handle;
 static capture_dissector_handle_t tr_cap_handle;
 
-static gboolean
-capture_isl(const guchar *pd, int offset, int len, capture_packet_info_t *cpinfo, const union wtap_pseudo_header *pseudo_header _U_)
+static bool
+capture_isl(const unsigned char *pd, int offset, int len, capture_packet_info_t *cpinfo, const union wtap_pseudo_header *pseudo_header _U_)
 {
-  guint8 type;
+  uint8_t type;
 
   if (!BYTES_ARE_IN_FRAME(offset, len, ISL_HEADER_SIZE))
-    return FALSE;
+    return false;
 
   type = (pd[offset+5] >> 4)&0x0F;
 
@@ -98,10 +99,9 @@ capture_isl(const guchar *pd, int offset, int len, capture_packet_info_t *cpinfo
   case TYPE_TR:
     offset += 14+17;    /* skip the header */
     return call_capture_dissector(tr_cap_handle, pd, offset, len, cpinfo, pseudo_header);
-    break;
   }
 
-  return FALSE;
+  return false;
 }
 
 static const value_string type_vals[] = {
@@ -131,9 +131,8 @@ dissect_isl(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int fcs_len)
   proto_tree *volatile fh_tree = NULL;
   proto_tree *dst_tree;
   proto_item *ti, *hidden_item;
-  volatile guint8 type;
-  volatile guint16 length;
-  gint captured_length;
+  volatile uint8_t type;
+  volatile uint16_t length;
   tvbuff_t *volatile payload_tvb = NULL;
   tvbuff_t *volatile next_tvb;
   tvbuff_t *volatile trailer_tvb = NULL;
@@ -142,7 +141,7 @@ dissect_isl(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int fcs_len)
   col_set_str(pinfo->cinfo, COL_PROTOCOL, "ISL");
   col_clear(pinfo->cinfo, COL_INFO);
 
-  type = (tvb_get_guint8(tvb, 5) >> 4)&0x0F;
+  type = (tvb_get_uint8(tvb, 5) >> 4)&0x0F;
 
   if (tree) {
     ti = proto_tree_add_protocol_format(tree, proto_isl, tvb, 0, ISL_HEADER_SIZE,
@@ -180,29 +179,19 @@ dissect_isl(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int fcs_len)
        treat it similarly, by constructing a tvbuff containing only
        the data specified by the length field. */
 
+    payload_tvb = tvb_new_subset_length(tvb, 14, length);
     TRY {
-      payload_tvb = tvb_new_subset_length(tvb, 14, length);
       trailer_tvb = tvb_new_subset_remaining(tvb, 14 + length);
     }
     CATCH_BOUNDS_ERRORS {
-      /* Either:
+      /* This can only happen if the packet has less than "length" bytes worth
+         of captured data left in it, so the offset 14 + length is out of
+         bounds. (If there are exactly "length" bytes left, it will return a
+         zero-length tvbuff, not an exception. XXX - Maybe a NULL trailer_tvb
+         is better in that case?)
 
-          the packet doesn't have "length" bytes worth of
-          captured data left in it - or it may not even have
-          "length" bytes worth of data in it, period -
-          so the "tvb_new_subset_length_caplen()" creating "payload_tvb"
-          threw an exception
-
-         or
-
-          the packet has exactly "length" bytes worth of
-          captured data left in it, so the "tvb_new_subset_remaining()"
-          creating "trailer_tvb" threw an exception.
-
-         In either case, this means that all the data in the frame
-         is within the length value, so we give all the data to the
-         next protocol and have no trailer. */
-      payload_tvb = tvb_new_subset_length_caplen(tvb, 14, -1, length);
+         This means that all the data in the frame is within the length value,
+         so we give all the data to the next protocol and have no trailer. */
       trailer_tvb = NULL;
     }
     ENDTRY;
@@ -244,14 +233,7 @@ dissect_isl(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int fcs_len)
          dissecting what's left as an Ethernet frame. */
       length -= 12;
 
-      /* Trim the captured length. */
-      captured_length = tvb_captured_length_remaining(payload_tvb, 12);
-
-      /* Make sure it's not bigger than the actual length. */
-      if (captured_length > length)
-        captured_length = length;
-
-      next_tvb = tvb_new_subset_length_caplen(payload_tvb, 12, captured_length, length);
+      next_tvb = tvb_new_subset_length(payload_tvb, 12, length);
 
       /* Dissect the payload as an Ethernet frame.
 
@@ -281,7 +263,7 @@ dissect_isl(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int fcs_len)
 
       /* Now add the Ethernet trailer and FCS.
          XXX - do this only if we're encapsulated in Ethernet? */
-      add_ethernet_trailer(pinfo, tree, fh_tree, hf_isl_trailer, tvb, trailer_tvb, fcs_len);
+      add_ethernet_trailer(pinfo, tree, fh_tree, hf_isl_trailer, tvb, trailer_tvb, fcs_len, 14);
     }
     break;
 
@@ -375,7 +357,7 @@ proto_register_isl(void)
         FT_UINT16, BASE_HEX, NULL, 0x0,
         "Route descriptor to be used for source learning", HFILL }},
     { &hf_isl_fcs_not_incl,
-      { "FCS Not Included",   "isl.fcs_not_incl", FT_BOOLEAN, 9,
+      { "FCS Not Included",   "isl.fcs_not_incl", FT_BOOLEAN, 8,
         NULL, 0x40, NULL, HFILL }},
     { &hf_isl_esize,
       { "Esize",      "isl.esize", FT_UINT8, BASE_DEC, NULL,
@@ -384,7 +366,7 @@ proto_register_isl(void)
       { "Trailer",    "isl.trailer", FT_BYTES, BASE_NONE, NULL, 0x0,
         "Ethernet Trailer or Checksum", HFILL }},
   };
-  static gint *ett[] = {
+  static int *ett[] = {
     &ett_isl,
     &ett_isl_dst,
   };

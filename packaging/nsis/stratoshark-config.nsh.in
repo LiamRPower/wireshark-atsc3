@@ -1,0 +1,20 @@
+# ============================================================================
+# NSIS configuration definitions. Generated from wireshark-config.nsh.in.
+# ============================================================================
+
+# Do not prefix comments with ";". They will be removed by CMake.
+
+# MUST match "<Package ... Name=" in wix/Stratoshark.wxs.
+#define PROGRAM_NAME "@STRATOSHARK_NAME@"
+#define TOP_SRC_DIR "@TOP_SRC_DIR@"
+#define WIRESHARK_TARGET_PLATFORM @WIRESHARK_TARGET_PLATFORM@
+#define VERSION @STRATOSHARK_VERSION@
+#define PRODUCT_VERSION @STRATOSHARK_PRODUCT_VERSION@
+#define VCREDIST_DIR "@VCREDIST_DIR@"
+#define VCREDIST_EXE "@VCREDIST_EXE@"
+
+# Optional components
+
+#cmakedefine LIBSSH_FOUND
+
+#cmakedefine ENABLE_SIGNED_NSIS

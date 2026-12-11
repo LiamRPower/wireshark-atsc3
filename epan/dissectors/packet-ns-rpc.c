@@ -16,14 +16,14 @@
 void proto_register_ns_rpc(void);
 void proto_reg_handoff_ns_rpc(void);
 
-static int proto_ns_rpc = -1;
-static gint ett_nsrpc = -1;
+static int proto_ns_rpc;
+static int ett_nsrpc;
 
-static int hf_nsrpc_dlen = -1;
-static int hf_nsrpc_cmd = -1;
-static int hf_nsrpc_errcode = -1;
+static int hf_nsrpc_dlen;
+static int hf_nsrpc_cmd;
+static int hf_nsrpc_errcode;
 
-static int hf_ns_remoteIOCTL = -1;
+static int hf_ns_remoteIOCTL;
 
 
 static const value_string ns_rpc_cmd_vals[] = {
@@ -1115,9 +1115,9 @@ static value_string_ext ns_rpc_rioctl_vals_ext = VALUE_STRING_EXT_INIT(ns_rpc_ri
 static int
 dissect_ns_rpc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-	guint16 rpc_errcode;
-	guint32 datalen, rpc_cmd, remote_ioctl;
-	int offset = 0;
+	uint16_t rpc_errcode;
+	uint32_t datalen, rpc_cmd, remote_ioctl;
+	unsigned offset = 0;
 	proto_item *ti;
 	proto_tree *ns_rpc_tree;
 
@@ -1133,12 +1133,12 @@ dissect_ns_rpc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _
 	offset += 2;
 	if (rpc_cmd & 0x80)
 	{
-		col_add_fstr(pinfo->cinfo, COL_INFO, "Resp: %s", val_to_str((rpc_cmd&(~0x80)), ns_rpc_cmd_vals, "0x%02X"));
+		col_add_fstr(pinfo->cinfo, COL_INFO, "Resp: %s", val_to_str(pinfo->pool, (rpc_cmd&(~0x80)), ns_rpc_cmd_vals, "0x%02X"));
 		proto_tree_add_item(ns_rpc_tree, hf_nsrpc_errcode, tvb, offset, 2, ENC_LITTLE_ENDIAN);
 	}
 	else
 	{
-		col_add_fstr(pinfo->cinfo, COL_INFO, "Req: %s", val_to_str(rpc_cmd, ns_rpc_cmd_vals, "0x%02X"));
+		col_add_fstr(pinfo->cinfo, COL_INFO, "Req: %s", val_to_str(pinfo->pool, rpc_cmd, ns_rpc_cmd_vals, "0x%02X"));
 	}
 	rpc_errcode = tvb_get_letohs(tvb, offset);
 	offset += 2;
@@ -1147,31 +1147,31 @@ dissect_ns_rpc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _
 	if ((rpc_cmd&(~0x80)) == 0x02) /* remote ioctl */
 	{
 		proto_tree_add_item_ret_uint(ns_rpc_tree, hf_ns_remoteIOCTL, tvb, offset, 4, ENC_LITTLE_ENDIAN, &remote_ioctl);
-		col_append_fstr(pinfo->cinfo, COL_INFO, ": %s", val_to_str_ext(remote_ioctl, &ns_rpc_rioctl_vals_ext, "0x%04X"));
+		col_append_fstr(pinfo->cinfo, COL_INFO, ": %s", val_to_str_ext(pinfo->pool, remote_ioctl, &ns_rpc_rioctl_vals_ext, "0x%04X"));
 	}
 
 	if (rpc_cmd & 0x80) /* Is this a command response */
 	{
 		if ((rpc_cmd&(~0x80)) == 0x02) /* remote ioctl */
-			col_append_fstr(pinfo->cinfo, COL_INFO, "; ErrCode: %s", val_to_str(tvb_get_letohl(tvb, (offset+12)), ns_rpc_errcode_vals, "0x%04X"));
+			col_append_fstr(pinfo->cinfo, COL_INFO, "; ErrCode: %s", val_to_str(pinfo->pool, tvb_get_letohl(tvb, (offset+12)), ns_rpc_errcode_vals, "0x%04X"));
 		else
-			col_append_fstr(pinfo->cinfo, COL_INFO, "; Status: %s", val_to_str(rpc_errcode, ns_rpc_errcode_vals, "0x%04X"));
+			col_append_fstr(pinfo->cinfo, COL_INFO, "; Status: %s", val_to_str(pinfo->pool, rpc_errcode, ns_rpc_errcode_vals, "0x%04X"));
 	}
 
 	return tvb_captured_length(tvb);
 }
 
-static gboolean
+static bool
 dissect_ns_rpc_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
 {
-	static const guint8 ns_rpc_sig[2] = { 0xA5, 0xA5 };
+	static const uint8_t ns_rpc_sig[2] = { 0xA5, 0xA5 };
 
 	/* Check the signature */
 	if (tvb_memeql(tvb, 4, ns_rpc_sig, sizeof ns_rpc_sig) != 0)
-		return FALSE;
+		return false;
 
 	dissect_ns_rpc(tvb, pinfo, tree, data);
-	return TRUE;
+	return true;
 }
 
 void
@@ -1195,7 +1195,7 @@ proto_register_ns_rpc(void)
 			NULL, HFILL }},
 	};
 
-	static gint *ett[] = {
+	static int *ett[] = {
 		&ett_nsrpc,
 	};
 
@@ -1210,7 +1210,7 @@ proto_register_ns_rpc(void)
 void proto_reg_handoff_ns_rpc(void)
 {
 	/* Heuristic not strong enough to be enabled by default */
-	heur_dissector_add("tcp", dissect_ns_rpc_heur, "netscaler-nsrpc", "nsrpc", proto_ns_rpc, HEURISTIC_DISABLE);
+	heur_dissector_add("tcp", dissect_ns_rpc_heur, "NSRPC over TCP", "nsrpc", proto_ns_rpc, HEURISTIC_DISABLE);
 }
 
 /*

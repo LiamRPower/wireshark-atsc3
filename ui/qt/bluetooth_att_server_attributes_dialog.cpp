@@ -11,15 +11,17 @@
 #include <ui_bluetooth_att_server_attributes_dialog.h>
 
 #include <ui/qt/utils/color_utils.h>
+#include <ui/qt/utils/theme_manager.h>
 
 #include "epan/epan.h"
 #include "epan/to_str.h"
 #include "epan/epan_dissect.h"
-#include "epan/prefs.h"
 #include "epan/dissectors/packet-bluetooth.h"
 #include "epan/dissectors/packet-btatt.h"
 
 #include "ui/simple_dialog.h"
+
+#include "main_application.h"
 
 #include "ui/qt/widgets/wireshark_file_dialog.h"
 
@@ -33,12 +35,12 @@ static const int column_number_uuid = 1;
 static const int column_number_uuid_name = 2;
 
 static tap_packet_status
-btatt_handle_tap_packet(void *tapinfo_ptr, packet_info *pinfo, epan_dissect_t *edt, const void* data)
+btatt_handle_tap_packet(void *tapinfo_ptr, packet_info *pinfo, epan_dissect_t *edt, const void* data, tap_flags_t flags)
 {
     tapinfo_t *tapinfo = (tapinfo_t *) tapinfo_ptr;
 
     if (tapinfo->tap_packet)
-        tapinfo->tap_packet(tapinfo, pinfo, edt, data);
+        tapinfo->tap_packet(tapinfo, pinfo, edt, data, flags);
 
     return TAP_PACKET_REDRAW;
 }
@@ -52,21 +54,47 @@ btatt_handle_tap_reset(void *tapinfo_ptr)
         tapinfo->tap_reset(tapinfo);
 }
 
+static QTreeWidgetItem *
+item_with_handle_get(QTreeWidget *tableTree, uint16_t handle)
+{
+    QTreeWidgetItemIterator i_item(tableTree);
+
+    while (*i_item) {
+        QTreeWidgetItem *item = static_cast<QTreeWidgetItem*>(*i_item);
+
+        if (item->data(1, Qt::UserRole).value<uint32_t>() == handle) {
+            return item;
+        }
+
+        ++i_item;
+    }
+
+    return NULL;
+}
+
 BluetoothAttServerAttributesDialog::BluetoothAttServerAttributesDialog(QWidget &parent, CaptureFile &cf) :
     WiresharkDialog(parent, cf),
     ui(new Ui::BluetoothAttServerAttributesDialog)
 {
     ui->setupUi(this);
+    ui->buttonBox->button(QDialogButtonBox::Help)->setFocusPolicy(Qt::NoFocus);
     loadGeometry(parent.width() * 4 / 5, parent.height() * 2 / 3);
 
-    connect(ui->tableTreeWidget, SIGNAL(customContextMenuRequested(const QPoint &)), this, SLOT(tableContextMenu(const QPoint &)));
-    connect(ui->interfaceComboBox, SIGNAL(currentIndexChanged(int)), this, SLOT(interfaceCurrentIndexChanged(int)));
-    connect(ui->deviceComboBox, SIGNAL(currentIndexChanged(int)), this, SLOT(deviceCurrentIndexChanged(int)));
-    connect(ui->removeDuplicatesCheckBox, SIGNAL(stateChanged(int)), this, SLOT(removeDuplicatesStateChanged(int)));
+    connect(ui->tableTreeWidget, &QTreeWidget::customContextMenuRequested, this, &BluetoothAttServerAttributesDialog::tableContextMenu);
+    connect(ui->interfaceComboBox, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &BluetoothAttServerAttributesDialog::interfaceCurrentIndexChanged);
+    connect(ui->deviceComboBox, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &BluetoothAttServerAttributesDialog::deviceCurrentIndexChanged);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    connect(ui->removeDuplicatesCheckBox, &QCheckBox::checkStateChanged, this, &BluetoothAttServerAttributesDialog::removeDuplicatesStateChanged);
+#else
+    connect(ui->removeDuplicatesCheckBox, &QCheckBox::stateChanged, this, &BluetoothAttServerAttributesDialog::removeDuplicatesStateChanged);
+#endif
 
     ui->tableTreeWidget->sortByColumn(column_number_handle, Qt::AscendingOrder);
 
-    ui->tableTreeWidget->setStyleSheet("QTreeView::item:hover{background-color:lightyellow; color:black;}");
+    ui->tableTreeWidget->setStyleSheet(ColorUtils::itemHoverStyleSheet(QStringLiteral("QTreeView")));
+    connect(ThemeManager::instance(), &ThemeManager::themeChanged, this, [this]() {
+        ui->tableTreeWidget->setStyleSheet(ColorUtils::itemHoverStyleSheet(QStringLiteral("QTreeView")));
+    });
 
     context_menu_.addActions(QList<QAction *>() << ui->actionMark_Unmark_Cell);
     context_menu_.addActions(QList<QAction *>() << ui->actionMark_Unmark_Row);
@@ -96,13 +124,13 @@ BluetoothAttServerAttributesDialog::~BluetoothAttServerAttributesDialog()
 }
 
 
-void BluetoothAttServerAttributesDialog::captureFileClosing()
+void BluetoothAttServerAttributesDialog::captureFileClosed()
 {
-    ui->interfaceComboBox->setEnabled(FALSE);
-    ui->deviceComboBox->setEnabled(FALSE);
-    ui->removeDuplicatesCheckBox->setEnabled(FALSE);
+    ui->interfaceComboBox->setEnabled(false);
+    ui->deviceComboBox->setEnabled(false);
+    ui->removeDuplicatesCheckBox->setEnabled(false);
 
-    WiresharkDialog::captureFileClosing();
+    WiresharkDialog::captureFileClosed();
 }
 
 
@@ -127,7 +155,7 @@ void BluetoothAttServerAttributesDialog::keyPressEvent(QKeyEvent *event)
 {
 /* NOTE: Do nothing*, but in real it "takes focus" from button_box so allow user
  * to use Enter button to jump to frame from tree widget */
-/* * - reimplement shortcuts from contex menu */
+/* * - reimplement shortcuts from context menu */
 
    if (event->modifiers() & Qt::ControlModifier && event->key()== Qt::Key_M)
         on_actionMark_Unmark_Row_triggered();
@@ -136,7 +164,7 @@ void BluetoothAttServerAttributesDialog::keyPressEvent(QKeyEvent *event)
 
 void BluetoothAttServerAttributesDialog::tableContextMenu(const QPoint &pos)
 {
-    context_menu_.exec(ui->tableTreeWidget->viewport()->mapToGlobal(pos));
+    context_menu_.popup(ui->tableTreeWidget->viewport()->mapToGlobal(pos));
 }
 
 
@@ -149,12 +177,12 @@ void BluetoothAttServerAttributesDialog::on_actionMark_Unmark_Cell_triggered()
     QBrush fg;
     QBrush bg;
 
-    if (current_item->background(ui->tableTreeWidget->currentColumn()) == QBrush(ColorUtils::fromColorT(&prefs.gui_marked_bg))) {
+    if (current_item->background(ui->tableTreeWidget->currentColumn()) == QBrush(ThemeManager::instance()->color(ThemeManager::PacketsMarked))) {
         fg = QBrush();
         bg = QBrush();
     } else {
-        fg = QBrush(ColorUtils::fromColorT(&prefs.gui_marked_fg));
-        bg = QBrush(ColorUtils::fromColorT(&prefs.gui_marked_bg));
+        fg = QBrush(ThemeManager::instance()->color(ThemeManager::PacketsMarkedText));
+        bg = QBrush(ThemeManager::instance()->color(ThemeManager::PacketsMarked));
     }
 
     current_item->setForeground(ui->tableTreeWidget->currentColumn(), fg);
@@ -170,19 +198,19 @@ void BluetoothAttServerAttributesDialog::on_actionMark_Unmark_Row_triggered()
 
     QBrush fg;
     QBrush bg;
-    bool   is_marked = TRUE;
+    bool   is_marked = true;
 
     for (int i = 0; i < ui->tableTreeWidget->columnCount(); i += 1) {
-        if (current_item->background(i) != QBrush(ColorUtils::fromColorT(&prefs.gui_marked_bg)))
-            is_marked = FALSE;
+        if (current_item->background(i) != QBrush(ThemeManager::instance()->color(ThemeManager::PacketsMarked)))
+            is_marked = false;
     }
 
     if (is_marked) {
         fg = QBrush();
         bg = QBrush();
     } else {
-        fg = QBrush(ColorUtils::fromColorT(&prefs.gui_marked_fg));
-        bg = QBrush(ColorUtils::fromColorT(&prefs.gui_marked_bg));
+        fg = QBrush(ThemeManager::instance()->color(ThemeManager::PacketsMarkedText));
+        bg = QBrush(ThemeManager::instance()->color(ThemeManager::PacketsMarked));
     }
 
     for (int i = 0; i < ui->tableTreeWidget->columnCount(); i += 1) {
@@ -217,7 +245,7 @@ void BluetoothAttServerAttributesDialog::on_actionCopy_Rows_triggered()
     items =  ui->tableTreeWidget->selectedItems();
 
     for (i_item = items.begin(); i_item != items.end(); ++i_item) {
-        copy += QString("%1  %2  %3\n")
+        copy += QStringLiteral("%1  %2  %3\n")
                 .arg((*i_item)->text(column_number_handle), -6)
                 .arg((*i_item)->text(column_number_uuid), -32)
                 .arg((*i_item)->text(column_number_uuid_name));
@@ -237,7 +265,7 @@ void BluetoothAttServerAttributesDialog::tapReset(void *tapinfo_ptr)
 }
 
 
-tap_packet_status BluetoothAttServerAttributesDialog::tapPacket(void *tapinfo_ptr, packet_info *pinfo, epan_dissect_t *, const void *data)
+tap_packet_status BluetoothAttServerAttributesDialog::tapPacket(void *tapinfo_ptr, packet_info *pinfo, epan_dissect_t *, const void *data, tap_flags_t)
 {
     tapinfo_t                           *tapinfo     = static_cast<tapinfo_t *>(tapinfo_ptr);
     BluetoothAttServerAttributesDialog  *dialog      = static_cast<BluetoothAttServerAttributesDialog *>(tapinfo->ui);
@@ -245,7 +273,7 @@ tap_packet_status BluetoothAttServerAttributesDialog::tapPacket(void *tapinfo_pt
     QString                              handle;
     QString                              uuid;
     QString                              uuid_name;
-    gchar                               *addr = NULL;
+    char                                *addr = NULL;
 
     if (dialog->file_closed_)
         return TAP_PACKET_DONT_REDRAW;
@@ -254,11 +282,12 @@ tap_packet_status BluetoothAttServerAttributesDialog::tapPacket(void *tapinfo_pt
         return TAP_PACKET_DONT_REDRAW;
 
     if (pinfo->rec->presence_flags & WTAP_HAS_INTERFACE_ID) {
-        gchar       *interface;
+        char        *interface;
         const char  *interface_name;
 
-        interface_name = epan_get_interface_name(pinfo->epan, pinfo->rec->rec_header.packet_header.interface_id);
-        interface = wmem_strdup_printf(wmem_packet_scope(), "%u: %s", pinfo->rec->rec_header.packet_header.interface_id, interface_name);
+        unsigned     section_number = pinfo->rec->presence_flags & WTAP_HAS_SECTION_NUMBER ? pinfo->rec->section_number : 0;
+        interface_name = epan_get_interface_name(pinfo->epan, pinfo->rec->rec_header.packet_header.interface_id, section_number);
+        interface = wmem_strdup_printf(pinfo->pool, "%u: %s", pinfo->rec->rec_header.packet_header.interface_id, interface_name);
 
         if (dialog->ui->interfaceComboBox->findText(interface) == -1)
             dialog->ui->interfaceComboBox->addItem(interface);
@@ -270,7 +299,7 @@ tap_packet_status BluetoothAttServerAttributesDialog::tapPacket(void *tapinfo_pt
     }
 
     if (pinfo->p2p_dir == P2P_DIR_SENT || pinfo->p2p_dir == P2P_DIR_RECV)
-        addr = address_to_str(wmem_packet_scope(), &pinfo->src);
+        addr = address_to_str(pinfo->pool, &pinfo->src);
 
     if (addr && dialog->ui->deviceComboBox->findText(addr) == -1) {
         dialog->ui->deviceComboBox->addItem(addr);
@@ -281,29 +310,53 @@ tap_packet_status BluetoothAttServerAttributesDialog::tapPacket(void *tapinfo_pt
             return TAP_PACKET_REDRAW;
     }
 
-    handle = QString("0x%1").arg(tap_handles->handle, 4, 16, QChar('0'));
-    uuid = QString(print_numeric_uuid(&tap_handles->uuid));
-    uuid_name = QString(print_uuid(&tap_handles->uuid));
+    handle = QStringLiteral("0x%1").arg(tap_handles->handle, 4, 16, QChar('0'));
+    uuid = QString(tap_handles->numeric_uuid_str);
+    uuid_name = QString(tap_handles->uuid_str);
 
     if (dialog->ui->removeDuplicatesCheckBox->checkState() == Qt::Checked) {
-        QTreeWidgetItemIterator i_item(dialog->ui->tableTreeWidget);
+        QTreeWidgetItem *item = item_with_handle_get(dialog->ui->tableTreeWidget,
+                                                     tap_handles->handle);
 
-        while (*i_item) {
-            QTreeWidgetItem *item = static_cast<QTreeWidgetItem*>(*i_item);
-
+        if (item) {
             if (item->text(column_number_handle) == handle &&
                     item->text(column_number_uuid) == uuid &&
                     item->text(column_number_uuid_name) == uuid_name)
                 return TAP_PACKET_REDRAW;
-            ++i_item;
         }
     }
 
-    QTreeWidgetItem *item = new QTreeWidgetItem(dialog->ui->tableTreeWidget);
-    item->setText(column_number_handle, handle);
-    item->setText(column_number_uuid, uuid);
-    item->setText(column_number_uuid_name,  uuid_name);
-    item->setData(0, Qt::UserRole, QVariant::fromValue(pinfo->num));
+    QTreeWidgetItem *parent = NULL;
+
+    if (tap_handles->attribute_type == ATTRIBUTE_TYPE_SERVICE) {
+        /* Service declarations are the top level items */
+        parent = dialog->ui->tableTreeWidget->invisibleRootItem();
+    } else if ((tap_handles->uuid.bt_uuid == UUID_GATT_INCLUDE_DECLARATION) ||
+               (tap_handles->uuid.bt_uuid == UUID_GATT_CHARACTERISTIC_DECLARATION)) {
+        /* Characteristic and include declarations are part of services. */
+        parent = item_with_handle_get(dialog->ui->tableTreeWidget,
+                                      tap_handles->service_handle);
+    } else {
+        /* Each characteristic may have several attributes. */
+        parent = item_with_handle_get(dialog->ui->tableTreeWidget,
+                                      tap_handles->char_decl_handle);
+    }
+
+    if (parent) {
+        QTreeWidgetItem *item = new QTreeWidgetItem(parent);
+
+        item->setText(column_number_handle, handle);
+        item->setText(column_number_uuid, uuid);
+        item->setText(column_number_uuid_name,  uuid_name);
+        item->setData(0, Qt::UserRole, QVariant::fromValue(pinfo->num));
+        item->setData(1, Qt::UserRole, QVariant::fromValue(tap_handles->handle));
+
+        parent->setExpanded(true);
+    } else {
+        /* Do not insert items without a known parent into the tree.
+         * The parent will likely be found later.
+         */
+    }
 
     for (int i = 0; i < dialog->ui->tableTreeWidget->columnCount(); i++) {
         dialog->ui->tableTreeWidget->resizeColumnToContents(i);
@@ -323,8 +376,11 @@ void BluetoothAttServerAttributesDialog::deviceCurrentIndexChanged(int)
     cap_file_.retapPackets();
 }
 
-
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+void BluetoothAttServerAttributesDialog::removeDuplicatesStateChanged(Qt::CheckState)
+#else
 void BluetoothAttServerAttributesDialog::removeDuplicatesStateChanged(int)
+#endif
 {
     cap_file_.retapPackets();
 }
@@ -336,7 +392,7 @@ void BluetoothAttServerAttributesDialog::on_tableTreeWidget_itemActivated(QTreeW
     if (file_closed_)
         return;
 
-    guint32 frame_number = item->data(0, Qt::UserRole).value<guint32>();
+    uint32_t frame_number = item->data(0, Qt::UserRole).value<uint32_t>();
 
     emit goToPacket(frame_number);
 }
@@ -348,14 +404,14 @@ void BluetoothAttServerAttributesDialog::on_actionCopy_All_triggered()
     QString                 copy;
     QTreeWidgetItemIterator i_item(ui->tableTreeWidget);
 
-    copy = QString("%1  %2  %3\n")
+    copy = QStringLiteral("%1  %2  %3\n")
             .arg(ui->tableTreeWidget->headerItem()->text(column_number_handle), -6)
             .arg(ui->tableTreeWidget->headerItem()->text(column_number_uuid), -32)
             .arg(ui->tableTreeWidget->headerItem()->text(column_number_uuid_name));
 
     while (*i_item) {
         QTreeWidgetItem *item = static_cast<QTreeWidgetItem*>(*i_item);
-        copy += QString("%1  %2  %3\n")
+        copy += QStringLiteral("%1  %2  %3\n")
                 .arg(item->text(column_number_handle), -6)
                 .arg(item->text(column_number_uuid), -32)
                 .arg(item->text(column_number_uuid_name));
@@ -384,15 +440,7 @@ void BluetoothAttServerAttributesDialog::on_buttonBox_clicked(QAbstractButton *)
 /*    if (button == foo_button_) */
 }
 
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */
+void BluetoothAttServerAttributesDialog::on_buttonBox_helpRequested()
+{
+    mainApp->helpTopicAction(HELP_BLUETOOTH_ATT_SERVER_ATTRIBUTES_DIALOG);
+}

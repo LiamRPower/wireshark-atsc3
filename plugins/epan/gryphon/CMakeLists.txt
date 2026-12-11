@@ -16,40 +16,7 @@ set(DISSECTOR_SRC
 	packet-gryphon.c
 )
 
-set(PLUGIN_FILES
-	plugin.c
-	${DISSECTOR_SRC}
-)
-
-set_source_files_properties(
-	${PLUGIN_FILES}
-	PROPERTIES
-	COMPILE_FLAGS "${WERROR_COMMON_FLAGS}"
-)
-
-include_directories(${CMAKE_CURRENT_SOURCE_DIR})
-
-register_plugin_files(plugin.c
-	plugin
-	${DISSECTOR_SRC}
-)
-
-add_plugin_library(gryphon epan)
-
-target_link_libraries(gryphon epan)
-
-install_plugin(gryphon epan)
-
-file(GLOB DISSECTOR_HEADERS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "*.h")
-CHECKAPI(
-	NAME
-	  gryphon
-	SWITCHES
-	  -g abort -g termoutput -build
-	SOURCES
-	  ${DISSECTOR_SRC}
-	  ${DISSECTOR_HEADERS}
-)
+add_wireshark_epan_plugin_library(gryphon)
 
 #
 # Editor modelines  -  https://www.wireshark.org/tools/modelines.html

@@ -6,11 +6,18 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
+/* See specification at
+ * https://www.usb.org/sites/default/files/hid1_11.pdf
+ * https://www.usb.org/sites/default/files/hut1_22.pdf
+ */
 
 #include "config.h"
 
 
 #include <epan/packet.h>
+#include <epan/expert.h>
+#include "wsutil/sign_ext.h"
+#include "wsutil/pint.h"
 #include "packet-usb.h"
 #include "packet-usb-hid.h"
 #include "packet-btsdp.h"
@@ -19,116 +26,149 @@
 void proto_register_usb_hid(void);
 void proto_reg_handoff_usb_hid(void);
 
+/* Dissector handles */
+static dissector_handle_t usb_hid_control_handle;
+static dissector_handle_t usb_hid_interrupt_handle;
+static dissector_handle_t usb_hid_descr_handle;
+
 /* protocols and header fields */
-static int proto_usb_hid = -1;
-static int hf_usb_hid_item_bSize = -1;
-static int hf_usb_hid_item_bType = -1;
-static int hf_usb_hid_mainitem_bTag = -1;
-static int hf_usb_hid_globalitem_bTag = -1;
-static int hf_usb_hid_localitem_bTag = -1;
-static int hf_usb_hid_longitem_bTag = -1;
-static int hf_usb_hid_item_bDataSize = -1;
-static int hf_usb_hid_item_bLongItemTag = -1;
-static int hf_usb_hid_item_unk_data = -1;
+static int proto_usb_hid;
+static int hf_usb_hid_item_bSize;
+static int hf_usb_hid_item_bType;
+static int hf_usb_hid_mainitem_bTag;
+static int hf_usb_hid_globalitem_bTag;
+static int hf_usb_hid_localitem_bTag;
+static int hf_usb_hid_longitem_bTag;
+static int hf_usb_hid_item_bDataSize;
+static int hf_usb_hid_item_bLongItemTag;
+static expert_field ei_usb_hid_collection_depth;
 
-static int hf_usb_hid_mainitem_bit0 = -1;
-static int hf_usb_hid_mainitem_bit1 = -1;
-static int hf_usb_hid_mainitem_bit2 = -1;
-static int hf_usb_hid_mainitem_bit3 = -1;
-static int hf_usb_hid_mainitem_bit4 = -1;
-static int hf_usb_hid_mainitem_bit5 = -1;
-static int hf_usb_hid_mainitem_bit6 = -1;
-static int hf_usb_hid_mainitem_bit7 = -1;
-static int hf_usb_hid_mainitem_bit7_input = -1;
-static int hf_usb_hid_mainitem_bit8 = -1;
-static int hf_usb_hid_mainitem_colltype = -1;
+static int hf_usb_hid_item_unk_data;
 
-static int hf_usb_hid_globalitem_usage = -1;
-static int hf_usb_hid_globalitem_log_min = -1;
-static int hf_usb_hid_globalitem_log_max = -1;
-static int hf_usb_hid_globalitem_phy_min = -1;
-static int hf_usb_hid_globalitem_phy_max = -1;
-static int hf_usb_hid_globalitem_unit_exp = -1;
-static int hf_usb_hid_globalitem_unit_sys = -1;
-static int hf_usb_hid_globalitem_unit_len = -1;
-static int hf_usb_hid_globalitem_unit_mass = -1;
-static int hf_usb_hid_globalitem_unit_time = -1;
-static int hf_usb_hid_globalitem_unit_temp = -1;
-static int hf_usb_hid_globalitem_unit_current = -1;
-static int hf_usb_hid_globalitem_unit_brightness = -1;
-static int hf_usb_hid_globalitem_report_size = -1;
-static int hf_usb_hid_globalitem_report_id = -1;
-static int hf_usb_hid_globalitem_report_count = -1;
-static int hf_usb_hid_globalitem_push = -1;
-static int hf_usb_hid_globalitem_pop = -1;
+static int hf_usb_hid_mainitem_bit0;
+static int hf_usb_hid_mainitem_bit1;
+static int hf_usb_hid_mainitem_bit2;
+static int hf_usb_hid_mainitem_bit3;
+static int hf_usb_hid_mainitem_bit4;
+static int hf_usb_hid_mainitem_bit5;
+static int hf_usb_hid_mainitem_bit6;
+static int hf_usb_hid_mainitem_bit7;
+static int hf_usb_hid_mainitem_bit7_input;
+static int hf_usb_hid_mainitem_bit8;
+static int hf_usb_hid_mainitem_colltype;
 
-static int hf_usb_hid_localitem_usage = -1;
-static int hf_usb_hid_localitem_usage_min = -1;
-/* static int hf_usb_hid_localitem_usage_max = -1; */
-static int hf_usb_hid_localitem_desig_index = -1;
-static int hf_usb_hid_localitem_desig_min = -1;
-static int hf_usb_hid_localitem_desig_max = -1;
-static int hf_usb_hid_localitem_string_index = -1;
-static int hf_usb_hid_localitem_string_min = -1;
-static int hf_usb_hid_localitem_string_max = -1;
-static int hf_usb_hid_localitem_delimiter = -1;
+static int hf_usb_hid_globalitem_usage;
+static int hf_usb_hid_globalitem_log_min;
+static int hf_usb_hid_globalitem_log_max;
+static int hf_usb_hid_globalitem_phy_min;
+static int hf_usb_hid_globalitem_phy_max;
+static int hf_usb_hid_globalitem_unit_exp;
+static int hf_usb_hid_globalitem_unit_sys;
+static int hf_usb_hid_globalitem_unit_len;
+static int hf_usb_hid_globalitem_unit_mass;
+static int hf_usb_hid_globalitem_unit_time;
+static int hf_usb_hid_globalitem_unit_temp;
+static int hf_usb_hid_globalitem_unit_current;
+static int hf_usb_hid_globalitem_unit_brightness;
+static int hf_usb_hid_globalitem_report_size;
+static int hf_usb_hid_globalitem_report_id;
+static int hf_usb_hid_globalitem_report_count;
+static int hf_usb_hid_globalitem_push;
+static int hf_usb_hid_globalitem_pop;
 
-static gint ett_usb_hid_report = -1;
-static gint ett_usb_hid_item_header = -1;
-static gint ett_usb_hid_wValue = -1;
-static gint ett_usb_hid_descriptor = -1;
+static int hf_usb_hid_localitem_usage;
+static int hf_usb_hid_localitem_usage_min;
+static int hf_usb_hid_localitem_usage_max;
+static int hf_usb_hid_localitem_desig_index;
+static int hf_usb_hid_localitem_desig_min;
+static int hf_usb_hid_localitem_desig_max;
+static int hf_usb_hid_localitem_string_index;
+static int hf_usb_hid_localitem_string_min;
+static int hf_usb_hid_localitem_string_max;
+static int hf_usb_hid_localitem_delimiter;
 
-static int hf_usb_hid_request = -1;
-static int hf_usb_hid_value = -1;
-static int hf_usb_hid_index = -1;
-static int hf_usb_hid_length = -1;
-static int hf_usb_hid_report_type = -1;
-static int hf_usb_hid_report_id = -1;
-static int hf_usb_hid_duration = -1;
-static int hf_usb_hid_zero = -1;
+static int ett_usb_hid_report;
+static int ett_usb_hid_item_header;
+static int ett_usb_hid_wValue;
+static int ett_usb_hid_descriptor;
+static int ett_usb_hid_data;
+static int ett_usb_hid_unknown_data;
+static int ett_usb_hid_array;
 
-static int hf_usb_hid_bcdHID = -1;
-static int hf_usb_hid_bCountryCode = -1;
-static int hf_usb_hid_bNumDescriptors = -1;
-static int hf_usb_hid_bDescriptorIndex = -1;
-static int hf_usb_hid_bDescriptorType = -1;
-static int hf_usb_hid_wInterfaceNumber = -1;
-static int hf_usb_hid_wDescriptorLength = -1;
+static int hf_usb_hid_request;
+static int hf_usb_hid_value;
+static int hf_usb_hid_index;
+static int hf_usb_hid_length;
+static int hf_usb_hid_report_type;
+static int hf_usb_hid_report_id;
+static int hf_usb_hid_duration;
+static int hf_usb_hid_zero;
+static int hf_usb_hid_protocol;
 
-static int hf_usbhid_boot_report_keyboard_modifier_right_gui = -1;
-static int hf_usbhid_boot_report_keyboard_modifier_right_alt = -1;
-static int hf_usbhid_boot_report_keyboard_modifier_right_shift = -1;
-static int hf_usbhid_boot_report_keyboard_modifier_right_ctrl = -1;
-static int hf_usbhid_boot_report_keyboard_modifier_left_gui = -1;
-static int hf_usbhid_boot_report_keyboard_modifier_left_alt = -1;
-static int hf_usbhid_boot_report_keyboard_modifier_left_shift = -1;
-static int hf_usbhid_boot_report_keyboard_modifier_left_ctrl = -1;
-static int hf_usbhid_boot_report_keyboard_reserved = -1;
-static int hf_usbhid_boot_report_keyboard_keycode_1 = -1;
-static int hf_usbhid_boot_report_keyboard_keycode_2 = -1;
-static int hf_usbhid_boot_report_keyboard_keycode_3 = -1;
-static int hf_usbhid_boot_report_keyboard_keycode_4 = -1;
-static int hf_usbhid_boot_report_keyboard_keycode_5 = -1;
-static int hf_usbhid_boot_report_keyboard_keycode_6 = -1;
-static int hf_usbhid_boot_report_keyboard_leds_constants = -1;
-static int hf_usbhid_boot_report_keyboard_leds_kana = -1;
-static int hf_usbhid_boot_report_keyboard_leds_compose = -1;
-static int hf_usbhid_boot_report_keyboard_leds_scroll_lock = -1;
-static int hf_usbhid_boot_report_keyboard_leds_caps_lock = -1;
-static int hf_usbhid_boot_report_keyboard_leds_num_lock = -1;
-static int hf_usbhid_boot_report_mouse_button_8 = -1;
-static int hf_usbhid_boot_report_mouse_button_7 = -1;
-static int hf_usbhid_boot_report_mouse_button_6 = -1;
-static int hf_usbhid_boot_report_mouse_button_5 = -1;
-static int hf_usbhid_boot_report_mouse_button_4 = -1;
-static int hf_usbhid_boot_report_mouse_button_middle = -1;
-static int hf_usbhid_boot_report_mouse_button_right = -1;
-static int hf_usbhid_boot_report_mouse_button_left = -1;
-static int hf_usbhid_boot_report_mouse_x_displacement = -1;
-static int hf_usbhid_boot_report_mouse_y_displacement = -1;
-static int hf_usbhid_boot_report_mouse_horizontal_scroll_wheel = -1;
-static int hf_usbhid_boot_report_mouse_vertical_scroll_wheel = -1;
-static int hf_usbhid_data = -1;
+static int hf_usb_hid_bcdHID;
+static int hf_usb_hid_bCountryCode;
+static int hf_usb_hid_bNumDescriptors;
+static int hf_usb_hid_bDescriptorIndex;
+static int hf_usb_hid_bDescriptorType;
+static int hf_usb_hid_wInterfaceNumber;
+static int hf_usb_hid_wDescriptorLength;
+
+static int hf_usbhid_boot_report_keyboard_modifier_right_gui;
+static int hf_usbhid_boot_report_keyboard_modifier_right_alt;
+static int hf_usbhid_boot_report_keyboard_modifier_right_shift;
+static int hf_usbhid_boot_report_keyboard_modifier_right_ctrl;
+static int hf_usbhid_boot_report_keyboard_modifier_left_gui;
+static int hf_usbhid_boot_report_keyboard_modifier_left_alt;
+static int hf_usbhid_boot_report_keyboard_modifier_left_shift;
+static int hf_usbhid_boot_report_keyboard_modifier_left_ctrl;
+static int hf_usbhid_boot_report_keyboard_reserved;
+static int hf_usbhid_boot_report_keyboard_keycode_1;
+static int hf_usbhid_boot_report_keyboard_keycode_2;
+static int hf_usbhid_boot_report_keyboard_keycode_3;
+static int hf_usbhid_boot_report_keyboard_keycode_4;
+static int hf_usbhid_boot_report_keyboard_keycode_5;
+static int hf_usbhid_boot_report_keyboard_keycode_6;
+static int hf_usbhid_boot_report_keyboard_leds_constants;
+static int hf_usbhid_boot_report_keyboard_leds_kana;
+static int hf_usbhid_boot_report_keyboard_leds_compose;
+static int hf_usbhid_boot_report_keyboard_leds_scroll_lock;
+static int hf_usbhid_boot_report_keyboard_leds_caps_lock;
+static int hf_usbhid_boot_report_keyboard_leds_num_lock;
+static int hf_usbhid_boot_report_mouse_button_8;
+static int hf_usbhid_boot_report_mouse_button_7;
+static int hf_usbhid_boot_report_mouse_button_6;
+static int hf_usbhid_boot_report_mouse_button_5;
+static int hf_usbhid_boot_report_mouse_button_4;
+static int hf_usbhid_boot_report_mouse_button_middle;
+static int hf_usbhid_boot_report_mouse_button_right;
+static int hf_usbhid_boot_report_mouse_button_left;
+static int hf_usbhid_boot_report_mouse_x_displacement;
+static int hf_usbhid_boot_report_mouse_y_displacement;
+static int hf_usbhid_boot_report_mouse_horizontal_scroll_wheel;
+static int hf_usbhid_boot_report_mouse_vertical_scroll_wheel;
+static int hf_usbhid_data;
+static int hf_usbhid_unknown_data;
+static int hf_usbhid_vendor_data;
+static int hf_usbhid_report_id;
+static int hf_usbhid_padding;
+static int hf_usbhid_axis_x;
+static int hf_usbhid_axis_y;
+static int hf_usbhid_axis_z;
+static int hf_usbhid_axis_rx;
+static int hf_usbhid_axis_ry;
+static int hf_usbhid_axis_rz;
+static int hf_usbhid_axis_slider;
+static int hf_usbhid_axis_vx;
+static int hf_usbhid_axis_vy;
+static int hf_usbhid_axis_vz;
+static int hf_usbhid_axis_vbrx;
+static int hf_usbhid_axis_vbry;
+static int hf_usbhid_axis_vbrz;
+static int hf_usbhid_axis_vno;
+static int hf_usbhid_button;
+static int hf_usbhid_key;
+static int hf_usbhid_array;
+static int hf_usbhid_array_usage;
 
 static const true_false_string tfs_mainitem_bit0 = {"Constant", "Data"};
 static const true_false_string tfs_mainitem_bit1 = {"Variable", "Array"};
@@ -145,6 +185,114 @@ struct usb_hid_global_state {
     unsigned int usage_page;
 };
 
+static wmem_tree_t *report_descriptors;
+
+
+/* local items */
+#define HID_USAGE_MIN       (1 << 0)
+#define HID_USAGE_MAX       (1 << 1)
+
+/* global items */
+#define HID_REPORT_ID       (1 << 2)
+#define HID_REPORT_COUNT    (1 << 3)
+#define HID_REPORT_SIZE     (1 << 4)
+#define HID_LOGICAL_MIN     (1 << 5)
+#define HID_LOGICAL_MAX     (1 << 6)
+#define HID_USAGE_PAGE      (1 << 7)
+
+/* main items */
+#define HID_INPUT           (1 << 8)
+#define HID_OUTPUT          (1 << 9)
+#define HID_FEATURE         (1 << 10)
+
+#define HID_EXTENDED_USAGE  (1 << 11)
+
+/* masks */
+
+#define HID_GLOBAL_MASK     (HID_REPORT_ID | \
+                             HID_REPORT_COUNT | \
+                             HID_REPORT_SIZE | \
+                             HID_LOGICAL_MIN | \
+                             HID_LOGICAL_MAX | \
+                             HID_USAGE_PAGE)
+
+#define HID_REQUIRED_MASK   (HID_REPORT_COUNT | \
+                             HID_REPORT_SIZE | \
+                             HID_LOGICAL_MIN | \
+                             HID_LOGICAL_MAX)
+
+
+#define HID_MAIN_CONSTANT       (1 << 0) /* data / constant                 */
+#define HID_MAIN_TYPE           (1 << 1) /* array / variable                */
+#define HID_MAIN_RELATIVE       (1 << 2) /* absolute / relative             */
+#define HID_MAIN_WRAP           (1 << 3) /* no wrap / wrap                  */
+#define HID_MAIN_NON_LINEAR     (1 << 4) /* linear / non linear             */
+#define HID_MAIN_NO_PREFERRED   (1 << 5) /* preferred state / no preferred  */
+#define HID_MAIN_NULL_STATE     (1 << 6) /* no null position / null state   */
+#define HID_MAIN_BUFFERED_BYTES (1 << 8) /* bit field / buffered bytes      */
+
+
+#define HID_MAIN_ARRAY          (0 << 1)
+#define HID_MAIN_VARIABLE       (1 << 1)
+
+
+#define HID_USAGE_UNSET         0
+#define HID_USAGE_SINGLE        1
+#define HID_USAGE_RANGE         2
+
+
+#define USAGE_ID(usage)    (usage & 0x0000FFFF)
+#define USAGE_PAGE(usage) ((usage & 0xFFFF0000) >> 16)
+
+typedef struct _hid_field hid_field_t;
+
+struct _hid_field {
+    wmem_array_t   *usages;
+
+    uint32_t        report_id;  /* optional */
+    uint32_t        report_count;
+    uint32_t        report_size;
+    int32_t         logical_min;
+    int32_t         logical_max;
+    uint32_t        properties;
+
+    hid_field_t *next;
+};
+
+
+typedef struct _report_descriptor report_descriptor_t;
+
+struct _report_descriptor {
+    uint16_t                bus_id;
+    uint16_t                device_address;
+    uint8_t                 interface;
+
+    int                     desc_length;
+    uint8_t                *desc_body;
+
+    bool                    uses_report_id;
+    wmem_array_t           *fields_in;
+    wmem_array_t           *fields_out;
+    /* TODO: features */
+
+    report_descriptor_t    *next;
+};
+
+#define USBHID_GENERIC_DESKTOP_CONTROLS_X           0x0030
+#define USBHID_GENERIC_DESKTOP_CONTROLS_Y           0x0031
+#define USBHID_GENERIC_DESKTOP_CONTROLS_Z           0x0032
+#define USBHID_GENERIC_DESKTOP_CONTROLS_RX          0x0033
+#define USBHID_GENERIC_DESKTOP_CONTROLS_RY          0x0034
+#define USBHID_GENERIC_DESKTOP_CONTROLS_RZ          0x0035
+#define USBHID_GENERIC_DESKTOP_CONTROLS_SLIDER      0x0036
+
+#define USBHID_GENERIC_DESKTOP_CONTROLS_VX          0x0040
+#define USBHID_GENERIC_DESKTOP_CONTROLS_VY          0x0041
+#define USBHID_GENERIC_DESKTOP_CONTROLS_VZ          0x0042
+#define USBHID_GENERIC_DESKTOP_CONTROLS_VBRX        0x0043
+#define USBHID_GENERIC_DESKTOP_CONTROLS_VBRY        0x0044
+#define USBHID_GENERIC_DESKTOP_CONTROLS_VBRZ        0x0045
+#define USBHID_GENERIC_DESKTOP_CONTROLS_VNO         0x0046
 
 /* HID class specific descriptor types */
 #define USB_DT_HID        0x21
@@ -226,7 +374,7 @@ static const value_string usb_hid_globalitem_bTag_vals[] = {
     {15, "[Reserved]"},
     {0, NULL}
 };
-#define USBHID_LOCALITEM_TAG_USAGE_PAGE     0
+#define USBHID_LOCALITEM_TAG_USAGE          0
 #define USBHID_LOCALITEM_TAG_USAGE_MIN      1
 #define USBHID_LOCALITEM_TAG_USAGE_MAX      2
 #define USBHID_LOCALITEM_TAG_DESIG_INDEX    3
@@ -238,7 +386,7 @@ static const value_string usb_hid_globalitem_bTag_vals[] = {
 #define USBHID_LOCALITEM_TAG_STRING_MAX     9
 #define USBHID_LOCALITEM_TAG_DELIMITER     10 /* Also listed as reserved in spec! */
 static const value_string usb_hid_localitem_bTag_vals[] = {
-    {USBHID_LOCALITEM_TAG_USAGE_PAGE,   "Usage"},
+    {USBHID_LOCALITEM_TAG_USAGE,        "Usage"},
     {USBHID_LOCALITEM_TAG_USAGE_MIN,    "Usage Minimum"},
     {USBHID_LOCALITEM_TAG_USAGE_MAX,    "Usage Maximum"},
     {USBHID_LOCALITEM_TAG_DESIG_INDEX,  "Designator Index"},
@@ -309,6 +457,7 @@ static const value_string usb_hid_globalitem_unit_exp_vals[] = {
 #define HAPTICS_PAGE                    0x0E
 #define PID_PAGE                        0x0F
 #define UNICODE_PAGE                    0x10
+#define SOC_PAGE                        0x11
 #define EYE_AND_HEAD_TRACKER_PAGE       0x12
 #define ALPHANUMERIC_DISPLAY_PAGE       0x14
 #define SENSOR_PAGE                     0x20
@@ -347,6 +496,7 @@ static const value_string usb_hid_item_usage_page_vals[] = {
     {HAPTICS_PAGE,                      "Haptics"},
     {PID_PAGE,                          "Physical Interface Device (PID)"},
     {UNICODE_PAGE,                      "Unicode"},
+    {SOC_PAGE,                          "System-on-Chip"},
     {EYE_AND_HEAD_TRACKER_PAGE,         "Eye and Head Tracker"},
     {ALPHANUMERIC_DISPLAY_PAGE,         "Alphanumeric Display"},
     {SENSOR_PAGE,                       "Sensor"},
@@ -379,6 +529,16 @@ static const value_string usb_hid_generic_desktop_controls_usage_page_vals[] = {
     {0x07, "Keypad"},
     {0x08, "Multi-axis Controller"},
     {0x09, "Tablet PC System Controls"},
+    {0x0A, "Water Cooling Device"},
+    {0x0B, "Computer Chassis Device"},
+    {0x0C, "Wireless Radio Controls"},
+    {0x0D, "Portable Device Control"},
+    {0x0E, "System Multi-Axis Controller"},
+    {0x0F, "Spatial Controller"},
+    {0x10, "Assistive Control"},
+    {0x11, "Device Dock"},
+    {0x12, "Dockable Device"},
+    {0x13, "Call State Management Control"},
     {0x30, "X"},
     {0x31, "Y"},
     {0x32, "Z"},
@@ -403,6 +563,10 @@ static const value_string usb_hid_generic_desktop_controls_usage_page_vals[] = {
     {0x46, "Vno"},
     {0x47, "Feature Notification"},
     {0x48, "Resolution Multiplier"},
+    {0x49, "Qx"},
+    {0x4A, "Qy"},
+    {0x4B, "Qz"},
+    {0x4C, "Qw"},
     {0x80, "System Control"},
     {0x81, "System Power Down"},
     {0x82, "System Sleep"},
@@ -423,7 +587,14 @@ static const value_string usb_hid_generic_desktop_controls_usage_page_vals[] = {
     {0x91, "D-pad Down"},
     {0x92, "D-pad Right"},
     {0x93, "D-pad Left"},
-    {0x9F, "Reserved"},
+    {0x94, "Index Trigger"},
+    {0x95, "Palm Trigger"},
+    {0x96, "Thumbstick"},
+    {0x97, "System Function Shift"},
+    {0x98, "System Function Shift Lock"},
+    {0x99, "System Function Shift Lock Indicator"},
+    {0x9A, "System Dismiss Notification"},
+    {0x9B, "System Do Not Disturb"},
     {0xA0, "System Dock"},
     {0xA1, "System Undock"},
     {0xA2, "System Setup"},
@@ -433,6 +604,7 @@ static const value_string usb_hid_generic_desktop_controls_usage_page_vals[] = {
     {0xA6, "Application Debugger Break"},
     {0xA7, "System Speaker Mute"},
     {0xA8, "System Hibernate"},
+    {0xA9, "System Microphone Mute"},
     {0xB0, "System Display Invert"},
     {0xB1, "System Display Internal"},
     {0xB2, "System Display External"},
@@ -441,6 +613,28 @@ static const value_string usb_hid_generic_desktop_controls_usage_page_vals[] = {
     {0xB5, "System Display Toggle Int/Ext"},
     {0xB6, "System Display Swap Primary/Secondary"},
     {0xB7, "System Display LCD Autoscale"},
+    {0xC0, "Sensor Zone"},
+    {0xC1, "RPM"},
+    {0xC2, "Coolant Level"},
+    {0xC3, "Coolant Critical Level"},
+    {0xC4, "Coolant Pump"},
+    {0xC5, "Chassis Enclosure"},
+    {0xC6, "Wireless Radio Button"},
+    {0xC7, "Wireless Radio LED"},
+    {0xC8, "Wireless Radio Slider Switch"},
+    {0xC9, "System Display Rotation Lock Button"},
+    {0xCA, "System Display Rotation Lock Slider Switch"},
+    {0xCB, "Control Enable"},
+    {0xD0, "Dockable Device Unique ID"},
+    {0xD1, "Dockable Device Vendor ID"},
+    {0xD2, "Dockable Device Primary Usage Page"},
+    {0xD3, "Dockable Device Primary Usage ID"},
+    {0xD4, "Dockable Device Docking State"},
+    {0xD5, "Dockable Device Display Occlusion"},
+    {0xD6, "Dockable Device Object Type"},
+    {0xE0, "Call Active LED"},
+    {0xE1, "Call Mute Toggle"},
+    {0xE2, "Call Mute LED"},
     {0, NULL}
 };
 static const value_string usb_hid_simulation_control_usage_page_vals[] = {
@@ -499,7 +693,7 @@ static const value_string usb_hid_simulation_control_usage_page_vals[] = {
     {0, NULL}
 };
 static const value_string usb_hid_vr_controls_usage_page_vals[] = {
-    {0x00, "Unidentified"},
+    {0x00, "Undefined"},
     {0x01, "Belt"},
     {0x02, "Body Suit"},
     {0x03, "Flexor"},
@@ -515,7 +709,7 @@ static const value_string usb_hid_vr_controls_usage_page_vals[] = {
     {0, NULL}
 };
 static const value_string usb_hid_sport_controls_usage_page_vals[] = {
-    {0x00, "Unidentified"},
+    {0x00, "Undefined"},
     {0x01, "Baseball Bat"},
     {0x02, "Golf Club"},
     {0x03, "Rowing Machine"},
@@ -581,12 +775,13 @@ static const value_string usb_hid_game_controls_usage_page_vals[] = {
     {0x35, "Gun Automatic"},
     {0x36, "Gun Safety"},
     {0x37, "Gamepad Fire/Jump"},
-    {0x38, "[Undefined]"},
     {0x39, "Gamepad Trigger"},
+    {0x3A, "Form-fitting Gamepad"},
     {0, NULL}
 };
 static const value_string usb_hid_generic_device_controls_usage_page_vals[] = {
-    {0x00, "Unidentified"},
+    {0x00, "Undefined"},
+    {0x01, "Background/Nonuser Controls"},
     {0x20, "Battery Strength"},
     {0x21, "Wireless Channel"},
     {0x22, "Wireless ID"},
@@ -594,6 +789,22 @@ static const value_string usb_hid_generic_device_controls_usage_page_vals[] = {
     {0x24, "Security Code Character Entered"},
     {0x25, "Security Code Character Erased"},
     {0x26, "Security Code Cleared"},
+    {0x27, "Sequence ID"},
+    {0x28, "Sequence ID Reset"},
+    {0x29, "RF Signal Strength"},
+    {0x2A, "Software Version"},
+    {0x2B, "Protocol Version"},
+    {0x2C, "Hardware Version"},
+    {0x2D, "Major"},
+    {0x2E, "Minor"},
+    {0x2F, "Revision"},
+    {0x30, "Handedness"},
+    {0x31, "Either Hand"},
+    {0x32, "Left Hand"},
+    {0x33, "Right Hand"},
+    {0x34, "Both Hands"},
+    {0x40, "Grip Pose Offset"},
+    {0x41, "Pointer Pose Offset"},
     {0, NULL}
 };
 static const value_string usb_hid_keyboard_keypad_usage_page_vals[] = {
@@ -664,9 +875,9 @@ static const value_string usb_hid_keyboard_keypad_usage_page_vals[] = {
     {0x40, "Keyboard F7"},
     {0x41, "Keyboard F8"},
     {0x42, "Keyboard F9"},
-    {0x43, "Keyboard F11"},
-    {0x44, "Keyboard F12"},
-    {0x45, "Keyboard F13"},
+    {0x43, "Keyboard F10"},
+    {0x44, "Keyboard F11"},
+    {0x45, "Keyboard F12"},
     {0x46, "Keyboard PrintScreen"},
     {0x47, "Keyboard Scroll Lock"},
     {0x48, "Keyboard Pause"},
@@ -808,7 +1019,6 @@ static const value_string usb_hid_keyboard_keypad_usage_page_vals[] = {
     {0xDB, "Keypad Octal"},
     {0xDC, "Keypad Decimal"},
     {0xDD, "Keypad Hexadecimal"},
-    {0xDF, "Reserved"},
     {0xE0, "Keyboard LeftControl"},
     {0xE1, "Keyboard LeftShift"},
     {0xE2, "Keyboard LeftAlt"},
@@ -898,6 +1108,25 @@ static const value_string usb_hid_led_usage_page_vals[] = {
     {0x4B, "Generic Indicator"},
     {0x4C, "System Suspend"},
     {0x4D, "External Power Connected"},
+    {0x4E, "Indicator Blue"},
+    {0x4F, "Indicator Orange"},
+    {0x50, "Good Status"},
+    {0x51, "Warning Status"},
+    {0x52, "RGB LED"},
+    {0x53, "Red LED Channel"},
+    {0x54, "Blue LED Channel"},
+    {0x55, "Green LED Channel"},
+    {0x56, "LED Intensity"},
+    {0x57, "System Microphone Mute"},
+    {0x60, "Player Indicator"},
+    {0x61, "Player 1"},
+    {0x62, "Player 2"},
+    {0x63, "Player 3"},
+    {0x64, "Player 4"},
+    {0x65, "Player 5"},
+    {0x66, "Player 6"},
+    {0x67, "Player 7"},
+    {0x68, "Player 8"},
     {0, NULL}
 };
 static const value_string usb_hid_button_usage_page_vals[] = {
@@ -905,94 +1134,128 @@ static const value_string usb_hid_button_usage_page_vals[] = {
     {0x01, "Button 1 (primary/trigger)"},
     {0x02, "Button 2 (secondary)"},
     {0x03, "Button 3 (tertiary)"},
+    /* Other Buttons parsed as "Button %u" in get_usage_page_item_string */
     {0, NULL}
 };
 static const value_string usb_hid_ordinal_usage_page_vals[] = {
     {0x00, "Reserved"},
+    /* Instances parsed as "Instance %u" in get_usage_page_item_string */
     {0, NULL}
 };
 static const value_string usb_hid_telephony_device_usage_page_vals[] = {
-    {0x00, "Unassigned"},
-    {0x01, "Phone"},
-    {0x02, "Answering Machine"},
-    {0x03, "Message Controls"},
-    {0x04, "Handset"},
-    {0x05, "Headset"},
-    {0x06, "Telephony Key Pad"},
-    {0x07, "Programmable Button"},
-    {0x20, "Hook Switch"},
-    {0x21, "Flash"},
-    {0x22, "Feature"},
-    {0x23, "Hold"},
-    {0x24, "Redial"},
-    {0x25, "Transfer"},
-    {0x26, "Drop"},
-    {0x27, "Park"},
-    {0x28, "Forward Calls"},
-    {0x29, "Alternate Function"},
-    {0x2A, "Line"},
-    {0x2B, "Speaker Phone"},
-    {0x2C, "Conference"},
-    {0x2D, "Ring Enable"},
-    {0x2E, "Ring Select"},
-    {0x2F, "Phone Mute"},
-    {0x30, "Caller ID"},
-    {0x31, "Send"},
-    {0x50, "Speed Dial"},
-    {0x51, "Store Number"},
-    {0x52, "Recall Number"},
-    {0x53, "Phone Directory"},
-    {0x70, "Voice Mail"},
-    {0x71, "Screen Calls"},
-    {0x72, "Do Not Disturb"},
-    {0x73, "Message"},
-    {0x74, "Answer On/Off"},
-    {0x90, "Inside Dial Tone"},
-    {0x91, "Outside Dial Tone"},
-    {0x92, "Inside Ring Tone"},
-    {0x93, "Outside Ring Tone"},
-    {0x94, "Priority Ring Tone"},
-    {0x95, "Inside Ringback"},
-    {0x96, "Priority Ringback"},
-    {0x97, "Line Busy Tone"},
-    {0x98, "Reorder Tone"},
-    {0x99, "Call Waiting Tone"},
-    {0x9A, "Confirmation Tone 1"},
-    {0x9B, "Confirmation Tone 2"},
-    {0x9C, "Tones Off"},
-    {0x9D, "Outside Ringback"},
-    {0x9E, "Ringer"},
-    {0xB0, "Phone Key 0"},
-    {0xB1, "Phone Key 1"},
-    {0xB2, "Phone Key 2"},
-    {0xB3, "Phone Key 3"},
-    {0xB4, "Phone Key 4"},
-    {0xB5, "Phone Key 5"},
-    {0xB6, "Phone Key 6"},
-    {0xB7, "Phone Key 7"},
-    {0xB8, "Phone Key 8"},
-    {0xB9, "Phone Key 9"},
-    {0xBA, "Phone Key Star"},
-    {0xBB, "Phone Key Pound"},
-    {0xBC, "Phone Key A"},
-    {0xBD, "Phone Key B"},
-    {0xBE, "Phone Key C"},
-    {0xBF, "Phone Key D"},
+    {0x000, "Undefined"},
+    {0x001, "Phone"},
+    {0x002, "Answering Machine"},
+    {0x003, "Message Controls"},
+    {0x004, "Handset"},
+    {0x005, "Headset"},
+    {0x006, "Telephony Key Pad"},
+    {0x007, "Programmable Button"},
+    {0x020, "Hook Switch"},
+    {0x021, "Flash"},
+    {0x022, "Feature"},
+    {0x023, "Hold"},
+    {0x024, "Redial"},
+    {0x025, "Transfer"},
+    {0x026, "Drop"},
+    {0x027, "Park"},
+    {0x028, "Forward Calls"},
+    {0x029, "Alternate Function"},
+    {0x02A, "Line"},
+    {0x02B, "Speaker Phone"},
+    {0x02C, "Conference"},
+    {0x02D, "Ring Enable"},
+    {0x02E, "Ring Select"},
+    {0x02F, "Phone Mute"},
+    {0x030, "Caller ID"},
+    {0x031, "Send"},
+    {0x050, "Speed Dial"},
+    {0x051, "Store Number"},
+    {0x052, "Recall Number"},
+    {0x053, "Phone Directory"},
+    {0x070, "Voice Mail"},
+    {0x071, "Screen Calls"},
+    {0x072, "Do Not Disturb"},
+    {0x073, "Message"},
+    {0x074, "Answer On/Off"},
+    {0x090, "Inside Dial Tone"},
+    {0x091, "Outside Dial Tone"},
+    {0x092, "Inside Ring Tone"},
+    {0x093, "Outside Ring Tone"},
+    {0x094, "Priority Ring Tone"},
+    {0x095, "Inside Ringback"},
+    {0x096, "Priority Ringback"},
+    {0x097, "Line Busy Tone"},
+    {0x098, "Reorder Tone"},
+    {0x099, "Call Waiting Tone"},
+    {0x09A, "Confirmation Tone 1"},
+    {0x09B, "Confirmation Tone 2"},
+    {0x09C, "Tones Off"},
+    {0x09D, "Outside Ringback"},
+    {0x09E, "Ringer"},
+    {0x0B0, "Phone Key 0"},
+    {0x0B1, "Phone Key 1"},
+    {0x0B2, "Phone Key 2"},
+    {0x0B3, "Phone Key 3"},
+    {0x0B4, "Phone Key 4"},
+    {0x0B5, "Phone Key 5"},
+    {0x0B6, "Phone Key 6"},
+    {0x0B7, "Phone Key 7"},
+    {0x0B8, "Phone Key 8"},
+    {0x0B9, "Phone Key 9"},
+    {0x0BA, "Phone Key Star"},
+    {0x0BB, "Phone Key Pound"},
+    {0x0BC, "Phone Key A"},
+    {0x0BD, "Phone Key B"},
+    {0x0BE, "Phone Key C"},
+    {0x0BF, "Phone Key D"},
+    {0x0C0, "Phone Call History Key"},
+    {0x0C1, "Phone Caller ID Key"},
+    {0x0C2, "Phone Settings Key"},
+    {0x0F0, "Host Control"},
+    {0x0F1, "Host Available"},
+    {0x0F2, "Host Call Active"},
+    {0x0F3, "Activate Handset Audio"},
+    {0x0F4, "Ring Type"},
+    {0x0F5, "Re-dialable Phone Number"},
+    {0x0F8, "Stop Ring Tone"},
+    {0x0F9, "PSTN Ring Tone"},
+    {0x0FA, "Host Ring Tone"},
+    {0x0FB, "Alert Sound Error"},
+    {0x0FC, "Alert Sound Confirm"},
+    {0x0FD, "Alert Sound Notification"},
+    {0x0FE, "Silent Ring"},
+    {0x108, "Email Message Waiting"},
+    {0x109, "Voicemail Message Waiting"},
+    {0x10A, "Host Hold"},
+    {0x110, "Incoming Call History Count"},
+    {0x111, "Outgoing Call History Count"},
+    {0x112, "Incoming Call History"},
+    {0x113, "Outgoing Call History"},
+    {0x114, "Phone Locale"},
+    {0x140, "Phone Time Second"},
+    {0x141, "Phone Time Minute"},
+    {0x142, "Phone Time Hour"},
+    {0x143, "Phone Date Day"},
+    {0x144, "Phone Date Month"},
+    {0x145, "Phone Date Year"},
+    {0x146, "Handset Nickname"},
+    {0x147, "Address Book ID"},
+    {0x14A, "Call Duration"},
+    {0x14B, "Dual Mode Phone"},
     {0, NULL}
 };
 static const value_string usb_hid_consumer_usage_page_vals[] = {
-    {0x000, "Unassigned"},
+    {0x000, "Undefined"},
     {0x001, "Consumer Control"},
     {0x002, "Numeric Key Pad"},
     {0x003, "Programmable Buttons"},
     {0x004, "Microphone"},
     {0x005, "Headphone"},
     {0x006, "Graphic Equalizer"},
-    {0x01F, "Reserved"},
     {0x020, "+10"},
     {0x021, "+100"},
     {0x022, "AM/PM"},
-    {0x02F, "Reserved"},
     {0x030, "Power"},
     {0x031, "Reset"},
     {0x032, "Sleep"},
@@ -1000,7 +1263,6 @@ static const value_string usb_hid_consumer_usage_page_vals[] = {
     {0x034, "Sleep Mode"},
     {0x035, "Illumination"},
     {0x036, "Function Buttons"},
-    {0x03F, "Reserved"},
     {0x040, "Menu"},
     {0x041, "Menu Pick"},
     {0x042, "Menu Up"},
@@ -1010,7 +1272,6 @@ static const value_string usb_hid_consumer_usage_page_vals[] = {
     {0x046, "Menu Escape"},
     {0x047, "Menu Value Increase"},
     {0x048, "Menu Value Decrease"},
-    {0x05F, "Reserved"},
     {0x060, "Data On Screen"},
     {0x061, "Closed Caption"},
     {0x062, "Closed Caption Select"},
@@ -1018,7 +1279,31 @@ static const value_string usb_hid_consumer_usage_page_vals[] = {
     {0x064, "Broadcast Mode"},
     {0x065, "Snapshot"},
     {0x066, "Still"},
-    {0x07F, "Reserved"},
+    {0x067, "Picture-in-Picture Toggle"},
+    {0x068, "Picture-in-Picture Swap"},
+    {0x069, "Red Menu Button"},
+    {0x06A, "Green Menu Button"},
+    {0x06B, "Blue Menu Button"},
+    {0x06C, "Yellow Menu Button"},
+    {0x06D, "Aspect"},
+    {0x06E, "3D Mode Select"},
+    {0x06F, "Display Brightness Increment"},
+    {0x070, "Display Brightness Decrement"},
+    {0x071, "Display Brightness"},
+    {0x072, "Display Backlight Toggle"},
+    {0x073, "Display Set Brightness to Minimum"},
+    {0x074, "Display Set Brightness to Maximum"},
+    {0x075, "Display Set Auto Brightness"},
+    {0x076, "Camera Access Enabled"},
+    {0x077, "Camera Access Disabled"},
+    {0x078, "Camera Access Toggle"},
+    {0x079, "Keyboard Brightness Increment"},
+    {0x07A, "Keyboard Brightness Decrement"},
+    {0x07B, "Keyboard Backlight Set Level"},
+    {0x07C, "Keyboard Backlight OOC"},
+    {0x07D, "Keyboard Backlight Set Minimum"},
+    {0x07E, "Keyboard Backlight Set Maximum"},
+    {0x07F, "Keyboard Backlight Auto"},
     {0x080, "Selection"},
     {0x081, "Assign Selection"},
     {0x082, "Mode Step"},
@@ -1036,7 +1321,7 @@ static const value_string usb_hid_consumer_usage_page_vals[] = {
     {0x08E, "Media Select Video Phone"},
     {0x08F, "Media Select Games"},
     {0x090, "Media Select Messages"},
-    {0x091, "Media Select CD "},
+    {0x091, "Media Select CD"},
     {0x092, "Media Select VCR"},
     {0x093, "Media Select Tuner"},
     {0x094, "Quit"},
@@ -1050,13 +1335,11 @@ static const value_string usb_hid_consumer_usage_page_vals[] = {
     {0x09C, "Channel Increment"},
     {0x09D, "Channel Decrement"},
     {0x09E, "Media Select SAP"},
-    {0x09F, "Reserved"},
     {0x0A0, "VCR Plus"},
     {0x0A1, "Once"},
     {0x0A2, "Daily"},
     {0x0A3, "Weekly"},
     {0x0A4, "Monthly"},
-    {0x0AF, "Reserved"},
     {0x0B0, "Play"},
     {0x0B1, "Pause"},
     {0x0B2, "Record"},
@@ -1088,7 +1371,17 @@ static const value_string usb_hid_consumer_usage_page_vals[] = {
     {0x0CC, "Stop/Eject"},
     {0x0CD, "Play/Pause"},
     {0x0CE, "Play/Skip"},
-    {0x0DF, "Reserved"},
+    {0x0CF, "Voice Command"},
+    {0x0D0, "Invoke Capture Interface"},
+    {0x0D1, "Start or Stop Game Recording"},
+    {0x0D2, "Historical Game Capture"},
+    {0x0D3, "Capture Game Screenshot"},
+    {0x0D4, "Show or Hide Recording Indicator"},
+    {0x0D5, "Start or Stop Microphone Capture"},
+    {0x0D6, "Start or Stop Camera Capture"},
+    {0x0D7, "Start or Stop Game Broadcast"},
+    {0x0D8, "Start or Stop Voice Dictation Session"},
+    {0x0D9, "Invoke/Dismiss Emoji Picker"},
     {0x0E0, "Volume"},
     {0x0E1, "Balance"},
     {0x0E2, "Mute"},
@@ -1100,14 +1393,12 @@ static const value_string usb_hid_consumer_usage_page_vals[] = {
     {0x0E8, "MPX"},
     {0x0E9, "Volume Increment"},
     {0x0EA, "Volume Decrement"},
-    {0x0EF, "Reserved"},
     {0x0F0, "Speed Select"},
     {0x0F1, "Playback Speed"},
     {0x0F2, "Standard Play"},
     {0x0F3, "Long Play"},
     {0x0F4, "Extended Play"},
     {0x0F5, "Slow"},
-    {0x0FF, "Reserved"},
     {0x100, "Fan Enable"},
     {0x101, "Fan Speed"},
     {0x102, "Light Enable"},
@@ -1122,14 +1413,12 @@ static const value_string usb_hid_consumer_usage_page_vals[] = {
     {0x10B, "Duress Alarm"},
     {0x10C, "Holdup Alarm"},
     {0x10D, "Medical Alarm"},
-    {0x14F, "Reserved"},
     {0x150, "Balance Right"},
     {0x151, "Balance Left"},
     {0x152, "Bass Increment"},
     {0x153, "Bass Decrement"},
     {0x154, "Treble Increment"},
     {0x155, "Treble Decrement"},
-    {0x15F, "Reserved"},
     {0x160, "Speaker System"},
     {0x161, "Channel Left"},
     {0x162, "Channel Right"},
@@ -1141,13 +1430,11 @@ static const value_string usb_hid_consumer_usage_page_vals[] = {
     {0x168, "Channel Low Frequency Enhancement"},
     {0x169, "Channel Top"},
     {0x16A, "Channel Unknown"},
-    {0x16F, "Reserved"},
     {0x170, "Sub-channel"},
     {0x171, "Sub-channel Increment"},
     {0x172, "Sub-channel Decrement"},
     {0x173, "Alternate Audio Increment"},
     {0x174, "Alternate Audio Decrement"},
-    {0x17F, "Reserved"},
     {0x180, "Application Launch Buttons"},
     {0x181, "AL Launch Button Configuration Tool"},
     {0x182, "AL Programmable Button Configuration"},
@@ -1207,7 +1494,6 @@ static const value_string usb_hid_consumer_usage_page_vals[] = {
     {0x1B8, "AL Movie Browser"},
     {0x1B9, "AL Digital Rights Manager"},
     {0x1BA, "AL Digital Wallet"},
-    {0x1BB, "Reserved"},
     {0x1BC, "AL Instant Messaging"},
     {0x1BD, "AL OEM Features/ Tips/Tutorial Browser"},
     {0x1BE, "AL OEM Help"},
@@ -1220,7 +1506,10 @@ static const value_string usb_hid_consumer_usage_page_vals[] = {
     {0x1C5, "AL Online Activity Browser"},
     {0x1C6, "AL Research/Search Browser"},
     {0x1C7, "AL Audio Player"},
-    {0x1FF, "Reserved"},
+    {0x1C8, "AL Message Status"},
+    {0x1C9, "AL Contact Sync"},
+    {0x1CA, "AL Navigation"},
+    {0x1CB, "AL Context-aware Desktop Assistant"},
     {0x200, "Generic GUI Application Controls"},
     {0x201, "AC New"},
     {0x202, "AC Open"},
@@ -1231,7 +1520,6 @@ static const value_string usb_hid_consumer_usage_page_vals[] = {
     {0x207, "AC Save"},
     {0x208, "AC Print"},
     {0x209, "AC Properties"},
-    {0x219, "[Undefined]"},
     {0x21A, "AC Undo"},
     {0x21B, "AC Copy"},
     {0x21C, "AC Cut"},
@@ -1277,7 +1565,7 @@ static const value_string usb_hid_consumer_usage_page_vals[] = {
     {0x244, "AC All Caps"},
     {0x245, "AC Rotate"},
     {0x246, "AC Resize"},
-    {0x247, "AC Flip horizontal"},
+    {0x247, "AC Flip Horizontal"},
     {0x248, "AC Flip Vertical"},
     {0x249, "AC Mirror Horizontal"},
     {0x24A, "AC Mirror Vertical"},
@@ -1361,8 +1649,54 @@ static const value_string usb_hid_consumer_usage_page_vals[] = {
     {0x298, "AC Rename"},
     {0x299, "AC Merge"},
     {0x29A, "AC Split"},
-    {0x29B, "AC Disribute Horizontally"},
+    {0x29B, "AC Distribute Horizontally"},
     {0x29C, "AC Distribute Vertically"},
+    {0x29D, "AC Next Keyboard Layout Select"},
+    {0x29E, "AC Navigation Guidance"},
+    {0x29F, "AC Desktop Show All Windows"},
+    {0x2A0, "AC Soft Key Left"},
+    {0x2A1, "AC Soft Key Right"},
+    {0x2A2, "AC Desktop Show All Applications"},
+    {0x2B0, "AC Idle Keep Alive"},
+    {0x2C0, "Extended Keyboard Attributes Collection"},
+    {0x2C1, "Keyboard Form Factor"},
+    {0x2C2, "Keyboard Key Type"},
+    {0x2C3, "Keyboard Physical Layout"},
+    {0x2C4, "Vendor-Specific Keyboard Physical Layout"},
+    {0x2C5, "Keyboard IETF Language Tag Index"},
+    {0x2C6, "Implemented Keyboard Input Assist Controls"},
+    {0x2C7, "Keyboard Input Assist Previous"},
+    {0x2C8, "Keyboard Input Assist Next"},
+    {0x2C9, "Keyboard Input Assist Previous Group"},
+    {0x2CA, "Keyboard Input Assist Next Group"},
+    {0x2CB, "Keyboard Input Assist Accept"},
+    {0x2CC, "Keyboard Input Assist Cancel"},
+    {0x2D0, "Privacy Screen Toggle"},
+    {0x2D1, "Privacy Screen Level Decrement"},
+    {0x2D2, "Privacy Screen Level Increment"},
+    {0x2D3, "Privacy Screen Level Minimum"},
+    {0x2D4, "Privacy Screen Level Maximum"},
+    {0x500, "Contact Edited"},
+    {0x501, "Contact Added"},
+    {0x502, "Contact Record Active"},
+    {0x503, "Contact Index"},
+    {0x504, "Contact Nickname"},
+    {0x505, "Contact First Name"},
+    {0x506, "Contact Last Name"},
+    {0x507, "Contact Full Name"},
+    {0x508, "Contact Phone Number Personal"},
+    {0x509, "Contact Phone Number Business"},
+    {0x50A, "Contact Phone Number Mobile"},
+    {0x50B, "Contact Phone Number Pager"},
+    {0x50C, "Contact Phone Number Fax"},
+    {0x50D, "Contact Phone Number Other"},
+    {0x50E, "Contact Email Personal"},
+    {0x50F, "Contact Email Business"},
+    {0x510, "Contact Email Other"},
+    {0x511, "Contact Email Main"},
+    {0x512, "Contact Speed Dial Number"},
+    {0x513, "Contact Status Flag"},
+    {0x514, "Contact Misc."},
     {0, NULL}
 };
 static const value_string usb_hid_digitizers_usage_page_vals[] = {
@@ -1372,7 +1706,7 @@ static const value_string usb_hid_digitizers_usage_page_vals[] = {
     {0x03, "Light Pen"},
     {0x04, "Touch Screen"},
     {0x05, "Touch Pad"},
-    {0x06, "White Board"},
+    {0x06, "Whiteboard"},
     {0x07, "Coordinate Measuring Machine"},
     {0x08, "3D Digitizer"},
     {0x09, "Stereo Plotter"},
@@ -1380,9 +1714,13 @@ static const value_string usb_hid_digitizers_usage_page_vals[] = {
     {0x0B, "Armature"},
     {0x0C, "Multiple Point Digitizer"},
     {0x0D, "Free Space Wand"},
+    {0x0E, "Device Configuration"},
+    {0x0F, "Capacitive Heat Map Digitizer"},
     {0x20, "Stylus"},
     {0x21, "Puck"},
     {0x22, "Finger"},
+    {0x23, "Device settings"},
+    {0x24, "Character Gesture"},
     {0x30, "Tip Pressure"},
     {0x31, "Barrel Pressure"},
     {0x32, "In Range"},
@@ -1406,6 +1744,71 @@ static const value_string usb_hid_digitizers_usage_page_vals[] = {
     {0x44, "Barrel Switch"},
     {0x45, "Eraser"},
     {0x46, "Tablet Pick"},
+    {0x47, "Touch Valid"},
+    {0x48, "Width"},
+    {0x49, "Height"},
+    {0x51, "Contact Identifier"},
+    {0x52, "Device Mode"},
+    {0x53, "Device Identifier"},
+    {0x54, "Contact Count"},
+    {0x55, "Contact Count Maximum"},
+    {0x56, "Scan Time"},
+    {0x57, "Surface Switch"},
+    {0x58, "Button Switch"},
+    {0x59, "Pad Type"},
+    {0x5A, "Secondary Barrel Switch"},
+    {0x5B, "Transducer Serial Number"},
+    {0x5C, "Preferred Color"},
+    {0x5D, "Preferred Color is Locked"},
+    {0x5E, "Preferred Line Width"},
+    {0x5F, "Preferred Line Width is Locked"},
+    {0x60, "Latency Mode"},
+    {0x61, "Gesture Character Quality"},
+    {0x62, "Character Gesture Data Length"},
+    {0x63, "Character Gesture Data"},
+    {0x64, "Gesture Character Encoding"},
+    {0x65, "UTF8 Character Gesture Encoding"},
+    {0x66, "UTF16 Little Endian Character Gesture Encoding"},
+    {0x67, "UTF16 Big Endian Character Gesture Encoding"},
+    {0x68, "UTF32 Little Endian Character Gesture Encoding"},
+    {0x69, "UTF32 Big Endian Character Gesture Encoding"},
+    {0x6A, "Capacitive Heat Map Protocol Vendor ID"},
+    {0x6B, "Capacitive Heat Map Protocol Version"},
+    {0x6C, "Capacitive Heat Map Frame Data"},
+    {0x6D, "Gesture Character Enable"},
+    {0x6E, "Transducer Serial Number Part 2"},
+    {0x6F, "No Preferred Color"},
+    {0x70, "Preferred Line Style"},
+    {0x71, "Preferred Line Style is Locked"},
+    {0x72, "Ink"},
+    {0x73, "Pencil"},
+    {0x74, "Highlighter"},
+    {0x75, "Chisel Marker"},
+    {0x76, "Brush"},
+    {0x77, "No Preference"},
+    {0x80, "Digitizer Diagnostic"},
+    {0x81, "Digitizer Error"},
+    {0x82, "Err Normal Status"},
+    {0x83, "Err Transducers Exceeded"},
+    {0x84, "Err Full Trans Features Unavailable"},
+    {0x85, "Err Charge Low"},
+    {0x90, "Transducer Software Info"},
+    {0x91, "Transducer Vendor Id"},
+    {0x92, "Transducer Product Id"},
+    {0x93, "Device Supported Protocols"},
+    {0x94, "Transducer Supported Protocols"},
+    {0x95, "No Protocol"},
+    {0x96, "Wacom AES Protocol"},
+    {0x97, "USI Protocol"},
+    {0x98, "Microsoft Pen Protocol"},
+    {0xA0, "Supported Report Rates"},
+    {0xA1, "Report Rate"},
+    {0xA2, "Transducer Connected"},
+    {0xA3, "Switch Disabled"},
+    {0xA4, "Switch Unimplemented"},
+    {0xA5, "Transducer Switches"},
+    {0xA6, "Transducer Index Selector"},
+    {0xB0, "Button Press Threshold"},
     {0, NULL}
 };
 static const value_string usb_hid_haptic_usage_page_vals[] = {
@@ -1422,15 +1825,23 @@ static const value_string usb_hid_haptic_usage_page_vals[] = {
     {0x0026, "Waveform Vendor Page"},
     {0x0027, "Waveform Vendor ID"},
     {0x0028, "Waveform Cutoff Time"},
-    {0x1000, "Reserved"},
-    {0x1001, "WAVEFORM_NONE"},
-    {0x1002, "WAVEFORM_STOP"},
-    {0x1003, "WAVEFORM_CLICK"},
-    {0x1004, "WAVEFORM_BUZZ_CONTINUOUS"},
-    {0x1005, "WAVEFORM_RUMBLE_CONTINUOUS"},
-    {0x1006, "WAVEFORM_PRESS"},
-    {0x1007, "WAVEFORM_RELEASE"},
-    {0x2000, "Reserved"},
+    {0x1001, "Waveform None"},
+    {0x1002, "Waveform Stop"},
+    {0x1003, "Waveform Click"},
+    {0x1004, "Waveform Buzz Continuous"},
+    {0x1005, "Waveform Rumble Continuous"},
+    {0x1006, "Waveform Press"},
+    {0x1007, "Waveform Release"},
+    {0x1008, "Waveform Hover"},
+    {0x1009, "Waveform Success"},
+    {0x100A, "Waveform Error"},
+    {0x100B, "Waveform Ink Continuous"},
+    {0x100C, "Waveform Pencil Continuous"},
+    {0x100D, "Waveform Marker Continuous"},
+    {0x100E, "Waveform Chisel Marker Continuous"},
+    {0x100F, "Waveform Brush Continuous"},
+    {0x1010, "Waveform Eraser Continuous"},
+    {0x1011, "Waveform Sparkle Continuous"},
     {0, NULL}
 };
 static const value_string usb_hid_physical_input_device_usage_page_vals[] = {
@@ -1542,8 +1953,22 @@ static const value_string usb_hid_physical_input_device_usage_page_vals[] = {
     {0xAC, "RAM Pool Available"},
     {0, NULL}
 };
+static const value_string usb_hid_soc_usage_page_vals[] = {
+    {0x00, "Undefined"},
+    {0x01, "SocControl"},
+    {0x02, "FirmwareTransfer"},
+    {0x03, "FirmwareFileId"},
+    {0x04, "FileOffsetInBytes"},
+    {0x05, "FileTransferSizeMaxInBytes"},
+    {0x06, "FilePayload"},
+    {0x07, "FilePayloadSizeInBytes"},
+    {0x08, "FilePayloadContainsLastBytes"},
+    {0x09, "FileTransferStop"},
+    {0x0A, "FileTransferTillEnd"},
+    {0, NULL}
+};
 static const value_string usb_hid_eye_and_head_tracker_usage_page_vals[] = {
-    {0x0000, "Reserved"},
+    {0x0000, "Undefined"},
     {0x0001, "Eye Tracker"},
     {0x0002, "Head Tracker"},
     {0x0010, "Tracking Data"},
@@ -1583,7 +2008,7 @@ static const value_string usb_hid_eye_and_head_tracker_usage_page_vals[] = {
 static const value_string usb_hid_alphanumeric_display_usage_page_vals[] = {
     {0x00, "Undefined"},
     {0x01, "Alphanumeric Display"},
-    {0x02, "Bitmapped Display"},
+    {0x02, "Auxiliary Display"},
     {0x20, "Display Attributes Report"},
     {0x21, "ASCII Character Set"},
     {0x22, "Data Read Back"},
@@ -1632,13 +2057,13 @@ static const value_string usb_hid_alphanumeric_display_usage_page_vals[] = {
     {0x4D, "Char Attr Blink"},
     {0x80, "Bitmap Size X"},
     {0x81, "Bitmap Size Y"},
+    {0x82, "Max Blit Size"},
     {0x83, "Bit Depth Format"},
     {0x84, "Display Orientation"},
     {0x85, "Palette Report"},
     {0x86, "Palette Data Size"},
     {0x87, "Palette Data Offset"},
     {0x88, "Palette Data"},
-    {0x89, "[Undefined]"},
     {0x8A, "Blit Report"},
     {0x8B, "Blit Rectangle X1"},
     {0x8C, "Blit Rectangle Y1"},
@@ -1651,6 +2076,12 @@ static const value_string usb_hid_alphanumeric_display_usage_page_vals[] = {
     {0x93, "Soft Button Offset 1"},
     {0x94, "Soft Button Offset 2"},
     {0x95, "Soft Button Report"},
+    {0xC2, "Soft Keys"},
+    {0xCC, "Display Data Extensions"},
+    {0xCF, "Character Mapping"},
+    {0xDD, "Unicode Equivalent"},
+    {0xDF, "Character Page Mapping"},
+    {0xFF, "Request Report"},
     {0, NULL}
 };
 static const value_string usb_hid_sensor_usage_page_vals[] = {
@@ -1751,15 +2182,20 @@ static const value_string usb_hid_sensor_usage_page_vals[] = {
     {0x00B0, "Personal Activity"},
     {0x00B1, "Personal Activity: Activity Detection"},
     {0x00B2, "Personal Activity: Device Position"},
-    {0x00B3, "Personal Activity: Pedometer"},
-    {0x00B4, "Personal Activity: Step Detection"},
+    {0x00B3, "Personal Activity: Floor Tracker"},
+    {0x00B4, "Personal Activity: Pedometer"},
+    {0x00B5, "Personal Activity: Step Detection"},
     {0x00C0, "Orientation Extended"},
     {0x00C1, "Orientation Extended: Geomagnetic Orientation"},
     {0x00C2, "Orientation Extended: Magnetometer"},
+    {0x00D0, "Gesture"},
+    {0x00D1, "Gesture: Chassis Flip Gesture"},
+    {0x00D2, "Gesture: Hinge Fold Gesture"},
     {0x00E0, "Other"},
     {0x00E1, "Other: Custom"},
     {0x00E2, "Other: Generic"},
     {0x00E3, "Other: Generic Enumerator"},
+    {0x00E4, "Other: Hinge Angle"},
     {0x0200, "Event"},
     {0x0201, "Event: Sensor State"},
     {0x0202, "Event: Sensor Event"},
@@ -1786,12 +2222,17 @@ static const value_string usb_hid_sensor_usage_page_vals[] = {
     {0x0314, "Property: Maximum"},
     {0x0315, "Property: Minimum"},
     {0x0316, "Property: Reporting State"},
+    {0x0317, "Property: Sampling Rate"},
+    {0x0318, "Property: Response Curve"},
+    {0x0319, "Property: Power State"},
     {0x031A, "Property: Maximum FIFO Events"},
     {0x031B, "Property: Report Latency"},
     {0x031C, "Property: Flush FIFO Events"},
     {0x031D, "Property: Maximum Power Consumption"},
+    {0x031E, "Property: Is Primary"},
+    {0x031F, "Property: Human Presence Detection Type"},
     {0x0400, "Data Field: Location"},
-    {0x0401, "Data Field: Location Reserved"},
+    {0x0401, "Reserved (Data Field: Location)"},
     {0x0402, "Data Field: Altitude Antenna Sea Level"},
     {0x0403, "Data Field: Differential Reference Station ID"},
     {0x0404, "Data Field: Altitude Ellipsoid Error"},
@@ -1834,7 +2275,7 @@ static const value_string usb_hid_sensor_usage_page_vals[] = {
     {0x042B, "Property: Location Desired Accuracy"},
     {0x0430, "Data Field: Environmental"},
     {0x0431, "Data Field: Atmospheric Pressure"},
-    {0x0432, "Data Field: Reserved"},
+    {0x0432, "Reserved (Data Field: Environmental)"},
     {0x0433, "Data Field: Relative Humidity"},
     {0x0434, "Data Field: Temperature"},
     {0x0435, "Data Field: Wind Direction"},
@@ -1866,7 +2307,7 @@ static const value_string usb_hid_sensor_usage_page_vals[] = {
     {0x0470, "Data Field: Orientation"},
     {0x0471, "Data Field: Heading"},
     {0x0472, "Data Field: Heading X Axis"},
-    {0x4073, "Data Field: Heading Y Axis"},
+    {0x0473, "Data Field: Heading Y Axis"},
     {0x0474, "Data Field: Heading Z Axis"},
     {0x0475, "Data Field: Heading Compensated Magnetic North"},
     {0x0476, "Data Field: Heading Compensated True North"},
@@ -1915,6 +2356,13 @@ static const value_string usb_hid_sensor_usage_page_vals[] = {
     {0x04BA, "Data Field: Heartbeat Interval"},
     {0x04BB, "Data Field: Respiratory Rate"},
     {0x04BC, "Data Field: SpO2"},
+    {0x04BD, "Data Field: Human Attention Detected"},
+    {0x04BE, "Data Field: Human Head Azimuth"},
+    {0x04BF, "Data Field: Human Head Altitude"},
+    {0x04C0, "Data Field: Human Head Roll"},
+    {0x04C1, "Data Field: Human Head Pitch"},
+    {0x04C2, "Data Field: Human Head Yaw"},
+    {0x04C3, "Data Field: Human Correlation Id"},
     {0x04D0, "Data Field: Light"},
     {0x04D1, "Data Field: Illuminance"},
     {0x04D2, "Data Field: Color Temperature"},
@@ -1929,8 +2377,11 @@ static const value_string usb_hid_sensor_usage_page_vals[] = {
     {0x04DB, "Data Field: Ultraviolet A Light"},
     {0x04DC, "Data Field: Ultraviolet B Light"},
     {0x04DD, "Data Field: Ultraviolet Index"},
-    {0x04E0, "Property: Light"},
-    {0x04E1, "Property: Consumer IR Sentence Send"},
+    {0x04DE, "Data Field: Near Infrared Light"},
+    {0x04DF, "Property: Light"},
+    {0x04E0, "Property: Consumer IR Sentence Send"},
+    {0x04E2, "Property: Auto Brightness Preferred"},
+    {0x04E3, "Property: Auto Color Preferred"},
     {0x04F0, "Data Field: Scanner"},
     {0x04F1, "Data Field: RFID Tag 40 Bit"},
     {0x04F2, "Data Field: NFC Sentence Receive"},
@@ -2037,10 +2488,35 @@ static const value_string usb_hid_sensor_usage_page_vals[] = {
     {0x05A4, "Property: Subscribed Step Types"},
     {0x05A5, "Property: Floor Height"},
     {0x05B0, "Data Field: Custom Type ID"},
+    {0x05C0, "Property: Custom"},
+    {0x05C1, "Property: Custom Value 1"},
+    {0x05C2, "Property: Custom Value 2"},
+    {0x05C3, "Property: Custom Value 3"},
+    {0x05C4, "Property: Custom Value 4"},
+    {0x05C5, "Property: Custom Value 5"},
+    {0x05C6, "Property: Custom Value 6"},
+    {0x05C7, "Property: Custom Value 7"},
+    {0x05C8, "Property: Custom Value 8"},
+    {0x05C9, "Property: Custom Value 9"},
+    {0x05CA, "Property: Custom Value 10"},
+    {0x05CB, "Property: Custom Value 11"},
+    {0x05CC, "Property: Custom Value 12"},
+    {0x05CD, "Property: Custom Value 13"},
+    {0x05CE, "Property: Custom Value 14"},
+    {0x05CF, "Property: Custom Value 15"},
+    {0x05D0, "Property: Custom Value 16"},
+    {0x05E0, "Data Field: Hinge"},
+    {0x05E1, "Data Field: Hinge Angle"},
+    {0x05F0, "Data Field: Gesture Sensor"},
+    {0x05F1, "Data Field: Gesture State"},
+    {0x05F2, "Data Field: Hinge Fold Initial Angle"},
+    {0x05F3, "Data Field: Hinge Fold Final Angle"},
+    {0x05F4, "Data Field: Hinge Fold Contributing Panel"},
+    {0x05F5, "Data Field: Hinge Fold Type"},
     {0x0800, "Sensor State: Undefined"},
     {0x0801, "Sensor State: Ready"},
     {0x0802, "Sensor State: Not Available"},
-    {0x0803, "Sensor State: No Data Sel"},
+    {0x0803, "Sensor State: No Data"},
     {0x0804, "Sensor State: Initializing"},
     {0x0805, "Sensor State: Access Denied"},
     {0x0806, "Sensor State: Error"},
@@ -2070,9 +2546,7 @@ static const value_string usb_hid_sensor_usage_page_vals[] = {
     {0x0843, "Reporting State: Wake On No Events"},
     {0x0844, "Reporting State: Wake On All Events"},
     {0x0845, "Reporting State: Wake On Threshold Events"},
-    {0x0317, "Property: Sampling Rate"},
-    {0x0318, "Property: Response Curve"},
-    {0x0319, "Property: Power State"},
+    {0x0846, "Reporting State: Anytime"},
     {0x0850, "Power State: Undefined"},
     {0x0851, "Power State: D0 Full Power"},
     {0x0852, "Power State: D1 Low Power"},
@@ -2086,7 +2560,6 @@ static const value_string usb_hid_sensor_usage_page_vals[] = {
     {0x0870, "Fix Quality: No Fix"},
     {0x0871, "Fix Quality: GPS"},
     {0x0872, "Fix Quality: DGPS"},
-    {0x040B, "Data Field: Fix Type NAry 1.10"},
     {0x0880, "Fix Type: No Fix"},
     {0x0881, "Fix Type: GPS SPS Mode, Fix Valid"},
     {0x0882, "Fix Type: DGPS SPS Mode, Fix Valid"},
@@ -2104,8 +2577,8 @@ static const value_string usb_hid_sensor_usage_page_vals[] = {
     {0x08A3, "GPS Selection Mode: Manual Input"},
     {0x08A4, "GPS Selection Mode: Simulator"},
     {0x08A5, "GPS Selection Mode: Data Not Valid"},
-    {0x08B0, "GPS Status: Data Valid"},
-    {0x08B1, "GPS Status: Data Not Valid"},
+    {0x08B0, "GPS Status Data: Valid"},
+    {0x08B1, "GPS Status Data: Not Valid"},
     {0x08C0, "Day of Week: Sunday"},
     {0x08C1, "Day of Week: Monday"},
     {0x08C2, "Day of Week: Tuesday"},
@@ -2122,9 +2595,9 @@ static const value_string usb_hid_sensor_usage_page_vals[] = {
     {0x08E1, "Magnetometer Accuracy: Medium"},
     {0x08E2, "Magnetometer Accuracy: High"},
     {0x08F0, "Simple Orientation Direction: Not Rotated"},
-    {0x08F1, "Simple Orientation Direction: Rotated 90 Degrees"},
-    {0x08F2, "Simple Orientation Direction:  Rotated 180 Degrees"},
-    {0x08F3, "Simple Orientation Direction:  Rotated 270 Degrees"},
+    {0x08F1, "Simple Orientation Direction: Rotated 90 Degrees CCW"},
+    {0x08F2, "Simple Orientation Direction: Rotated 180 Degrees CCW"},
+    {0x08F3, "Simple Orientation Direction: Rotated 270 Degrees CCW"},
     {0x08F4, "Simple Orientation Direction: Face Up"},
     {0x08F5, "Simple Orientation Direction: Face Down"},
     {0x0900, "VT_NULL: Empty"},
@@ -2239,48 +2712,96 @@ static const value_string usb_hid_sensor_usage_page_vals[] = {
     {0x0983, "Device Position: In Hand"},
     {0x0984, "Device Position: Moving in Bag"},
     {0x0985, "Device Position: Stationary in Bag"},
+    {0x0990, "Step Type: Unknown"},
+    {0x0991, "Step Type: Running"},
+    {0x0992, "Step Type: Walking"},
+    {0x09A0, "Gesture State: Unknown"},
+    {0x09A1, "Gesture State: Started"},
+    {0x09A2, "Gesture State: Completed"},
+    {0x09A3, "Gesture State: Cancelled"},
+    {0x09B0, "Hinge Fold Contributing Panel: Unknown"},
+    {0x09B1, "Hinge Fold Contributing Panel: Panel 1"},
+    {0x09B2, "Hinge Fold Contributing Panel: Panel 2"},
+    {0x09B3, "Hinge Fold Contributing Panel: Both"},
+    {0x09B4, "Hinge Fold Type: Unknown"},
+    {0x09B5, "Hinge Fold Type: Increasing"},
+    {0x09B6, "Hinge Fold Type: Decreasing"},
+    {0x09C0, "Human Presence Detection: Vendor-Defined Non-Biometric"},
+    {0x09C1, "Human Presence Detection: Vendor-Defined Biometric"},
+    {0x09C2, "Human Presence Detection: Facial Biometric"},
+    {0x09C3, "Human Presence Detection: Audio Biometric"},
+    {0x1000, "Modifier: Change Sensitivity Absolute"},
+    {0x2000, "Modifier: Maximum"},
+    {0x3000, "Modifier: Minimum"},
+    {0x4000, "Modifier: Accuracy"},
+    {0x5000, "Modifier: Resolution"},
+    {0x6000, "Modifier: Threshold High"},
+    {0x7000, "Modifier: Threshold Low"},
+    {0x8000, "Modifier: Calibration Offset"},
+    {0x9000, "Modifier: Calibration Multiplier"},
+    {0xA000, "Modifier: Report Interval"},
+    {0xB000, "Modifier: Frequency Max"},
+    {0xC000, "Modifier: Period Max"},
+    {0xD000, "Modifier: Change Sensitivity Percent of Range"},
+    {0xE000, "Modifier: Change Sensitivity Percent Relative"},
+    {0xF000, "Modifier: Vendor Reserved"},
     {0, NULL}
 };
 static const range_string usb_hid_sensor_usage_page_ranges[] = {
-    {0x001A, 0x001F, "Biometric: Reserved"},
-    {0x002A, 0x002F, "Electrical: Reserved"},
-    {0x003C, 0x003F, "Environmental: Reserved"},
-    {0x0046, 0x004F, "Light: Reserved"},
-    {0x0058, 0x005F, "Location: Reserved"},
-    {0x006A, 0x006F, "Mechanical: Reserved"},
-    {0x007D, 0x007F, "Motion: Reserved"},
-    {0x0094, 0x009F, "Scanner: Reserved"},
-    {0x00A3, 0x00AF, "Time: Reserved"},
-    {0x00B5, 0x00BF, "Personal Activity: Reserved"},
-    {0x00C3, 0x00CF, "Orientation Extended: Reserved"},
-    {0x00E4, 0x00EF, "Other: Reserved"},
+    {0x001A, 0x001F, "Reserved (Biometric)"},
+    {0x002A, 0x002F, "Reserved (Electrical)"},
+    {0x003C, 0x003F, "Reserved (Environmental)"},
+    {0x0046, 0x004F, "Reserved (Light)"},
+    {0x0058, 0x005F, "Reserved (Location)"},
+    {0x006A, 0x006F, "Reserved (Mechanical)"},
+    {0x007D, 0x007F, "Reserved (Motion)"},
+    {0x0094, 0x009F, "Reserved (Scanner)"},
+    {0x00A3, 0x00AF, "Reserved (Time)"},
+    {0x00B5, 0x00BF, "Reserved (Personal Activity)"},
+    {0x00C3, 0x00CF, "Reserved (Orientation Extended)"},
+    {0x00D3, 0x00DF, "Reserved (Gesture)"},
+    {0x00E5, 0x00EF, "Reserved (Other)"},
     {0x00F0, 0x00FF, "Reserved for Vendors/OEMs"},
-    {0x031E, 0x03FF, "Property: Reserved"},
-    {0x0428, 0x0429, "Data Field: Location Reserved"},
-    {0x042C, 0x042F, "Property: Location Reserved"},
-    {0x043D, 0x043F, "Data Field: Environmental Reserved"},
-    {0x0442, 0x044F, "Property: Environmental Reserved"},
-    {0x0460, 0x046F, "Data Field: Motion Reserved"},
-    {0x048A, 0x048F, "Data Field: Orientation Reserved"},
-    {0x0498, 0x049F, "Data Field: Mechanical Reserved"},
-    {0x04A4, 0x04AF, "Property: Mechanical Reserved"},
-    {0x04BD, 0x04CF, "Data Field: Biometric Reserved"},
-    {0x04DE, 0x04DF, "Data Field: Light Reserved"},
-    {0x04E2, 0x04EF, "Property: Light Reserved"},
-    {0x04F3, 0x04F7, "Data Field: Scanner Reserved"},
-    {0x04FA, 0x04FF, "Property: Scanner Reserved"},
-    {0x050A, 0x051F, "Data Field: Electrical Reserved"},
-    {0x052C, 0x052F, "Data Field: Time Reserved"},
-    {0x0535, 0x053F, "Property: Time Reserved"},
-    {0x0577, 0x057F, "Data Field: Generic Reserved"},
-    {0x0583, 0x058F, "Property: Generic Reserved"},
-    {0x0598, 0x059F, "Data Field: Personal Activity Reserved"},
-    {0x05A6, 0x05AF, "Property: Personal Activity Reserved"},
-    {0x05B1, 0x05BF, "Data Field: Custom Reserved"},
+    {0x031F, 0x03FF, "Reserved (Property)"},
+    {0x0428, 0x0429, "Reserved (Data Field: Location)"},
+    {0x042C, 0x042F, "Reserved (Property: Location)"},
+    {0x043D, 0x043F, "Reserved (Data Field: Environmental)"},
+    {0x0442, 0x044F, "Reserved (Property: Environmental)"},
+    {0x0460, 0x046F, "Reserved (Data Field: Motion)"},
+    {0x048A, 0x048F, "Reserved (Data Field: Orientation)"},
+    {0x0499, 0x049F, "Reserved (Data Field: Mechanical)"},
+    {0x04A4, 0x04AF, "Reserved (Property: Mechanical)"},
+    {0x04BD, 0x04CF, "Reserved (Data Field: Biometric)"},
+    {0x04E4, 0x04EF, "Reserved (Property: Light)"},
+    {0x04F3, 0x04F7, "Reserved (Data Field: Scanner)"},
+    {0x04FA, 0x04FF, "Reserved (Property: Scanner)"},
+    {0x050A, 0x051F, "Reserved (Data Field: Electrical)"},
+    {0x052C, 0x052F, "Reserved (Data Field: Time)"},
+    {0x0536, 0x053F, "Reserved (Property: Time)"},
+    {0x0577, 0x057F, "Reserved (Data Field: Generic)"},
+    {0x0583, 0x058F, "Reserved (Property: Generic)"},
+    {0x0598, 0x059F, "Reserved (Data Field: Personal Activity)"},
+    {0x05A6, 0x05AF, "Reserved (Property: Personal Activity)"},
+    {0x05B1, 0x05BF, "Reserved (Data Field: Custom)"},
     {0x05C0, 0x07FF, "Reserved for future use as Sensor Types, Data Fields and Properties"},
-    {0x0800, 0x0FF, "Reserved for use as Selection Values"},
-    {0x09A0, 0x09FF, "Reserved for use as Selection Values"},
-    {0x1000, 0xEFFF, "Reserved for use as “Data Fields with Modifiers”"},
+    {0x0800, 0x09FF, "Reserved for use as Selection Values"},
+    {0x1100, 0x17FF, "Reserved for use as Change Sensitivity Absolute modifier range"},
+    {0x2100, 0x27FF, "Reserved for use as Maximum modifier range"},
+    {0x3100, 0x37FF, "Reserved for use as Minimum modifier range"},
+    {0x4100, 0x47FF, "Reserved for use as Accuracy modifier range"},
+    {0x5100, 0x57FF, "Reserved for use as Resolution modifier range"},
+    {0x6100, 0x67FF, "Reserved for use as Threshold High modifier range"},
+    {0x7100, 0x77FF, "Reserved for use as Threshold Low modifier range"},
+    {0x8100, 0x87FF, "Reserved for use as Calibration Offset modifier range"},
+    {0x9100, 0x97FF, "Reserved for use as Calibration Multiplier modifier range"},
+    {0xA100, 0xA7FF, "Reserved for use as Report Interval modifier range"},
+    {0xB100, 0xB7FF, "Reserved for use as Frequency Max modifier range"},
+    {0xC100, 0xC7FF, "Reserved for use as Period Max modifier range"},
+    {0xD100, 0xD7FF, "Reserved for use as Change Sensitivity Percent modifier range"},
+    {0xE100, 0xE7FF, "Reserved for use as Change Sensitivity Percent modifier range"},
+    {0xF100, 0xF7FF, "Reserved for use as Vendor Reserved modifier range"},
+    /* More generic (and overlapping) ranges in case a better match isn't found above */
+    {0x1000, 0xEFFF, "Reserved for use as \"Data Fields with Modifiers\""},
     {0xF000, 0xFFFF, "Reserved for Vendors/OEMs"},
     {0, 0, NULL}
 };
@@ -2295,7 +2816,6 @@ static const value_string usb_hid_medical_instrument_usage_page_vals[] = {
     {0x25, "Save"},
     {0x26, "Print"},
     {0x27, "Microphone Enable"},
-    {0x3F, "Reserved"},
     {0x40, "Cine"},
     {0x41, "Transmit Power"},
     {0x42, "Volume"},
@@ -2303,7 +2823,6 @@ static const value_string usb_hid_medical_instrument_usage_page_vals[] = {
     {0x44, "Depth"},
     {0x60, "Soft Step - Primary"},
     {0x61, "Soft Step - Secondary"},
-    {0x6F, "Reserved"},
     {0x70, "Depth Gain Compensation"},
     {0x80, "Zoom Select"},
     {0x81, "Zoom Adjust"},
@@ -2319,7 +2838,7 @@ static const value_string usb_hid_medical_instrument_usage_page_vals[] = {
     {0xA1, "Soft Control Adjust"},
     {0, NULL}
 };
-static const value_string usb_hid_braille_dispaly_usage_page_vals[] = {
+static const value_string usb_hid_braille_display_usage_page_vals[] = {
     {0x000, "Undefined"},
     {0x001, "Braille Display"},
     {0x002, "Braille Row"},
@@ -2331,7 +2850,8 @@ static const value_string usb_hid_braille_dispaly_usage_page_vals[] = {
     {0x0FA, "Router Set 1"},
     {0x0FB, "Router Set 2"},
     {0x0FC, "Router Set 3"},
-    {0x100, "Router Button"},
+    {0x100, "Router Key"},
+    {0x101, "Row Router Key"},
     {0x200, "Braille Buttons"},
     {0x201, "Braille Keyboard Dot 1"},
     {0x202, "Braille Keyboard Dot 2"},
@@ -2352,12 +2872,12 @@ static const value_string usb_hid_braille_dispaly_usage_page_vals[] = {
     {0x211, "Braille Joystick Up"},
     {0x212, "Braille Joystick Down"},
     {0x213, "Braille Joystick Left"},
-    {0x224, "Braille Joystick Right"},
-    {0x225, "Braille D‐Pad Center"},
-    {0x226, "Braille D‐Pad Up"},
-    {0x217, "Braille D‐Pad Down"},
-    {0x218, "Braille D‐Pad Left"},
-    {0x219, "Braille D‐Pad Right"},
+    {0x214, "Braille Joystick Right"},
+    {0x215, "Braille D-Pad Center"},
+    {0x216, "Braille D-Pad Up"},
+    {0x217, "Braille D-Pad Down"},
+    {0x218, "Braille D-Pad Left"},
+    {0x219, "Braille D-Pad Right"},
     {0x21A, "Braille Pan Left"},
     {0x21B, "Braille Pan Right"},
     {0x21C, "Braille Rocker Up"},
@@ -2367,39 +2887,39 @@ static const value_string usb_hid_braille_dispaly_usage_page_vals[] = {
 };
 static const value_string usb_hid_lighting_and_illumination_usage_page_vals[] = {
     {0x00, "Undefined"},
-    {0x01, "Lamp Array"},
-    {0x02, "Lamp Array Attributes Report"},
-    {0x03, "Lamp Count"},
-    {0x04, "Bounding Box Width In Micrometers"},
-    {0x05, "Bounding Box Height In Micrometers"},
-    {0x06, "Bounding Box Depth In Micrometers"},
-    {0x07, "Lamp Array Kind"},
-    {0x08, "Min Update Interval In Microseconds"},
-    {0x20, "Lamp Attributes Request Report"},
-    {0x21, "Lamp Id"},
-    {0x22, "Lamp Attributes Response Report"},
-    {0x23, "Position X In Micrometers"},
-    {0x24, "Position Y In Micrometers"},
-    {0x25, "Position Z In Micrometers"},
-    {0x26, "Lamp Purposes"},
-    {0x27, "Update Latency In Microseconds"},
-    {0x28, "Red Level Count"},
-    {0x29, "Green Level Count"},
-    {0x2A, "Blue Level Count"},
-    {0x2B, "Intensity Level Count"},
-    {0x2C, "Is Programmable"},
-    {0x2D, "Input Binding"},
-    {0x50, "Lamp Multi Update Report"},
-    {0x51, "Red Update Channel"},
-    {0x52, "Green Update Channel"},
-    {0x53, "Blue Update Channel"},
-    {0x54, "Intensity Update Channel"},
-    {0x55, "Lamp Update Flags"},
-    {0x60, "Lamp Range Update Report"},
-    {0x61, "Lamp Id Start"},
-    {0x62, "Lamp Id End"},
-    {0x70, "Lamp Array Control Report"},
-    {0x71, "Autonomous Mode"},
+    {0x01, "LampArray"},
+    {0x02, "LampArrayAttributesReport"},
+    {0x03, "LampCount"},
+    {0x04, "BoundingBoxWidthInMicrometers"},
+    {0x05, "BoundingBoxHeightInMicrometers"},
+    {0x06, "BoundingBoxDepthInMicrometers"},
+    {0x07, "LampArrayKind"},
+    {0x08, "MinUpdateIntervalInMicroseconds"},
+    {0x20, "LampAttributesRequestReport"},
+    {0x21, "LampId"},
+    {0x22, "LampAttributesResponseReport"},
+    {0x23, "PositionXInMicrometers"},
+    {0x24, "PositionYInMicrometers"},
+    {0x25, "PositionZInMicrometers"},
+    {0x26, "LampPurposes"},
+    {0x27, "UpdateLatencyInMicroseconds"},
+    {0x28, "RedLevelCount"},
+    {0x29, "GreenLevelCount"},
+    {0x2A, "BlueLevelCount"},
+    {0x2B, "IntensityLevelCount"},
+    {0x2C, "IsProgrammable"},
+    {0x2D, "InputBinding"},
+    {0x50, "LampMultiUpdateReport"},
+    {0x51, "RedUpdateChannel"},
+    {0x52, "GreenUpdateChannel"},
+    {0x53, "BlueUpdateChannel"},
+    {0x54, "IntensityUpdateChannel"},
+    {0x55, "LampUpdateFlags"},
+    {0x60, "LampRangeUpdateReport"},
+    {0x61, "LampIdStart"},
+    {0x62, "LampIdEnd"},
+    {0x70, "LampArrayControlReport"},
+    {0x71, "AutonomousMode"},
     {0, NULL}
 };
 static const value_string usb_hid_monitor_usage_page_vals[] = {
@@ -2540,7 +3060,7 @@ static const value_string usb_hid_power_device_usage_page_vals[] = {
     {0x73, "CommunicationLost"},
     {0xFD, "iManufacturer"},
     {0xFE, "iProduct"},
-    {0xFF, "iserialNumber"},
+    {0xFF, "iSerialNumber"},
     {0, NULL}
 };
 static const value_string usb_hid_battery_system_usage_page_vals[] = {
@@ -2591,7 +3111,7 @@ static const value_string usb_hid_battery_system_usage_page_vals[] = {
     {0x60, "AtRateTimeToFull"},
     {0x61, "AtRateTimeToEmpty"},
     {0x62, "AverageCurrent"},
-    {0x63, "Maxerror"},
+    {0x63, "MaxError"},
     {0x64, "RelativeStateOfCharge"},
     {0x65, "AbsoluteStateOfCharge"},
     {0x66, "RemainingCapacity"},
@@ -2608,10 +3128,10 @@ static const value_string usb_hid_battery_system_usage_page_vals[] = {
     {0x85, "ManufacturerDate"},
     {0x86, "SerialNumber"},
     {0x87, "iManufacturerName"},
-    {0x88, "iDevicename"},
-    {0x89, "iDeviceChemistery"},
+    {0x88, "iDeviceName"},
+    {0x89, "iDeviceChemistry"},
     {0x8A, "ManufacturerData"},
-    {0x8B, "Rechargable"},
+    {0x8B, "Rechargeable"},
     {0x8C, "WarningCapacityLimit"},
     {0x8D, "CapacityGranularity1"},
     {0x8E, "CapacityGranularity2"},
@@ -2639,200 +3159,201 @@ static const value_string usb_hid_battery_system_usage_page_vals[] = {
     {0, NULL}
 };
 static const value_string usb_hid_barcode_scanner_usage_page_vals[] = {
-    {0x00, "Undefined"},
-    {0x01, "Bar Code Badge Reader"},
-    {0x02, "Bar Code Scanner"},
-    {0x03, "Dumb Bar Code Scanner"},
-    {0x04, "Cordless Scanner Base"},
-    {0x05, "Bar Code Scanner Cradle"},
-    {0x10, "Attribute Report"},
-    {0x11, "Settings Report"},
-    {0x12, "Scanned Data Report"},
-    {0x13, "Raw Scanned Data Report"},
-    {0x14, "Trigger Report"},
-    {0x15, "Status Report"},
-    {0x16, "UPC/EAN Control Report"},
-    {0x17, "EAN 2/3 Label Control Report"},
-    {0x18, "Code 39 Control Report"},
-    {0x19, "Interleaved 2 of 5 Control Report"},
-    {0x1A, "Standard 2 of 5 Control Report"},
-    {0x1B, "MSI Plessey Control Report"},
-    {0x1C, "Codabar Control Report"},
-    {0x1D, "Code 128 Control Report"},
-    {0x1E, "Misc 1D Control Report"},
-    {0x1F, "2D Control Report"},
-    {0x30, "Aiming/Pointer Mode"},
-    {0x31, "Bar Code Present Sensor"},
-    {0x32, "Class 1A Laser"},
-    {0x33, "Class 2 Laser"},
-    {0x34, "Heater Present"},
-    {0x35, "Contact Scanner"},
-    {0x36, "Electronic Article Surveillance Notification"},
-    {0x37, "Constant Electronic Article Surveillance"},
-    {0x38, "Error Indication"},
-    {0x39, "Fixed Beeper"},
-    {0x3A, "Good Decode Indication"},
-    {0x3B, "Hands Free Scanning"},
-    {0x3C, "Intrinsically Safe"},
-    {0x3D, "Klasse Eins Laser"},
-    {0x3E, "Long Range Scanner"},
-    {0x3F, "Mirror Speed Control"},
-    {0x40, "Not On File Indication"},
-    {0x41, "Programmable Beeper"},
-    {0x42, "Triggerless"},
-    {0x43, "Wand"},
-    {0x44, "Water Resistant"},
-    {0x45, "Multi-Range Scanner"},
-    {0x46, "Proximity Sensor"},
-    {0x4D, "Fragment Decoding"},
-    {0x4E, "Scanner Read Confidence"},
-    {0x4F, "Data Prefix"},
-    {0x50, "Prefix AIMI"},
-    {0x51, "Prefix None"},
-    {0x52, "Prefix Proprietary"},
-    {0x55, "Active Time"},
-    {0x56, "Aiming Laser Pattern"},
-    {0x57, "Bar Code Present"},
-    {0x58, "Beeper State"},
-    {0x59, "Laser On Time"},
-    {0x5A, "Laser State"},
-    {0x5B, "Lockout Time"},
-    {0x5C, "Motor State"},
-    {0x5D, "Motor Timeout"},
-    {0x5E, "Power On Reset Scanner"},
-    {0x5F, "Prevent Read of Barcodes"},
-    {0x60, "Initiate Barcode Read"},
-    {0x61, "Trigger State"},
-    {0x62, "Trigger Mode"},
-    {0x63, "Trigger Mode Blinking Laser On"},
-    {0x64, "Trigger Mode Continuous Laser On"},
-    {0x65, "Trigger Mode Laser on while Pulled"},
-    {0x66, "Trigger Mode Laser stays on after Trigger release"},
-    {0x6D, "Commit Parameters to NVM"},
-    {0x6E, "Parameter Scanning"},
-    {0x6F, "Parameters Changed"},
-    {0x70, "Set parameter default values"},
-    {0x75, "Scanner In Cradle"},
-    {0x76, "Scanner In Range"},
-    {0x7A, "Aim Duration"},
-    {0x7B, "Good Read Lamp Duration"},
-    {0x7C, "Good Read Lamp Intensity"},
-    {0x7D, "Good Read LED"},
-    {0x7E, "Good Read Tone Frequency"},
-    {0x7F, "Good Read Tone Length"},
-    {0x80, "Good Read Tone Volume"},
-    {0x82, "No Read Message"},
-    {0x83, "Not on File Volume"},
-    {0x84, "Powerup Beep"},
-    {0x85, "Sound Error Beep"},
-    {0x86, "Sound Good Read Beep"},
-    {0x87, "Sound Not On File Beep"},
-    {0x88, "Good Read When to Write"},
-    {0x89, "GRWTI After Decode"},
-    {0x8A, "GRWTI Beep/Lamp after transmit"},
-    {0x8B, "GRWTI No Beep/Lamp use at all"},
-    {0x91, "Bookland EAN"},
-    {0x92, "Convert EAN 8 to 13 Type"},
-    {0x93, "Convert UPC A to EAN-13"},
-    {0x94, "Convert UPC-E to A"},
-    {0x95, "EAN-13"},
-    {0x96, "EAN-8"},
-    {0x97, "EAN-99 128_Mandatory"},
-    {0x98, "EAN-99 P5/128_Optional"},
-    {0x9A, "UPC/EAN"},
-    {0x9B, "UPC/EAN Coupon Code"},
-    {0x9C, "UPC/EAN Periodicals"},
-    {0x9D, "UPC-A"},
-    {0x9E, "UPC-A with 128 Mandatory"},
-    {0x9F, "UPC-A with 128 Optional"},
-    {0xA0, "UPC-A with P5 Optional"},
-    {0xA1, "UPC-E"},
-    {0xA2, "UPC-E1"},
-    {0xA9, "Periodical"},
-    {0xAA, "Periodical Auto-Discriminate + 2"},
-    {0xAB, "Periodical Only Decode with + 2"},
-    {0xAC, "Periodical Ignore + 2"},
-    {0xAD, "Periodical Auto-Discriminate + 5"},
-    {0xAE, "Periodical Only Decode with + 5"},
-    {0xAF, "Periodical Ignore + 5"},
-    {0xB0, "Check"},
-    {0xB1, "Check Disable Price"},
-    {0xB2, "Check Enable 4 digit Price"},
-    {0xB3, "Check Enable 5 digit Price"},
-    {0xB4, "Check Enable European 4 digit Price"},
-    {0xB5, "Check Enable European 5 digit Price"},
-    {0xB7, "EAN Two Label"},
-    {0xB8, "EAN Three Label"},
-    {0xB9, "EAN 8 Flag Digit 1"},
-    {0xBA, "EAN 8 Flag Digit 2"},
-    {0xBB, "EAN 8 Flag Digit 3"},
-    {0xBC, "EAN 13 Flag Digit 1"},
-    {0xBD, "EAN 13 Flag Digit 2"},
-    {0xBE, "EAN 13 Flag Digit 3"},
-    {0xBF, "Add EAN 2/3 Label Definition"},
-    {0xC0, "Clear all EAN 2/3 Label Definitions"},
-    {0xC3, "Codabar"},
-    {0xC4, "Code 128"},
-    {0xC7, "Code 39"},
-    {0xC8, "Code 93 "},
-    {0xC9, "Full ASCII Conversion"},
-    {0xCA, "Interleaved 2 of 5"},
-    {0xCB, "Italian Pharmacy Code"},
-    {0xCC, "MSI/Plessey"},
-    {0xCD, "Standard 2 of 5 IATA"},
-    {0xCE, "Standard 2 of 5"},
-    {0xD3, "Transmit Start/Stop"},
-    {0xD4, "Tri-Optic"},
-    {0xD5, "UCC/EAN-128"},
-    {0xD6, "Check Digit"},
-    {0xD7, "Check Digit Disable"},
-    {0xD8, "Check Digit Enable Interleaved 2 of 5 OPCC"},
-    {0xD9, "Check Digit Enable Interleaved 2 of 5 USS"},
-    {0xDA, "Check Digit Enable Standard 2 of 5 OPCC"},
-    {0xDB, "Check Digit Enable Standard 2 of 5 USS"},
-    {0xDC, "Check Digit Enable One MSI Plessey"},
-    {0xDD, "Check Digit Enable Two MSI Plessey"},
-    {0xDE, "Check Digit Codabar Enable"},
-    {0xDF, "Check Digit Code 39 Enable"},
-    {0xF0, "Transmit Check Digit"},
-    {0xF1, "Disable Check Digit Transmit"},
-    {0xF2, "Enable Check Digit Transmit"},
-    {0xFB, "Symbology Identifier 1"},
-    {0xFC, "Symbology Identifier 2"},
-    {0xFD, "Symbology Identifier 3"},
-    {0xFE, "Decoded Data"},
-    {0xFF, "Decode Data Continued"},
-    {0x00, "Bar Space Data"},
-    {0x01, "Scanner Data Accuracy"},
-    {0x02, "Raw Data Polarity"},
-    {0x03, "Polarity Inverted Bar Code"},
-    {0x04, "Polarity Normal Bar Code"},
-    {0x06, "Minimum Length to Decode"},
-    {0x07, "Maximum Length to Decode"},
-    {0x08, "First Discrete Length to Decode"},
-    {0x09, "Second Discrete Length to Decode"},
-    {0x0A, "Data Length Method"},
-    {0x0B, "DL Method Read any"},
-    {0x0C, "DL Method Check in Range"},
-    {0x0D, "DL Method Check for Discrete"},
-    {0x10, "Aztec Code"},
-    {0x11, "BC412"},
-    {0x12, "Channel Code"},
-    {0x13, "Code 16"},
-    {0x14, "Code 32"},
-    {0x15, "Code 49"},
-    {0x16, "Code One"},
-    {0x17, "Colorcode"},
-    {0x18, "Data Matrix"},
-    {0x19, "MaxiCode"},
-    {0x1A, "MicroPDF"},
-    {0x1B, "PDF-417"},
-    {0x1C, "PosiCode"},
-    {0x1D, "QR Code"},
-    {0x1E, "SuperCode"},
-    {0x1F, "UltraCode"},
-    {0x20, "USD-5 (Slug Code)"},
-    {0x21, "VeriCode"},
+    {0x000, "Undefined"},
+    {0x001, "Bar Code Badge Reader"},
+    {0x002, "Bar Code Scanner"},
+    {0x003, "Dumb Bar Code Scanner"},
+    {0x004, "Cordless Scanner Base"},
+    {0x005, "Bar Code Scanner Cradle"},
+    {0x010, "Attribute Report"},
+    {0x011, "Settings Report"},
+    {0x012, "Scanned Data Report"},
+    {0x013, "Raw Scanned Data Report"},
+    {0x014, "Trigger Report"},
+    {0x015, "Status Report"},
+    {0x016, "UPC/EAN Control Report"},
+    {0x017, "EAN 2/3 Label Control Report"},
+    {0x018, "Code 39 Control Report"},
+    {0x019, "Interleaved 2 of 5 Control Report"},
+    {0x01A, "Standard 2 of 5 Control Report"},
+    {0x01B, "MSI Plessey Control Report"},
+    {0x01C, "Codabar Control Report"},
+    {0x01D, "Code 128 Control Report"},
+    {0x01E, "Misc 1D Control Report"},
+    {0x01F, "2D Control Report"},
+    {0x030, "Aiming/Pointer Mode"},
+    {0x031, "Bar Code Present Sensor"},
+    {0x032, "Class 1A Laser"},
+    {0x033, "Class 2 Laser"},
+    {0x034, "Heater Present"},
+    {0x035, "Contact Scanner"},
+    {0x036, "Electronic Article Surveillance Notification"},
+    {0x037, "Constant Electronic Article Surveillance"},
+    {0x038, "Error Indication"},
+    {0x039, "Fixed Beeper"},
+    {0x03A, "Good Decode Indication"},
+    {0x03B, "Hands Free Scanning"},
+    {0x03C, "Intrinsically Safe"},
+    {0x03D, "Klasse Eins Laser"},
+    {0x03E, "Long Range Scanner"},
+    {0x03F, "Mirror Speed Control"},
+    {0x040, "Not On File Indication"},
+    {0x041, "Programmable Beeper"},
+    {0x042, "Triggerless"},
+    {0x043, "Wand"},
+    {0x044, "Water Resistant"},
+    {0x045, "Multi-Range Scanner"},
+    {0x046, "Proximity Sensor"},
+    {0x04D, "Fragment Decoding"},
+    {0x04E, "Scanner Read Confidence"},
+    {0x04F, "Data Prefix"},
+    {0x050, "Prefix AIMI"},
+    {0x051, "Prefix None"},
+    {0x052, "Prefix Proprietary"},
+    {0x055, "Active Time"},
+    {0x056, "Aiming Laser Pattern"},
+    {0x057, "Bar Code Present"},
+    {0x058, "Beeper State"},
+    {0x059, "Laser On Time"},
+    {0x05A, "Laser State"},
+    {0x05B, "Lockout Time"},
+    {0x05C, "Motor State"},
+    {0x05D, "Motor Timeout"},
+    {0x05E, "Power On Reset Scanner"},
+    {0x05F, "Prevent Read of Barcodes"},
+    {0x060, "Initiate Barcode Read"},
+    {0x061, "Trigger State"},
+    {0x062, "Trigger Mode"},
+    {0x063, "Trigger Mode Blinking Laser On"},
+    {0x064, "Trigger Mode Continuous Laser On"},
+    {0x065, "Trigger Mode Laser on while Pulled"},
+    {0x066, "Trigger Mode Laser stays on after Trigger release"},
+    {0x06D, "Commit Parameters to NVM"},
+    {0x06E, "Parameter Scanning"},
+    {0x06F, "Parameters Changed"},
+    {0x070, "Set parameter default values"},
+    {0x075, "Scanner In Cradle"},
+    {0x076, "Scanner In Range"},
+    {0x07A, "Aim Duration"},
+    {0x07B, "Good Read Lamp Duration"},
+    {0x07C, "Good Read Lamp Intensity"},
+    {0x07D, "Good Read LED"},
+    {0x07E, "Good Read Tone Frequency"},
+    {0x07F, "Good Read Tone Length"},
+    {0x080, "Good Read Tone Volume"},
+    {0x082, "No Read Message"},
+    {0x083, "Not on File Volume"},
+    {0x084, "Powerup Beep"},
+    {0x085, "Sound Error Beep"},
+    {0x086, "Sound Good Read Beep"},
+    {0x087, "Sound Not On File Beep"},
+    {0x088, "Good Read When to Write"},
+    {0x089, "GRWTI After Decode"},
+    {0x08A, "GRWTI Beep/Lamp after transmit"},
+    {0x08B, "GRWTI No Beep/Lamp use at all"},
+    {0x091, "Bookland EAN"},
+    {0x092, "Convert EAN 8 to 13 Type"},
+    {0x093, "Convert UPC A to EAN-13"},
+    {0x094, "Convert UPC-E to A"},
+    {0x095, "EAN-13"},
+    {0x096, "EAN-8"},
+    {0x097, "EAN-99 128_Mandatory"},
+    {0x098, "EAN-99 P5/128_Optional"},
+    {0x099, "Enable EAN Two Label"},
+    {0x09A, "UPC/EAN"},
+    {0x09B, "UPC/EAN Coupon Code"},
+    {0x09C, "UPC/EAN Periodicals"},
+    {0x09D, "UPC-A"},
+    {0x09E, "UPC-A with 128 Mandatory"},
+    {0x09F, "UPC-A with 128 Optional"},
+    {0x0A0, "UPC-A with P5 Optional"},
+    {0x0A1, "UPC-E"},
+    {0x0A2, "UPC-E1"},
+    {0x0A9, "Periodical"},
+    {0x0AA, "Periodical Auto-Discriminate + 2"},
+    {0x0AB, "Periodical Only Decode with + 2"},
+    {0x0AC, "Periodical Ignore + 2"},
+    {0x0AD, "Periodical Auto-Discriminate + 5"},
+    {0x0AE, "Periodical Only Decode with + 5"},
+    {0x0AF, "Periodical Ignore + 5"},
+    {0x0B0, "Check"},
+    {0x0B1, "Check Disable Price"},
+    {0x0B2, "Check Enable 4 digit Price"},
+    {0x0B3, "Check Enable 5 digit Price"},
+    {0x0B4, "Check Enable European 4 digit Price"},
+    {0x0B5, "Check Enable European 5 digit Price"},
+    {0x0B7, "EAN Two Label"},
+    {0x0B8, "EAN Three Label"},
+    {0x0B9, "EAN 8 Flag Digit 1"},
+    {0x0BA, "EAN 8 Flag Digit 2"},
+    {0x0BB, "EAN 8 Flag Digit 3"},
+    {0x0BC, "EAN 13 Flag Digit 1"},
+    {0x0BD, "EAN 13 Flag Digit 2"},
+    {0x0BE, "EAN 13 Flag Digit 3"},
+    {0x0BF, "Add EAN 2/3 Label Definition"},
+    {0x0C0, "Clear all EAN 2/3 Label Definitions"},
+    {0x0C3, "Codabar"},
+    {0x0C4, "Code 128"},
+    {0x0C7, "Code 39"},
+    {0x0C8, "Code 93 "},
+    {0x0C9, "Full ASCII Conversion"},
+    {0x0CA, "Interleaved 2 of 5"},
+    {0x0CB, "Italian Pharmacy Code"},
+    {0x0CC, "MSI/Plessey"},
+    {0x0CD, "Standard 2 of 5 IATA"},
+    {0x0CE, "Standard 2 of 5"},
+    {0x0D3, "Transmit Start/Stop"},
+    {0x0D4, "Tri-Optic"},
+    {0x0D5, "UCC/EAN-128"},
+    {0x0D6, "Check Digit"},
+    {0x0D7, "Check Digit Disable"},
+    {0x0D8, "Check Digit Enable Interleaved 2 of 5 OPCC"},
+    {0x0D9, "Check Digit Enable Interleaved 2 of 5 USS"},
+    {0x0DA, "Check Digit Enable Standard 2 of 5 OPCC"},
+    {0x0DB, "Check Digit Enable Standard 2 of 5 USS"},
+    {0x0DC, "Check Digit Enable One MSI Plessey"},
+    {0x0DD, "Check Digit Enable Two MSI Plessey"},
+    {0x0DE, "Check Digit Codabar Enable"},
+    {0x0DF, "Check Digit Code 39 Enable"},
+    {0x0F0, "Transmit Check Digit"},
+    {0x0F1, "Disable Check Digit Transmit"},
+    {0x0F2, "Enable Check Digit Transmit"},
+    {0x0FB, "Symbology Identifier 1"},
+    {0x0FC, "Symbology Identifier 2"},
+    {0x0FD, "Symbology Identifier 3"},
+    {0x0FE, "Decoded Data"},
+    {0x0FF, "Decode Data Continued"},
+    {0x100, "Bar Space Data"},
+    {0x101, "Scanner Data Accuracy"},
+    {0x102, "Raw Data Polarity"},
+    {0x103, "Polarity Inverted Bar Code"},
+    {0x104, "Polarity Normal Bar Code"},
+    {0x106, "Minimum Length to Decode"},
+    {0x107, "Maximum Length to Decode"},
+    {0x108, "First Discrete Length to Decode"},
+    {0x109, "Second Discrete Length to Decode"},
+    {0x10A, "Data Length Method"},
+    {0x10B, "DL Method Read any"},
+    {0x10C, "DL Method Check in Range"},
+    {0x10D, "DL Method Check for Discrete"},
+    {0x110, "Aztec Code"},
+    {0x111, "BC412"},
+    {0x112, "Channel Code"},
+    {0x113, "Code 16"},
+    {0x114, "Code 32"},
+    {0x115, "Code 49"},
+    {0x116, "Code One"},
+    {0x117, "Colorcode"},
+    {0x118, "Data Matrix"},
+    {0x119, "MaxiCode"},
+    {0x11A, "MicroPDF"},
+    {0x11B, "PDF-417"},
+    {0x11C, "PosiCode"},
+    {0x11D, "QR Code"},
+    {0x11E, "SuperCode"},
+    {0x11F, "UltraCode"},
+    {0x120, "USD-5 (Slug Code)"},
+    {0x121, "VeriCode"},
     {0, NULL}
 };
 static const value_string usb_hid_weighing_devices_usage_page_vals[] = {
@@ -2897,6 +3418,12 @@ static const value_string usb_hid_magnetic_stripe_reader_usage_page_vals[] = {
     {0x22, "Track 2 Data"},
     {0x23, "Track 3 Data"},
     {0x24, "Track JIS Data"},
+    {0, NULL}
+};
+static const value_string usb_hid_camera_control_usage_page_vals[] = {
+    {0x00, "Undefined"},
+    {0x20, "Camera Auto-focus"},
+    {0x21, "Camera Shutter"},
     {0, NULL}
 };
 static const value_string usb_hid_arcade_usage_page_vals[] = {
@@ -3178,11 +3705,341 @@ static const value_string keycode_vals[] = {
 
     {0, NULL}
 };
-value_string_ext keycode_vals_ext = VALUE_STRING_EXT_INIT(keycode_vals);
+static value_string_ext keycode_vals_ext = VALUE_STRING_EXT_INIT(keycode_vals);
+
+static uint32_t
+hid_unpack_value(uint8_t *data, unsigned int idx, unsigned int size)
+{
+    uint32_t value = 0;
+
+    for(unsigned int i = 1; i <= size; i++)
+        value |= data[idx + i] << (8 * (i - 1));
+
+    return value;
+}
+
+static bool
+hid_unpack_signed(uint8_t *data, unsigned int idx, unsigned int size, int32_t *value)
+{
+    if (size == 1)
+        *value = (int8_t) hid_unpack_value(data, idx, size);
+    else if (size == 2)
+        *value = (int16_t) hid_unpack_value(data, idx, size);
+    else if (size == 4)
+        *value = (int32_t) hid_unpack_value(data, idx, size);
+    else
+        return true;
+
+    return false;
+}
+
+#define MAX_REPORT_DESCRIPTOR_COUNT 100000 // Arbitrary
+/* Total number of expanded usages in one report descriptor */
+#define MAX_REPORT_DESCRIPTOR_USAGES 131072
+/* Largest report field in bits (a 64 KiB report) */
+#define HID_MAX_FIELD_BITS (65535 * 8)
+/* Deepest nesting of Collection items shown in a report descriptor */
+#define HID_MAX_COLLECTION_DEPTH 32
+static bool
+parse_report_descriptor(report_descriptor_t *rdesc)
+{
+    hid_field_t field;
+    uint8_t *data = rdesc->desc_body;
+    unsigned int tag, type, size;
+    uint8_t prefix;
+    uint32_t defined = 0, usage_page = 0, usage = 0, usage_min = 0, usage_max = 0;
+    wmem_allocator_t *scope = wmem_file_scope();
+    bool first_item = true;
+    uint64_t total_usages = 0;
+
+    memset(&field, 0, sizeof(field));
+    field.usages = wmem_array_new(scope, sizeof(uint32_t));
+    rdesc->fields_in = wmem_array_new(scope, sizeof(hid_field_t));
+    rdesc->fields_out = wmem_array_new(scope, sizeof(hid_field_t));
+
+    int i = 0;
+    while (i < rdesc->desc_length)
+    {
+        prefix = data[i];
+        tag = (prefix & 0b11110000) >> 4;
+        type = (prefix & 0b00001100) >> 2;
+        size = prefix & 0b00000011;
+
+        if (size == 3)  /* HID spec: 6.2.2.2 - Short Items */
+            size = 4;
+
+        switch (type)
+        {
+            case USBHID_ITEMTYPE_MAIN:
+                switch (tag)
+                {
+                    case USBHID_MAINITEM_TAG_INPUT:
+                        field.properties = hid_unpack_value(data, i, size);
+
+                        if ((defined & HID_REQUIRED_MASK) != HID_REQUIRED_MASK)
+                            goto err;
+
+                        /* Sizes the dissector cannot show (bit items are limited to 32 bits here) */
+                        if (field.report_size > 32 ||
+                            (uint64_t)field.report_size * field.report_count > HID_MAX_FIELD_BITS)
+                            goto err;
+
+                        /* new field */
+                        wmem_array_append_one(rdesc->fields_in, field);
+
+                        field.usages = wmem_array_new(scope, sizeof(uint32_t));
+                        first_item = false;
+
+                        /* only keep the global items */
+                        defined &= HID_GLOBAL_MASK;
+                        break;
+
+                    case USBHID_MAINITEM_TAG_OUTPUT:
+                        field.properties = hid_unpack_value(data, i, size);
+
+                        if ((defined & HID_REQUIRED_MASK) != HID_REQUIRED_MASK)
+                            goto err;
+
+                        /* Sizes the dissector cannot show (bit items are limited to 32 bits here) */
+                        if (field.report_size > 32 ||
+                            (uint64_t)field.report_size * field.report_count > HID_MAX_FIELD_BITS)
+                            goto err;
+
+                        /* new field */
+                        wmem_array_append_one(rdesc->fields_out, field);
+
+                        field.usages = wmem_array_new(scope, sizeof(uint32_t));
+                        first_item = false;
+
+                        defined &= HID_GLOBAL_MASK;
+                        break;
+
+                    case USBHID_MAINITEM_TAG_FEATURE:
+                        /*
+                        field.properties = hid_unpack_value(data, i, size);
+                        TODO
+                        */
+                        break;
+
+                    case USBHID_MAINITEM_TAG_COLLECTION:
+                        /* clear usages */
+                        wmem_free(scope, field.usages);
+                        field.usages = wmem_array_new(scope, sizeof(uint32_t));
+                        break;
+
+                    default:
+                        break;
+                }
+                break;
+
+            case USBHID_ITEMTYPE_GLOBAL:
+                switch (tag)
+                {
+                    case USBHID_GLOBALITEM_TAG_USAGE_PAGE:
+                        usage_page = hid_unpack_value(data, i, size);
+                        if (usage_page > UINT16_MAX)
+                            goto err;
+                        defined |= HID_USAGE_PAGE;
+                        break;
+
+                    case USBHID_GLOBALITEM_TAG_LOG_MIN:
+                        if (hid_unpack_signed(data, i, size, &field.logical_min))
+                            goto err;
+                        defined |= HID_LOGICAL_MIN;
+                        break;
+
+                    case USBHID_GLOBALITEM_TAG_LOG_MAX:
+                        if (hid_unpack_signed(data, i, size, &field.logical_max))
+                            goto err;
+                        defined |= HID_LOGICAL_MAX;
+                        break;
+
+                    case USBHID_GLOBALITEM_TAG_REPORT_SIZE:
+                        field.report_size = hid_unpack_value(data, i, size);
+                        defined |= HID_REPORT_SIZE;
+                        break;
+
+                    case USBHID_GLOBALITEM_TAG_REPORT_ID:
+                        if (!first_item && !rdesc->uses_report_id)
+                            goto err;
+
+                        rdesc->uses_report_id = true;
+
+                        field.report_id = hid_unpack_value(data, i, size);
+                        defined |= HID_REPORT_ID;
+                        break;
+
+                    case USBHID_GLOBALITEM_TAG_REPORT_COUNT:
+                        field.report_count = hid_unpack_value(data, i, size);
+                        defined |= HID_REPORT_COUNT;
+                        break;
+
+                    case USBHID_GLOBALITEM_TAG_PUSH:
+                    case USBHID_GLOBALITEM_TAG_POP:
+                        /* TODO */
+                        goto err;
+
+                    default:
+                        break;
+                }
+                break;
+
+            case USBHID_ITEMTYPE_LOCAL:
+                switch (tag)
+                {
+                    case USBHID_LOCALITEM_TAG_USAGE:
+                        usage = hid_unpack_value(data, i, size);
+
+                        /* Extended usage (size 4) combines both usage page and id */
+                        if (size != 4) {
+                            if (!(defined & HID_USAGE_PAGE))
+                                goto err;
+                            usage |= usage_page << 16;
+                        }
+
+                        if (wmem_array_get_count(field.usages) + 1 > MAX_REPORT_DESCRIPTOR_COUNT ||
+                            total_usages + 1 > MAX_REPORT_DESCRIPTOR_USAGES) {
+                            goto err;
+                        }
+                        total_usages++;
+                        wmem_array_append_one(field.usages, usage);
+                        break;
+
+                    case USBHID_LOCALITEM_TAG_USAGE_MIN:
+                        usage_min = hid_unpack_value(data, i, size);
+                        if (size == 4) {
+                            /* Usage max must be extended as well */
+                            defined |= HID_EXTENDED_USAGE;
+                        } else {
+                            if (!(defined & HID_USAGE_PAGE))
+                                goto err;
+                            usage_min |= usage_page << 16;
+                        }
+                        defined |= HID_USAGE_MIN;
+                        break;
+
+                    case USBHID_LOCALITEM_TAG_USAGE_MAX:
+                        if (!(defined & HID_USAGE_MIN))
+                            goto err;
+
+                        usage_max = hid_unpack_value(data, i, size);
+                        if (defined & HID_EXTENDED_USAGE) {
+                            /* Fail if max is not extended usage (HID spec 6.2.2.8) */
+                            if (size != 4)
+                                goto err;
+                        } else if (size == 4) {
+                            /* Fail because min wasn't extended, but max is */
+                            goto err;
+                        } else {
+                            if (!(defined & HID_USAGE_PAGE))
+                                goto err;
+                            usage_max |= usage_page << 16;
+                        }
+
+                        /* Usage min and max must be on the same page */
+                        if (USAGE_PAGE(usage_min) != USAGE_PAGE(usage_max))  {
+                            goto err;
+                        }
+
+                        if (usage_min > usage_max) {
+                            goto err;
+                        }
+
+                        if (wmem_array_get_count(field.usages) + usage_max - usage_min >= MAX_REPORT_DESCRIPTOR_COUNT ||
+                            total_usages + ((uint64_t)usage_max - usage_min + 1) > MAX_REPORT_DESCRIPTOR_USAGES) {
+                            goto err;
+                        }
+                        total_usages += (uint64_t)usage_max - usage_min + 1;
+
+                        /* min and max are inclusive */
+                        wmem_array_grow(field.usages, usage_max - usage_min + 1);
+                        /* Ensure j doesn't overflow even if usage_max is UINT32_MAX */
+                        for (uint64_t j = usage_min; j <= usage_max; j++) {
+                            wmem_array_append_one(field.usages, j);
+                        }
+
+                        defined &= ~(HID_USAGE_MIN | HID_EXTENDED_USAGE);
+                        break;
+
+                    default: /* TODO */
+                        goto err;
+                }
+                break;
+
+            default: /* reserved */
+                goto err;
+        }
+
+        i += size + 1;
+    }
+
+    return true;
+
+err:
+    for (unsigned int j = 0; j < wmem_array_get_count(rdesc->fields_in); j++)
+        wmem_free(scope, ((hid_field_t*) wmem_array_index(rdesc->fields_in, j))->usages);
+
+    for (unsigned int j = 0; j < wmem_array_get_count(rdesc->fields_out); j++)
+        wmem_free(scope, ((hid_field_t*) wmem_array_index(rdesc->fields_out, j))->usages);
+
+    wmem_free(scope, rdesc->fields_in);
+    wmem_free(scope, rdesc->fields_out);
+    return false;
+}
+
+
+static bool
+is_correct_interface(urb_info_t *urb, report_descriptor_t *report)
+{
+    return (urb->bus_id == report->bus_id) &&
+           (urb->device_address == report->device_address) &&
+           (urb->conv->interfaceNum == report->interface);
+}
+
+/* Returns the report descriptor */
+static report_descriptor_t _U_ *
+get_report_descriptor(packet_info *pinfo _U_, urb_info_t *urb)
+{
+    uint32_t bus_id = urb->bus_id;
+    uint32_t device_address = urb->device_address;
+    uint32_t interface = urb->conv->interfaceNum;
+    wmem_tree_key_t key[] = {
+        {1, &bus_id},
+        {1, &device_address},
+        {1, &interface},
+        {1, &pinfo->num},
+        {0, NULL}
+    };
+
+    report_descriptor_t *data = NULL;
+    data = (report_descriptor_t*) wmem_tree_lookup32_array_le(report_descriptors, key);
+    if (data && is_correct_interface(urb, data))
+        return data;
+
+    return NULL;
+}
+
+/* Inserts the report descriptor */
+static void
+insert_report_descriptor(packet_info *pinfo, report_descriptor_t *data)
+{
+    uint32_t bus_id = data->bus_id;
+    uint32_t device_address = data->device_address;
+    uint32_t interface = data->interface;
+    wmem_tree_key_t key[] = {
+        {1, &bus_id},
+        {1, &device_address},
+        {1, &interface},
+        {1, &pinfo->num},
+        {0, NULL}
+    };
+
+    wmem_tree_insert32_array(report_descriptors, key, data);
+}
 
 /* Returns usage page string */
 static const char*
-get_usage_page_string(guint32 usage_page)
+get_usage_page_string(uint32_t usage_page)
 {
     const char *str;
 
@@ -3198,10 +4055,11 @@ get_usage_page_string(guint32 usage_page)
 }
 
 /* Returns usage page item string */
-static gchar*
-get_usage_page_item_string(guint32 usage_page, guint32 id)
+static char*
+get_usage_page_item_string(wmem_allocator_t *pool, uint32_t usage_page, uint32_t id)
 {
     const char *str = NULL;
+    const char *fmt_str = NULL;
 
     switch (usage_page)
     {
@@ -3232,7 +4090,7 @@ get_usage_page_item_string(guint32 usage_page, guint32 id)
     case BUTTON_PAGE:
         str = try_val_to_str(id, usb_hid_button_usage_page_vals);
         if (!str)
-            str = "Button %u";
+            fmt_str = "Button %u";
         break;
     case ORDINAL_PAGE:
         str = try_val_to_str(id, usb_hid_ordinal_usage_page_vals);
@@ -3243,15 +4101,13 @@ get_usage_page_item_string(guint32 usage_page, guint32 id)
     case CONSUMER_PAGE:
         str = try_val_to_str(id, usb_hid_consumer_usage_page_vals);
         if (!str)
-            str = "Instance %u";
+            fmt_str = "Instance %u";
         break;
     case DIGITIZER_PAGE:
         str = try_val_to_str(id, usb_hid_digitizers_usage_page_vals);
         break;
     case HAPTICS_PAGE:
         str = try_val_to_str(id, usb_hid_haptic_usage_page_vals);
-        if (id >= 0x1006 && id <= 0x1FFF)
-            str = "Reserved for standard waveforms";
         if (id >= 0x2001 && id <= 0x2FFF)
             str = "Vendor Waveforms";
         break;
@@ -3259,7 +4115,10 @@ get_usage_page_item_string(guint32 usage_page, guint32 id)
         str = try_val_to_str(id, usb_hid_physical_input_device_usage_page_vals);
         break;
     case UNICODE_PAGE:
-        str = "Character U+%04X";
+        fmt_str = "Character U+%04X";
+        break;
+    case SOC_PAGE:
+        str = try_val_to_str(id, usb_hid_soc_usage_page_vals);
         break;
     case EYE_AND_HEAD_TRACKER_PAGE:
         str = try_val_to_str(id, usb_hid_eye_and_head_tracker_usage_page_vals);
@@ -3276,7 +4135,7 @@ get_usage_page_item_string(guint32 usage_page, guint32 id)
         str = try_val_to_str(id, usb_hid_medical_instrument_usage_page_vals);
         break;
     case BRAILLE_DISPLAY_PAGE:
-        str = try_val_to_str(id, usb_hid_braille_dispaly_usage_page_vals);
+        str = try_val_to_str(id, usb_hid_braille_display_usage_page_vals);
         break;
     case LIGHTING_AND_ILLUMINATION_PAGE:
         str = try_val_to_str(id, usb_hid_lighting_and_illumination_usage_page_vals);
@@ -3285,7 +4144,7 @@ get_usage_page_item_string(guint32 usage_page, guint32 id)
         str = try_val_to_str(id, usb_hid_monitor_usage_page_vals);
         break;
     case USB_ENUMERATED_VALUES_PAGE:
-        str = "ENUM_%u";
+        fmt_str = "ENUM_%u";
         break;
     case VESA_VIRTUAL_CONTROLS_PAGE:
         str = try_val_to_str(id, usb_hid_vesa_virtual_control_usage_page_vals);
@@ -3305,6 +4164,9 @@ get_usage_page_item_string(guint32 usage_page, guint32 id)
     case MSR_PAGE:
         str = try_val_to_str(id, usb_hid_magnetic_stripe_reader_usage_page_vals);
         break;
+    case CAMERA_CONTROL_PAGE:
+        str = try_val_to_str(id, usb_hid_camera_control_usage_page_vals);
+        break;
     case ARCADE_PAGE:
         str = try_val_to_str(id, usb_hid_arcade_usage_page_vals);
         break;
@@ -3317,10 +4179,13 @@ get_usage_page_item_string(guint32 usage_page, guint32 id)
         break;
     }
 
-    if (!str)
+    if (fmt_str) {
+        return wmem_strdup_printf(pool, fmt_str, id);
+    }
+    if (!str) {
         str = "Reserved";
-
-    return g_strdup_printf(str, id);
+    }
+    return wmem_strdup_printf(pool, "%s", str);
 }
 
 /* Dissector for the data in a HID main report. */
@@ -3328,7 +4193,7 @@ static int
 dissect_usb_hid_report_mainitem_data(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t *tvb, int offset, unsigned int bSize, unsigned int bTag)
 {
     proto_item *ti = proto_tree_get_parent(tree);
-    guint32 val;
+    uint32_t val = 0;
 
     switch (bTag) {
         case USBHID_MAINITEM_TAG_INPUT:
@@ -3348,9 +4213,9 @@ dissect_usb_hid_report_mainitem_data(packet_info *pinfo _U_, proto_tree *tree, t
             if (bSize > 1)
                 proto_tree_add_item(tree, hf_usb_hid_mainitem_bit8, tvb, offset, bSize, ENC_LITTLE_ENDIAN);
             else
-                proto_tree_add_boolean_format_value(tree, hf_usb_hid_mainitem_bit8, tvb, offset, 0, FALSE, "Buffered bytes (default, no second byte present)");
+                proto_tree_add_boolean_format_value(tree, hf_usb_hid_mainitem_bit8, tvb, offset, 0, false, "Buffered bytes (default, no second byte present)");
 
-            val = tvb_get_guint8(tvb, offset);
+            val = tvb_get_uint8(tvb, offset);
             if (val & (1 << 0))
                 proto_item_append_text(ti, " (Const,");
             else
@@ -3379,7 +4244,7 @@ dissect_usb_hid_report_mainitem_data(packet_info *pinfo _U_, proto_tree *tree, t
             break;
         case USBHID_MAINITEM_TAG_COLLECTION:
             proto_tree_add_item_ret_uint(tree, hf_usb_hid_mainitem_colltype, tvb, offset, 1, ENC_LITTLE_ENDIAN, &val);
-            proto_item_append_text(ti, " (%s)", rval_to_str(val, usb_hid_mainitem_colltype_vals, "Unknown"));
+            proto_item_append_text(ti, " (%s)", rval_to_str_const(val, usb_hid_mainitem_colltype_vals, "Unknown"));
             break;
         case USBHID_MAINITEM_TAG_ENDCOLLECTION:
             /* No item data */
@@ -3399,20 +4264,20 @@ dissect_usb_hid_report_globalitem_data(packet_info *pinfo _U_, proto_tree *tree,
 {
     const char *str = NULL;
     proto_item *ti = proto_tree_get_parent(tree);
-    guint32 val;
-    gint32 val_sig;
+    uint32_t val = 0;
+    int32_t val_sig = 0;
 
     switch (bTag) {
         case USBHID_GLOBALITEM_TAG_USAGE_PAGE:
             switch (bSize) {
-                case 1: global->usage_page = tvb_get_guint8(tvb, offset); break;
+                case 1: global->usage_page = tvb_get_uint8(tvb, offset); break;
                 case 2: global->usage_page = tvb_get_letohs(tvb, offset); break;
                 case 3: global->usage_page = tvb_get_letoh24(tvb, offset); break;
                 case 4: global->usage_page = tvb_get_letohl(tvb, offset); break;
                 default: global->usage_page = 0; break;
             }
             str = get_usage_page_string(global->usage_page);
-            proto_tree_add_uint_format(tree, hf_usb_hid_globalitem_usage, tvb, offset, bSize, global->usage_page, "Usage Page: %s (0x%02x)", str, global->usage_page);
+            proto_tree_add_uint_format_value(tree, hf_usb_hid_globalitem_usage, tvb, offset, bSize, global->usage_page, "%s (0x%04x)", str, global->usage_page);
             proto_item_append_text(ti, " (%s)", str);
             break;
         case USBHID_GLOBALITEM_TAG_LOG_MIN:
@@ -3446,7 +4311,7 @@ dissect_usb_hid_report_globalitem_data(packet_info *pinfo _U_, proto_tree *tree,
             proto_tree_add_item(tree, hf_usb_hid_globalitem_unit_temp, tvb, offset, bSize, ENC_LITTLE_ENDIAN);
             proto_tree_add_item(tree, hf_usb_hid_globalitem_unit_current, tvb, offset, bSize, ENC_LITTLE_ENDIAN);
             proto_tree_add_item(tree, hf_usb_hid_globalitem_unit_brightness, tvb, offset, bSize, ENC_LITTLE_ENDIAN);
-            proto_item_append_text(ti, " (0x%02x)", tvb_get_guint8(tvb, offset));
+            proto_item_append_text(ti, " (0x%02x)", tvb_get_uint8(tvb, offset));
             break;
         case USBHID_GLOBALITEM_TAG_REPORT_SIZE:
             proto_tree_add_item_ret_uint(tree, hf_usb_hid_globalitem_report_size, tvb, offset, bSize, ENC_LITTLE_ENDIAN, &val);
@@ -3461,12 +4326,18 @@ dissect_usb_hid_report_globalitem_data(packet_info *pinfo _U_, proto_tree *tree,
             proto_item_append_text(ti, " (%u)", val);
             break;
         case USBHID_GLOBALITEM_TAG_PUSH:
-            proto_tree_add_item_ret_uint(tree, hf_usb_hid_globalitem_push, tvb, offset, bSize, ENC_LITTLE_ENDIAN, &val);
-            proto_item_append_text(ti, " (%u)", val);
+            // Push and Pop have no data, but the HID spec 6.2.2.7 doesn't prohibit it.
+            if(bSize > 0) {
+                proto_tree_add_item_ret_uint(tree, hf_usb_hid_globalitem_push, tvb, offset, bSize, ENC_LITTLE_ENDIAN, &val);
+                proto_item_append_text(ti, " (%u)", val);
+            }
             break;
         case USBHID_GLOBALITEM_TAG_POP:
-            proto_tree_add_item_ret_uint(tree, hf_usb_hid_globalitem_pop, tvb, offset, bSize, ENC_LITTLE_ENDIAN, &val);
-            proto_item_append_text(ti, " (%u)", val);
+            // Push and Pop have no data, but the HID spec 6.2.2.7 doesn't prohibit it.
+            if(bSize > 0) {
+                proto_tree_add_item_ret_uint(tree, hf_usb_hid_globalitem_pop, tvb, offset, bSize, ENC_LITTLE_ENDIAN, &val);
+                proto_item_append_text(ti, " (%u)", val);
+            }
             break;
         default:
             proto_tree_add_item(tree, hf_usb_hid_item_unk_data, tvb, offset, bSize, ENC_NA);
@@ -3479,36 +4350,36 @@ dissect_usb_hid_report_globalitem_data(packet_info *pinfo _U_, proto_tree *tree,
 
 /* Dissector for the data in a HID main report. */
 static int
-dissect_usb_hid_report_localitem_data(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t *tvb, int offset, unsigned int bSize, unsigned int bTag, struct usb_hid_global_state *global)
+dissect_usb_hid_report_localitem_data(packet_info *pinfo, proto_tree *tree, tvbuff_t *tvb, int offset, unsigned int bSize, unsigned int bTag, struct usb_hid_global_state *global)
 {
-    guint32 id = 0xffff;
+    uint32_t id = 0xffff;
     proto_item *ti = proto_tree_get_parent(tree);
-    gchar *str = NULL;
-    guint32 val;
+    char *str = NULL;
+    uint32_t val = 0;
 
     switch (bTag) {
-        case USBHID_LOCALITEM_TAG_USAGE_PAGE:
+        case USBHID_LOCALITEM_TAG_USAGE:
             if (bSize > 2) {
                 /* Full page ID */
                 proto_tree_add_item(tree, hf_usb_hid_localitem_usage, tvb, offset, bSize, ENC_LITTLE_ENDIAN);
             } else {
                 /* Only lower few bits given, need to combine with last global ID */
                 if (bSize == 1)
-                    id = tvb_get_guint8(tvb, offset);
+                    id = tvb_get_uint8(tvb, offset);
                 else if (bSize == 2)
-                    id = tvb_get_ntohs(tvb, offset);
-                str = get_usage_page_item_string(global->usage_page, id);
-                proto_tree_add_uint_format(tree, hf_usb_hid_localitem_usage, tvb, offset, bSize, id, "Usage: %s (0x%02x)", str, id);
+                    id = tvb_get_letohs(tvb, offset);
+                str = get_usage_page_item_string(pinfo->pool, global->usage_page, id);
+                proto_tree_add_uint_format_value(tree, hf_usb_hid_localitem_usage, tvb, offset, bSize, id, "%s (0x%04x)", str, id);
                 proto_item_append_text(ti, " (%s)", str);
             }
             break;
         case USBHID_LOCALITEM_TAG_USAGE_MIN:
             proto_tree_add_item_ret_uint(tree, hf_usb_hid_localitem_usage_min, tvb, offset, bSize, ENC_LITTLE_ENDIAN, &val);
-            proto_item_append_text(ti, " (0x%02x)", val);
+            proto_item_append_text(ti, " (0x%04x)", val);
             break;
         case USBHID_LOCALITEM_TAG_USAGE_MAX:
-            proto_tree_add_item_ret_uint(tree, hf_usb_hid_localitem_usage, tvb, offset, bSize, ENC_LITTLE_ENDIAN, &val);
-            proto_item_append_text(ti, " (0x%02x)", val);
+            proto_tree_add_item_ret_uint(tree, hf_usb_hid_localitem_usage_max, tvb, offset, bSize, ENC_LITTLE_ENDIAN, &val);
+            proto_item_append_text(ti, " (0x%04x)", val);
             break;
         case USBHID_LOCALITEM_TAG_DESIG_INDEX:
             proto_tree_add_item_ret_uint(tree, hf_usb_hid_localitem_desig_index, tvb, offset, bSize, ENC_LITTLE_ENDIAN, &val);
@@ -3545,14 +4416,13 @@ dissect_usb_hid_report_localitem_data(packet_info *pinfo _U_, proto_tree *tree, 
     }
     offset += bSize;
 
-    g_free(str);
-
     return offset;
 }
 
 /* Dissector for individual HID report items.  Recursive. */
 static int
-dissect_usb_hid_report_item(packet_info *pinfo _U_, proto_tree *parent_tree, tvbuff_t *tvb, int offset, usb_conv_info_t *usb_conv_info _U_, const struct usb_hid_global_state *global)
+// NOLINTNEXTLINE(misc-no-recursion)
+dissect_usb_hid_report_item(packet_info *pinfo _U_, proto_tree *parent_tree, tvbuff_t *tvb, int offset, urb_info_t *urb, const struct usb_hid_global_state *global, unsigned nesting)
 {
     proto_item *subitem;
     proto_tree *tree, *subtree;
@@ -3568,7 +4438,7 @@ dissect_usb_hid_report_item(packet_info *pinfo _U_, proto_tree *parent_tree, tvb
     {
         old_offset=offset;
 
-        tmp = tvb_get_guint8(tvb, offset);
+        tmp = tvb_get_uint8(tvb, offset);
         bSize = tmp & USBHID_SIZE_MASK;
         if (bSize == 3) bSize++; /* 3 == four bytes */
         bType = (tmp & USBHID_TYPE_MASK) >> 2;
@@ -3593,7 +4463,7 @@ dissect_usb_hid_report_item(packet_info *pinfo _U_, proto_tree *parent_tree, tvb
                 break;
         }
 
-        subtree = proto_tree_add_subtree_format(parent_tree, tvb, offset, bSize + 1, ett_usb_hid_item_header, &subitem, "%s", val_to_str(bTag, usb_hid_cur_bTag_vals, "Unknown/%u tag"));
+        subtree = proto_tree_add_subtree_format(parent_tree, tvb, offset, bSize + 1, ett_usb_hid_item_header, &subitem, "%s", val_to_str(pinfo->pool, bTag, usb_hid_cur_bTag_vals, "Unknown/%u tag"));
 
         tree = proto_tree_add_subtree(subtree, tvb, offset, 1, ett_usb_hid_item_header, NULL, "Header");
         proto_tree_add_item(tree, hf_usb_hid_item_bSize, tvb, offset,   1, ENC_LITTLE_ENDIAN);
@@ -3602,8 +4472,7 @@ dissect_usb_hid_report_item(packet_info *pinfo _U_, proto_tree *parent_tree, tvb
         offset++;
         if ((bType == 3) && (bTag == 16)) {
             /* Long item */
-            bSize = tvb_get_guint8(tvb, offset);
-            proto_tree_add_item(subtree, hf_usb_hid_item_bDataSize, tvb, offset, 1, ENC_LITTLE_ENDIAN);
+            proto_tree_add_item_ret_uint(subtree, hf_usb_hid_item_bDataSize, tvb, offset, 1, ENC_LITTLE_ENDIAN, &bSize);
             offset++;
             proto_tree_add_item(subtree, hf_usb_hid_item_bLongItemTag, tvb, offset, 1, ENC_LITTLE_ENDIAN);
             offset++;
@@ -3631,7 +4500,13 @@ dissect_usb_hid_report_item(packet_info *pinfo _U_, proto_tree *parent_tree, tvb
         if (bType == USBHID_ITEMTYPE_MAIN) {
             if (bTag == USBHID_MAINITEM_TAG_COLLECTION) {
                 /* Begin collection, nest following elements under us */
-                offset = dissect_usb_hid_report_item(pinfo, subtree, tvb, offset, usb_conv_info, &cur_global);
+                if (nesting >= HID_MAX_COLLECTION_DEPTH) {
+                    expert_add_info(pinfo, subitem, &ei_usb_hid_collection_depth);
+                    return (int)tvb_reported_length(tvb);
+                }
+                increment_dissection_depth(pinfo);
+                offset = dissect_usb_hid_report_item(pinfo, subtree, tvb, offset, urb, &cur_global, nesting + 1);
+                decrement_dissection_depth(pinfo);
                 proto_item_set_len(subitem, offset-old_offset);
             } else if (bTag == USBHID_MAINITEM_TAG_ENDCOLLECTION) {
                 /* End collection, break out to parent tree item */
@@ -3644,7 +4519,7 @@ dissect_usb_hid_report_item(packet_info *pinfo _U_, proto_tree *parent_tree, tvb
 
 /* Dissector for HID "GET DESCRIPTOR" subtype. */
 int
-dissect_usb_hid_get_report_descriptor(packet_info *pinfo _U_, proto_tree *parent_tree, tvbuff_t *tvb, int offset, usb_conv_info_t *usb_conv_info)
+dissect_usb_hid_get_report_descriptor(packet_info *pinfo _U_, proto_tree *parent_tree, tvbuff_t *tvb, int offset, urb_info_t *urb)
 {
     proto_item *item;
     proto_tree *tree;
@@ -3656,22 +4531,46 @@ dissect_usb_hid_get_report_descriptor(packet_info *pinfo _U_, proto_tree *parent
     item = proto_tree_add_protocol_format(parent_tree, proto_usb_hid, tvb, offset,
                                           -1, "HID Report");
     tree = proto_item_add_subtree(item, ett_usb_hid_report);
-    offset = dissect_usb_hid_report_item(pinfo, tree, tvb, offset, usb_conv_info, &initial_global);
+    offset = dissect_usb_hid_report_item(pinfo, tree, tvb, offset, urb, &initial_global, 0);
+
+    /* only insert report descriptor the first time we parse it */
+    if (!PINFO_FD_VISITED(pinfo) && urb && urb->conv) {
+        wmem_allocator_t *scope = wmem_file_scope();
+        report_descriptor_t *data = wmem_new0(scope, report_descriptor_t);
+
+        data->bus_id = urb->bus_id;
+        data->device_address = urb->device_address;
+        data->interface = urb->conv->interfaceNum;
+        data->desc_length = offset - old_offset;
+        data->desc_body = (uint8_t*) tvb_memdup(scope, tvb, old_offset, data->desc_length);
+
+        if (parse_report_descriptor(data)) {
+            insert_report_descriptor(pinfo, data);
+        } else {
+            wmem_free(scope, data->desc_body);
+            wmem_free(scope, data);
+        }
+    }
 
     proto_item_set_len(item, offset-old_offset);
 
     return offset;
 }
 
+static int dissect_usb_hid_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data);
+
 /* Dissector for HID GET_REPORT request. See USBHID 1.11, Chapter 7.2.1 Get_Report Request */
 static void
-dissect_usb_hid_get_report(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t *tvb, int offset, gboolean is_request, usb_conv_info_t *usb_conv_info _U_)
+dissect_usb_hid_get_report(packet_info *pinfo, proto_tree *tree, tvbuff_t *tvb, int offset, bool is_request, urb_info_t *urb)
 {
     proto_item *item;
     proto_tree *subtree;
 
-    if (!is_request)
+    if (!is_request) {
+        dissect_usb_hid_data(tvb_new_subset_remaining(tvb, offset), pinfo, tree, urb);
+
         return;
+    }
 
     item = proto_tree_add_item(tree, hf_usb_hid_value, tvb, offset, 2, ENC_LITTLE_ENDIAN);
     subtree = proto_item_add_subtree(item, ett_usb_hid_wValue);
@@ -3691,7 +4590,7 @@ dissect_usb_hid_get_report(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t *t
 
 /* Dissector for HID SET_REPORT request. See USBHID 1.11, Chapter 7.2.2 Set_Report Request */
 static void
-dissect_usb_hid_set_report(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t *tvb, int offset, gboolean is_request, usb_conv_info_t *usb_conv_info _U_)
+dissect_usb_hid_set_report(packet_info *pinfo, proto_tree *tree, tvbuff_t *tvb, int offset, bool is_request, urb_info_t *urb)
 {
     proto_item *item;
     proto_tree *subtree;
@@ -3711,19 +4610,24 @@ dissect_usb_hid_set_report(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t *t
     offset += 2;
 
     proto_tree_add_item(tree, hf_usb_hid_length, tvb, offset, 2, ENC_LITTLE_ENDIAN);
-    /*offset += 2;*/
+    offset += 2;
+
+    dissect_usb_hid_data(tvb_new_subset_remaining(tvb, offset), pinfo, tree, urb);
 }
 
 
 /* Dissector for HID GET_IDLE request. See USBHID 1.11, Chapter 7.2.3 Get_Idle Request */
 static void
-dissect_usb_hid_get_idle(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t *tvb, int offset, gboolean is_request, usb_conv_info_t *usb_conv_info _U_)
+dissect_usb_hid_get_idle(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t *tvb, int offset, bool is_request, urb_info_t *urb _U_)
 {
     proto_item *item;
     proto_tree *subtree;
 
-    if (!is_request)
+    if (!is_request) {
+        proto_tree_add_item(tree, hf_usb_hid_duration, tvb, offset, 1, ENC_LITTLE_ENDIAN);
+
         return;
+    }
 
     item = proto_tree_add_item(tree, hf_usb_hid_value, tvb, offset, 2, ENC_LITTLE_ENDIAN);
     subtree = proto_item_add_subtree(item, ett_usb_hid_wValue);
@@ -3742,7 +4646,7 @@ dissect_usb_hid_get_idle(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t *tvb
 
 /* Dissector for HID SET_IDLE request. See USBHID 1.11, Chapter 7.2.4 Set_Idle Request */
 static void
-dissect_usb_hid_set_idle(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t *tvb, int offset, gboolean is_request, usb_conv_info_t *usb_conv_info _U_)
+dissect_usb_hid_set_idle(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t *tvb, int offset, bool is_request, urb_info_t *urb _U_)
 {
     proto_item *item;
     proto_tree *subtree;
@@ -3768,10 +4672,14 @@ dissect_usb_hid_set_idle(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t *tvb
 
 /* Dissector for HID GET_PROTOCOL request. See USBHID 1.11, Chapter 7.2.5 Get_Protocol Request */
 static void
-dissect_usb_hid_get_protocol(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t *tvb, int offset, gboolean is_request, usb_conv_info_t *usb_conv_info _U_)
+dissect_usb_hid_get_protocol(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t *tvb, int offset, bool is_request, urb_info_t *urb _U_)
 {
-    if (!is_request)
+    if (!is_request) {
+        proto_tree_add_item(tree, hf_usb_hid_protocol, tvb, offset, 1, ENC_LITTLE_ENDIAN);
+        offset++;
+
         return;
+    }
 
     proto_tree_add_item(tree, hf_usb_hid_value, tvb, offset, 2, ENC_LITTLE_ENDIAN);
     offset += 2;
@@ -3785,12 +4693,18 @@ dissect_usb_hid_get_protocol(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t 
 
 /* Dissector for HID SET_PROTOCOL request. See USBHID 1.11, Chapter 7.2.6 Set_Protocol Request */
 static void
-dissect_usb_hid_set_protocol(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t *tvb, int offset, gboolean is_request, usb_conv_info_t *usb_conv_info _U_)
+dissect_usb_hid_set_protocol(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t *tvb, int offset, bool is_request, urb_info_t *urb _U_)
 {
+    proto_item *item;
+    proto_tree *subtree;
+
     if (!is_request)
         return;
 
-    proto_tree_add_item(tree, hf_usb_hid_value, tvb, offset, 2, ENC_LITTLE_ENDIAN);
+    item = proto_tree_add_item(tree, hf_usb_hid_value, tvb, offset, 2, ENC_LITTLE_ENDIAN);
+    subtree = proto_item_add_subtree(item, ett_usb_hid_wValue);
+
+    proto_tree_add_item(subtree, hf_usb_hid_protocol, tvb, offset, 2, ENC_LITTLE_ENDIAN);
     offset += 2;
 
     proto_tree_add_item(tree, hf_usb_hid_index, tvb, offset, 2, ENC_LITTLE_ENDIAN);
@@ -3801,12 +4715,15 @@ dissect_usb_hid_set_protocol(packet_info *pinfo _U_, proto_tree *tree, tvbuff_t 
 }
 
 
-typedef void (*usb_setup_dissector)(packet_info *pinfo, proto_tree *tree, tvbuff_t *tvb, int offset, gboolean is_request, usb_conv_info_t *usb_conv_info);
+typedef void (*usb_setup_dissector)(packet_info *pinfo, proto_tree *tree, tvbuff_t *tvb, int offset, bool is_request, urb_info_t *urb);
 
 typedef struct _usb_setup_dissector_table_t {
-    guint8 request;
+    uint8_t request;
     usb_setup_dissector dissector;
 } usb_setup_dissector_table_t;
+
+/* USBHID 1.11, Chapter 7.1 Standard Requests */
+#define USB_STD_SETUP_GET_DESCRIPTOR  0x06
 
 
 /* USBHID 1.11, Chapter 7.2 Class-Specific Requests */
@@ -3829,12 +4746,13 @@ static const usb_setup_dissector_table_t setup_dissectors[] = {
 };
 
 static const value_string setup_request_names_vals[] = {
-    { USB_HID_SETUP_GET_REPORT,   "GET_REPORT" },
-    { USB_HID_SETUP_GET_IDLE,     "GET_IDLE" },
-    { USB_HID_SETUP_GET_PROTOCOL, "GET_PROTOCOL" },
-    { USB_HID_SETUP_SET_REPORT,   "SET_REPORT" },
-    { USB_HID_SETUP_SET_IDLE,     "SET_IDLE" },
-    { USB_HID_SETUP_SET_PROTOCOL, "SET_PROTOCOL" },
+    { USB_STD_SETUP_GET_DESCRIPTOR, "GET_DESCRIPTOR" },
+    { USB_HID_SETUP_GET_REPORT,     "GET_REPORT" },
+    { USB_HID_SETUP_GET_IDLE,       "GET_IDLE" },
+    { USB_HID_SETUP_GET_PROTOCOL,   "GET_PROTOCOL" },
+    { USB_HID_SETUP_SET_REPORT,     "SET_REPORT" },
+    { USB_HID_SETUP_SET_IDLE,       "SET_IDLE" },
+    { USB_HID_SETUP_SET_PROTOCOL,   "SET_PROTOCOL" },
     { 0, NULL }
 };
 
@@ -3845,13 +4763,19 @@ static const value_string usb_hid_report_type_vals[] = {
     { 0, NULL }
 };
 
-static gint
+static const value_string setup_protocol_vals[] = {
+    { 0, "Boot Protocol" },
+    { 1, "Report Protocol" },
+    { 0, NULL }
+};
+
+static int
 dissect_usb_hid_boot_keyboard_input_report(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
 {
-    gint      offset = 0;
-    gboolean  shortcut_helper = FALSE;
-    guint     modifier;
-    guint     keycode;
+    int       offset = 0;
+    bool      shortcut_helper = false;
+    unsigned  modifier;
+    unsigned  keycode;
 
     proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_modifier_right_gui, tvb, offset, 1, ENC_BIG_ENDIAN);
     proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_modifier_right_alt, tvb, offset, 1, ENC_BIG_ENDIAN);
@@ -3861,126 +4785,120 @@ dissect_usb_hid_boot_keyboard_input_report(tvbuff_t *tvb, packet_info *pinfo, pr
     proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_modifier_left_alt, tvb, offset, 1, ENC_BIG_ENDIAN);
     proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_modifier_left_shift, tvb, offset, 1, ENC_BIG_ENDIAN);
     proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_modifier_left_ctrl, tvb, offset, 1, ENC_BIG_ENDIAN);
-    modifier = tvb_get_guint8(tvb, offset);
+    modifier = tvb_get_uint8(tvb, offset);
 
     col_append_str(pinfo->cinfo, COL_INFO, " - ");
     if (modifier & 0x80) {
         col_append_str(pinfo->cinfo, COL_INFO, "RIGHT GUI");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (modifier & 0x40) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
         col_append_str(pinfo->cinfo, COL_INFO, "RIGHT ALT");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (modifier & 0x20) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
         col_append_str(pinfo->cinfo, COL_INFO, "RIGHT SHIFT");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (modifier & 0x10) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
         col_append_str(pinfo->cinfo, COL_INFO, "RIGHT CTRL");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (modifier & 0x08) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
         col_append_str(pinfo->cinfo, COL_INFO, "LEFT GUI");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (modifier & 0x04) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
         col_append_str(pinfo->cinfo, COL_INFO, "LEFT ALT");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (modifier & 0x02) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
         col_append_str(pinfo->cinfo, COL_INFO, "LEFT SHIFT");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (modifier & 0x01) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
         col_append_str(pinfo->cinfo, COL_INFO, "LEFT CTRL");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     offset += 1;
 
     proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_reserved, tvb, offset, 1, ENC_BIG_ENDIAN);
     offset += 1;
 
-    proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_keycode_1, tvb, offset, 1, ENC_BIG_ENDIAN);
-    keycode = tvb_get_guint8(tvb, offset);
+    proto_tree_add_item_ret_uint(tree, hf_usbhid_boot_report_keyboard_keycode_1, tvb, offset, 1, ENC_BIG_ENDIAN, &keycode);
     offset += 1;
 
     if (keycode) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
-        col_append_str(pinfo->cinfo, COL_INFO, val_to_str_ext(keycode, &keycode_vals_ext, "Unknown"));
-        shortcut_helper = TRUE;
+        col_append_str(pinfo->cinfo, COL_INFO, val_to_str_ext_const(keycode, &keycode_vals_ext, "Unknown"));
+        shortcut_helper = true;
     }
 
-    proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_keycode_2, tvb, offset, 1, ENC_BIG_ENDIAN);
-    keycode = tvb_get_guint8(tvb, offset);
+    proto_tree_add_item_ret_uint(tree, hf_usbhid_boot_report_keyboard_keycode_2, tvb, offset, 1, ENC_BIG_ENDIAN, &keycode);
     offset += 1;
 
     if (keycode) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
-        col_append_str(pinfo->cinfo, COL_INFO, val_to_str_ext(keycode, &keycode_vals_ext, "Unknown"));
-        shortcut_helper = TRUE;
+        col_append_str(pinfo->cinfo, COL_INFO, val_to_str_ext_const(keycode, &keycode_vals_ext, "Unknown"));
+        shortcut_helper = true;
     }
 
-    proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_keycode_3, tvb, offset, 1, ENC_BIG_ENDIAN);
-    keycode = tvb_get_guint8(tvb, offset);
+    proto_tree_add_item_ret_uint(tree, hf_usbhid_boot_report_keyboard_keycode_3, tvb, offset, 1, ENC_BIG_ENDIAN, &keycode);
     offset += 1;
 
     if (keycode) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
-        col_append_str(pinfo->cinfo, COL_INFO, val_to_str_ext(keycode, &keycode_vals_ext, "Unknown"));
-        shortcut_helper = TRUE;
+        col_append_str(pinfo->cinfo, COL_INFO, val_to_str_ext_const(keycode, &keycode_vals_ext, "Unknown"));
+        shortcut_helper = true;
     }
 
-    proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_keycode_4, tvb, offset, 1, ENC_BIG_ENDIAN);
-    keycode = tvb_get_guint8(tvb, offset);
+    proto_tree_add_item_ret_uint(tree, hf_usbhid_boot_report_keyboard_keycode_4, tvb, offset, 1, ENC_BIG_ENDIAN, &keycode);
     offset += 1;
 
     if (keycode) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
-        col_append_str(pinfo->cinfo, COL_INFO, val_to_str_ext(keycode, &keycode_vals_ext, "Unknown"));
-        shortcut_helper = TRUE;
+        col_append_str(pinfo->cinfo, COL_INFO, val_to_str_ext_const(keycode, &keycode_vals_ext, "Unknown"));
+        shortcut_helper = true;
     }
 
-    proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_keycode_5, tvb, offset, 1, ENC_BIG_ENDIAN);
-    keycode = tvb_get_guint8(tvb, offset);
+    proto_tree_add_item_ret_uint(tree, hf_usbhid_boot_report_keyboard_keycode_5, tvb, offset, 1, ENC_BIG_ENDIAN, &keycode);
     offset += 1;
 
     if (keycode) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
-        col_append_str(pinfo->cinfo, COL_INFO, val_to_str_ext(keycode, &keycode_vals_ext, "Unknown"));
-        shortcut_helper = TRUE;
+        col_append_str(pinfo->cinfo, COL_INFO, val_to_str_ext_const(keycode, &keycode_vals_ext, "Unknown"));
+        shortcut_helper = true;
     }
 
-    proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_keycode_6, tvb, offset, 1, ENC_BIG_ENDIAN);
-    keycode = tvb_get_guint8(tvb, offset);
+    proto_tree_add_item_ret_uint(tree, hf_usbhid_boot_report_keyboard_keycode_6, tvb, offset, 1, ENC_BIG_ENDIAN, &keycode);
     offset += 1;
 
     if (keycode) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
-        col_append_str(pinfo->cinfo, COL_INFO, val_to_str_ext(keycode, &keycode_vals_ext, "Unknown"));
-        shortcut_helper = TRUE;
+        col_append_str(pinfo->cinfo, COL_INFO, val_to_str_ext_const(keycode, &keycode_vals_ext, "Unknown"));
+        shortcut_helper = true;
     }
 
-    if (shortcut_helper == FALSE) {
+    if (shortcut_helper == false) {
         col_append_str(pinfo->cinfo, COL_INFO, "<action key up>");
     }
 
     return offset;
 }
 
-static gint
+static int
 dissect_usb_hid_boot_keyboard_output_report(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
 {
-    gint      offset = 0;
-    gboolean  shortcut_helper = FALSE;
-    guint     leds;
+    int       offset = 0;
+    bool      shortcut_helper = false;
+    unsigned  leds;
 
     proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_leds_constants, tvb, offset, 1, ENC_BIG_ENDIAN);
     proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_leds_kana, tvb, offset, 1, ENC_BIG_ENDIAN);
@@ -3988,47 +4906,47 @@ dissect_usb_hid_boot_keyboard_output_report(tvbuff_t *tvb, packet_info *pinfo, p
     proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_leds_scroll_lock, tvb, offset, 1, ENC_BIG_ENDIAN);
     proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_leds_caps_lock, tvb, offset, 1, ENC_BIG_ENDIAN);
     proto_tree_add_item(tree, hf_usbhid_boot_report_keyboard_leds_num_lock, tvb, offset, 1, ENC_BIG_ENDIAN);
-    leds = tvb_get_guint8(tvb, offset);
+    leds = tvb_get_uint8(tvb, offset);
 
     col_append_str(pinfo->cinfo, COL_INFO, " - LEDs: ");
     if (leds & 0x01) {
         col_append_str(pinfo->cinfo, COL_INFO, "NumLock");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (leds & 0x02) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, ", ");
         col_append_str(pinfo->cinfo, COL_INFO, "CapsLock");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (leds & 0x04) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, ", ");
         col_append_str(pinfo->cinfo, COL_INFO, "ScrollLock");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (leds & 0x08) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, ", ");
         col_append_str(pinfo->cinfo, COL_INFO, "Compose");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (leds & 0x10) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, ", ");
         col_append_str(pinfo->cinfo, COL_INFO, "Kana");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (leds & 0x20) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, ", ");
         col_append_str(pinfo->cinfo, COL_INFO, "Constant1");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (leds & 0x40) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, ", ");
         col_append_str(pinfo->cinfo, COL_INFO, "Constant2");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (leds & 0x80) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, ", ");
         col_append_str(pinfo->cinfo, COL_INFO, "Constant3");
-        /*shortcut_helper = TRUE;*/
+        /*shortcut_helper = true;*/
     }
     if (!leds) {
         col_append_str(pinfo->cinfo, COL_INFO, "none");
@@ -4039,12 +4957,12 @@ dissect_usb_hid_boot_keyboard_output_report(tvbuff_t *tvb, packet_info *pinfo, p
     return offset;
 }
 
-static gint
+static int
 dissect_usb_hid_boot_mouse_input_report(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
 {
-    gint      offset = 0;
-    gboolean  shortcut_helper = FALSE;
-    guint     buttons;
+    int       offset = 0;
+    bool      shortcut_helper = false;
+    unsigned  buttons;
 
     proto_tree_add_item(tree, hf_usbhid_boot_report_mouse_button_8, tvb, offset, 1, ENC_BIG_ENDIAN);
     proto_tree_add_item(tree, hf_usbhid_boot_report_mouse_button_7, tvb, offset, 1, ENC_BIG_ENDIAN);
@@ -4054,18 +4972,18 @@ dissect_usb_hid_boot_mouse_input_report(tvbuff_t *tvb, packet_info *pinfo, proto
     proto_tree_add_item(tree, hf_usbhid_boot_report_mouse_button_middle, tvb, offset, 1, ENC_BIG_ENDIAN);
     proto_tree_add_item(tree, hf_usbhid_boot_report_mouse_button_right, tvb, offset, 1, ENC_BIG_ENDIAN);
     proto_tree_add_item(tree, hf_usbhid_boot_report_mouse_button_left, tvb, offset, 1, ENC_BIG_ENDIAN);
-    buttons = tvb_get_guint8(tvb, offset);
+    buttons = tvb_get_uint8(tvb, offset);
     offset += 1;
 
     if (buttons) col_append_str(pinfo->cinfo, COL_INFO, " - ");
     if (buttons & 0x01) {
         col_append_str(pinfo->cinfo, COL_INFO, "Button LEFT");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (buttons & 0x02) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
         col_append_str(pinfo->cinfo, COL_INFO, "Button RIGHT");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (buttons & 0x04) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
@@ -4074,28 +4992,28 @@ dissect_usb_hid_boot_mouse_input_report(tvbuff_t *tvb, packet_info *pinfo, proto
     if (buttons & 0x08) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
         col_append_str(pinfo->cinfo, COL_INFO, "Button 4");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (buttons & 0x10) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
         col_append_str(pinfo->cinfo, COL_INFO, "Button 5");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (buttons & 0x20) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
         col_append_str(pinfo->cinfo, COL_INFO, "Button 6");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (buttons & 0x40) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
         col_append_str(pinfo->cinfo, COL_INFO, "Button 7");
-        shortcut_helper = TRUE;
+        shortcut_helper = true;
     }
     if (buttons & 0x80) {
         if (shortcut_helper) col_append_str(pinfo->cinfo, COL_INFO, " + ");
         col_append_str(pinfo->cinfo, COL_INFO, "Button 8");
         /* Not necessary, this is the last case where it is used
-         * shortcut_helper = TRUE;
+         * shortcut_helper = true;
          */
     }
 
@@ -4127,41 +5045,42 @@ dissect_usb_hid_boot_mouse_input_report(tvbuff_t *tvb, packet_info *pinfo, proto
 
 
 /* dissect a "standard" control message that's sent to an interface */
-static gint
+static int
 dissect_usb_hid_control_std_intf(tvbuff_t *tvb, packet_info *pinfo,
-        proto_tree *tree, usb_conv_info_t *usb_conv_info)
+        proto_tree *tree, urb_info_t *urb)
 {
-    gint              offset = 0;
+    int               offset = 0;
     usb_trans_info_t *usb_trans_info;
-    guint8            req;
+    uint8_t           req;
 
-    usb_trans_info = usb_conv_info->usb_trans_info;
+    usb_trans_info = urb->usb_trans_info;
 
     /* XXX - can we do some plausibility checks here? */
 
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "USBHID");
 
-    /* we can't use usb_conv_info->is_request since usb_conv_info
+    /* we can't use urb->is_request since urb
        was replaced with the interface conversation */
     if (usb_trans_info->request_in == pinfo->num) {
         /* the tvb that we see here is the setup packet
            without the request type byte */
 
-        req = tvb_get_guint8(tvb, offset);
+        req = tvb_get_uint8(tvb, offset);
         if (req != USB_SETUP_GET_DESCRIPTOR)
             return offset;
+        proto_tree_add_item(tree, hf_usb_hid_request, tvb, offset, 1, ENC_LITTLE_ENDIAN);
         col_clear(pinfo->cinfo, COL_INFO);
         col_append_str(pinfo->cinfo, COL_INFO, "GET DESCRIPTOR Request");
         offset += 1;
 
         proto_tree_add_item(tree, hf_usb_hid_bDescriptorIndex, tvb, offset, 1, ENC_LITTLE_ENDIAN);
-        usb_trans_info->u.get_descriptor.usb_index = tvb_get_guint8(tvb, offset);
+        usb_trans_info->u.get_descriptor.usb_index = tvb_get_uint8(tvb, offset);
         offset += 1;
 
         proto_tree_add_item(tree, hf_usb_hid_bDescriptorType, tvb, offset, 1, ENC_LITTLE_ENDIAN);
-        usb_trans_info->u.get_descriptor.type = tvb_get_guint8(tvb, offset);
+        usb_trans_info->u.get_descriptor.type = tvb_get_uint8(tvb, offset);
         col_append_fstr(pinfo->cinfo, COL_INFO, " %s",
-                val_to_str_ext(usb_trans_info->u.get_descriptor.type,
+                val_to_str_ext(pinfo->pool, usb_trans_info->u.get_descriptor.type,
                     &hid_descriptor_type_vals_ext, "Unknown type %u"));
         offset += 1;
 
@@ -4175,27 +5094,27 @@ dissect_usb_hid_control_std_intf(tvbuff_t *tvb, packet_info *pinfo,
         col_clear(pinfo->cinfo, COL_INFO);
         col_append_str(pinfo->cinfo, COL_INFO, "GET DESCRIPTOR Response");
         col_append_fstr(pinfo->cinfo, COL_INFO, " %s",
-                val_to_str_ext(usb_trans_info->u.get_descriptor.type,
+                val_to_str_ext(pinfo->pool, usb_trans_info->u.get_descriptor.type,
                     &hid_descriptor_type_vals_ext, "Unknown type %u"));
         if (usb_trans_info->u.get_descriptor.type == USB_DT_HID_REPORT)
-            offset = dissect_usb_hid_get_report_descriptor(pinfo, tree, tvb, offset, usb_conv_info);
+            offset = dissect_usb_hid_get_report_descriptor(pinfo, tree, tvb, offset, urb);
     }
 
     return offset;
 }
 
 /* dissect a class-specific control message that's sent to an interface */
-static gint
+static int
 dissect_usb_hid_control_class_intf(tvbuff_t *tvb, packet_info *pinfo,
-        proto_tree *tree, usb_conv_info_t *usb_conv_info)
+        proto_tree *tree, urb_info_t *urb)
 {
     usb_trans_info_t *usb_trans_info;
-    gboolean is_request;
-    int offset = 0;
+    bool is_request;
+    unsigned offset = 0;
     usb_setup_dissector dissector = NULL;
     const usb_setup_dissector_table_t *tmp;
 
-    usb_trans_info = usb_conv_info->usb_trans_info;
+    usb_trans_info = urb->usb_trans_info;
 
     is_request = (pinfo->srcport==NO_ENDPOINT);
 
@@ -4215,7 +5134,7 @@ dissect_usb_hid_control_class_intf(tvbuff_t *tvb, packet_info *pinfo,
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "USBHID");
 
     col_add_fstr(pinfo->cinfo, COL_INFO, "%s %s",
-                 val_to_str(usb_trans_info->setup.request, setup_request_names_vals, "Unknown type %x"),
+                 val_to_str(pinfo->pool, usb_trans_info->setup.request, setup_request_names_vals, "Unknown type %x"),
                  is_request ? "Request" : "Response");
 
     if (is_request) {
@@ -4223,24 +5142,344 @@ dissect_usb_hid_control_class_intf(tvbuff_t *tvb, packet_info *pinfo,
         offset += 1;
     }
 
-    dissector(pinfo, tree, tvb, offset, is_request, usb_conv_info);
+    dissector(pinfo, tree, tvb, offset, is_request, urb);
     return tvb_captured_length(tvb);
+}
+
+/* unpack a HID logical report field */
+static int hid_unpack_logical(tvbuff_t *tvb, int bit_offset, uint32_t size, int32_t min, int32_t *val)
+{
+    if (size > 32)
+        return -1;
+
+    *val = tvb_get_bits32(tvb, bit_offset, size, ENC_LITTLE_ENDIAN);
+
+    if (min < 0)
+        *val = ws_sign_ext32(*val, size);
+
+    return 0;
+}
+
+static int
+dissect_usb_hid_int_dynamic_value_variable(tvbuff_t *tvb, proto_tree *tree, hid_field_t *field,
+        int bit_offset, int hf)
+{
+    int32_t val = 0;
+
+    if (hid_unpack_logical(tvb, bit_offset, field->report_size, field->logical_min, &val))
+        return -1;
+
+    proto_tree_add_int_bits_format_value(tree, hf, tvb, bit_offset, field->report_size, val, ENC_LITTLE_ENDIAN, "%d", val);
+    return 0;
+}
+
+/* dissect the Generic Desktop Controls (0x0001) usage page */
+static int
+dissect_usb_hid_generic_desktop_controls_page(tvbuff_t *tvb, packet_info _U_ *pinfo,
+        proto_tree *tree, hid_field_t *field, unsigned usage, int bit_offset)
+{
+    int ret = 0;
+
+    DISSECTOR_ASSERT(USAGE_PAGE(usage) == GENERIC_DESKTOP_CONTROLS_PAGE);
+    usage = USAGE_ID(usage);
+    switch (usage)
+    {
+        case USBHID_GENERIC_DESKTOP_CONTROLS_X:
+            ret = dissect_usb_hid_int_dynamic_value_variable(tvb, tree, field, bit_offset, hf_usbhid_axis_x);
+            break;
+
+        case USBHID_GENERIC_DESKTOP_CONTROLS_Y:
+            ret = dissect_usb_hid_int_dynamic_value_variable(tvb, tree, field, bit_offset, hf_usbhid_axis_y);
+            break;
+
+        case USBHID_GENERIC_DESKTOP_CONTROLS_Z:
+            ret = dissect_usb_hid_int_dynamic_value_variable(tvb, tree, field, bit_offset, hf_usbhid_axis_z);
+            break;
+
+        case USBHID_GENERIC_DESKTOP_CONTROLS_RX:
+            ret = dissect_usb_hid_int_dynamic_value_variable(tvb, tree, field, bit_offset, hf_usbhid_axis_rx);
+            break;
+
+        case USBHID_GENERIC_DESKTOP_CONTROLS_RY:
+            ret = dissect_usb_hid_int_dynamic_value_variable(tvb, tree, field, bit_offset, hf_usbhid_axis_ry);
+            break;
+
+        case USBHID_GENERIC_DESKTOP_CONTROLS_RZ:
+            ret = dissect_usb_hid_int_dynamic_value_variable(tvb, tree, field, bit_offset, hf_usbhid_axis_rz);
+            break;
+
+        case USBHID_GENERIC_DESKTOP_CONTROLS_SLIDER:
+            ret = dissect_usb_hid_int_dynamic_value_variable(tvb, tree, field, bit_offset, hf_usbhid_axis_slider);
+            break;
+
+        case USBHID_GENERIC_DESKTOP_CONTROLS_VX:
+            ret = dissect_usb_hid_int_dynamic_value_variable(tvb, tree, field, bit_offset, hf_usbhid_axis_vx);
+            break;
+
+        case USBHID_GENERIC_DESKTOP_CONTROLS_VY:
+            ret = dissect_usb_hid_int_dynamic_value_variable(tvb, tree, field, bit_offset, hf_usbhid_axis_vy);
+            break;
+
+        case USBHID_GENERIC_DESKTOP_CONTROLS_VZ:
+            ret = dissect_usb_hid_int_dynamic_value_variable(tvb, tree, field, bit_offset, hf_usbhid_axis_vz);
+            break;
+
+        case USBHID_GENERIC_DESKTOP_CONTROLS_VBRX:
+            ret = dissect_usb_hid_int_dynamic_value_variable(tvb, tree, field, bit_offset, hf_usbhid_axis_vbrx);
+            break;
+
+        case USBHID_GENERIC_DESKTOP_CONTROLS_VBRY:
+            ret = dissect_usb_hid_int_dynamic_value_variable(tvb, tree, field, bit_offset, hf_usbhid_axis_vbry);
+            break;
+
+        case USBHID_GENERIC_DESKTOP_CONTROLS_VBRZ:
+            ret = dissect_usb_hid_int_dynamic_value_variable(tvb, tree, field, bit_offset, hf_usbhid_axis_vbrz);
+            break;
+
+        case USBHID_GENERIC_DESKTOP_CONTROLS_VNO:
+            ret = dissect_usb_hid_int_dynamic_value_variable(tvb, tree, field, bit_offset, hf_usbhid_axis_vno);
+            break;
+
+        default:
+            ret = -1;
+            break;
+    }
+
+    return ret;
+}
+
+/* dissect the Keyboard/Keypad (0x0007) usage page */
+static int
+dissect_usb_hid_keyboard_page(tvbuff_t *tvb, packet_info _U_ *pinfo,
+        proto_tree *tree, hid_field_t *field, uint32_t usage, int bit_offset)
+{
+    int32_t val = 0;
+
+    /* the data is a boolean state for the usage (eg. KEY_SHIFT = 1, KEY_CONTROL = 0) */
+    if (hid_unpack_logical(tvb, bit_offset, field->report_size, field->logical_min, &val))
+        return -1;
+
+    DISSECTOR_ASSERT(USAGE_PAGE(usage) == KEYBOARD_KEYPAD_PAGE);
+    usage = USAGE_ID(usage);
+
+    proto_tree_add_boolean_bits_format_value(tree, hf_usbhid_key, tvb, bit_offset, field->report_size, val, ENC_LITTLE_ENDIAN,
+        "%s (0x%02x): %s", val_to_str_ext_const(usage, &keycode_vals_ext, "Unknown"), usage, val ? "DOWN" : "UP");
+    return 0;
+}
+
+/* dissect the Button (0x0009) usage page */
+static int
+dissect_usb_hid_button_page(tvbuff_t *tvb, packet_info _U_ *pinfo,
+        proto_tree *tree, hid_field_t *field, uint32_t usage, int bit_offset)
+{
+    int32_t val = 0;
+    proto_item *ti;
+
+    DISSECTOR_ASSERT(USAGE_PAGE(usage) == BUTTON_PAGE);
+    usage = USAGE_ID(usage);
+
+    if (hid_unpack_logical(tvb, bit_offset, field->report_size, field->logical_min, &val))
+        return -1;
+
+    ti = proto_tree_add_boolean_bits_format_value(tree, hf_usbhid_button, tvb, bit_offset, field->report_size, val, ENC_LITTLE_ENDIAN, "%u", usage);
+
+    if (usage == 0)
+        proto_item_append_text(ti, " (No button pressed)");
+    else if (usage == 1)
+        proto_item_append_text(ti, " (primary/trigger)");
+    else if (usage == 2)
+        proto_item_append_text(ti, " (secondary)");
+    else if (usage == 3)
+        proto_item_append_text(ti, " (tertiary)");
+
+    proto_item_append_text(ti, ": %s", val ? "DOWN" : "UP");
+    return 0;
+}
+
+static void
+dissect_hid_variable(tvbuff_t* tvb, packet_info _U_* pinfo, proto_tree* tree, hid_field_t* field,
+                     uint32_t usage, int bit_offset)
+{
+    int ret = 0;
+
+    /* vendor data (0xff00 - 0xffff) */
+    if ((USAGE_PAGE(usage) & 0xff00) == 0xff00) {
+        /* TODO: should this field be e.g FT_UINT64 ? */
+        proto_tree_add_bits_item(tree, hf_usbhid_vendor_data, tvb, bit_offset, field->report_size, ENC_LITTLE_ENDIAN);
+        return;
+    }
+
+    switch (USAGE_PAGE(usage))
+    {
+    case GENERIC_DESKTOP_CONTROLS_PAGE:
+        ret = dissect_usb_hid_generic_desktop_controls_page(tvb, pinfo, tree, field, usage, bit_offset);
+        break;
+
+    case KEYBOARD_KEYPAD_PAGE:
+        ret = dissect_usb_hid_keyboard_page(tvb, pinfo, tree, field, usage, bit_offset);
+        break;
+
+    case BUTTON_PAGE:
+        ret = dissect_usb_hid_button_page(tvb, pinfo, tree, field, usage, bit_offset);
+        break;
+
+    default:
+        ret = -1;
+        break;
+    }
+
+    if (ret) {
+        uint32_t val = 0;
+        proto_item *ti =
+            proto_tree_add_uint_bits_format_value(tree, hf_usb_hid_localitem_usage, tvb, bit_offset, field->report_size,
+                                                  usage, ENC_LITTLE_ENDIAN, "%s", get_usage_page_item_string(pinfo->pool, USAGE_PAGE(usage), USAGE_ID(usage)));
+        if (0 == hid_unpack_logical(tvb, bit_offset, field->report_size, field->logical_min, (int32_t*)&val))
+            proto_item_append_text(ti, ": %d", val);
+    }
+}
+
+static bool hid_get_usage_from_array(hid_field_t *field, int32_t idx, uint32_t *out)
+{
+    if ((idx >= field->logical_min) && (idx <= field->logical_max)) {
+        idx -= field->logical_min;
+        if ((uint32_t)idx < wmem_array_get_count(field->usages)) {
+            *out = (*((uint32_t*) wmem_array_index(field->usages, idx)));
+            return true;
+        }
+    }
+    return false;
+}
+
+static int
+dissect_hid_field(tvbuff_t *tvb, packet_info _U_ *pinfo, proto_tree *tree, hid_field_t *field, int bit_offset)
+{
+    int start_offset = bit_offset;
+
+    if ((field->properties & HID_MAIN_TYPE) == HID_MAIN_ARRAY) {
+        proto_item *array_ti;
+        proto_tree *array_tree;
+
+        array_ti = proto_tree_add_bits_item(tree, hf_usbhid_array, tvb, bit_offset,
+            field->report_size * field->report_count, ENC_LITTLE_ENDIAN);
+        array_tree = proto_item_add_subtree(array_ti, ett_usb_hid_array);
+
+        for(unsigned int j = 0; j < field->report_count; j++) {
+            uint32_t val = 0;
+            bool in_range;
+            if (hid_unpack_logical(tvb, bit_offset, field->report_size, field->logical_min, (int32_t*)&val)) {
+                in_range = false;
+            } else {
+                in_range = hid_get_usage_from_array(field, val, &val);
+            }
+            if (in_range) {
+                proto_tree_add_boolean_bits_format_value(array_tree, hf_usbhid_array_usage, tvb, bit_offset, field->report_size,
+                    val, ENC_LITTLE_ENDIAN, "%s (0x%04x, 0x%04x)", get_usage_page_item_string(pinfo->pool, USAGE_PAGE(val), USAGE_ID(val)),
+                    USAGE_PAGE(val), USAGE_ID(val));
+            } else {
+                proto_tree_add_boolean_bits_format_value(array_tree, hf_usbhid_array_usage, tvb, bit_offset, field->report_size,
+                    val, ENC_LITTLE_ENDIAN, "No controls asserted");
+            }
+            bit_offset += field->report_size;
+        }
+    } else {
+        unsigned int i;
+        unsigned int count = wmem_array_get_count(field->usages);
+        if (count > field->report_count) {
+            count = field->report_count;
+        }
+        for(i = 0; i < count; i++) {
+            uint32_t usage = *((uint32_t*) wmem_array_index(field->usages, i));
+            dissect_hid_variable(tvb, pinfo, tree, field, usage, bit_offset);
+            bit_offset += field->report_size;
+        }
+        if (field->report_count > count) {
+            int remaining_bits = (field->report_count - count) * field->report_size;
+            proto_tree_add_bits_item(tree, hf_usbhid_padding, tvb, bit_offset, remaining_bits, ENC_LITTLE_ENDIAN);
+            bit_offset += remaining_bits;
+        }
+    }
+
+    return bit_offset - start_offset;
+}
+
+/* Dissect USB HID data/reports */
+static int
+dissect_usb_hid_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
+{
+    unsigned offset = 0, hid_bit_offset;
+    proto_item *hid_ti;
+    proto_tree *hid_tree;
+    wmem_array_t *fields;
+    urb_info_t *usb_data = (urb_info_t*) data;
+    report_descriptor_t *rdesc;
+    unsigned remaining = tvb_reported_length_remaining(tvb, offset);
+
+    if (!usb_data) {
+        return 0;
+    }
+    rdesc = get_report_descriptor(pinfo, usb_data);
+
+    if (remaining) {
+        hid_ti = proto_tree_add_item(tree, hf_usbhid_data, tvb, offset, -1, ENC_NA);
+        hid_tree = proto_item_add_subtree(hid_ti, ett_usb_hid_data);
+        hid_bit_offset = offset * 8;
+        offset += remaining;
+        uint8_t report_id = tvb_get_bits8(tvb, hid_bit_offset, 8);
+
+        if (rdesc) {
+            if (rdesc->uses_report_id) {
+                proto_tree_add_item(hid_tree, hf_usbhid_report_id, tvb, hid_bit_offset / 8, 1, ENC_NA);
+                hid_bit_offset += 8;
+            }
+
+            if (usb_data->direction == P2P_DIR_RECV)
+                fields = rdesc->fields_in;
+            else
+                fields = rdesc->fields_out;
+
+            for(unsigned int i = 0; i < wmem_array_get_count(fields); i++) {
+                hid_field_t *field = (hid_field_t*) wmem_array_index(fields, i);
+                unsigned int data_size = field->report_size * field->report_count;
+
+                /* skip items with invalid report IDs */
+                if (rdesc->uses_report_id && field->report_id != report_id)
+                    continue;
+
+                /* skip items with a report size of 0 (no data and won't
+                 * advance offset) */
+                if (field->report_size == 0) {
+                    continue;
+                }
+
+                /* if the item has no usages, it is padding - HID spec 6.2.2.9 */
+                if (wmem_array_get_count(field->usages) == 0) {
+                    proto_tree_add_bits_item(hid_tree, hf_usbhid_padding, tvb, hid_bit_offset, data_size, ENC_LITTLE_ENDIAN);
+                    hid_bit_offset += data_size;
+                    continue;
+                }
+
+                hid_bit_offset += dissect_hid_field(tvb, pinfo, hid_tree, field, hid_bit_offset);
+            }
+        }
+    }
+
+    return offset;
 }
 
 /* Dissector for HID class-specific control request as defined in
  * USBHID 1.11, Chapter 7.2.
  * returns the number of bytes consumed */
-static gint
+static int
 dissect_usb_hid_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
-    usb_conv_info_t *usb_conv_info;
+    urb_info_t *urb;
     usb_trans_info_t *usb_trans_info;
-    guint8 type, recip;
+    uint8_t type, recip;
 
-    usb_conv_info = (usb_conv_info_t *)data;
-    if (!usb_conv_info)
+    urb = (urb_info_t *)data;
+    if (!urb)
         return 0;
-    usb_trans_info = usb_conv_info->usb_trans_info;
+    usb_trans_info = urb->usb_trans_info;
     if (!usb_trans_info)
         return 0;
 
@@ -4249,27 +5488,27 @@ dissect_usb_hid_control(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
 
     if (recip == RQT_SETUP_RECIPIENT_INTERFACE) {
         if (type == RQT_SETUP_TYPE_STANDARD)
-            return dissect_usb_hid_control_std_intf(tvb, pinfo, tree, usb_conv_info);
+            return dissect_usb_hid_control_std_intf(tvb, pinfo, tree, urb);
         else if (type == RQT_SETUP_TYPE_CLASS)
-            return dissect_usb_hid_control_class_intf(tvb, pinfo, tree, usb_conv_info);
+            return dissect_usb_hid_control_class_intf(tvb, pinfo, tree, urb);
     }
 
-    return 0;
+    return dissect_usb_hid_data(tvb, pinfo, tree, data);
 }
 
 /* dissect a descriptor that is specific to the HID class */
-static gint
+static int
 dissect_usb_hid_class_descriptors(tvbuff_t *tvb, packet_info *pinfo _U_,
         proto_tree *tree, void *data _U_)
 {
-    guint8      type;
-    gint        offset = 0;
+    uint8_t     type;
+    int         offset = 0;
     proto_item *ti;
     proto_tree *desc_tree;
-    guint8      num_desc;
-    guint       i;
+    uint8_t     num_desc;
+    unsigned    i;
 
-    type = tvb_get_guint8(tvb, 1);
+    type = tvb_get_uint8(tvb, 1);
 
     /* for now, we only handle the HID descriptor here */
     if (type != USB_DT_HID)
@@ -4283,7 +5522,7 @@ dissect_usb_hid_class_descriptors(tvbuff_t *tvb, packet_info *pinfo _U_,
     offset += 2;
     proto_tree_add_item(desc_tree, hf_usb_hid_bCountryCode, tvb, offset, 1, ENC_LITTLE_ENDIAN);
     offset++;
-    num_desc = tvb_get_guint8(tvb, offset);
+    num_desc = tvb_get_uint8(tvb, offset);
     proto_tree_add_item(desc_tree, hf_usb_hid_bNumDescriptors, tvb, offset, 1, ENC_LITTLE_ENDIAN);
     offset++;
     for (i=0;i<num_desc;i++) {
@@ -4295,6 +5534,18 @@ dissect_usb_hid_class_descriptors(tvbuff_t *tvb, packet_info *pinfo _U_,
 
     proto_item_set_len(ti, offset);
     return offset;
+}
+
+/* USBHID 1.11, Chapter 7.2.4 */
+static void
+hid_duration_fmt(char *buf, uint8_t value)
+{
+    if (value == 0) {
+        snprintf(buf, ITEM_LABEL_LENGTH, "indefinite");
+    } else {
+        unsigned int ms = value * 4;
+        snprintf(buf, ITEM_LABEL_LENGTH, "%u ms", ms);
+    }
 }
 
 
@@ -4369,7 +5620,7 @@ proto_register_usb_hid(void)
                 TFS(&tfs_mainitem_bit7), 1<<7, NULL, HFILL }},
 
         { &hf_usb_hid_mainitem_bit7_input,
-            { "[Reserved]", "usbhid.item.main.volatile", FT_BOOLEAN, 9,
+            { "[Reserved]", "usbhid.item.main.reserved", FT_BOOLEAN, 9,
                 NULL, 1<<7, NULL, HFILL }},
 
         { &hf_usb_hid_mainitem_bit8,
@@ -4383,23 +5634,23 @@ proto_register_usb_hid(void)
         /* Global-report item data */
 
         { &hf_usb_hid_globalitem_usage,
-            { "Usage page", "usbhid.item.global.usage", FT_UINT8, BASE_RANGE_STRING|BASE_HEX,
+            { "Usage page", "usbhid.item.global.usage", FT_UINT16, BASE_RANGE_STRING|BASE_HEX,
                 NULL, 0, NULL, HFILL }},
 
         { &hf_usb_hid_globalitem_log_min,
-            { "Logical minimum", "usbhid.item.global.log_min", FT_INT8, BASE_DEC,
+            { "Logical minimum", "usbhid.item.global.log_min", FT_INT32, BASE_DEC,
                 NULL, 0, NULL, HFILL }},
 
         { &hf_usb_hid_globalitem_log_max,
-            { "Logical maximum", "usbhid.item.global.log_max", FT_INT8, BASE_DEC,
+            { "Logical maximum", "usbhid.item.global.log_max", FT_INT32, BASE_DEC,
                 NULL, 0, NULL, HFILL }},
 
         { &hf_usb_hid_globalitem_phy_min,
-            { "Physical minimum", "usbhid.item.global.phy_min", FT_INT8, BASE_DEC,
+            { "Physical minimum", "usbhid.item.global.phy_min", FT_INT32, BASE_DEC,
                 NULL, 0, NULL, HFILL }},
 
         { &hf_usb_hid_globalitem_phy_max,
-            { "Physical maximum", "usbhid.item.global.phy_max", FT_INT8, BASE_DEC,
+            { "Physical maximum", "usbhid.item.global.phy_max", FT_INT32, BASE_DEC,
                 NULL, 0, NULL, HFILL }},
 
         { &hf_usb_hid_globalitem_unit_exp,
@@ -4457,18 +5708,16 @@ proto_register_usb_hid(void)
         /* Local-report item data */
 
         { &hf_usb_hid_localitem_usage,
-            { "Usage", "usbhid.item.local.usage", FT_UINT8, BASE_RANGE_STRING|BASE_HEX,
+            { "Usage", "usbhid.item.local.usage", FT_UINT16, BASE_HEX,
                 NULL, 0, NULL, HFILL }},
 
         { &hf_usb_hid_localitem_usage_min,
-            { "Usage minimum", "usbhid.item.local.usage_min", FT_UINT8, BASE_HEX,
+            { "Usage minimum", "usbhid.item.local.usage_min", FT_UINT16, BASE_HEX,
                 NULL, 0, NULL, HFILL }},
 
-#if 0
         { &hf_usb_hid_localitem_usage_max,
-            { "Usage maximum", "usbhid.item.local.usage_max", FT_UINT8, BASE_HEX,
+            { "Usage maximum", "usbhid.item.local.usage_max", FT_UINT16, BASE_HEX,
                 NULL, 0, NULL, HFILL }},
-#endif
 
         { &hf_usb_hid_localitem_desig_index,
             { "Designator index", "usbhid.item.local.desig_index", FT_UINT8, BASE_HEX,
@@ -4529,12 +5778,16 @@ proto_register_usb_hid(void)
                 NULL, 0x0, NULL, HFILL }},
 
         { &hf_usb_hid_duration,
-            { "Duration", "usbhid.setup.Duration", FT_UINT8, BASE_DEC,
-                NULL, 0x0, NULL, HFILL }},
+            { "Duration", "usbhid.setup.Duration", FT_UINT8, BASE_CUSTOM,
+                CF_FUNC(hid_duration_fmt), 0x0, NULL, HFILL }},
 
         { &hf_usb_hid_zero,
             { "(zero)", "usbhid.setup.zero", FT_UINT8, BASE_DEC,
                 NULL, 0x0, NULL, HFILL }},
+
+        { &hf_usb_hid_protocol,
+            { "Protocol", "usbhid.setup.Protocol", FT_UINT8, BASE_HEX,
+                VALS(setup_protocol_vals), 0x0, NULL, HFILL }},
 
         /* components of the HID descriptor */
         { &hf_usb_hid_bcdHID,
@@ -4699,40 +5952,136 @@ proto_register_usb_hid(void)
                 NULL, 0x00, NULL, HFILL }},
 
         { &hf_usbhid_data,
-            { "Data", "usbhid.data", FT_NONE, BASE_NONE,
+            { "HID Data", "usbhid.data", FT_BYTES, BASE_NONE,
                 NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_unknown_data,
+            { "Unknown", "usbhid.data.unknown", FT_BYTES, BASE_NONE,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_vendor_data,
+            { "Vendor Data", "usbhid.data.vendor", FT_BYTES, BASE_NONE,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_report_id,
+            { "Report ID", "usbhid.data.report_id", FT_UINT8, BASE_HEX,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_padding,
+            { "Padding", "usbhid.data.padding", FT_BYTES, BASE_NONE,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_axis_x,
+            { "X Axis", "usbhid.data.axis.x", FT_INT32, BASE_DEC,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_axis_y,
+            { "Y Axis", "usbhid.data.axis.y", FT_INT32, BASE_DEC,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_axis_z,
+            { "Z Axis", "usbhid.data.axis.z", FT_INT32, BASE_DEC,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_axis_rx,
+            { "Rx Axis", "usbhid.data.axis.rx", FT_INT32, BASE_DEC,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_axis_ry,
+            { "Ry Axis", "usbhid.data.axis.ry", FT_INT32, BASE_DEC,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_axis_rz,
+            { "Rz Axis", "usbhid.data.axis.rz", FT_INT32, BASE_DEC,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_axis_slider,
+            { "Slider Axis", "usbhid.data.axis.slider", FT_INT32, BASE_DEC,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_axis_vx,
+            { "Vx Axis", "usbhid.data.axis.vx", FT_INT32, BASE_DEC,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_axis_vy,
+            { "Vy Axis", "usbhid.data.axis.vy", FT_INT32, BASE_DEC,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_axis_vz,
+            { "Vz Axis", "usbhid.data.axis.vz", FT_INT32, BASE_DEC,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_axis_vbrx,
+            { "Vbrx Axis", "usbhid.data.axis.vbrx", FT_INT32, BASE_DEC,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_axis_vbry,
+            { "Vbry Axis", "usbhid.data.axis.vbry", FT_INT32, BASE_DEC,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_axis_vbrz,
+            { "Vbrz Axis", "usbhid.data.axis.vbrz", FT_INT32, BASE_DEC,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_axis_vno,
+            { "Vno Axis", "usbhid.data.axis.vno", FT_INT32, BASE_DEC,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_button,
+            { "Button", "usbhid.data.button", FT_BOOLEAN, BASE_NONE,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_key,
+            { "Key", "usbhid.data.key.variable", FT_BOOLEAN, BASE_NONE,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_array,
+            { "Array", "usbhid.data.array", FT_BYTES, BASE_NONE,
+                NULL, 0x00, NULL, HFILL }},
+
+        { &hf_usbhid_array_usage,
+            { "Usage", "usbhid.data.array.usage", FT_BOOLEAN, BASE_NONE,
+            NULL, 0x00, NULL, HFILL }},
     };
 
-    static gint *usb_hid_subtrees[] = {
+    static int *usb_hid_ett[] = {
         &ett_usb_hid_report,
         &ett_usb_hid_item_header,
         &ett_usb_hid_wValue,
-        &ett_usb_hid_descriptor
+        &ett_usb_hid_descriptor,
+        &ett_usb_hid_data,
+        &ett_usb_hid_unknown_data,
+        &ett_usb_hid_array
+    };
+
+    report_descriptors = wmem_tree_new_autoreset(wmem_epan_scope(), wmem_file_scope());
+
+    static ei_register_info ei[] = {
+        { &ei_usb_hid_collection_depth, { "usbhid.collection_depth", PI_PROTOCOL, PI_WARN,
+            "Collection nesting too deep, stopping", EXPFILL }},
     };
 
     proto_usb_hid = proto_register_protocol("USB HID", "USBHID", "usbhid");
     proto_register_field_array(proto_usb_hid, hf, array_length(hf));
-    proto_register_subtree_array(usb_hid_subtrees, array_length(usb_hid_subtrees));
+    proto_register_subtree_array(usb_hid_ett, array_length(usb_hid_ett));
+
+    expert_module_t *expert_usb_hid = expert_register_protocol(proto_usb_hid);
+    expert_register_field_array(expert_usb_hid, ei, array_length(ei));
 
     /*usb_hid_boot_keyboard_input_report_handle  =*/ register_dissector("usbhid.boot_report.keyboard.input",  dissect_usb_hid_boot_keyboard_input_report,  proto_usb_hid);
     /*usb_hid_boot_keyboard_output_report_handle =*/ register_dissector("usbhid.boot_report.keyboard.output", dissect_usb_hid_boot_keyboard_output_report, proto_usb_hid);
     /*usb_hid_boot_mouse_input_report_handle     =*/ register_dissector("usbhid.boot_report.mouse.input",     dissect_usb_hid_boot_mouse_input_report,     proto_usb_hid);
-
+    usb_hid_control_handle                         = register_dissector("usbhid.control", dissect_usb_hid_control, proto_usb_hid);
+    usb_hid_interrupt_handle                       = register_dissector("usbhid.data", dissect_usb_hid_data, proto_usb_hid);
+    usb_hid_descr_handle                           = register_dissector("usbhid.class_descriptors", dissect_usb_hid_class_descriptors, proto_usb_hid);
 }
 
 void
 proto_reg_handoff_usb_hid(void)
 {
-    dissector_handle_t usb_hid_control_handle, usb_hid_descr_handle;
-
-    usb_hid_control_handle = create_dissector_handle(
-                        dissect_usb_hid_control, proto_usb_hid);
     dissector_add_uint("usb.control", IF_CLASS_HID, usb_hid_control_handle);
-
     dissector_add_for_decode_as("usb.device", usb_hid_control_handle);
-
-    usb_hid_descr_handle = create_dissector_handle(
-                        dissect_usb_hid_class_descriptors, proto_usb_hid);
+    dissector_add_uint("usb.interrupt", IF_CLASS_HID, usb_hid_interrupt_handle);
     dissector_add_uint("usb.descriptor", IF_CLASS_HID, usb_hid_descr_handle);
 }
 

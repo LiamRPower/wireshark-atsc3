@@ -31,6 +31,10 @@ INCLUDE(FindPackageHandleStandardArgs)
 FIND_PACKAGE_HANDLE_STANDARD_ARGS(XSLTPROC DEFAULT_MSG XSLTPROC_EXECUTABLE)
 
 MARK_AS_ADVANCED(XSLTPROC_EXECUTABLE)
+if (WIRESHARK_XML_CATALOG_PATH)
+    # Set in FetchArtifacts
+    set(_xsltproc_env_wrapper ${CMAKE_COMMAND} -E env "XML_CATALOG_FILES=${WIRESHARK_XML_CATALOG_PATH}")
+endif()
 
 set (_common_xsltproc_args
     --stringparam use.id.as.filename 1
@@ -90,10 +94,10 @@ MACRO(XML2HTML _target_dep _dir_pfx _mode _dbk_source _gfx_sources)
     IF(${_mode} STREQUAL "chunked")
         SET(_basedir ${_dir_pfx}_html_chunked)
         SET(_stylesheet "http://docbook.sourceforge.net/release/xsl/current/html/chunk.xsl")
-        SET(_modeparams --stringparam chunker.output.encoding UTF-8)
+        SET(_modeparams --stringparam chunker.output.encoding UTF-8 --stringparam chunk.quietly 1)
     ELSE() # single-page
         SET(_basedir ${_dir_pfx}_html)
-        SET(_stylesheet custom_layer_single_html.xsl)
+        SET(_stylesheet ${CMAKE_SOURCE_DIR}/doc/custom_layer_single_html.xsl)
         SET(_modeparams --output ${_basedir}/index.html)
     ENDIF()
 
@@ -105,27 +109,21 @@ MACRO(XML2HTML _target_dep _dir_pfx _mode _dbk_source _gfx_sources)
         set(_gfx_deps ${CMAKE_CURRENT_SOURCE_DIR}/${_tmpgfx})
     ENDFOREACH()
 
-    SET(_gfx_dir ${_dir_pfx}_graphics)
+    SET(_gfx_src_dir ${_dir_pfx}_src/images)
     ADD_CUSTOM_COMMAND(
         OUTPUT
             ${_output}
         COMMAND ${CMAKE_COMMAND}
             -E make_directory ${_out_dir}
         COMMAND ${CMAKE_COMMAND}
-           -E make_directory ${_out_dir}/${_gfx_dir}/toolbar
+           -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/${_gfx_src_dir} ${_out_dir}/images
         COMMAND ${CMAKE_COMMAND}
-           -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/${_gfx_dir} ${_out_dir}/${_gfx_dir}
-        COMMAND ${CMAKE_COMMAND}
-           -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/common_graphics ${_out_dir}/${_gfx_dir}
-        COMMAND ${CMAKE_COMMAND}
-           -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/${_gfx_dir}/toolbar ${_out_dir}/${_gfx_dir}/toolbar
-        COMMAND ${CMAKE_COMMAND}
-            -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/ws.css ${_out_dir}
-        COMMAND ${XSLTPROC_EXECUTABLE}
+            -E copy_if_different ${CMAKE_SOURCE_DIR}/doc/ws.css ${_out_dir}
+        COMMAND ${_xsltproc_env_wrapper} ${XSLTPROC_EXECUTABLE}
             --path "${_xsltproc_path}"
             --stringparam base.dir ${_basedir}/
             ${_common_xsltproc_args}
-            --stringparam admon.graphics.path ${_gfx_dir}/
+            --stringparam admon.graphics.path images/
             ${_modeparams}
             --noout ${_stylesheet}
             ${_dbk_source}
@@ -135,6 +133,17 @@ MACRO(XML2HTML _target_dep _dir_pfx _mode _dbk_source _gfx_sources)
             ${_gfx_deps}
             custom_layer_single_html.xsl
     )
+    if(${_dir_pfx} STREQUAL wsug)
+    ADD_CUSTOM_COMMAND(
+        OUTPUT
+            ${_output}
+        COMMAND ${CMAKE_COMMAND}
+            -E make_directory ${_out_dir}/images/toolbar
+        COMMAND ${CMAKE_COMMAND}
+            -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/${_gfx_src_dir}/toolbar ${_out_dir}/images/toolbar
+        APPEND
+    )
+    endif()
     IF(NOT WIN32)
         ADD_CUSTOM_COMMAND(
             OUTPUT
@@ -145,58 +154,3 @@ MACRO(XML2HTML _target_dep _dir_pfx _mode _dbk_source _gfx_sources)
         )
     ENDIF()
 ENDMACRO(XML2HTML)
-
-# Translate XML to HHP
-#XML2HHP(
-#       wsug or wsdg
-#       user-guide.xml or developer-guide.xml
-#)
-MACRO(XML2HHP _target_dep _guide _title _dbk_source)
-    # We depend on the docbook target to avoid parallel builds.
-    SET(_dbk_dep ${_target_dep}_docbook)
-    GET_FILENAME_COMPONENT( _source_base_name ${_dbk_source} NAME_WE )
-    set( _output_chm ${_source_base_name}.chm )
-    set( _output_hhp ${_source_base_name}.hhp )
-    set( _output_toc_hhc ${_source_base_name}-toc.hhc )
-    set( _docbook_plain_title ${_source_base_name}-plain-title.xml )
-    get_docbook_xml_depends(_dbk_xml_deps "${_dbk_source}")
-
-    SET(_gfxdir ${_guide}_graphics)
-    SET(_basedir ${_guide}_chm)
-    ADD_CUSTOM_COMMAND(
-        OUTPUT
-            ${_output_hhp}
-            ${_output_toc_hhc}
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${_basedir}
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${_basedir}/${_gfxdir}
-        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/${_gfxdir} ${_basedir}/${_gfxdir}
-        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/common_graphics ${_basedir}/${_gfxdir}
-        # Dumb down our title. HTML Help can render most of our content
-        # correctly because we tell it to use the IE9 rendering engine in
-        # custom_layer_chm.xsl. However, this doesn't apply to the window
-        # title or TOC. Neither "’" nor "&#8217;" will render correctly,
-        # so just add a _title argument and set it in CMakeLists.txt.
-        COMMAND ${PERL_EXECUTABLE} -p
-           -e "s|<title>Wireshark.*s Guide</title>|<title>${_title}</title>|"
-           < ${_dbk_source}
-           > ${_docbook_plain_title}
-        COMMAND ${XSLTPROC_EXECUTABLE}
-            --path "${_xsltproc_path}"
-            --stringparam base.dir ${_basedir}/
-            --stringparam htmlhelp.title ${_title}
-            --stringparam htmlhelp.chm ${_output_chm}
-            --stringparam htmlhelp.hhp ${_output_hhp}
-            --stringparam htmlhelp.hhc ${_output_toc_hhc}
-            ${_common_xsltproc_args}
-            --stringparam admon.graphics.path ${_gfxdir}/
-            --nonet custom_layer_chm.xsl
-            ${_docbook_plain_title}
-        DEPENDS
-            ${_dbk_xml_deps}
-            ${_dbk_dep}
-            # AsciiDoc uses UTF-8 by default, which is unsupported by HTML
-            # Help. We may want to render an ISO-8859-1 version, or get rid
-            # of HTML Help.
-            custom_layer_chm.xsl
-    )
-ENDMACRO(XML2HHP)

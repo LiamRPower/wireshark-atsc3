@@ -5,10 +5,17 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+import argparse
+import asyncio
 import os
 import re
-import requests
 import shutil
+import signal
+import sys
+
+import aiohttp
+
+from check_common import getFilesFromCommits, getFilesFromOpen
 
 # This utility scans the dissector code for URLs, then attempts to
 # fetch the links.  The results are shown in stdout, but also, at
@@ -16,27 +23,48 @@ import shutil
 # - URLs that couldn't be loaded are written to failures.txt
 # - working URLs are written to successes.txt
 # - any previous failures.txt is also copied to failures_last_run.txt
+#
+# N.B. preferred form of RFC link is e.g., https://tools.ietf.org/html/rfc4349
 
 
 # TODO:
-# - allow single dissector name to be given as a command-line arg.
 # - option to write back to dissector file when there is a failure?
-# - make requests in parallel (run takes around 35 minutes)?
-# - optionally parse previous successes.txt and avoid fetching them again?
+# - optionally parse previous/recent successes.txt and avoid fetching them again?
 # - make sure URLs are really within comments in code?
 # - use urllib.parse or similar to better check URLs?
+# - improve regex to allow '+' in URL (like confluence uses)
+
+# Try to exit soon after Ctrl-C is pressed.
+should_exit = False
+
+
+def signal_handler(sig, frame):
+    global should_exit
+    should_exit = True
+    print('You pressed Ctrl+C - exiting')
+    try:
+        tasks = asyncio.all_tasks()
+    except (RuntimeError):
+        # we haven't yet started the async link checking, we can exit directly
+        sys.exit(1)
+    # ignore further SIGINTs while we're cancelling the running tasks
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    for t in tasks:
+        t.cancel()
+
+signal.signal(signal.SIGINT, signal_handler)
 
 
 class FailedLookup:
 
     def __init__(self):
         # Fake values that will be queried (for a requests.get() return value)
-        self.status_code = 0
+        self.status = 0
         self.headers = {}
         self.headers['content-type'] = '<NONE>'
 
     def __str__(self):
-        s = ('FailedLookup: status_code=' + str(self.status_code) +
+        s = ('FailedLookup: status=' + str(self.status) +
              ' content-type=' + self.headers['content-type'])
         return s
 
@@ -45,17 +73,7 @@ class FailedLookup:
 cached_lookups = {}
 
 
-# These are strings typically seen after redirecting to a page that won't have
-# What we are looking for. Usually get a 404 for these anyway.
-# TODO: likely more of these...
-apology_strings = ["sorry, we cannot find the page",
-                   "this page could not be found",
-                   "the page you're looking for can't be found",
-                   "the content you are looking for cannot be found...",
-                   "the resource you are looking for has been removed"]
-
-
-class Link(object):
+class Link:
 
     def __init__(self, file, line_number, url):
         self.file = file
@@ -64,136 +82,215 @@ class Link(object):
         self.tested = False
         self.r = None
         self.success = False
-        self.result_from_cache = False
 
     def __str__(self):
-        s = (('SUCCESS  ' if self.success else 'FAILED  ') + self.file + ':' + str(self.line_number) +
-             '   ' + self.url + "   status-code=" + str(self.r.status_code) +
-             ' content-type="' + (self.r.headers['content-type'] if ('content-type' in self.r.headers) else 'NONE') + '"')
+        epan_idx = self.file.find('epan')
+        if epan_idx == -1:
+            filename = self.file
+        else:
+            filename = self.file[epan_idx:]
+        s = ('SUCCESS  ' if self.success else 'FAILED  ') + \
+            filename + ':' + str(self.line_number) + '   ' + self.url
+        if True:  # self.r:
+            if self.r.status:
+                s += "   status-code=" + str(self.r.status)
+                if 'content-type' in self.r.headers:
+                    s += (' content-type="' +
+                          self.r.headers['content-type'] + '"')
+            else:
+                s += '    <No response Received>'
         return s
 
-    def looksLikeApology(self):
-        content = str(self.r.content)
-        # N.B. invariably comes back as just one line...
-        if any(needle in content for needle in apology_strings):
-            print('Found apology!')
-            return True
-        return False
-
-    def validate(self, session):
-        # Fetch, but first look in cache
-        global cached_lookups
+    def validate(self):
+        if should_exit:
+            return
         self.tested = True
         if self.url in cached_lookups:
-            print('[Using cached result for', self.url, ']')
             self.r = cached_lookups[self.url]
-            self.result_from_cache = True
         else:
+            self.r = FailedLookup()
 
-            try:
-                # Try it.
-                self.r = session.get(self.url, timeout=15)
+        if self.r.status < 200 or self.r.status >= 300:
+            self.success = False
+        else:
+            self.success = True
 
-                # Cache this result.
-                cached_lookups[self.url] = self.r
-            except (ValueError, ConnectionError, Exception):
-                print(self.url, ': failed to make request')
-                self.success = False
-                # Add bad result to crashed_lookups.
-                cached_lookups[self.url] = FailedLookup()
-                self.r = cached_lookups[self.url]
+        if (args.verbose or not self.success) and not should_exit:
+            print(self)
+
+links = []
+files = []
+all_urls = set()
+
+
+def find_links_in_file(filename):
+    if os.path.isdir(filename) or not os.path.exists(filename):
+        return
+
+    with open(filename, 'r', encoding="utf8") as f:
+        for line_number, line in enumerate(f, start=1):
+            # TODO: not matching
+            # https://cwiki.apache.org/confluence/display/KAFKA/A+Guide+To+The+Kafka+Protocol
+            urls = re.findall(
+                r'https?://(?:[a-zA-Z0-9./_?&=-]+|%[0-9a-fA-F]{2})+', line)
+
+            for url in urls:
+                # Lop off any trailing chars that are not part of it
+                url = url.rstrip(").',")
+
+                # A url must have a period somewhere
+                if '.' not in url:
+                    continue
+
+                # Don't fetch this internal link..
+                if 'www.wireshark.org/tools/modelines' in url:
+                    continue
+
+                links.append(Link(filename, line_number, url))
+                all_urls.add(url)
+
+
+# Scan the given folder for links to test. Recurses.
+def find_links_in_folder(folder):
+    files_to_check = []
+    for root, subfolders, files in os.walk(folder):
+        for f in files:
+            if should_exit:
                 return
+            file = os.path.join(root, f)
+            if file.endswith(('.c', '.adoc')):
+                files_to_check.append(file)
 
-        # Check return value
-        if self.r.status_code < 200 or self.r.status_code >= 300:
-            self.success = False
-            return
-
-        # Look for 'not really found' type strings in r.content
-        if self.looksLikeApology():
-            print('Got body, but it looks like content has moved?')
-            self.success = False
-            return
-
-        # Assume its Ok.
-        self.success = True
-
-# Scan the given folder for links to test.
+    # Deal with files in sorted order.
+    for file in sorted(files_to_check):
+        find_links_in_file(file)
 
 
-def findLinks(folder):
-    links = []
+async def populate_cache(sem, session, url):
+    if should_exit:
+        return
+    async with sem:
+        try:
+            async with session.get(url) as r:
+                cached_lookups[url] = r
+                if args.verbose:
+                    print('checking ', url, ': success', sep='')
 
-    # Look at files in sorted order, to  give some idea of how far through it
-    # is.
-    for filename in sorted(os.listdir(folder)):
-        if filename.endswith('.c'):
-            with open(os.path.join(folder, filename), 'r') as f:
-                for line_number, line in enumerate(f, start=1):
-                    urls = re.findall(
-                        r'https?://(?:[a-zA-Z0-9./_?&=-]+|%[0-9a-fA-F]{2})+', line)
-
-                    for url in urls:
-                        # Lop off any trailing chars that are not part of it
-                        url = url.rstrip(").',")
-
-                        # A url must have a period somewhere
-                        if '.' not in url:
-                            continue
-
-                        print('Found URL:', url)
-                        links.append(Link(filename, line_number, url))
-    print('Found', len(links), 'links')
-    return links
+        # N.B., no longer catching Exception to placate 'ruff check', but difficult to know if catching all possible exceptions..
+        except (asyncio.CancelledError, ValueError, ConnectionError, asyncio.TimeoutError,
+                aiohttp.client_exceptions.ClientConnectorDNSError,
+                aiohttp.client_exceptions.ClientConnectorError,
+                aiohttp.client_exceptions.ClientResponseError,
+                aiohttp.client_exceptions.ServerDisconnectedError):
+            cached_lookups[url] = FailedLookup()
+            if args.verbose:
+                print('checking ', url, ': failed', sep='')
 
 
-#################################################################
-# Main logic.
+async def check_all_links(links):
+    sem = asyncio.Semaphore(50)
+    timeout = aiohttp.ClientTimeout(total=25)
+    connector = aiohttp.TCPConnector(limit=30)
+    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/56.0.2924.76 Safari/537.36',
+               'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'}
+    async with aiohttp.ClientSession(connector=connector, headers=headers, timeout=timeout) as session:
+        tasks = [populate_cache(sem, session, u) for u in all_urls]
+        try:
+            await asyncio.gather(*tasks)
+        except (asyncio.CancelledError):
+            await session.close()
 
-# Find links from dissector folder.
-links = findLinks(os.path.join(os.path.dirname(__file__), '..', 'epan', 'dissectors'))
-
-
-# Prepare one session for all requests. For args, see
-# https://requests.readthedocs.io/en/master/
-session = requests.Session()
-# N.B. Can set timeout here but doesn't get used.
-# Default headers don't always get responses where proper browsers do.
-session.headers.update({'User-Agent': 'Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/56.0.2924.76 Safari/537.36',
-                        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'})
-
-# Try out the links.
-limit = 5000        # Control for debug
-for checks, link in enumerate(links):
-    link.validate(session)
-    print(link)
-    if checks > limit:
-        break
-
-# Write failures to a file.  Back up any previous first though.
-if os.path.exists('failures.txt'):
-    shutil.copyfile('failures.txt', 'failures_last_run.txt')
-with open('failures.txt', 'w') as f_f:
-    for l in links:
-        if l.tested and not l.success:
-            f_f.write(str(l) + '\n')
-# And successes
-with open('successes.txt', 'w') as f_s:
-    for l in links:
-        if l.tested and l.success:
-            f_s.write(str(l) + '\n')
+    for link in links:
+        link.validate()
 
 
-# Show overall stats.
-passed, failed, cached = 0, 0, 0
-for l in links:
-    if l.tested and not l.result_from_cache:
-        if l.success:
-            passed += 1
+if __name__ == '__main__':
+    #################################################################
+    # command-line args.  Controls which dissector files should be scanned.
+    # If no args given, will just scan epan/dissectors folder.
+    parser = argparse.ArgumentParser(description='Check URL links in dissectors')
+    parser.add_argument('--file', action='append',
+                        help='specify individual dissector file to test')
+    parser.add_argument('--commits', action='store',
+                        help='last N commits to check')
+    parser.add_argument('--open', action='store_true',
+                        help='check open files')
+    parser.add_argument('--verbose', action='store_true',
+                        help='when enabled, show more output')
+    parser.add_argument('--docs', action='store_true',
+                        help='when enabled, also check document folders')
+
+    args = parser.parse_args()
+
+
+    # Get files from wherever command-line args indicate.
+    if args.file:
+        # Add specified file(s)
+        for f in args.file:
+            if not os.path.isfile(f) and not f.startswith('epan'):
+                f = os.path.join('epan', 'dissectors', f)
+            if not os.path.isfile(f):
+                print('Chosen file', f, 'does not exist.')
+                sys.exit(1)
+            else:
+                files.append(f)
+                find_links_in_file(f)
+    elif args.commits:
+        # Get files affected by specified number of commits.
+        files = getFilesFromCommits(args.commits)
+        for f in files:
+            find_links_in_file(f)
+    elif args.open:
+        # Unstaged changes.
+        files = getFilesFromOpen()
+        for f in files:
+            find_links_in_file(f)
+    elif args.docs:
+        # Find links from doc folder(s)
+        find_links_in_folder(os.path.join(os.path.dirname(__file__), '..', 'doc'))
+
+    else:
+        # Find links from dissector folder.
+        find_links_in_folder(os.path.join(os.path.dirname(__file__), '..', 'epan', 'dissectors'))
+
+
+    # If scanning a subset of files, list them here.
+    print('Examining:')
+    if args.file or args.commits or args.open:
+        if files:
+            print(' '.join(files), '\n')
         else:
-            failed += 1
-    if l.result_from_cache:
-        cached += 1
-print('--------------------------------------------------------------------------------------------------')
-print(len(links), 'links checked: , ', passed, 'passed,',
-      failed, 'failed', cached, 'results from cache')
+            print('No files to check.\n')
+    else:
+        if not args.docs:
+            print('All dissector modules\n')
+        else:
+            print('Document sources')
+
+    asyncio.run(check_all_links(links))
+
+    # Write failures to a file.  Back up any previous first though.
+    if os.path.exists('failures.txt'):
+        shutil.copyfile('failures.txt', 'failures_last_run.txt')
+    with open('failures.txt', 'w') as f_f:
+        for link in links:
+            if link.tested and not link.success:
+                f_f.write(str(link) + '\n')
+    # And successes
+    with open('successes.txt', 'w') as f_s:
+        for link in links:
+            if link.tested and link.success:
+                f_s.write(str(link) + '\n')
+
+
+    # Count and show overall stats.
+    passed, failed = 0, 0
+    for link in links:
+        if link.tested:
+            if link.success:
+                passed += 1
+            else:
+                failed += 1
+
+    print('--------------------------------------------------------------------------------------------------')
+    print(len(links), 'links checked: ', passed, 'passed,', failed, 'failed')

@@ -4,7 +4,7 @@
  *
  * This dissector includes items from:
  *    CIP Volume 1: Common Industrial Protocol, Edition 3.24
- *    CIP Volume 5: CIP Safety, Edition 2.17
+ *    CIP Volume 5: CIP Safety, Edition 2.26
  *
  * Copyright 2011
  * Michael Mann <mmann@pyramidsolutions.com>
@@ -18,9 +18,11 @@
 
 #include "config.h"
 
+#include <stdio.h>
 #include <epan/packet.h>
 #include <epan/expert.h>
 #include <epan/proto_data.h>
+#include <epan/tfs.h>
 
 #include <wsutil/pint.h>
 #include <wsutil/crc8.h>
@@ -35,291 +37,291 @@ void proto_reg_handoff_cipsafety(void);
 /* The entry point to the actual dissection is: dissect_cipsafety */
 
 /* Protocol handle for CIP Safety */
-static int proto_cipsafety                = -1;
-static int proto_cipsafety_base_data      = -1;
-static int proto_cipsafety_extended_data  = -1;
-static int proto_cipsafety_base_time_coord      = -1;
-static int proto_cipsafety_extended_time_coord  = -1;
-static int proto_cip_class_s_supervisor   = -1;
-static int proto_cip_class_s_validator    = -1;
-static int proto_cip                      = -1;
+static int proto_cipsafety;
+static int proto_cipsafety_base_data;
+static int proto_cipsafety_extended_data;
+static int proto_cipsafety_base_time_coord;
+static int proto_cipsafety_extended_time_coord;
+static int proto_cip_class_s_supervisor;
+static int proto_cip_class_s_validator;
+static int proto_cip;
 
 static dissector_table_t subdissector_class_table;
+static dissector_handle_t cip_class_s_supervisor_handle;
 static dissector_handle_t cip_class_s_validator_handle;
 
 /* CIP Safety field identifiers */
-static int hf_cipsafety_data                      = -1;
-static int hf_cipsafety_mode_byte                 = -1;
-static int hf_cipsafety_mode_byte_run_idle        = -1;
-static int hf_cipsafety_mode_byte_not_run_idle    = -1;
-static int hf_cipsafety_mode_byte_tbd_2_bit       = -1;
-static int hf_cipsafety_mode_byte_tbd_2_copy      = -1;
-static int hf_cipsafety_mode_byte_ping_count      = -1;
-static int hf_cipsafety_mode_byte_tbd             = -1;
-static int hf_cipsafety_mode_byte_not_tbd         = -1;
-static int hf_cipsafety_crc_s1                    = -1;
-static int hf_cipsafety_crc_s1_status             = -1;
-static int hf_cipsafety_crc_s2                    = -1;
-static int hf_cipsafety_crc_s2_status             = -1;
-static int hf_cipsafety_crc_s3                    = -1;
-static int hf_cipsafety_crc_s3_status             = -1;
-static int hf_cipsafety_complement_crc_s3         = -1;
-static int hf_cipsafety_complement_crc_s3_status  = -1;
-static int hf_cipsafety_timestamp                 = -1;
-static int hf_cipsafety_ack_byte                  = -1;
-static int hf_cipsafety_ack_byte_ping_count_reply = -1;
-static int hf_cipsafety_ack_byte_reserved1        = -1;
-static int hf_cipsafety_ack_byte_ping_response    = -1;
-static int hf_cipsafety_ack_byte_reserved2        = -1;
-static int hf_cipsafety_ack_byte_parity_even      = -1;
-static int hf_cipsafety_ack_byte2                 = -1;
-static int hf_cipsafety_consumer_time_value       = -1;
-static int hf_cipsafety_mcast_byte                = -1;
-static int hf_cipsafety_mcast_byte_consumer_num   = -1;
-static int hf_cipsafety_mcast_byte_reserved1      = -1;
-static int hf_cipsafety_mcast_byte_mai            = -1;
-static int hf_cipsafety_mcast_byte_reserved2      = -1;
-static int hf_cipsafety_mcast_byte_parity_even    = -1;
-static int hf_cipsafety_mcast_byte2               = -1;
-static int hf_cipsafety_time_correction           = -1;
-static int hf_cipsafety_crc_s5_0                  = -1;
-static int hf_cipsafety_crc_s5_1                  = -1;
-static int hf_cipsafety_crc_s5_2                  = -1;
-static int hf_cipsafety_crc_s5_status             = -1;
-static int hf_cipsafety_complement_data           = -1;
+static int hf_cipsafety_data;
+static int hf_cipsafety_mode_byte;
+static int hf_cipsafety_mode_byte_run_idle;
+static int hf_cipsafety_mode_byte_not_run_idle;
+static int hf_cipsafety_mode_byte_tbd_2_bit;
+static int hf_cipsafety_mode_byte_tbd_2_copy;
+static int hf_cipsafety_mode_byte_ping_count;
+static int hf_cipsafety_mode_byte_tbd;
+static int hf_cipsafety_mode_byte_not_tbd;
+static int hf_cipsafety_crc_s1;
+static int hf_cipsafety_crc_s1_status;
+static int hf_cipsafety_crc_s2;
+static int hf_cipsafety_crc_s2_status;
+static int hf_cipsafety_crc_s3;
+static int hf_cipsafety_crc_s3_status;
+static int hf_cipsafety_complement_crc_s3;
+static int hf_cipsafety_complement_crc_s3_status;
+static int hf_cipsafety_timestamp;
+static int hf_cipsafety_ack_byte;
+static int hf_cipsafety_ack_byte_ping_count_reply;
+static int hf_cipsafety_ack_byte_reserved1;
+static int hf_cipsafety_ack_byte_ping_response;
+static int hf_cipsafety_ack_byte_reserved2;
+static int hf_cipsafety_ack_byte_parity_even;
+static int hf_cipsafety_ack_byte2;
+static int hf_cipsafety_consumer_time_value;
+static int hf_cipsafety_mcast_byte;
+static int hf_cipsafety_mcast_byte_consumer_num;
+static int hf_cipsafety_mcast_byte_reserved1;
+static int hf_cipsafety_mcast_byte_mai;
+static int hf_cipsafety_mcast_byte_reserved2;
+static int hf_cipsafety_mcast_byte_parity_even;
+static int hf_cipsafety_mcast_byte2;
+static int hf_cipsafety_time_correction;
+static int hf_cipsafety_crc_s5_0;
+static int hf_cipsafety_crc_s5_1;
+static int hf_cipsafety_crc_s5_2;
+static int hf_cipsafety_crc_s5_status;
+static int hf_cipsafety_complement_data;
+static int hf_cip_safety_message_encoding;
 
 /* CIP Safety header field identifiers */
-static int hf_cip_reqrsp            = -1;
-static int hf_cip_data              = -1;
+static int hf_cip_reqrsp;
+static int hf_cip_data;
 
 /* Safety Supervisor header field identifiers */
-static int hf_cip_ssupervisor_sc = -1;
-static int hf_cip_ssupervisor_recover_data = -1;
-static int hf_cip_ssupervisor_perform_diag_data = -1;
-static int hf_cip_ssupervisor_configure_request_password = -1;
-static int hf_cip_ssupervisor_configure_request_tunid = -1;
-static int hf_cip_ssupervisor_configure_request_tunid_snn_timestamp = -1;
-static int hf_cip_ssupervisor_configure_request_tunid_snn_date = -1;
-static int hf_cip_ssupervisor_configure_request_tunid_snn_time = -1;
-static int hf_cip_ssupervisor_configure_request_tunid_nodeid = -1;
-static int hf_cip_ssupervisor_configure_request_ounid = -1;
-static int hf_cip_ssupervisor_configure_request_ounid_snn_timestamp = -1;
-static int hf_cip_ssupervisor_configure_request_ounid_snn_date = -1;
-static int hf_cip_ssupervisor_configure_request_ounid_snn_time = -1;
-static int hf_cip_ssupervisor_configure_request_ounid_nodeid = -1;
-static int hf_cip_ssupervisor_validate_configuration_sccrc = -1;
-static int hf_cip_ssupervisor_validate_configuration_scts_timestamp = -1;
-static int hf_cip_ssupervisor_validate_configuration_scts_date = -1;
-static int hf_cip_ssupervisor_validate_configuration_scts_time = -1;
-static int hf_cip_ssupervisor_validate_configuration_ext_error = -1;
-static int hf_cip_ssupervisor_set_password_current_password = -1;
-static int hf_cip_ssupervisor_set_password_new_password = -1;
-static int hf_cip_ssupervisor_configure_lock_value = -1;
-static int hf_cip_ssupervisor_configure_lock_password = -1;
-static int hf_cip_ssupervisor_configure_lock_tunid = -1;
-static int hf_cip_ssupervisor_configure_lock_tunid_snn_timestamp = -1;
-static int hf_cip_ssupervisor_configure_lock_tunid_snn_date = -1;
-static int hf_cip_ssupervisor_configure_lock_tunid_snn_time = -1;
-static int hf_cip_ssupervisor_configure_lock_tunid_nodeid = -1;
-static int hf_cip_ssupervisor_mode_change_value = -1;
-static int hf_cip_ssupervisor_mode_change_password = -1;
-static int hf_cip_ssupervisor_reset_type = -1;
-static int hf_cip_ssupervisor_reset_password = -1;
-static int hf_cip_ssupervisor_reset_tunid = -1;
-static int hf_cip_ssupervisor_reset_tunid_tunid_snn_timestamp = -1;
-static int hf_cip_ssupervisor_reset_tunid_tunid_snn_date = -1;
-static int hf_cip_ssupervisor_reset_tunid_tunid_snn_time = -1;
-static int hf_cip_ssupervisor_reset_tunid_nodeid = -1;
-static int hf_cip_ssupervisor_reset_attr_bitmap = -1;
-static int hf_cip_ssupervisor_reset_attr_bitmap_macid = -1;
-static int hf_cip_ssupervisor_reset_attr_bitmap_baudrate = -1;
-static int hf_cip_ssupervisor_reset_attr_bitmap_tunid = -1;
-static int hf_cip_ssupervisor_reset_attr_bitmap_password = -1;
-static int hf_cip_ssupervisor_reset_attr_bitmap_cfunid = -1;
-static int hf_cip_ssupervisor_reset_attr_bitmap_ocpunid = -1;
-static int hf_cip_ssupervisor_reset_attr_bitmap_reserved = -1;
-static int hf_cip_ssupervisor_reset_attr_bitmap_extended = -1;
-static int hf_cip_ssupervisor_reset_password_data_size = -1;
-static int hf_cip_ssupervisor_reset_password_data = -1;
-static int hf_cip_ssupervisor_propose_tunid_tunid = -1;
-static int hf_cip_ssupervisor_propose_tunid_tunid_snn_timestamp = -1;
-static int hf_cip_ssupervisor_propose_tunid_tunid_snn_date = -1;
-static int hf_cip_ssupervisor_propose_tunid_tunid_snn_time = -1;
-static int hf_cip_ssupervisor_propose_tunid_tunid_nodeid = -1;
-static int hf_cip_ssupervisor_apply_tunid_tunid = -1;
-static int hf_cip_ssupervisor_apply_tunid_tunid_snn_timestamp = -1;
-static int hf_cip_ssupervisor_apply_tunid_tunid_snn_date = -1;
-static int hf_cip_ssupervisor_apply_tunid_tunid_snn_time = -1;
-static int hf_cip_ssupervisor_apply_tunid_tunid_nodeid = -1;
+static int hf_cip_ssupervisor_sc;
+static int hf_cip_ssupervisor_recover_data;
+static int hf_cip_ssupervisor_perform_diag_data;
+static int hf_cip_ssupervisor_configure_request_password;
+static int hf_cip_ssupervisor_configure_request_tunid;
+static int hf_cip_ssupervisor_configure_request_tunid_snn_timestamp;
+static int hf_cip_ssupervisor_configure_request_tunid_snn_date;
+static int hf_cip_ssupervisor_configure_request_tunid_snn_time;
+static int hf_cip_ssupervisor_configure_request_tunid_nodeid;
+static int hf_cip_ssupervisor_configure_request_ounid;
+static int hf_cip_ssupervisor_configure_request_ounid_snn_timestamp;
+static int hf_cip_ssupervisor_configure_request_ounid_snn_date;
+static int hf_cip_ssupervisor_configure_request_ounid_snn_time;
+static int hf_cip_ssupervisor_configure_request_ounid_nodeid;
+static int hf_cip_ssupervisor_validate_configuration_sccrc;
+static int hf_cip_ssupervisor_validate_configuration_scts_timestamp;
+static int hf_cip_ssupervisor_validate_configuration_scts_date;
+static int hf_cip_ssupervisor_validate_configuration_scts_time;
+static int hf_cip_ssupervisor_validate_configuration_ext_error;
+static int hf_cip_ssupervisor_set_password_current_password;
+static int hf_cip_ssupervisor_set_password_new_password;
+static int hf_cip_ssupervisor_configure_lock_value;
+static int hf_cip_ssupervisor_configure_lock_password;
+static int hf_cip_ssupervisor_configure_lock_tunid;
+static int hf_cip_ssupervisor_configure_lock_tunid_snn_timestamp;
+static int hf_cip_ssupervisor_configure_lock_tunid_snn_date;
+static int hf_cip_ssupervisor_configure_lock_tunid_snn_time;
+static int hf_cip_ssupervisor_configure_lock_tunid_nodeid;
+static int hf_cip_ssupervisor_mode_change_value;
+static int hf_cip_ssupervisor_mode_change_password;
+static int hf_cip_ssupervisor_reset_type;
+static int hf_cip_ssupervisor_reset_password;
+static int hf_cip_ssupervisor_reset_tunid;
+static int hf_cip_ssupervisor_reset_tunid_tunid_snn_timestamp;
+static int hf_cip_ssupervisor_reset_tunid_tunid_snn_date;
+static int hf_cip_ssupervisor_reset_tunid_tunid_snn_time;
+static int hf_cip_ssupervisor_reset_tunid_nodeid;
+static int hf_cip_ssupervisor_reset_attr_bitmap;
+static int hf_cip_ssupervisor_reset_attr_bitmap_macid;
+static int hf_cip_ssupervisor_reset_attr_bitmap_baudrate;
+static int hf_cip_ssupervisor_reset_attr_bitmap_tunid;
+static int hf_cip_ssupervisor_reset_attr_bitmap_password;
+static int hf_cip_ssupervisor_reset_attr_bitmap_cfunid;
+static int hf_cip_ssupervisor_reset_attr_bitmap_ocpunid;
+static int hf_cip_ssupervisor_reset_attr_bitmap_reserved;
+static int hf_cip_ssupervisor_reset_attr_bitmap_extended;
+static int hf_cip_ssupervisor_reset_password_data_size;
+static int hf_cip_ssupervisor_reset_password_data;
+static int hf_cip_ssupervisor_propose_tunid_tunid;
+static int hf_cip_ssupervisor_propose_tunid_tunid_snn_timestamp;
+static int hf_cip_ssupervisor_propose_tunid_tunid_snn_date;
+static int hf_cip_ssupervisor_propose_tunid_tunid_snn_time;
+static int hf_cip_ssupervisor_propose_tunid_tunid_nodeid;
+static int hf_cip_ssupervisor_apply_tunid_tunid;
+static int hf_cip_ssupervisor_apply_tunid_tunid_snn_timestamp;
+static int hf_cip_ssupervisor_apply_tunid_tunid_snn_date;
+static int hf_cip_ssupervisor_apply_tunid_tunid_snn_time;
+static int hf_cip_ssupervisor_apply_tunid_tunid_nodeid;
 
-static int hf_cip_ssupervisor_class_subclass = -1;
-static int hf_cip_ssupervisor_num_attr = -1;
-static int hf_cip_ssupervisor_attr_list = -1;
-static int hf_cip_ssupervisor_manufacture_name = -1;
-static int hf_cip_ssupervisor_manufacture_model_number = -1;
-static int hf_cip_ssupervisor_sw_rev_level = -1;
-static int hf_cip_ssupervisor_hw_rev_level = -1;
-static int hf_cip_ssupervisor_manufacture_serial_number = -1;
-static int hf_cip_ssupervisor_device_config = -1;
-static int hf_cip_ssupervisor_device_status = -1;
-static int hf_cip_ssupervisor_exception_status = -1;
-static int hf_cip_ssupervisor_exception_detail_ced_size = -1;
-static int hf_cip_ssupervisor_exception_detail_ced_detail = -1;
-static int hf_cip_ssupervisor_exception_detail_ded_size = -1;
-static int hf_cip_ssupervisor_exception_detail_ded_detail = -1;
-static int hf_cip_ssupervisor_exception_detail_med_size = -1;
-static int hf_cip_ssupervisor_exception_detail_med_detail = -1;
-static int hf_cip_ssupervisor_alarm_enable = -1;
-static int hf_cip_ssupervisor_warning_enable = -1;
-static int hf_cip_ssupervisor_time = -1;
-static int hf_cip_ssupervisor_clock_power_cycle_behavior = -1;
-static int hf_cip_ssupervisor_last_maintenance_date = -1;
-static int hf_cip_ssupervisor_next_scheduled_maintenance_date = -1;
-static int hf_cip_ssupervisor_scheduled_maintenance_expiration_timer = -1;
-static int hf_cip_ssupervisor_scheduled_maintenance_expiration_warning_enable = -1;
-static int hf_cip_ssupervisor_run_hours = -1;
-static int hf_cip_ssupervisor_configuration_lock = -1;
-static int hf_cip_ssupervisor_configuration_unid_snn_timestamp = -1;
-static int hf_cip_ssupervisor_configuration_unid_snn_date = -1;
-static int hf_cip_ssupervisor_configuration_unid_snn_time = -1;
-static int hf_cip_ssupervisor_configuration_unid_nodeid = -1;
-static int hf_cip_ssupervisor_safety_configuration_id_snn_timestamp = -1;
-static int hf_cip_ssupervisor_safety_configuration_id_snn_date = -1;
-static int hf_cip_ssupervisor_safety_configuration_id_snn_time = -1;
-static int hf_cip_ssupervisor_safety_configuration_id_sccrc = -1;
-static int hf_cip_ssupervisor_target_unid_snn_timestamp = -1;
-static int hf_cip_ssupervisor_target_unid_snn_date = -1;
-static int hf_cip_ssupervisor_target_unid_snn_time = -1;
-static int hf_cip_ssupervisor_target_unid_nodeid = -1;
-static int hf_cip_ssupervisor_cp_owners_num_entries = -1;
-static int hf_cip_ssupervisor_output_cp_owners_ocpunid_snn_timestamp = -1;
-static int hf_cip_ssupervisor_output_cp_owners_ocpunid_snn_date = -1;
-static int hf_cip_ssupervisor_output_cp_owners_ocpunid_snn_time = -1;
-static int hf_cip_ssupervisor_output_cp_owners_ocpunid_nodeid = -1;
-static int hf_cip_ssupervisor_cp_owners_app_path_size = -1;
-static int hf_cip_ssupervisor_proposed_tunid_snn_timestamp = -1;
-static int hf_cip_ssupervisor_proposed_tunid_snn_date = -1;
-static int hf_cip_ssupervisor_proposed_tunid_snn_time = -1;
-static int hf_cip_ssupervisor_proposed_tunid_nodeid = -1;
-static int hf_cip_ssupervisor_instance_subclass = -1;
+static int hf_cip_ssupervisor_class_subclass;
+static int hf_cip_ssupervisor_num_attr;
+static int hf_cip_ssupervisor_attr_list;
+static int hf_cip_ssupervisor_manufacture_name;
+static int hf_cip_ssupervisor_manufacture_model_number;
+static int hf_cip_ssupervisor_sw_rev_level;
+static int hf_cip_ssupervisor_hw_rev_level;
+static int hf_cip_ssupervisor_manufacture_serial_number;
+static int hf_cip_ssupervisor_device_config;
+static int hf_cip_ssupervisor_device_status;
+static int hf_cip_ssupervisor_exception_status;
+static int hf_cip_ssupervisor_exception_detail_ced_size;
+static int hf_cip_ssupervisor_exception_detail_ced_detail;
+static int hf_cip_ssupervisor_exception_detail_ded_size;
+static int hf_cip_ssupervisor_exception_detail_ded_detail;
+static int hf_cip_ssupervisor_exception_detail_med_size;
+static int hf_cip_ssupervisor_exception_detail_med_detail;
+static int hf_cip_ssupervisor_alarm_enable;
+static int hf_cip_ssupervisor_warning_enable;
+static int hf_cip_ssupervisor_time;
+static int hf_cip_ssupervisor_clock_power_cycle_behavior;
+static int hf_cip_ssupervisor_last_maintenance_date;
+static int hf_cip_ssupervisor_next_scheduled_maintenance_date;
+static int hf_cip_ssupervisor_scheduled_maintenance_expiration_timer;
+static int hf_cip_ssupervisor_scheduled_maintenance_expiration_warning_enable;
+static int hf_cip_ssupervisor_run_hours;
+static int hf_cip_ssupervisor_configuration_lock;
+static int hf_cip_ssupervisor_configuration_unid_snn_timestamp;
+static int hf_cip_ssupervisor_configuration_unid_snn_date;
+static int hf_cip_ssupervisor_configuration_unid_snn_time;
+static int hf_cip_ssupervisor_configuration_unid_nodeid;
+static int hf_cip_ssupervisor_safety_configuration_id_snn_timestamp;
+static int hf_cip_ssupervisor_safety_configuration_id_snn_date;
+static int hf_cip_ssupervisor_safety_configuration_id_snn_time;
+static int hf_cip_ssupervisor_safety_configuration_id_sccrc;
+static int hf_cip_ssupervisor_target_unid_snn_timestamp;
+static int hf_cip_ssupervisor_target_unid_snn_date;
+static int hf_cip_ssupervisor_target_unid_snn_time;
+static int hf_cip_ssupervisor_target_unid_nodeid;
+static int hf_cip_ssupervisor_cp_owners_num_entries;
+static int hf_cip_ssupervisor_output_cp_owners_ocpunid_snn_timestamp;
+static int hf_cip_ssupervisor_output_cp_owners_ocpunid_snn_date;
+static int hf_cip_ssupervisor_output_cp_owners_ocpunid_snn_time;
+static int hf_cip_ssupervisor_output_cp_owners_ocpunid_nodeid;
+static int hf_cip_ssupervisor_cp_owners_app_path_size;
+static int hf_cip_ssupervisor_proposed_tunid_snn_timestamp;
+static int hf_cip_ssupervisor_proposed_tunid_snn_date;
+static int hf_cip_ssupervisor_proposed_tunid_snn_time;
+static int hf_cip_ssupervisor_proposed_tunid_nodeid;
+static int hf_cip_ssupervisor_instance_subclass;
 
 
 /* Safety Validator header field identifiers */
-static int hf_cip_svalidator_sc = -1;
+static int hf_cip_svalidator_sc;
 
-static int hf_cip_svalidator_sconn_fault_count = -1;
-static int hf_cip_svalidator_state = -1;
-static int hf_cip_svalidator_type = -1;
-static int hf_cip_svalidator_type_pc = -1;
-static int hf_cip_svalidator_type_conn_type = -1;
-static int hf_cip_svalidator_ping_eri = -1;
-static int hf_cip_svalidator_time_coord_msg_min_mult_size = -1;
-static int hf_cip_svalidator_time_coord_msg_min_mult_item = -1;
-static int hf_cip_svalidator_network_time_multiplier_size = -1;
-static int hf_cip_svalidator_network_time_multiplier_item = -1;
-static int hf_cip_svalidator_timeout_multiplier_size = -1;
-static int hf_cip_svalidator_timeout_multiplier_item = -1;
-static int hf_cip_svalidator_max_consumer_num = -1;
-static int hf_cip_svalidator_data_conn_inst = -1;
-static int hf_cip_svalidator_coordination_conn_inst_size = -1;
-static int hf_cip_svalidator_coordination_conn_inst_item = -1;
-static int hf_cip_svalidator_correction_conn_inst = -1;
-static int hf_cip_svalidator_cco_binding = -1;
-static int hf_cip_svalidator_max_data_age = -1;
-static int hf_cip_svalidator_error_code = -1;
-static int hf_cip_svalidator_prod_cons_fault_count_size = -1;
-static int hf_cip_svalidator_prod_cons_fault_count_item = -1;
+static int hf_cip_svalidator_sconn_fault_count;
+static int hf_cip_svalidator_state;
+static int hf_cip_svalidator_type;
+static int hf_cip_svalidator_type_pc;
+static int hf_cip_svalidator_type_conn_type;
+static int hf_cip_svalidator_ping_epi;
+static int hf_cip_svalidator_time_coord_msg_min_mult_size;
+static int hf_cip_svalidator_time_coord_msg_min_mult_item;
+static int hf_cip_svalidator_network_time_multiplier_size;
+static int hf_cip_svalidator_network_time_multiplier_item;
+static int hf_cip_svalidator_timeout_multiplier_size;
+static int hf_cip_svalidator_timeout_multiplier_item;
+static int hf_cip_svalidator_max_consumer_num;
+static int hf_cip_svalidator_data_conn_inst;
+static int hf_cip_svalidator_coordination_conn_inst_size;
+static int hf_cip_svalidator_coordination_conn_inst_item;
+static int hf_cip_svalidator_correction_conn_inst;
+static int hf_cip_svalidator_cco_binding;
+static int hf_cip_svalidator_max_data_age;
+static int hf_cip_svalidator_error_code;
+static int hf_cip_svalidator_prod_cons_fault_count_size;
+static int hf_cip_svalidator_prod_cons_fault_count_item;
 
-static int hf_cip_sercosiii_link_snn = -1;
-static int hf_cip_sercosiii_link_communication_cycle_time = -1;
-static int hf_cip_sercosiii_link_interface_status = -1;
-static int hf_cip_sercosiii_link_error_count_mstps = -1;
-static int hf_cip_sercosiii_link_sercos_address = -1;
-static int hf_cip_sercosiii_link_error_count_p1 = -1;
-static int hf_cip_sercosiii_link_error_count_p2 = -1;
+static int hf_cip_sercosiii_link_snn;
+static int hf_cip_sercosiii_link_communication_cycle_time;
+static int hf_cip_sercosiii_link_interface_status;
+static int hf_cip_sercosiii_link_error_count_mstps;
+static int hf_cip_sercosiii_link_sercos_address;
+static int hf_cip_sercosiii_link_error_count_p1;
+static int hf_cip_sercosiii_link_error_count_p2;
 
 /* Initialize the subtree pointers */
-static gint ett_cip_safety                = -1;
-static gint ett_path                      = -1;
-static gint ett_cipsafety_mode_byte       = -1;
-static gint ett_cipsafety_ack_byte        = -1;
-static gint ett_cipsafety_mcast_byte      = -1;
+static int ett_cip_safety;
+static int ett_path;
+static int ett_cipsafety_mode_byte;
+static int ett_cipsafety_ack_byte;
+static int ett_cipsafety_mcast_byte;
 
-static gint ett_cip_class_s_supervisor    = -1;
-static gint ett_ssupervisor_rrsc          = -1;
-static gint ett_ssupervisor_cmd_data      = -1;
-static gint ett_ssupervisor_propose_tunid = -1;
-static gint ett_ssupervisor_propose_tunid_snn = -1;
-static gint ett_ssupervisor_configure_request_tunid = -1;
-static gint ett_ssupervisor_configure_request_tunid_snn = -1;
-static gint ett_ssupervisor_configure_request_ounid = -1;
-static gint ett_ssupervisor_configure_request_ounid_snn = -1;
-static gint ett_ssupervisor_configure_lock_tunid = -1;
-static gint ett_ssupervisor_configure_lock_tunid_snn = -1;
-static gint ett_ssupervisor_reset_tunid = -1;
-static gint ett_ssupervisor_reset_tunid_snn = -1;
-static gint ett_ssupervisor_apply_tunid = -1;
-static gint ett_ssupervisor_apply_tunid_snn = -1;
-static gint ett_exception_detail_common = -1;
-static gint ett_exception_detail_device = -1;
-static gint ett_exception_detail_manufacturer = -1;
-static gint ett_ssupervisor_configuration_unid = -1;
-static gint ett_ssupervisor_configuration_unid_snn = -1;
-static gint ett_ssupervisor_target_unid = -1;
-static gint ett_ssupervisor_target_unid_snn = -1;
-static gint ett_ssupervisor_output_cp_owners = -1;
-static gint ett_ssupervisor_output_cp_owners_ocpunid = -1;
-static gint ett_ssupervisor_output_cp_owners_ocpunid_snn = -1;
-static gint ett_ssupervisor_proposed_tunid = -1;
-static gint ett_ssupervisor_proposed_tunid_snn = -1;
-static gint ett_cip_ssupervisor_reset_attr_bitmap = -1;
+static int ett_cip_class_s_supervisor;
+static int ett_ssupervisor_rrsc;
+static int ett_ssupervisor_cmd_data;
+static int ett_ssupervisor_propose_tunid;
+static int ett_ssupervisor_propose_tunid_snn;
+static int ett_ssupervisor_configure_request_tunid;
+static int ett_ssupervisor_configure_request_tunid_snn;
+static int ett_ssupervisor_configure_request_ounid;
+static int ett_ssupervisor_configure_request_ounid_snn;
+static int ett_ssupervisor_configure_lock_tunid;
+static int ett_ssupervisor_configure_lock_tunid_snn;
+static int ett_ssupervisor_reset_tunid;
+static int ett_ssupervisor_reset_tunid_snn;
+static int ett_ssupervisor_apply_tunid;
+static int ett_ssupervisor_apply_tunid_snn;
+static int ett_exception_detail_common;
+static int ett_exception_detail_device;
+static int ett_exception_detail_manufacturer;
+static int ett_ssupervisor_configuration_unid;
+static int ett_ssupervisor_configuration_unid_snn;
+static int ett_ssupervisor_target_unid;
+static int ett_ssupervisor_target_unid_snn;
+static int ett_ssupervisor_output_cp_owners;
+static int ett_ssupervisor_output_cp_owners_ocpunid;
+static int ett_ssupervisor_output_cp_owners_ocpunid_snn;
+static int ett_ssupervisor_proposed_tunid;
+static int ett_ssupervisor_proposed_tunid_snn;
+static int ett_cip_ssupervisor_reset_attr_bitmap;
 
-static gint ett_cip_class_s_validator     = -1;
-static gint ett_svalidator_rrsc           = -1;
-static gint ett_svalidator_cmd_data       = -1;
-static gint ett_svalidator_type           = -1;
+static int ett_cip_class_s_validator;
+static int ett_svalidator_rrsc;
+static int ett_svalidator_cmd_data;
+static int ett_svalidator_type;
 
-static const unit_name_string units_safety_128us = { " (128 us increment)", " (128 us increments)" };
+static expert_field ei_cipsafety_tbd_not_complemented;
+static expert_field ei_cipsafety_tbd2_not_copied;
+static expert_field ei_cipsafety_run_idle_not_complemented;
+static expert_field ei_mal_io;
+static expert_field ei_mal_sercosiii_link_error_count_p1p2;
+static expert_field ei_cipsafety_not_complement_data;
+static expert_field ei_cipsafety_crc_s1;
+static expert_field ei_cipsafety_crc_s2;
+static expert_field ei_cipsafety_crc_s3;
+static expert_field ei_cipsafety_complement_crc_s3;
+static expert_field ei_cipsafety_crc_s5;
 
-static expert_field ei_cipsafety_tbd2_not_complemented = EI_INIT;
-static expert_field ei_cipsafety_tbd_not_copied = EI_INIT;
-static expert_field ei_cipsafety_run_idle_not_complemented = EI_INIT;
-static expert_field ei_mal_io = EI_INIT;
-static expert_field ei_mal_sercosiii_link_error_count_p1p2 = EI_INIT;
-static expert_field ei_cipsafety_not_complement_data = EI_INIT;
-static expert_field ei_cipsafety_crc_s1 = EI_INIT;
-static expert_field ei_cipsafety_crc_s2 = EI_INIT;
-static expert_field ei_cipsafety_crc_s3 = EI_INIT;
-static expert_field ei_cipsafety_complement_crc_s3 = EI_INIT;
-static expert_field ei_cipsafety_crc_s5 = EI_INIT;
+static expert_field ei_mal_ssupervisor_exception_detail_ced;
+static expert_field ei_mal_ssupervisor_exception_detail_ded;
+static expert_field ei_mal_ssupervisor_exception_detail_med;
+static expert_field ei_mal_ssupervisor_configuration_unid;
+static expert_field ei_mal_ssupervisor_safety_configuration_id;
+static expert_field ei_mal_ssupervisor_target_unid;
+static expert_field ei_mal_ssupervisor_cp_owners;
+static expert_field ei_mal_ssupervisor_cp_owners_entry;
+static expert_field ei_mal_ssupervisor_cp_owners_app_path_size;
+static expert_field ei_mal_ssupervisor_proposed_tunid;
+static expert_field ei_info_ssupervisor_tunid_cancel;
 
-static expert_field ei_mal_ssupervisor_exception_detail_ced = EI_INIT;
-static expert_field ei_mal_ssupervisor_exception_detail_ded = EI_INIT;
-static expert_field ei_mal_ssupervisor_exception_detail_med = EI_INIT;
-static expert_field ei_mal_ssupervisor_configuration_unid = EI_INIT;
-static expert_field ei_mal_ssupervisor_safety_configuration_id = EI_INIT;
-static expert_field ei_mal_ssupervisor_target_unid = EI_INIT;
-static expert_field ei_mal_ssupervisor_cp_owners = EI_INIT;
-static expert_field ei_mal_ssupervisor_cp_owners_entry = EI_INIT;
-static expert_field ei_mal_ssupervisor_cp_owners_app_path_size = EI_INIT;
-static expert_field ei_mal_ssupervisor_proposed_tunid = EI_INIT;
+static expert_field ei_mal_svalidator_type;
+static expert_field ei_mal_svalidator_time_coord_msg_min_mult;
+static expert_field ei_mal_svalidator_network_time_multiplier;
+static expert_field ei_mal_svalidator_timeout_multiplier;
+static expert_field ei_mal_svalidator_coordination_conn_inst;
+static expert_field ei_mal_svalidator_prod_cons_fault_count;
 
-static expert_field ei_mal_svalidator_type = EI_INIT;
-static expert_field ei_mal_svalidator_time_coord_msg_min_mult = EI_INIT;
-static expert_field ei_mal_svalidator_network_time_multiplier = EI_INIT;
-static expert_field ei_mal_svalidator_timeout_multiplier = EI_INIT;
-static expert_field ei_mal_svalidator_coordination_conn_inst = EI_INIT;
-static expert_field ei_mal_svalidator_prod_cons_fault_count = EI_INIT;
-
-static dissector_handle_t cipsafety_handle;
+//static dissector_handle_t cipsafety_handle;
 static dissector_handle_t cipsafety_base_data_handle;
 static dissector_handle_t cipsafety_extended_data_handle;
 static dissector_handle_t cipsafety_base_time_coord_handle;
 static dissector_handle_t cipsafety_extended_time_coord_handle;
 
 typedef struct cip_safety_packet_data {
-   guint16 rollover_value;
-   guint16 timestamp_value;
+   uint16_t rollover_value;
 } cip_safety_packet_data_t;
 
 #define MODE_BYTE_CRC_S1_MASK  0xE0
@@ -406,7 +408,7 @@ static const value_string cip_ssupervisor_device_status_type_vals[] = {
    { 0,        "Undefined" },
    { 1,        "Self-Testing"   },
    { 2,        "Idle"   },
-   { 3,        "Self-Testing Exception"   },
+   { 3,        "Self-Test Exception"   },
    { 4,        "Executing"   },
    { 5,        "Abort"   },
    { 6,        "Critical Fault"   },
@@ -450,10 +452,49 @@ static const value_string cip_svalidator_type_conn_type_vals[] = {
    { 0,        NULL          }
 };
 
+const range_string safety_max_consumer_numbers[] = {
+   { 1, 1, "Single-cast" },
+   { 2, 15, "Multicast" },
+
+   { 0, 0, NULL }
+};
+
+enum message_encoding_type {
+   MSG_ENCODING_BASE_1_2_BYTE_DATA,
+   MSG_ENCODING_EXTENDED_1_2_BYTE_DATA,
+   MSG_ENCODING_BASE_3_250_BYTE_DATA,
+   MSG_ENCODING_EXTENDED_3_250_BYTE_DATA,
+   MSG_ENCODING_BASE_TIME_STAMP,
+   MSG_ENCODING_BASE_TIME_COORDINATION,
+   MSG_ENCODING_EXTENDED_TIME_COORDINATION,
+   MSG_ENCODING_BASE_TIME_CORRECTION,
+   MSG_ENCODING_EXTENDED_TIME_CORRECTION,
+};
+
+static const value_string safety_message_encoding_vals[] = {
+   { MSG_ENCODING_BASE_1_2_BYTE_DATA, "Base Format, 1 or 2 Byte Data Section" },
+   { MSG_ENCODING_EXTENDED_1_2_BYTE_DATA, "Extended Format, 1 or 2 Byte Data Section" },
+   { MSG_ENCODING_BASE_3_250_BYTE_DATA, "Base Format, 3 to 250 Byte Data Section" },
+   { MSG_ENCODING_EXTENDED_3_250_BYTE_DATA, "Extended Format, 3 to 250 Byte Data Section" },
+   { MSG_ENCODING_BASE_TIME_STAMP, "Base Format, Time Stamp Section" },
+   { MSG_ENCODING_BASE_TIME_COORDINATION, "Base Format, Time Coordination Section" },
+   { MSG_ENCODING_EXTENDED_TIME_COORDINATION, "Extended Format, Time Coordination Section" },
+   { MSG_ENCODING_BASE_TIME_CORRECTION, "Base Format, Time Correction Section" },
+   { MSG_ENCODING_EXTENDED_TIME_CORRECTION, "Extended Format, Time Correction Section" },
+
+   { 0, NULL }
+};
+
+void cip_safety_128us_fmt(char *s, uint32_t value)
+{
+   // Each tick is 128us.
+   snprintf(s, ITEM_LABEL_LENGTH, "%d (%.3fms)", value, value * 0.128);
+}
+
 void
 dissect_unid(tvbuff_t *tvb, packet_info *pinfo, int offset, proto_item *pi,
              const char* snn_name, int hf_snn_timestamp,
-             int hf_snn_date, int hf_snn_time, int hf_nodeid, gint ett, gint ett_snn)
+             int hf_snn_date, int hf_snn_time, int hf_nodeid, int ett, int ett_snn)
 {
    proto_tree *tree, *snn_tree;
 
@@ -468,7 +509,7 @@ dissect_unid(tvbuff_t *tvb, packet_info *pinfo, int offset, proto_item *pi,
 void dissect_cipsafety_snn(proto_tree *tree, tvbuff_t *tvb, packet_info *pinfo _U_, int offset,
                            int hf_real_datetime, int hf_date, int hf_time)
 {
-   guint16 date;
+   uint16_t date;
 
    date = tvb_get_letohs(tvb, offset+4);
 
@@ -487,7 +528,7 @@ void dissect_cipsafety_snn(proto_tree *tree, tvbuff_t *tvb, packet_info *pinfo _
 
 static void dissect_safety_supervisor_safety_reset(proto_tree* cmd_data_tree, tvbuff_t* tvb, int offset, packet_info* pinfo)
 {
-   guint32 reset_type;
+   uint32_t reset_type;
    proto_tree_add_item_ret_uint(cmd_data_tree, hf_cip_ssupervisor_reset_type, tvb, offset, 1, ENC_LITTLE_ENDIAN, &reset_type);
 
    proto_tree_add_item(cmd_data_tree, hf_cip_ssupervisor_reset_password, tvb, offset + 1, 16, ENC_NA);
@@ -517,6 +558,17 @@ static void dissect_safety_supervisor_safety_reset(proto_tree* cmd_data_tree, tv
    }
 }
 
+static void detect_cancel_propose_apply_operation(tvbuff_t* tvb, int offset, packet_info* pinfo, proto_item* item)
+{
+   // Check for all FFs.
+   uint64_t part1 = tvb_get_uint64(tvb, offset, ENC_LITTLE_ENDIAN);
+   uint16_t part2 = tvb_get_uint16(tvb, offset + 8, ENC_LITTLE_ENDIAN);
+   if (part1 == 0xFFFFFFFFFFFFFFFF && part2 == 0xFFFF)
+   {
+      expert_add_info(pinfo, item, &ei_info_ssupervisor_tunid_cancel);
+   }
+}
+
 /************************************************
  *
  * Dissector for CIP Safety Supervisor Object
@@ -530,20 +582,20 @@ dissect_cip_s_supervisor_data( proto_tree *item_tree,
    proto_tree                *rrsc_tree, *cmd_data_tree;
    int                        req_path_size;
    int                        temp_data;
-   guint8                     service, gen_status, add_stat_size;
+   uint8_t                    service, gen_status, add_stat_size;
    cip_simple_request_info_t  req_data;
 
    col_set_str(pinfo->cinfo, COL_PROTOCOL, "CIPS Supervisor");
 
    /* Add Service code & Request/Response tree */
-   service   = tvb_get_guint8( tvb, offset );
+   service   = tvb_get_uint8( tvb, offset );
    rrsc_tree = proto_tree_add_subtree( item_tree, tvb, offset, 1, ett_ssupervisor_rrsc, &rrsc_item, "Service: " );
 
    /* Add Request/Response */
    proto_tree_add_item( rrsc_tree, hf_cip_reqrsp, tvb, offset, 1, ENC_LITTLE_ENDIAN );
 
    proto_item_append_text( rrsc_item, "%s (%s)",
-               val_to_str( ( service & CIP_SC_MASK ), cip_sc_vals_ssupervisor , "Unknown Service (0x%02x)"),
+               val_to_str(pinfo->pool, ( service & CIP_SC_MASK ), cip_sc_vals_ssupervisor , "Unknown Service (0x%02x)"),
                val_to_str_const( ( service & CIP_SC_RESPONSE_MASK )>>7, cip_sc_rr, "") );
 
    /* Add Service code */
@@ -556,8 +608,8 @@ dissect_cip_s_supervisor_data( proto_tree *item_tree,
       /* Response message */
 
       /* Add additional status size */
-      gen_status = tvb_get_guint8( tvb, offset+2 );
-      add_stat_size = tvb_get_guint8( tvb, offset+3 ) * 2;
+      gen_status = tvb_get_uint8( tvb, offset+2 );
+      add_stat_size = tvb_get_uint8( tvb, offset+3 ) * 2;
 
       /* If there is any command specific data create a sub-tree for it */
       if( ( item_length-4-add_stat_size ) != 0 )
@@ -603,7 +655,7 @@ dissect_cip_s_supervisor_data( proto_tree *item_tree,
    {
       /* Request message */
 
-      req_path_size = tvb_get_guint8( tvb, offset+1 )*2;
+      req_path_size = tvb_get_uint8( tvb, offset+1 )*2;
 
       /* If there is any command specific data create a sub-tree for it */
       if( (item_length-req_path_size-2) != 0 )
@@ -636,7 +688,7 @@ dissect_cip_s_supervisor_data( proto_tree *item_tree,
                          ett_ssupervisor_configure_request_tunid_snn);
             pi = proto_tree_add_item(cmd_data_tree, hf_cip_ssupervisor_configure_request_ounid,
                                      tvb, offset+2+req_path_size+26, 10, ENC_NA);
-            dissect_unid(tvb, pinfo, offset+2+req_path_size+16, pi, "OUNID SNN",
+            dissect_unid(tvb, pinfo, offset+2+req_path_size+26, pi, "OUNID SNN",
                          hf_cip_ssupervisor_configure_request_ounid_snn_timestamp,
                          hf_cip_ssupervisor_configure_request_ounid_snn_date,
                          hf_cip_ssupervisor_configure_request_ounid_snn_time,
@@ -685,7 +737,7 @@ dissect_cip_s_supervisor_data( proto_tree *item_tree,
          case SC_SSUPER_RESET_PASSWORD:
             proto_tree_add_item(cmd_data_tree, hf_cip_ssupervisor_reset_password_data_size,
                          tvb, offset+2+req_path_size, 1, ENC_LITTLE_ENDIAN);
-            temp_data = tvb_get_guint8(tvb, offset+2+req_path_size);
+            temp_data = tvb_get_uint8(tvb, offset+2+req_path_size);
             proto_tree_add_item(cmd_data_tree, hf_cip_ssupervisor_reset_password_data,
                          tvb, offset+2+req_path_size+1, temp_data, ENC_NA);
             break;
@@ -699,6 +751,8 @@ dissect_cip_s_supervisor_data( proto_tree *item_tree,
                          hf_cip_ssupervisor_propose_tunid_tunid_nodeid,
                          ett_ssupervisor_propose_tunid,
                          ett_ssupervisor_propose_tunid_snn);
+
+            detect_cancel_propose_apply_operation(tvb, offset + 2 + req_path_size, pinfo, pi);
             break;
          case SC_SSUPER_APPLY_TUNID:
             pi = proto_tree_add_item(cmd_data_tree, hf_cip_ssupervisor_apply_tunid_tunid,
@@ -710,6 +764,8 @@ dissect_cip_s_supervisor_data( proto_tree *item_tree,
                          hf_cip_ssupervisor_apply_tunid_tunid_nodeid,
                          ett_ssupervisor_apply_tunid,
                          ett_ssupervisor_apply_tunid_snn);
+
+            detect_cancel_propose_apply_operation(tvb, offset + 2 + req_path_size, pinfo, pi);
             break;
          default:
             proto_tree_add_item(cmd_data_tree, hf_cip_data,
@@ -740,7 +796,7 @@ dissect_cip_class_s_supervisor(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tr
 
 static int dissect_s_supervisor_exception_detail(proto_tree *tree, proto_item *item, tvbuff_t *tvb, int offset, int hf_size, int hf_data)
 {
-   guint32 size;
+   uint32_t size;
    proto_tree_add_item_ret_uint(tree, hf_size, tvb, offset, 1, ENC_LITTLE_ENDIAN, &size);
 
    proto_tree_add_item(tree, hf_data, tvb, offset+1, size, ENC_NA );
@@ -852,7 +908,7 @@ static int dissect_s_supervisor_target_unid(packet_info *pinfo, proto_tree *tree
 static int dissect_s_supervisor_output_connection_point_owners(packet_info *pinfo, proto_tree *tree, proto_item *item,
                                                                tvbuff_t *tvb, int offset, int total_len)
 {
-   guint16     i, num_entries;
+   uint16_t    i, num_entries;
    proto_item *entry_item, *app_path_item;
    proto_tree *entry_tree, *epath_tree;
    int         attr_len = 0, app_path_size;
@@ -891,7 +947,7 @@ static int dissect_s_supervisor_output_connection_point_owners(packet_info *pinf
 
          proto_tree_add_item(entry_tree, hf_cip_ssupervisor_cp_owners_app_path_size,
                          tvb, offset+attr_len, 1, ENC_LITTLE_ENDIAN );
-         app_path_size = tvb_get_guint8( tvb, offset+attr_len);
+         app_path_size = tvb_get_uint8( tvb, offset+attr_len);
          attr_len += 1;
 
          if (total_len < attr_len+app_path_size)
@@ -902,7 +958,7 @@ static int dissect_s_supervisor_output_connection_point_owners(packet_info *pinf
 
          epath_tree = proto_tree_add_subtree(entry_tree,
                          tvb, offset+attr_len, app_path_size, ett_path, &app_path_item, "Application Resource: ");
-         dissect_epath(tvb, pinfo, epath_tree, app_path_item, offset+attr_len, app_path_size, FALSE, TRUE, NULL, NULL, NO_DISPLAY, NULL, FALSE);
+         dissect_epath(tvb, pinfo, epath_tree, app_path_item, offset+attr_len, app_path_size, false, true, NULL, NULL, NO_DISPLAY, NULL, false);
          attr_len += app_path_size;
       }
    }
@@ -944,7 +1000,7 @@ static int dissect_s_validator_type(packet_info *pinfo, proto_tree *tree, proto_
       return total_len;
    }
 
-   static const int* bits[] = {
+   static int* const bits[] = {
       &hf_cip_svalidator_type_pc,
       &hf_cip_svalidator_type_conn_type,
       NULL
@@ -961,7 +1017,7 @@ static int dissect_s_validator_time_coord_msg_min_mult(packet_info *pinfo, proto
 
    proto_tree_add_item(tree, hf_cip_svalidator_time_coord_msg_min_mult_size,
                          tvb, offset, 1, ENC_LITTLE_ENDIAN );
-   size = tvb_get_guint8( tvb, offset )*2;
+   size = tvb_get_uint8( tvb, offset )*2;
 
    if (total_len < size+1)
    {
@@ -985,7 +1041,7 @@ static int dissect_s_validator_network_time_multiplier(packet_info *pinfo, proto
 
    proto_tree_add_item(tree, hf_cip_svalidator_network_time_multiplier_size,
                        tvb, offset, 1, ENC_LITTLE_ENDIAN );
-   size = tvb_get_guint8( tvb, offset )*2;
+   size = tvb_get_uint8( tvb, offset )*2;
 
    if (total_len < size+1)
    {
@@ -1005,11 +1061,10 @@ static int dissect_s_validator_network_time_multiplier(packet_info *pinfo, proto
 static int dissect_s_validator_timeout_multiplier(packet_info *pinfo, proto_tree *tree, proto_item *item, tvbuff_t *tvb,
                              int offset, int total_len)
 {
-   int i, size;
+   uint8_t i, size;
 
-   proto_tree_add_item(tree, hf_cip_svalidator_timeout_multiplier_size,
-                       tvb, offset, 1, ENC_LITTLE_ENDIAN );
-   size = tvb_get_guint8( tvb, offset );
+   proto_tree_add_item_ret_uint8(tree, hf_cip_svalidator_timeout_multiplier_size,
+                       tvb, offset, 1, ENC_LITTLE_ENDIAN, &size);
 
    if (total_len < size+1)
    {
@@ -1033,7 +1088,7 @@ static int dissect_s_validator_coordination_conn_inst(packet_info *pinfo, proto_
 
    proto_tree_add_item(tree, hf_cip_svalidator_coordination_conn_inst_size,
                        tvb, offset, 1, ENC_LITTLE_ENDIAN );
-   size = tvb_get_guint8( tvb, offset )*2;
+   size = tvb_get_uint8( tvb, offset )*2;
 
    if (total_len < size+1)
    {
@@ -1054,19 +1109,18 @@ static int dissect_s_validator_app_data_path(packet_info *pinfo, proto_tree *tre
                                              proto_item *item _U_, tvbuff_t *tvb, int offset, int total_len)
 {
    proto_item* pi;
-   proto_tree* epath_tree = proto_tree_add_subtree(tree, tvb, 0, 0, ett_path, &pi, "Application Data Path: ");
-   dissect_epath(tvb, pinfo, epath_tree, pi, offset, total_len, FALSE, FALSE, NULL, NULL, NO_DISPLAY, NULL, FALSE);
+   proto_tree* epath_tree = proto_tree_add_subtree(tree, tvb, offset, total_len, ett_path, &pi, "Application Data Path: ");
+   dissect_epath(tvb, pinfo, epath_tree, pi, offset, total_len, false, false, NULL, NULL, NO_DISPLAY, NULL, false);
    return total_len;
 }
 
 static int dissect_s_validator_prod_cons_fault_count(packet_info *pinfo, proto_tree *tree, proto_item *item,
                                                      tvbuff_t *tvb, int offset, int total_len)
 {
-   int i, size;
+   uint8_t i, size;
 
-   proto_tree_add_item(tree, hf_cip_svalidator_prod_cons_fault_count_size,
-                         tvb, offset, 1, ENC_LITTLE_ENDIAN );
-   size = tvb_get_guint8( tvb, offset );
+   proto_tree_add_item_ret_uint8(tree, hf_cip_svalidator_prod_cons_fault_count_size,
+                                 tvb, offset, 1, ENC_LITTLE_ENDIAN, &size);
 
    if (total_len < size+1)
    {
@@ -1090,20 +1144,20 @@ dissect_cip_s_validator_data( proto_tree *item_tree,
    proto_item                *pi, *rrsc_item;
    proto_tree                *rrsc_tree, *cmd_data_tree;
    int                        req_path_size;
-   guint8                     service, gen_status, add_stat_size;
+   uint8_t                    service, gen_status, add_stat_size;
    cip_simple_request_info_t  req_data;
 
    col_set_str(pinfo->cinfo, COL_PROTOCOL, "CIPS Validator");
 
    /* Add Service code & Request/Response tree */
-   service   = tvb_get_guint8( tvb, offset );
+   service   = tvb_get_uint8( tvb, offset );
    rrsc_tree = proto_tree_add_subtree( item_tree, tvb, offset, 1, ett_svalidator_rrsc, &rrsc_item, "Service: " );
 
    /* Add Request/Response */
    proto_tree_add_item( rrsc_tree, hf_cip_reqrsp, tvb, offset, 1, ENC_LITTLE_ENDIAN );
 
    proto_item_append_text( rrsc_item, "%s (%s)",
-               val_to_str( ( service & CIP_SC_MASK ),
+               val_to_str(pinfo->pool, ( service & CIP_SC_MASK ),
                   cip_sc_vals_svalidator , "Unknown Service (0x%02x)"),
                val_to_str_const( ( service & CIP_SC_RESPONSE_MASK )>>7,
                   cip_sc_rr, "") );
@@ -1118,8 +1172,8 @@ dissect_cip_s_validator_data( proto_tree *item_tree,
       /* Response message */
 
       /* Add additional status size */
-      gen_status = tvb_get_guint8( tvb, offset+2 );
-      add_stat_size = tvb_get_guint8( tvb, offset+3 ) * 2;
+      gen_status = tvb_get_uint8( tvb, offset+2 );
+      add_stat_size = tvb_get_uint8( tvb, offset+3 ) * 2;
 
       /* If there is any command specific data create a sub-tree for it */
       if( ( item_length-4-add_stat_size ) != 0 )
@@ -1131,7 +1185,7 @@ dissect_cip_s_validator_data( proto_tree *item_tree,
          {
             /* Success responses */
             if (((service & CIP_SC_MASK) == SC_GET_ATT_ALL) &&
-                (req_data.iInstance != (guint32)-1) &&
+                (req_data.iInstance != SEGMENT_VALUE_NOT_SET) &&
                 (req_data.iInstance != 0))
             {
                 dissect_cip_get_attribute_all_rsp(tvb, pinfo, cmd_data_tree, offset + 4 + add_stat_size, &req_data);
@@ -1159,7 +1213,7 @@ dissect_cip_s_validator_data( proto_tree *item_tree,
    {
       /* Request message */
 
-      req_path_size = tvb_get_guint8( tvb, offset+1 )*2;
+      req_path_size = tvb_get_uint8( tvb, offset+1 )*2;
 
       /* If there is any command specific data create a sub-tree for it */
       if( (item_length-req_path_size-2) != 0 )
@@ -1190,15 +1244,15 @@ dissect_cip_class_s_validator(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
    return tvb_reported_length(tvb);
 }
 
-static gboolean
+static bool
 dissect_class_svalidator_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
 {
    unsigned char   service, service_code, ioilen, segment;
    cip_req_info_t* preq_info;
-   guint32         classid = 0;
+   uint32_t        classid = 0;
    int             offset  = 0;
 
-   service = tvb_get_guint8( tvb, offset );
+   service = tvb_get_uint8( tvb, offset );
    service_code = service & CIP_SC_MASK;
 
    /* Handle GetAttributeAll and SetAttributeAll in CCO class */
@@ -1212,16 +1266,16 @@ dissect_class_svalidator_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
              (preq_info->dissector == dissector_get_uint_handle( subdissector_class_table, CI_CLS_SAFETY_VALIDATOR)))
          {
             call_dissector(preq_info->dissector, tvb, pinfo, tree);
-            return TRUE;
+            return true;
          }
       }
       else
       {
          /* Service request */
-         ioilen = tvb_get_guint8( tvb, offset + 1 );
+         ioilen = tvb_get_uint8( tvb, offset + 1 );
          if (ioilen > 1)
          {
-            segment = tvb_get_guint8( tvb, offset + 2 );
+            segment = tvb_get_uint8( tvb, offset + 2 );
             if (((segment & CI_SEGMENT_TYPE_MASK) == CI_LOGICAL_SEGMENT) &&
                 ((segment & CI_LOGICAL_SEG_TYPE_MASK) == CI_LOGICAL_SEG_CLASS_ID))
             {
@@ -1229,7 +1283,7 @@ dissect_class_svalidator_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
                switch ( segment & CI_LOGICAL_SEG_FORMAT_MASK )
                {
                case CI_LOGICAL_SEG_8_BIT:
-                  classid = tvb_get_guint8( tvb, offset + 3 );
+                  classid = tvb_get_uint8( tvb, offset + 3 );
                   break;
                case CI_LOGICAL_SEG_16_BIT:
                   if ( ioilen >= 2 )
@@ -1246,13 +1300,13 @@ dissect_class_svalidator_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
          if (classid == CI_CLS_SAFETY_VALIDATOR)
          {
             call_dissector(cip_class_s_validator_handle, tvb, pinfo, tree );
-            return TRUE;
+            return true;
          }
 
       }
    }
 
-   return FALSE;
+   return false;
 }
 
 /************************************************
@@ -1260,9 +1314,9 @@ dissect_class_svalidator_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
  * CRC handling
  *
  ************************************************/
-static guint8 compute_crc_s1_pid(const cip_connection_triad_t* triad)
+static uint8_t compute_crc_s1_pid(const cip_connection_triad_t* triad)
 {
-    guint8 temp_buf[8];
+    uint8_t temp_buf[8];
     memcpy(temp_buf, &triad->VendorID, 2);
     memcpy(&temp_buf[2], &triad->DeviceSerialNumber, 4);
     memcpy(&temp_buf[6], &triad->ConnSerialNumber, 2);
@@ -1270,25 +1324,25 @@ static guint8 compute_crc_s1_pid(const cip_connection_triad_t* triad)
     return crc8_0x37(temp_buf, 8, 0);
 }
 
-static guint8 compute_crc_s1_timestamp(guint8 pid_seed, guint8 mode_byte_mask, guint16 timestamp)
+static uint8_t compute_crc_s1_timestamp(uint8_t pid_seed, uint8_t mode_byte_mask, uint16_t timestamp)
 {
-    guint8 mode_byte_crc = crc8_0x37(&mode_byte_mask, 1, pid_seed);
-    guint8 timestamp_crc = crc8_0x37((guint8*)&timestamp, 2, mode_byte_crc);
+    uint8_t mode_byte_crc = crc8_0x37(&mode_byte_mask, 1, pid_seed);
+    uint8_t timestamp_crc = crc8_0x37((uint8_t*)&timestamp, 2, mode_byte_crc);
 
     return timestamp_crc;
 }
 
-static guint8 compute_crc_s1_data(guint8 pid_seed, guint8 mode_byte_mask, const guint8 *buf, int len)
+static uint8_t compute_crc_s1_data(uint8_t pid_seed, uint8_t mode_byte_mask, const uint8_t *buf, int len)
 {
-    guint8 mode_byte_crc = crc8_0x37(&mode_byte_mask, 1, pid_seed);
+    uint8_t mode_byte_crc = crc8_0x37(&mode_byte_mask, 1, pid_seed);
 
     return crc8_0x37(buf, len, mode_byte_crc);
 }
 
-static guint8 compute_crc_s2_data(guint8 pid_seed, guint8 mode_byte_mask, guint8 *comp_buf, int len)
+static uint8_t compute_crc_s2_data(uint8_t pid_seed, uint8_t mode_byte_mask, uint8_t *comp_buf, int len)
 {
     int i;
-    guint8 mode_byte_crc = crc8_0x3B(&mode_byte_mask, 1, pid_seed);
+    uint8_t mode_byte_crc = crc8_0x3B(&mode_byte_mask, 1, pid_seed);
 
     for (i = 0; i < len; i++)
         comp_buf[i] ^= 0xFF;
@@ -1296,9 +1350,9 @@ static guint8 compute_crc_s2_data(guint8 pid_seed, guint8 mode_byte_mask, guint8
     return crc8_0x3B(comp_buf, len, mode_byte_crc);
 }
 
-static guint16 compute_crc_s3_pid(const cip_connection_triad_t* triad)
+static uint16_t compute_crc_s3_pid(const cip_connection_triad_t* triad)
 {
-    guint8 temp_buf[8];
+    uint8_t temp_buf[8];
     memcpy(temp_buf, &triad->VendorID, 2);
     memcpy(&temp_buf[2], &triad->DeviceSerialNumber, 4);
     memcpy(&temp_buf[6], &triad->ConnSerialNumber, 2);
@@ -1306,34 +1360,34 @@ static guint16 compute_crc_s3_pid(const cip_connection_triad_t* triad)
     return crc16_0x080F_seed(temp_buf, 8, 0);
 }
 
-static guint16 compute_crc_s3_base_data(guint16 pid_seed, guint8 mode_byte_mask, const guint8 *buf, int len)
+static uint16_t compute_crc_s3_base_data(uint16_t pid_seed, uint8_t mode_byte_mask, const uint8_t *buf, int len)
 {
-    guint16 mode_byte_crc = crc16_0x080F_seed(&mode_byte_mask, 1, pid_seed);
+    uint16_t mode_byte_crc = crc16_0x080F_seed(&mode_byte_mask, 1, pid_seed);
 
     return crc16_0x080F_seed(buf, len, mode_byte_crc);
 }
 
-static guint16 compute_crc_s3_extended_data(guint16 pid_seed, guint16 rollover_value, guint8 mode_byte_mask, const guint8 *buf, int len)
+static uint16_t compute_crc_s3_extended_data(uint16_t pid_seed, uint16_t rollover_value, uint8_t mode_byte_mask, const uint8_t *buf, int len)
 {
-    guint16 rollover_crc = crc16_0x080F_seed((guint8*)&rollover_value, 2, pid_seed);
-    guint16 mode_byte_crc = crc16_0x080F_seed(&mode_byte_mask, 1, rollover_crc);
+    uint16_t rollover_crc = crc16_0x080F_seed((uint8_t*)&rollover_value, 2, pid_seed);
+    uint16_t mode_byte_crc = crc16_0x080F_seed(&mode_byte_mask, 1, rollover_crc);
 
     return crc16_0x080F_seed(buf, len, mode_byte_crc);
 }
 
-static guint16 compute_crc_s3_time(guint16 pid_seed, guint8 ack_mcast_byte, guint16 timestamp_value)
+static uint16_t compute_crc_s3_time(uint16_t pid_seed, uint8_t ack_mcast_byte, uint16_t timestamp_value)
 {
-    guint16 mode_byte_crc = crc16_0x080F_seed(&ack_mcast_byte, 1, pid_seed);
-    guint16 timestamp_crc;
+    uint16_t mode_byte_crc = crc16_0x080F_seed(&ack_mcast_byte, 1, pid_seed);
+    uint16_t timestamp_crc;
 
-    timestamp_crc = crc16_0x080F_seed((guint8*)&timestamp_value, 2, mode_byte_crc);
+    timestamp_crc = crc16_0x080F_seed((uint8_t*)&timestamp_value, 2, mode_byte_crc);
 
     return timestamp_crc;
 }
 
-static guint32 compute_crc_s5_pid(const cip_connection_triad_t* triad)
+static uint32_t compute_crc_s5_pid(const cip_connection_triad_t* triad)
 {
-    guint8 temp_buf[8];
+    uint8_t temp_buf[8];
     memcpy(temp_buf, &triad->VendorID, 2);
     memcpy(&temp_buf[2], &triad->DeviceSerialNumber, 4);
     memcpy(&temp_buf[6], &triad->ConnSerialNumber, 2);
@@ -1341,59 +1395,84 @@ static guint32 compute_crc_s5_pid(const cip_connection_triad_t* triad)
     return crc32_0x5D6DCB_seed(temp_buf, 8, 0);
 }
 
-static guint32 compute_crc_s5_short_data(guint32 pid_seed, guint16 rollover_value, guint8 mode_byte_mask, guint16 timestamp_value, const guint8 *buf, int len)
+static uint32_t compute_crc_s5_short_data(uint32_t pid_seed, uint16_t rollover_value, uint8_t mode_byte_mask, uint16_t timestamp_value, const uint8_t *buf, int len)
 {
-    guint32 rollover_crc = crc32_0x5D6DCB_seed((guint8*)&rollover_value, 2, pid_seed);
-    guint32 mode_byte_crc = crc32_0x5D6DCB_seed(&mode_byte_mask, 1, rollover_crc);
-    guint32 data_crc, timestamp_crc;
+    uint32_t rollover_crc = crc32_0x5D6DCB_seed((uint8_t*)&rollover_value, 2, pid_seed);
+    uint32_t mode_byte_crc = crc32_0x5D6DCB_seed(&mode_byte_mask, 1, rollover_crc);
+    uint32_t data_crc, timestamp_crc;
 
     data_crc = crc32_0x5D6DCB_seed(buf, len, mode_byte_crc);
-    timestamp_crc = crc32_0x5D6DCB_seed((guint8*)&timestamp_value, 2, data_crc);
+    timestamp_crc = crc32_0x5D6DCB_seed((uint8_t*)&timestamp_value, 2, data_crc);
 
     return timestamp_crc;
 }
 
-static guint32 compute_crc_s5_long_data(guint32 pid_seed, guint16 rollover_value, guint8 mode_byte_mask, guint16 timestamp_value, guint8 *comp_buf, int len)
+static uint32_t compute_crc_s5_long_data(uint32_t pid_seed, uint16_t rollover_value, uint8_t mode_byte_mask, uint16_t timestamp_value, const uint8_t *comp_buf, int len)
 {
-    int i;
-    guint32 rollover_crc = crc32_0x5D6DCB_seed((guint8*)&rollover_value, 2, pid_seed);
-    guint32 mode_byte_crc = crc32_0x5D6DCB_seed(&mode_byte_mask, 1, rollover_crc);
-    guint32 comp_data_crc, timestamp_crc;
-
-    for (i = 0; i < len; i++)
-        comp_buf[i] ^= 0xFF;
+    uint32_t rollover_crc = crc32_0x5D6DCB_seed((uint8_t*)&rollover_value, 2, pid_seed);
+    uint32_t mode_byte_crc = crc32_0x5D6DCB_seed(&mode_byte_mask, 1, rollover_crc);
+    uint32_t comp_data_crc, timestamp_crc;
 
     comp_data_crc = crc32_0x5D6DCB_seed(comp_buf, len, mode_byte_crc);
-    timestamp_crc = crc32_0x5D6DCB_seed((guint8*)&timestamp_value, 2, comp_data_crc);
+    timestamp_crc = crc32_0x5D6DCB_seed((uint8_t*)&timestamp_value, 2, comp_data_crc);
 
     return timestamp_crc;
 }
 
-static guint32 compute_crc_s5_time(guint32 pid_seed, guint8 ack_mcast_byte, guint16 timestamp_value)
+static uint32_t compute_crc_s5_time(uint32_t pid_seed, uint8_t ack_mcast_byte, uint16_t timestamp_value)
 {
-    guint32 mode_byte_crc = crc32_0x5D6DCB_seed(&ack_mcast_byte, 1, pid_seed);
-    guint32 timestamp_crc;
+    uint32_t mode_byte_crc = crc32_0x5D6DCB_seed(&ack_mcast_byte, 1, pid_seed);
+    uint32_t timestamp_crc;
 
-    timestamp_crc = crc32_0x5D6DCB_seed((guint8*)&timestamp_value, 2, mode_byte_crc);
+    timestamp_crc = crc32_0x5D6DCB_seed((uint8_t*)&timestamp_value, 2, mode_byte_crc);
 
     return timestamp_crc;
 }
 
-static gboolean verify_compliment_data(tvbuff_t *tvb, int data_offset, int complement_data_offset, int data_size)
+static bool verify_complement_data(tvbuff_t *tvb, int data_offset, int complement_data_offset, int data_size)
 {
-    const guint8 *data = tvb_get_ptr(tvb, data_offset, data_size);
-    const guint8 *complement_data = tvb_get_ptr(tvb, complement_data_offset, data_size);
+    const uint8_t *data = tvb_get_ptr(tvb, data_offset, data_size);
+    const uint8_t *complement_data = tvb_get_ptr(tvb, complement_data_offset, data_size);
     int i;
 
     for (i = 0; i < data_size; i++)
     {
         if ((data[i] ^ complement_data[i])!= 0xFF)
-            return FALSE;
+            return false;
     }
 
-    return TRUE;
+    return true;
 }
 
+static void validate_crc_s5(packet_info* pinfo, proto_tree* tree, tvbuff_t* tvb, bool compute_crc,
+   uint32_t crc_s5_0, uint32_t crc_s5_1, uint32_t crc_s5_2, uint32_t computed_crc_s5)
+{
+   proto_item* crc_s5_status_item;
+
+   /* CRC-S5 doesn't use proto_tree_add_checksum because the checksum is broken up into multiple fields */
+   if (compute_crc)
+   {
+      uint32_t value_s5 = crc_s5_0;
+      value_s5 += ((crc_s5_1 << 8) & 0xFF00);
+      value_s5 += ((crc_s5_2 << 16) & 0xFF0000);
+
+      if (computed_crc_s5 == value_s5)
+      {
+         crc_s5_status_item = proto_tree_add_uint(tree, hf_cipsafety_crc_s5_status, tvb, 0, 0, PROTO_CHECKSUM_E_GOOD);
+      }
+      else
+      {
+         crc_s5_status_item = proto_tree_add_uint(tree, hf_cipsafety_crc_s5_status, tvb, 0, 0, PROTO_CHECKSUM_E_BAD);
+         expert_add_info_format(pinfo, crc_s5_status_item, &ei_cipsafety_crc_s5, "%s [should be 0x%08x]", expert_get_summary(&ei_cipsafety_crc_s5), computed_crc_s5);
+      }
+   }
+   else
+   {
+      crc_s5_status_item = proto_tree_add_uint(tree, hf_cipsafety_crc_s5_status, tvb, 0, 0, PROTO_CHECKSUM_E_UNVERIFIED);
+   }
+
+   proto_item_set_generated(crc_s5_status_item);
+}
 
 /************************************************
  *
@@ -1405,12 +1484,10 @@ dissect_mode_byte( proto_tree *tree, tvbuff_t *tvb, int offset, packet_info *pin
 {
    proto_item *mode_item, *run_idle_item, *tbd_item, *tbd2_item;
    proto_tree *mode_tree;
-   guint8      mode_byte;
-
-   mode_byte = tvb_get_guint8(tvb, offset);
+   uint8_t     mode_byte;
 
    /* dissect Mode Byte bits */
-   mode_item = proto_tree_add_item(tree, hf_cipsafety_mode_byte, tvb, offset, 1, ENC_LITTLE_ENDIAN);
+   mode_item = proto_tree_add_item_ret_uint8(tree, hf_cipsafety_mode_byte, tvb, offset, 1, ENC_LITTLE_ENDIAN, &mode_byte);
    mode_tree = proto_item_add_subtree( mode_item, ett_cipsafety_mode_byte);
 
    proto_tree_add_item(mode_tree, hf_cipsafety_mode_byte_ping_count,               tvb, offset, 1, ENC_LITTLE_ENDIAN);
@@ -1424,11 +1501,11 @@ dissect_mode_byte( proto_tree *tree, tvbuff_t *tvb, int offset, packet_info *pin
    /* verify Mode Byte bits */
    /* TBD */
    if ((((mode_byte & 0x20) >> 5) & 0x01) == (((mode_byte & 0x04) >> 2) & 0x01))
-      expert_add_info(pinfo, tbd_item, &ei_cipsafety_tbd2_not_complemented);
+      expert_add_info(pinfo, tbd_item, &ei_cipsafety_tbd_not_complemented);
 
    /* TBD 2 */
    if ((((mode_byte & 0x40) >> 6) & 0x01) != (((mode_byte & 0x08) >> 3) & 0x01))
-      expert_add_info(pinfo, tbd2_item, &ei_cipsafety_tbd_not_copied);
+      expert_add_info(pinfo, tbd2_item, &ei_cipsafety_tbd2_not_copied);
 
    /* Run/Idle */
    if ((((mode_byte & 0x80) >> 7) & 0x01) == (((mode_byte & 0x10) >> 4) & 0x01))
@@ -1439,7 +1516,7 @@ static void
 dissect_ack_byte( proto_tree *tree, tvbuff_t *tvb, int offset)
 {
    // TODO: add ack_byte validation
-   static const int* bits[] = {
+   static int* const bits[] = {
       &hf_cipsafety_ack_byte_ping_count_reply,
       &hf_cipsafety_ack_byte_reserved1,
       &hf_cipsafety_ack_byte_ping_response,
@@ -1455,7 +1532,7 @@ static void
 dissect_mcast_byte( proto_tree *tree, tvbuff_t *tvb, int offset)
 {
    // TODO: add mcast_byte validation
-   static const int* bits[] = {
+   static int* const bits[] = {
       &hf_cipsafety_mcast_byte_consumer_num,
       &hf_cipsafety_mcast_byte_reserved1,
       &hf_cipsafety_mcast_byte_mai,
@@ -1467,21 +1544,387 @@ dissect_mcast_byte( proto_tree *tree, tvbuff_t *tvb, int offset)
    proto_tree_add_bitmask(tree, tvb, offset, hf_cipsafety_mcast_byte, ett_cipsafety_mcast_byte, bits, ENC_LITTLE_ENDIAN);
 }
 
+// Base Format Time Correction Message
+static void dissect_base_format_time_correction_message(proto_tree* tree, tvbuff_t* tvb, int offset)
+{
+   proto_item* it = proto_tree_add_uint(tree, hf_cip_safety_message_encoding, tvb, 0, 0, MSG_ENCODING_BASE_TIME_CORRECTION);
+   proto_item_set_generated(it);
+
+   dissect_mcast_byte(tree, tvb, offset);
+   proto_tree_add_item(tree, hf_cipsafety_time_correction, tvb, offset + 1, 2, ENC_LITTLE_ENDIAN);
+   proto_tree_add_item(tree, hf_cipsafety_mcast_byte2, tvb, offset + 3, 1, ENC_LITTLE_ENDIAN);
+   proto_tree_add_item(tree, hf_cipsafety_crc_s3, tvb, offset + 4, 2, ENC_LITTLE_ENDIAN);
+}
+
+// Extended Format Time Correction Message
+static void dissect_extended_format_time_correction_message(proto_tree* tree, tvbuff_t* tvb, int offset)
+{
+   proto_item* it = proto_tree_add_uint(tree, hf_cip_safety_message_encoding, tvb, 0, 0, MSG_ENCODING_EXTENDED_TIME_CORRECTION);
+   proto_item_set_generated(it);
+
+   dissect_mcast_byte(tree, tvb, offset);
+   proto_tree_add_item(tree, hf_cipsafety_time_correction, tvb, offset + 1, 2, ENC_LITTLE_ENDIAN);
+   proto_tree_add_item(tree, hf_cipsafety_crc_s5_0, tvb, offset + 3, 1, ENC_LITTLE_ENDIAN);
+   proto_tree_add_item(tree, hf_cipsafety_crc_s5_1, tvb, offset + 4, 1, ENC_LITTLE_ENDIAN);
+   proto_tree_add_item(tree, hf_cipsafety_crc_s5_2, tvb, offset + 5, 1, ENC_LITTLE_ENDIAN);
+
+   // TODO: Validate CRC S5.
+}
+
+// Base Format, Time Stamp Section Format
+static void dissect_base_format_time_stamp_section(packet_info* pinfo, proto_tree* tree, tvbuff_t* tvb, int offset,
+   bool compute_crc, uint8_t mode_byte, const cip_connection_triad_t* connection_triad)
+{
+   proto_item* it = proto_tree_add_uint(tree, hf_cip_safety_message_encoding, tvb, 0, 0, MSG_ENCODING_BASE_TIME_STAMP);
+   proto_item_set_generated(it);
+
+   proto_tree_add_item(tree, hf_cipsafety_timestamp, tvb, offset, 2, ENC_LITTLE_ENDIAN);
+   uint16_t timestamp = tvb_get_letohs(tvb, offset);
+
+   if (compute_crc)
+   {
+      uint8_t computed_crc_s1 = compute_crc_s1_timestamp(compute_crc_s1_pid(connection_triad),
+         (mode_byte & MODE_BYTE_CRC_S1_TIME_STAMP_MASK),
+         timestamp);
+      proto_tree_add_checksum(tree, tvb, offset + 2,
+         hf_cipsafety_crc_s1, hf_cipsafety_crc_s1_status, &ei_cipsafety_crc_s1, pinfo,
+         computed_crc_s1, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_VERIFY);
+   }
+   else
+   {
+      proto_tree_add_checksum(tree, tvb, offset + 2,
+         hf_cipsafety_crc_s1, hf_cipsafety_crc_s1_status, &ei_cipsafety_crc_s1,
+         pinfo, 0, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_NO_FLAGS);
+   }
+}
+
+// Base Format Time Coordination Message
+// Note: All data starts from the beginning of the tvb buffer.
+static void dissect_base_format_time_coordination_message(packet_info* pinfo, proto_tree* tree, tvbuff_t* tvb,
+   bool compute_crc, const cip_connection_triad_t* connection_triad)
+{
+   proto_item* it = proto_tree_add_uint(tree, hf_cip_safety_message_encoding, tvb, 0, 0, MSG_ENCODING_BASE_TIME_COORDINATION);
+   proto_item_set_generated(it);
+
+   dissect_ack_byte(tree, tvb, 0);
+   uint8_t ack_byte = tvb_get_uint8(tvb, 0);
+
+   proto_tree_add_item(tree, hf_cipsafety_consumer_time_value, tvb, 1, 2, ENC_LITTLE_ENDIAN);
+   uint16_t timestamp = tvb_get_letohs(tvb, 1);
+
+   proto_tree_add_item(tree, hf_cipsafety_ack_byte2, tvb, 3, 1, ENC_LITTLE_ENDIAN);
+
+   if (compute_crc)
+   {
+      uint16_t computed_crc_s3 = compute_crc_s3_time(compute_crc_s3_pid(connection_triad), ack_byte, timestamp);
+      proto_tree_add_checksum(tree, tvb, 4,
+         hf_cipsafety_crc_s3, hf_cipsafety_crc_s3_status, &ei_cipsafety_crc_s3, pinfo,
+         computed_crc_s3, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_VERIFY);
+   }
+   else
+   {
+      proto_tree_add_checksum(tree, tvb, 4,
+         hf_cipsafety_crc_s3, hf_cipsafety_crc_s3_status, &ei_cipsafety_crc_s3,
+         pinfo, 0, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_NO_FLAGS);
+   }
+}
+
+// Extended Format Time Coordination Message
+// Note: All data starts from the beginning of the tvb buffer.
+static void dissect_extended_format_time_coordination_message(packet_info* pinfo, proto_tree* tree, tvbuff_t* tvb,
+   bool compute_crc, const cip_connection_triad_t* connection_triad)
+{
+   proto_item* it = proto_tree_add_uint(tree, hf_cip_safety_message_encoding, tvb, 0, 0, MSG_ENCODING_EXTENDED_TIME_COORDINATION);
+   proto_item_set_generated(it);
+
+   dissect_ack_byte(tree, tvb, 0);
+   uint8_t ack_byte = tvb_get_uint8(tvb, 0);
+
+   proto_tree_add_item(tree, hf_cipsafety_consumer_time_value, tvb, 1, 2, ENC_LITTLE_ENDIAN);
+   uint16_t timestamp = tvb_get_letohs(tvb, 1);
+
+   uint32_t crc_s5_0, crc_s5_1, crc_s5_2;
+   proto_tree_add_item_ret_uint(tree, hf_cipsafety_crc_s5_0, tvb, 3, 1, ENC_LITTLE_ENDIAN, &crc_s5_0);
+   proto_tree_add_item_ret_uint(tree, hf_cipsafety_crc_s5_1, tvb, 4, 1, ENC_LITTLE_ENDIAN, &crc_s5_1);
+   proto_tree_add_item_ret_uint(tree, hf_cipsafety_crc_s5_2, tvb, 5, 1, ENC_LITTLE_ENDIAN, &crc_s5_2);
+
+   uint32_t computed_crc_s5 = compute_crc_s5_time(compute_crc_s5_pid(connection_triad),
+      ack_byte,
+      timestamp);
+   validate_crc_s5(pinfo, tree, tvb, compute_crc, crc_s5_0, crc_s5_1, crc_s5_2, computed_crc_s5);
+}
+
+// 1 or 2 Byte Data section, Base Format
+// Note: All data starts from the beginning of the tvb buffer.
+static void dissect_base_format_1_or_2_byte_data(packet_info* pinfo, proto_tree* tree, tvbuff_t* tvb, int io_data_size,
+   bool compute_crc, const cip_connection_triad_t* connection_triad)
+{
+   proto_item* it = proto_tree_add_uint(tree, hf_cip_safety_message_encoding, tvb, 0, 0, MSG_ENCODING_BASE_1_2_BYTE_DATA);
+   proto_item_set_generated(it);
+
+   proto_tree_add_item(tree, hf_cipsafety_data, tvb, 0, io_data_size, ENC_NA);
+   dissect_mode_byte(tree, tvb, io_data_size, pinfo);
+   uint8_t mode_byte = tvb_get_uint8(tvb, io_data_size);
+
+   if (compute_crc)
+   {
+      uint8_t computed_crc_s1 = compute_crc_s1_data(compute_crc_s1_pid(connection_triad),
+         (mode_byte & MODE_BYTE_CRC_S1_MASK),
+         tvb_get_ptr(tvb, 0, io_data_size), io_data_size);
+
+      proto_tree_add_checksum(tree, tvb, io_data_size + 1,
+         hf_cipsafety_crc_s1, hf_cipsafety_crc_s1_status, &ei_cipsafety_crc_s1, pinfo,
+         computed_crc_s1, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_VERIFY);
+
+      uint8_t computed_crc_s2 = compute_crc_s2_data(compute_crc_s1_pid(connection_triad),
+         ((mode_byte ^ 0xFF) & MODE_BYTE_CRC_S1_MASK),
+         /* I/O data is duplicated because it will be complemented inline */
+         (uint8_t*)tvb_memdup(pinfo->pool, tvb, 0, io_data_size), io_data_size);
+
+      proto_tree_add_checksum(tree, tvb, io_data_size + 2,
+         hf_cipsafety_crc_s2, hf_cipsafety_crc_s2_status, &ei_cipsafety_crc_s2, pinfo,
+         computed_crc_s2, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_VERIFY);
+   }
+   else
+   {
+      proto_tree_add_checksum(tree, tvb, io_data_size + 1,
+         hf_cipsafety_crc_s1, hf_cipsafety_crc_s1_status, &ei_cipsafety_crc_s1,
+         pinfo, 0, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_NO_FLAGS);
+      proto_tree_add_checksum(tree, tvb, io_data_size + 2,
+         hf_cipsafety_crc_s2, hf_cipsafety_crc_s2_status, &ei_cipsafety_crc_s2,
+         pinfo, 0, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_NO_FLAGS);
+   }
+}
+
+// 3 to 250 Byte Data section, Base Format
+// Note: All data starts from the beginning of the tvb buffer.
+static void dissect_base_format_3_to_250_byte_data(packet_info* pinfo, proto_tree* tree, tvbuff_t* tvb, int io_data_size,
+   bool compute_crc, const cip_connection_triad_t* connection_triad)
+{
+   proto_item* it = proto_tree_add_uint(tree, hf_cip_safety_message_encoding, tvb, 0, 0, MSG_ENCODING_BASE_3_250_BYTE_DATA);
+   proto_item_set_generated(it);
+
+   proto_tree_add_item(tree, hf_cipsafety_data, tvb, 0, io_data_size, ENC_NA);
+   dissect_mode_byte(tree, tvb, io_data_size, pinfo);
+   unsigned mode_byte = tvb_get_uint8(tvb, io_data_size);
+
+   if (compute_crc)
+   {
+      uint16_t computed_crc_s3 = compute_crc_s3_base_data(compute_crc_s3_pid(connection_triad),
+         mode_byte & MODE_BYTE_CRC_S3_MASK, tvb_get_ptr(tvb, 0, io_data_size), io_data_size);
+
+      proto_tree_add_checksum(tree, tvb, io_data_size + 1,
+         hf_cipsafety_crc_s3, hf_cipsafety_crc_s3_status, &ei_cipsafety_crc_s3, pinfo,
+         computed_crc_s3, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_VERIFY);
+   }
+   else
+   {
+      proto_tree_add_checksum(tree, tvb, io_data_size + 1,
+         hf_cipsafety_crc_s3, hf_cipsafety_crc_s3_status, &ei_cipsafety_crc_s3,
+         pinfo, 0, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_NO_FLAGS);
+   }
+
+   proto_item* complement_item = proto_tree_add_item(tree, hf_cipsafety_complement_data, tvb, io_data_size + 3, io_data_size, ENC_NA);
+   if (!verify_complement_data(tvb, 0, io_data_size + 3, io_data_size))
+      expert_add_info(pinfo, complement_item, &ei_cipsafety_not_complement_data);
+
+   if (compute_crc)
+   {
+      uint16_t computed_crc_s3 = compute_crc_s3_base_data(compute_crc_s3_pid(connection_triad),
+         ((mode_byte ^ 0xFF) & MODE_BYTE_CRC_S3_MASK),
+         tvb_get_ptr(tvb, io_data_size + 3, io_data_size), io_data_size);
+
+      proto_tree_add_checksum(tree, tvb, (io_data_size * 2) + 3,
+         hf_cipsafety_complement_crc_s3, hf_cipsafety_complement_crc_s3_status, &ei_cipsafety_complement_crc_s3, pinfo,
+         computed_crc_s3, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_VERIFY);
+   }
+   else
+   {
+      proto_tree_add_checksum(tree, tvb, (io_data_size * 2) + 3,
+         hf_cipsafety_complement_crc_s3, hf_cipsafety_complement_crc_s3_status, &ei_cipsafety_complement_crc_s3,
+         pinfo, 0, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_NO_FLAGS);
+   }
+}
+
+// 1 or 2 Byte Data Section, Extended Format
+// Note: All data starts from the beginning of the tvb buffer.
+static void dissect_extended_format_1_or_2_byte_data(packet_info* pinfo, proto_tree* tree, tvbuff_t* tvb, int io_data_size,
+   bool compute_crc, const cip_connection_triad_t* connection_triad, const cip_safety_packet_data_t* packet_data)
+{
+   proto_item* it = proto_tree_add_uint(tree, hf_cip_safety_message_encoding, tvb, 0, 0, MSG_ENCODING_EXTENDED_1_2_BYTE_DATA);
+   proto_item_set_generated(it);
+
+   proto_tree_add_item(tree, hf_cipsafety_data, tvb, 0, io_data_size, ENC_NA);
+   dissect_mode_byte(tree, tvb, io_data_size, pinfo);
+   unsigned mode_byte = tvb_get_uint8(tvb, io_data_size);
+
+   uint32_t crc_s5_0, crc_s5_1, crc_s5_2;
+   proto_tree_add_item_ret_uint(tree, hf_cipsafety_crc_s5_0, tvb, io_data_size + 1, 1, ENC_LITTLE_ENDIAN, &crc_s5_0);
+   proto_tree_add_item_ret_uint(tree, hf_cipsafety_crc_s5_1, tvb, io_data_size + 2, 1, ENC_LITTLE_ENDIAN, &crc_s5_1);
+   proto_tree_add_item(tree, hf_cipsafety_timestamp, tvb, io_data_size + 3, 2, ENC_LITTLE_ENDIAN);
+   proto_tree_add_item_ret_uint(tree, hf_cipsafety_crc_s5_2, tvb, io_data_size + 5, 1, ENC_LITTLE_ENDIAN, &crc_s5_2);
+
+   uint16_t timestamp = tvb_get_letohs(tvb, io_data_size + 3);
+
+   uint32_t computed_crc_s5 = 0;
+   if (packet_data != NULL)
+   {
+      computed_crc_s5 = compute_crc_s5_short_data(compute_crc_s5_pid(connection_triad),
+         packet_data->rollover_value,
+         mode_byte & MODE_BYTE_CRC_S5_BASE_MASK,
+         timestamp,
+         tvb_get_ptr(tvb, 0, io_data_size),
+         io_data_size);
+   }
+
+   validate_crc_s5(pinfo, tree, tvb, compute_crc, crc_s5_0, crc_s5_1, crc_s5_2, computed_crc_s5);
+}
+
+// 3 to 250 Byte Data section, Extended Format
+// Note: All data starts from the beginning of the tvb buffer.
+static void dissect_extended_format_3_to_250_byte_data(packet_info* pinfo, proto_tree* tree, tvbuff_t* tvb, int io_data_size,
+   bool compute_crc, const cip_connection_triad_t* connection_triad, const cip_safety_packet_data_t* packet_data)
+{
+   proto_item* it = proto_tree_add_uint(tree, hf_cip_safety_message_encoding, tvb, 0, 0, MSG_ENCODING_EXTENDED_3_250_BYTE_DATA);
+   proto_item_set_generated(it);
+
+   proto_tree_add_item(tree, hf_cipsafety_data, tvb, 0, io_data_size, ENC_NA);
+   dissect_mode_byte(tree, tvb, io_data_size, pinfo);
+   unsigned mode_byte = tvb_get_uint8(tvb, io_data_size);
+
+   uint16_t timestamp = tvb_get_letohs(tvb, (io_data_size * 2) + 5);
+
+   if (compute_crc)
+   {
+      if (packet_data != NULL)
+      {
+         uint16_t computed_crc_s3 = compute_crc_s3_extended_data(compute_crc_s3_pid(connection_triad),
+            packet_data->rollover_value,
+            mode_byte & MODE_BYTE_CRC_S3_MASK,
+            tvb_get_ptr(tvb, 0, io_data_size), io_data_size);
+
+         proto_tree_add_checksum(tree, tvb, io_data_size + 1,
+            hf_cipsafety_crc_s3, hf_cipsafety_crc_s3_status, &ei_cipsafety_crc_s3, pinfo,
+            computed_crc_s3, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_VERIFY);
+      }
+   }
+   else
+   {
+      proto_tree_add_checksum(tree, tvb, io_data_size + 1,
+         hf_cipsafety_crc_s3, hf_cipsafety_crc_s3_status, &ei_cipsafety_crc_s3,
+         pinfo, 0, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_NO_FLAGS);
+   }
+
+   proto_item* complement_item = proto_tree_add_item(tree, hf_cipsafety_complement_data, tvb, io_data_size + 3, io_data_size, ENC_NA);
+   if (!verify_complement_data(tvb, 0, io_data_size + 3, io_data_size))
+      expert_add_info(pinfo, complement_item, &ei_cipsafety_not_complement_data);
+
+   uint32_t crc_s5_0, crc_s5_1, crc_s5_2;
+   proto_tree_add_item_ret_uint(tree, hf_cipsafety_crc_s5_0, tvb, (io_data_size * 2) + 3, 1, ENC_LITTLE_ENDIAN, &crc_s5_0);
+   proto_tree_add_item_ret_uint(tree, hf_cipsafety_crc_s5_1, tvb, (io_data_size * 2) + 4, 1, ENC_LITTLE_ENDIAN, &crc_s5_1);
+   proto_tree_add_item(tree, hf_cipsafety_timestamp, tvb, (io_data_size * 2) + 5, 2, ENC_LITTLE_ENDIAN);
+   proto_tree_add_item_ret_uint(tree, hf_cipsafety_crc_s5_2, tvb, (io_data_size * 2) + 7, 1, ENC_LITTLE_ENDIAN, &crc_s5_2);
+
+   uint32_t computed_crc_s5 = 0;
+   if (packet_data != NULL)
+   {
+      computed_crc_s5 = compute_crc_s5_long_data(compute_crc_s5_pid(connection_triad),
+         packet_data->rollover_value,
+         mode_byte & MODE_BYTE_CRC_S5_EXTENDED_MASK,
+         timestamp,
+         tvb_get_ptr(tvb, io_data_size + 3, io_data_size),
+         io_data_size);
+   }
+   validate_crc_s5(pinfo, tree, tvb, compute_crc, crc_s5_0, crc_s5_1, crc_s5_2, computed_crc_s5);
+}
+
+// Note: This updates the running timestamp/rollover data in safety_info during the first pass.
+static cip_safety_packet_data_t* get_timestamp_packet_data(packet_info* pinfo, cip_safety_info_t* safety_info, uint16_t timestamp)
+{
+   cip_safety_packet_data_t* packet_data = NULL;
+
+   /* Determine if packet timestamp results in rollover count increment */
+   if (!pinfo->fd->visited)
+   {
+      packet_data = wmem_new0(wmem_file_scope(), cip_safety_packet_data_t);
+
+      if ((timestamp == 0) && !safety_info->eip_conn_info->safety.seen_non_zero_timestamp)
+      {
+         // The rollover value is zero, until the Time Coordination exchange is done.
+         // When the timestamp is zero, that means we haven't seen the Time Coordination message.
+         packet_data->rollover_value = 0;
+      }
+      else
+      {
+         safety_info->eip_conn_info->safety.seen_non_zero_timestamp = true;
+
+         if (timestamp < safety_info->eip_conn_info->safety.running_timestamp_value)
+         {
+            safety_info->eip_conn_info->safety.running_rollover_value++;
+         }
+
+         /* Save the rollover value for CRC calculations */
+         packet_data->rollover_value = safety_info->eip_conn_info->safety.running_rollover_value;
+         safety_info->eip_conn_info->safety.running_timestamp_value = timestamp;
+      }
+
+      p_add_proto_data(wmem_file_scope(), pinfo, proto_cipsafety, 0, packet_data);
+   }
+   else
+   {
+      packet_data = (cip_safety_packet_data_t*)p_get_proto_data(wmem_file_scope(), pinfo, proto_cipsafety, 0);
+   }
+
+   return packet_data;
+}
+
+enum cip_safety_data_type {CIP_SAFETY_DATA_TYPE_UNKNOWN, CIP_SAFETY_PRODUCE, CIP_SAFETY_CONSUME};
+static enum cip_safety_data_type get_cip_safety_data_type(enum enip_connid_type conn_type, const cip_safety_epath_info_t* safety)
+{
+   if (conn_type == ECIDT_O2T && safety->originator_type == CIP_SAFETY_ORIGINATOR_PRODUCER)
+   {
+      return CIP_SAFETY_PRODUCE;
+   }
+   else if (conn_type == ECIDT_O2T && safety->originator_type == CIP_SAFETY_ORIGINATOR_CONSUMER)
+   {
+      return CIP_SAFETY_CONSUME;
+   }
+   else if (conn_type == ECIDT_T2O && safety->originator_type == CIP_SAFETY_ORIGINATOR_PRODUCER)
+   {
+      return CIP_SAFETY_CONSUME;
+   }
+   else if (conn_type == ECIDT_T2O && safety->originator_type == CIP_SAFETY_ORIGINATOR_CONSUMER)
+   {
+      return CIP_SAFETY_PRODUCE;
+   }
+   else
+   {
+      return CIP_SAFETY_DATA_TYPE_UNKNOWN;
+   }
+}
+
+void add_safety_data_type_to_info_column(packet_info *pinfo, enum enip_connid_type conn_type, const cip_safety_epath_info_t* safety)
+{
+   enum cip_safety_data_type data_type = get_cip_safety_data_type(conn_type, safety);
+
+   if (data_type == CIP_SAFETY_CONSUME)
+   {
+      col_append_str(pinfo->cinfo, COL_INFO, " [C->P]");
+   }
+   else  // CIP_SAFETY_PRODUCE
+   {
+      col_append_str(pinfo->cinfo, COL_INFO, " [P->C]");
+   }
+}
+
 static void
 dissect_cip_safety_data( proto_tree *tree, proto_item *item, tvbuff_t *tvb, int item_length, packet_info *pinfo, cip_safety_info_t* safety_info)
 {
-   int base_length, io_data_size;
-   gboolean multicast = in4_addr_is_multicast(pntoh32(pinfo->dst.data));
-   gboolean server_dir = FALSE;
+   bool multicast = (pinfo->dst.type == AT_IPv4) && in4_addr_is_multicast(pntohu32(pinfo->dst.data));
+   bool server_dir = false;
    enum enip_connid_type conn_type = ECIDT_UNKNOWN;
    enum cip_safety_format_type format = CIP_SAFETY_BASE_FORMAT;
-   guint16 timestamp;
-   guint8 mode_byte;
-   cip_safety_packet_data_t* packet_data = NULL;
-   guint32 test_crc_c5, value_c5 = 0, tmp_c5;
-   proto_item *complement_item, *crc_s5_item, *crc_s5_status_item;
-   gboolean short_format = TRUE;
-   gboolean compute_crc = ((safety_info != NULL) && (safety_info->compute_crc == TRUE));
+   bool compute_crc = ((safety_info != NULL) && (safety_info->compute_crc == true));
    cip_connection_triad_t connection_triad = {0};
 
    /* Make entries in Protocol column and Info column on summary display */
@@ -1492,23 +1935,23 @@ dissect_cip_safety_data( proto_tree *tree, proto_item *item, tvbuff_t *tvb, int 
    {
       conn_type = safety_info->conn_type;
       format = safety_info->eip_conn_info->safety.format;
-      server_dir = (safety_info->eip_conn_info->TransportClass_trigger & CI_PRODUCTION_DIR_MASK) ? TRUE : FALSE;
+      server_dir = (safety_info->eip_conn_info->TransportClass_trigger & CI_PRODUCTION_DIR_MASK) ? true : false;
    }
 
    /* compute the base packet length to determine what is actual I/O data */
-   base_length = multicast ? 12 : 6;
+   int base_length = multicast ? 12 : 6;
 
    if (item_length < base_length) {
       expert_add_info(pinfo, item, &ei_mal_io);
       return;
    }
 
-   if (((conn_type == ECIDT_O2T) && (server_dir == FALSE)) ||
-       ((conn_type == ECIDT_T2O) && (server_dir == TRUE)))
+   if (((conn_type == ECIDT_O2T) && (server_dir == false)) ||
+       ((conn_type == ECIDT_T2O) && (server_dir == true)))
    {
       if (compute_crc)
       {
-         if ((conn_type == ECIDT_O2T) && (server_dir == FALSE))
+         if ((conn_type == ECIDT_O2T) && (server_dir == false))
          {
             connection_triad = safety_info->eip_conn_info->triad;
          }
@@ -1519,76 +1962,25 @@ dissect_cip_safety_data( proto_tree *tree, proto_item *item, tvbuff_t *tvb, int 
       }
 
       /* consumer data */
-      dissect_ack_byte(tree, tvb, 0);
-      proto_tree_add_item(tree, hf_cipsafety_consumer_time_value, tvb, 1, 2, ENC_LITTLE_ENDIAN);
-      timestamp = tvb_get_letohs(tvb, 1);
+      proto_item_append_text(item, " [Consume]");
+      col_append_str(pinfo->cinfo, COL_INFO, " [C->P]");
 
       switch (format)
       {
       case CIP_SAFETY_BASE_FORMAT:
-         proto_tree_add_item(tree, hf_cipsafety_ack_byte2, tvb, 3, 1, ENC_LITTLE_ENDIAN);
-         if (compute_crc)
-         {
-            proto_tree_add_checksum(tree, tvb, 4,
-                        hf_cipsafety_crc_s3, hf_cipsafety_crc_s3_status, &ei_cipsafety_crc_s3, pinfo,
-                        compute_crc_s3_time(compute_crc_s3_pid(&connection_triad),
-                                                                tvb_get_guint8(tvb, 0), /* ack byte */
-                                                                timestamp),
-                        ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_VERIFY);
-         }
-         else
-         {
-            proto_tree_add_checksum(tree, tvb, 4,
-                        hf_cipsafety_crc_s3, hf_cipsafety_crc_s3_status, &ei_cipsafety_crc_s3,
-                        pinfo, 0, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_NO_FLAGS);
-         }
+         dissect_base_format_time_coordination_message(pinfo, tree, tvb, compute_crc, &connection_triad);
          break;
       case CIP_SAFETY_EXTENDED_FORMAT:
-         proto_tree_add_item(tree, hf_cipsafety_crc_s5_0, tvb, 3, 1, ENC_LITTLE_ENDIAN);
-         proto_tree_add_item(tree, hf_cipsafety_crc_s5_1, tvb, 4, 1, ENC_LITTLE_ENDIAN);
-         crc_s5_item = proto_tree_add_item(tree, hf_cipsafety_crc_s5_2, tvb, 5, 1, ENC_LITTLE_ENDIAN);
-
-         /* CRC-S5 doesn't use proto_tree_add_checksum because the checksum is broken up into multiple fields */
-         if (compute_crc)
-         {
-            test_crc_c5 = compute_crc_s5_time(compute_crc_s5_pid(&connection_triad),
-                                    tvb_get_guint8(tvb, 0), /* ack byte */
-                                    timestamp);
-
-            tmp_c5 = tvb_get_guint8(tvb, 3);
-            value_c5 = tmp_c5;
-            tmp_c5 = tvb_get_guint8(tvb, 4);
-            value_c5 += ((tmp_c5 << 8) & 0xFF00);
-            tmp_c5 = tvb_get_guint8(tvb, 5);
-            value_c5 += ((tmp_c5 << 16) & 0xFF0000);
-
-            if (test_crc_c5 == value_c5)
-            {
-               proto_item_append_text(crc_s5_item, " [correct]");
-               crc_s5_status_item = proto_tree_add_uint(tree, hf_cipsafety_crc_s5_status, tvb, 5, 0, PROTO_CHECKSUM_E_GOOD);
-            }
-            else
-            {
-               proto_item_append_text(crc_s5_item, " incorrect, should be 0x%08x", test_crc_c5);
-               crc_s5_status_item = proto_tree_add_uint(tree, hf_cipsafety_crc_s5_status, tvb, 5, 0, PROTO_CHECKSUM_E_BAD);
-               expert_add_info_format(pinfo, crc_s5_item, &ei_cipsafety_crc_s5, "%s [should be 0x%08x]", expert_get_summary(&ei_cipsafety_crc_s5), test_crc_c5);
-            }
-         }
-         else
-         {
-            crc_s5_status_item = proto_tree_add_uint(tree, hf_cipsafety_crc_s5_status, tvb, 5, 0, PROTO_CHECKSUM_E_UNVERIFIED);
-         }
-         proto_item_set_generated(crc_s5_status_item);
-
+         dissect_extended_format_time_coordination_message(pinfo, tree, tvb, compute_crc, &connection_triad);
          break;
       }
    }
-   else if (((conn_type == ECIDT_O2T) && (server_dir == TRUE)) ||
-            ((conn_type == ECIDT_T2O) && (server_dir == FALSE)))
+   else if (((conn_type == ECIDT_O2T) && (server_dir == true)) ||
+            ((conn_type == ECIDT_T2O) && (server_dir == false)))
    {
       if (compute_crc)
       {
-         if ((conn_type == ECIDT_O2T) && (server_dir == TRUE))
+         if ((conn_type == ECIDT_O2T) && (server_dir == true))
          {
             connection_triad = safety_info->eip_conn_info->triad;
          }
@@ -1598,77 +1990,33 @@ dissect_cip_safety_data( proto_tree *tree, proto_item *item, tvbuff_t *tvb, int 
          }
       }
 
+      bool short_format = true;
       if (item_length-base_length > 2)
-         short_format = FALSE;
+         short_format = false;
 
       /* producer data */
+      proto_item_append_text(item, " [Produce]");
+      col_append_str(pinfo->cinfo, COL_INFO, " [P->C]");
+
       switch (format)
       {
       case CIP_SAFETY_BASE_FORMAT:
          if (short_format)
          {
-            io_data_size = item_length-base_length;
+            int io_data_size = item_length-base_length;
+            uint8_t mode_byte = tvb_get_uint8(tvb, io_data_size);
 
-            /* Short Format (1-2 bytes I/O data) */
-            proto_tree_add_item(tree, hf_cipsafety_data, tvb, 0, io_data_size, ENC_NA);
-            dissect_mode_byte(tree, tvb, io_data_size, pinfo);
-            mode_byte = tvb_get_guint8(tvb, io_data_size);
-
-            if (compute_crc)
-            {
-               proto_tree_add_checksum(tree, tvb, io_data_size+1,
-                        hf_cipsafety_crc_s1, hf_cipsafety_crc_s1_status, &ei_cipsafety_crc_s1, pinfo,
-                        compute_crc_s1_data(compute_crc_s1_pid(&connection_triad),
-                                (mode_byte & MODE_BYTE_CRC_S1_MASK),
-                                tvb_get_ptr(tvb, 0, io_data_size), io_data_size),
-                        ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_VERIFY);
-
-               proto_tree_add_checksum(tree, tvb, io_data_size+2,
-                        hf_cipsafety_crc_s2, hf_cipsafety_crc_s2_status, &ei_cipsafety_crc_s2, pinfo,
-                        compute_crc_s2_data(compute_crc_s1_pid(&connection_triad),
-                                ((mode_byte ^ 0xFF) & MODE_BYTE_CRC_S1_MASK),
-                                /* I/O data is duplicated because it will be complemented inline */
-                                (guint8*)tvb_memdup(wmem_packet_scope(), tvb, 0, io_data_size), io_data_size),
-                        ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_VERIFY);
-            }
-            else
-            {
-               proto_tree_add_checksum(tree, tvb, io_data_size+1,
-                        hf_cipsafety_crc_s1, hf_cipsafety_crc_s1_status, &ei_cipsafety_crc_s1,
-                        pinfo, 0, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_NO_FLAGS);
-               proto_tree_add_checksum(tree, tvb, io_data_size+2,
-                        hf_cipsafety_crc_s2, hf_cipsafety_crc_s2_status, &ei_cipsafety_crc_s2,
-                        pinfo, 0, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_NO_FLAGS);
-            }
-            proto_tree_add_item(tree, hf_cipsafety_timestamp, tvb, io_data_size+3, 2, ENC_LITTLE_ENDIAN);
-            timestamp = tvb_get_letohs(tvb, io_data_size+3);
-            if (compute_crc)
-            {
-               proto_tree_add_checksum(tree, tvb, io_data_size+5,
-                        hf_cipsafety_crc_s1, hf_cipsafety_crc_s1_status, &ei_cipsafety_crc_s1, pinfo,
-                        compute_crc_s1_timestamp(compute_crc_s1_pid(&connection_triad),
-                                (mode_byte & MODE_BYTE_CRC_S1_TIME_STAMP_MASK),
-                                timestamp),
-                        ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_VERIFY);
-            }
-            else
-            {
-               proto_tree_add_checksum(tree, tvb, io_data_size+5,
-                        hf_cipsafety_crc_s1, hf_cipsafety_crc_s1_status, &ei_cipsafety_crc_s1,
-                        pinfo, 0, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_NO_FLAGS);
-            }
+            dissect_base_format_1_or_2_byte_data(pinfo, tree, tvb, io_data_size, compute_crc, &connection_triad);
+            dissect_base_format_time_stamp_section(pinfo, tree, tvb, io_data_size + 3, compute_crc, mode_byte, &connection_triad);
 
             if (multicast)
             {
-               dissect_mcast_byte(tree, tvb, item_length-6);
-               proto_tree_add_item(tree, hf_cipsafety_time_correction, tvb, item_length-5, 2, ENC_LITTLE_ENDIAN);
-               proto_tree_add_item(tree, hf_cipsafety_mcast_byte2,     tvb, item_length-3, 1, ENC_LITTLE_ENDIAN);
-               proto_tree_add_item(tree, hf_cipsafety_crc_s3,          tvb, item_length-2, 2, ENC_LITTLE_ENDIAN);
+               dissect_base_format_time_correction_message(tree, tvb, item_length - 6);
             }
          }
          else
          {
-            /* Long Format (3-250 bytes I/O data) */
+            /* 3 to 250 Byte Data section, Base Format */
             if (item_length%2 == 1)
             {
                /* Malformed packet */
@@ -1676,74 +2024,23 @@ dissect_cip_safety_data( proto_tree *tree, proto_item *item, tvbuff_t *tvb, int 
                return;
             }
 
-            io_data_size = multicast ? ((item_length-14)/2) : ((item_length-8)/2);
+            int io_data_size = multicast ? ((item_length-14)/2) : ((item_length-8)/2);
+            uint8_t mode_byte = tvb_get_uint8(tvb, io_data_size);
 
-            proto_tree_add_item(tree, hf_cipsafety_data, tvb, 0, io_data_size, ENC_NA);
-            dissect_mode_byte(tree, tvb, io_data_size, pinfo);
-            mode_byte = tvb_get_guint8(tvb, io_data_size);
-
-            if (compute_crc)
-            {
-               proto_tree_add_checksum(tree, tvb, io_data_size+1,
-                        hf_cipsafety_crc_s3, hf_cipsafety_crc_s3_status, &ei_cipsafety_crc_s3, pinfo,
-                        compute_crc_s3_base_data(compute_crc_s3_pid(&connection_triad),
-                                mode_byte & MODE_BYTE_CRC_S3_MASK, tvb_get_ptr(tvb, 0, io_data_size), io_data_size),
-                        ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_VERIFY);
-            }
-            else
-            {
-               proto_tree_add_checksum(tree, tvb, io_data_size+1,
-                        hf_cipsafety_crc_s3, hf_cipsafety_crc_s3_status, &ei_cipsafety_crc_s3,
-                        pinfo, 0, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_NO_FLAGS);
-            }
-
-            complement_item = proto_tree_add_item(tree, hf_cipsafety_complement_data, tvb, io_data_size+3, io_data_size, ENC_NA);
-            if (!verify_compliment_data(tvb, 0, io_data_size+3, io_data_size))
-                expert_add_info(pinfo, complement_item, &ei_cipsafety_not_complement_data);
-
-            if (compute_crc)
-            {
-               proto_tree_add_checksum(tree, tvb, (io_data_size*2)+3,
-                        hf_cipsafety_complement_crc_s3, hf_cipsafety_complement_crc_s3_status, &ei_cipsafety_complement_crc_s3, pinfo,
-                        compute_crc_s3_base_data(compute_crc_s3_pid(&connection_triad),
-                                ((mode_byte ^ 0xFF) & MODE_BYTE_CRC_S3_MASK),
-                                tvb_get_ptr(tvb, io_data_size+3, io_data_size), io_data_size),
-                        ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_VERIFY);
-            }
-            else
-            {
-               proto_tree_add_checksum(tree, tvb, (io_data_size*2)+3,
-                        hf_cipsafety_complement_crc_s3, hf_cipsafety_complement_crc_s3_status, &ei_cipsafety_complement_crc_s3,
-                        pinfo, 0, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_NO_FLAGS);
-            }
-            proto_tree_add_item(tree, hf_cipsafety_timestamp, tvb, (io_data_size*2)+5, 2, ENC_LITTLE_ENDIAN);
-            timestamp = tvb_get_letohs(tvb, (io_data_size*2)+5);
-            if (compute_crc)
-            {
-               proto_tree_add_checksum(tree, tvb, (io_data_size*2)+7,
-                        hf_cipsafety_crc_s1, hf_cipsafety_crc_s1_status, &ei_cipsafety_crc_s1, pinfo,
-                        compute_crc_s1_timestamp(compute_crc_s1_pid(&connection_triad),
-                                (mode_byte & MODE_BYTE_CRC_S1_TIME_STAMP_MASK),
-                                timestamp),
-                        ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_VERIFY);
-            }
-            else
-            {
-               proto_tree_add_checksum(tree, tvb, (io_data_size*2)+7,
-                        hf_cipsafety_crc_s1, hf_cipsafety_crc_s1_status, &ei_cipsafety_crc_s1,
-                        pinfo, 0, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_NO_FLAGS);
-            }
+            dissect_base_format_3_to_250_byte_data(pinfo, tree, tvb, io_data_size, compute_crc, &connection_triad);
+            dissect_base_format_time_stamp_section(pinfo, tree, tvb, (io_data_size * 2) + 5, compute_crc, mode_byte, &connection_triad);
 
             if (multicast)
             {
-               dissect_mcast_byte(tree, tvb, (io_data_size*2)+5);
-               proto_tree_add_item(tree, hf_cipsafety_time_correction, tvb, (io_data_size*2)+6, 2, ENC_LITTLE_ENDIAN);
-               proto_tree_add_item(tree, hf_cipsafety_mcast_byte2, tvb, (io_data_size*2)+8, 1, ENC_LITTLE_ENDIAN);
-               proto_tree_add_item(tree, hf_cipsafety_crc_s3, tvb, (io_data_size*2)+9, 2, ENC_LITTLE_ENDIAN);
+               dissect_base_format_time_correction_message(tree, tvb, item_length - 6);
             }
          }
          break;
       case CIP_SAFETY_EXTENDED_FORMAT:
+      {
+         int io_data_size;
+         uint16_t timestamp;
+
          if (short_format)
          {
             io_data_size = item_length-base_length;
@@ -1754,87 +2051,25 @@ dissect_cip_safety_data( proto_tree *tree, proto_item *item, tvbuff_t *tvb, int 
             io_data_size = multicast ? ((item_length-14)/2) : ((item_length-8)/2);
             timestamp = tvb_get_letohs(tvb, (io_data_size*2)+5);
          }
-         mode_byte = tvb_get_guint8(tvb, io_data_size);
 
+         cip_safety_packet_data_t* packet_data = NULL;
          if (compute_crc)
          {
-            /* Determine if packet timestamp results in rollover count increment */
-            if (!pinfo->fd->visited)
-            {
-               if ((timestamp != 0) && (timestamp < safety_info->eip_conn_info->safety.running_timestamp_value))
-               {
-                  safety_info->eip_conn_info->safety.running_rollover_value++;
-               }
-
-               safety_info->eip_conn_info->safety.running_timestamp_value = timestamp;
-
-               /* Save the rollover value for CRC calculations */
-               packet_data = wmem_new0(wmem_file_scope(), cip_safety_packet_data_t);
-               packet_data->rollover_value = safety_info->eip_conn_info->safety.running_rollover_value;
-
-               p_add_proto_data(wmem_file_scope(), pinfo, proto_cipsafety, 0, packet_data);
-            }
-            else
-            {
-               packet_data = (cip_safety_packet_data_t*)p_get_proto_data(wmem_file_scope(), pinfo, proto_cipsafety, 0);
-            }
+            packet_data = get_timestamp_packet_data(pinfo, safety_info, timestamp);
          }
 
          if (short_format)
          {
-            /* Short Format (1-2 bytes I/O data) */
-            proto_tree_add_item(tree, hf_cipsafety_data, tvb, 0, io_data_size, ENC_NA);
-            dissect_mode_byte(tree, tvb, io_data_size, pinfo);
-
-            proto_tree_add_item(tree, hf_cipsafety_crc_s5_0, tvb, io_data_size+1, 1, ENC_LITTLE_ENDIAN);
-            proto_tree_add_item(tree, hf_cipsafety_crc_s5_1, tvb, io_data_size+2, 1, ENC_LITTLE_ENDIAN);
-            proto_tree_add_item(tree, hf_cipsafety_timestamp, tvb, io_data_size+3, 2, ENC_LITTLE_ENDIAN);
-            crc_s5_item = proto_tree_add_item(tree, hf_cipsafety_crc_s5_2, tvb, io_data_size+5, 1, ENC_LITTLE_ENDIAN);
-
-            /* CRC-S5 doesn't use proto_tree_add_checksum because the checksum is broken up in non-consecutive bytes */
-            if (compute_crc && (packet_data != NULL))
-            {
-               test_crc_c5 = compute_crc_s5_short_data(compute_crc_s5_pid(&connection_triad),
-                                        ((timestamp != 0) ? packet_data->rollover_value : 0), mode_byte & MODE_BYTE_CRC_S5_BASE_MASK, timestamp,
-                                        tvb_get_ptr(tvb, 0, io_data_size), io_data_size);
-
-               tmp_c5 = tvb_get_guint8(tvb, io_data_size+1);
-               value_c5 = tmp_c5;
-               tmp_c5 = tvb_get_guint8(tvb, io_data_size+2);
-               value_c5 += ((tmp_c5 << 8) & 0xFF00);
-               tmp_c5 = tvb_get_guint8(tvb, io_data_size+5);
-               value_c5 += ((tmp_c5 << 16) & 0xFF0000);
-
-               if (test_crc_c5 == value_c5)
-               {
-                  proto_item_append_text(crc_s5_item, " [correct]");
-                  crc_s5_status_item = proto_tree_add_uint(tree, hf_cipsafety_crc_s5_status, tvb, io_data_size+5, 0, PROTO_CHECKSUM_E_GOOD);
-               }
-               else
-               {
-                   proto_item_append_text(crc_s5_item, " incorrect, should be 0x%08x", test_crc_c5);
-                   crc_s5_status_item = proto_tree_add_uint(tree, hf_cipsafety_crc_s5_status, tvb, io_data_size+5, 0, PROTO_CHECKSUM_E_BAD);
-                   expert_add_info_format(pinfo, crc_s5_item, &ei_cipsafety_crc_s5, "%s [should be 0x%08x]", expert_get_summary(&ei_cipsafety_crc_s5), test_crc_c5);
-               }
-            }
-            else
-            {
-               crc_s5_status_item = proto_tree_add_uint(tree, hf_cipsafety_crc_s5_status, tvb, io_data_size+5, 0, PROTO_CHECKSUM_E_UNVERIFIED);
-            }
-            proto_item_set_generated(crc_s5_status_item);
+            dissect_extended_format_1_or_2_byte_data(pinfo, tree, tvb, io_data_size, compute_crc, &connection_triad, packet_data);
 
             if (multicast)
             {
-               dissect_mcast_byte(tree, tvb, item_length-6);
-               proto_tree_add_item(tree, hf_cipsafety_time_correction, tvb, item_length-5, 2, ENC_LITTLE_ENDIAN);
-               proto_tree_add_item(tree, hf_cipsafety_crc_s5_0, tvb, item_length-3, 1, ENC_LITTLE_ENDIAN);
-               proto_tree_add_item(tree, hf_cipsafety_crc_s5_1, tvb, item_length-2, 1, ENC_LITTLE_ENDIAN);
-               proto_tree_add_item(tree, hf_cipsafety_crc_s5_2, tvb, item_length-1, 1, ENC_LITTLE_ENDIAN);
+               dissect_extended_format_time_correction_message(tree, tvb, item_length - 6);
             }
          }
          else
          {
-            /* Long Format (3-250 bytes I/O data) */
+            /* 3 to 250 Byte Data section, Extended Format */
             if (item_length%2 == 1)
             {
                /* Malformed packet */
@@ -1842,100 +2077,16 @@ dissect_cip_safety_data( proto_tree *tree, proto_item *item, tvbuff_t *tvb, int 
                return;
             }
 
-            proto_tree_add_item(tree, hf_cipsafety_data, tvb, 0, io_data_size, ENC_NA);
-            dissect_mode_byte(tree, tvb, io_data_size, pinfo);
-
-            if (compute_crc)
-            {
-               /* Determine if packet timestamp results in rollover count increment */
-               if (!pinfo->fd->visited)
-               {
-                  if ((timestamp != 0) && (timestamp < safety_info->eip_conn_info->safety.running_timestamp_value))
-                  {
-                     safety_info->eip_conn_info->safety.running_rollover_value++;
-                  }
-
-                  safety_info->eip_conn_info->safety.running_timestamp_value = timestamp;
-
-                  /* Save the rollover value for CRC calculations */
-                  packet_data = wmem_new0(wmem_file_scope(), cip_safety_packet_data_t);
-                  packet_data->rollover_value = safety_info->eip_conn_info->safety.running_rollover_value;
-
-                  p_add_proto_data(wmem_file_scope(), pinfo, proto_cipsafety, 0, packet_data);
-               }
-               else
-               {
-                  packet_data = (cip_safety_packet_data_t*)p_get_proto_data(wmem_file_scope(), pinfo, proto_cipsafety, 0);
-               }
-
-               if (packet_data != NULL)
-               {
-                  proto_tree_add_checksum(tree, tvb, io_data_size+1,
-                           hf_cipsafety_crc_s3, hf_cipsafety_crc_s3_status, &ei_cipsafety_crc_s3, pinfo,
-                           compute_crc_s3_extended_data(compute_crc_s3_pid(&connection_triad),
-                                ((timestamp != 0) ? packet_data->rollover_value : 0), mode_byte & MODE_BYTE_CRC_S3_MASK, tvb_get_ptr(tvb, 0, io_data_size), io_data_size),
-                           ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_VERIFY);
-               }
-            }
-            else
-            {
-               proto_tree_add_checksum(tree, tvb, io_data_size+1,
-                        hf_cipsafety_crc_s3, hf_cipsafety_crc_s3_status, &ei_cipsafety_crc_s3,
-                        pinfo, 0, ENC_LITTLE_ENDIAN, PROTO_CHECKSUM_NO_FLAGS);
-
-            }
-            complement_item = proto_tree_add_item(tree, hf_cipsafety_complement_data, tvb, io_data_size+3, io_data_size, ENC_NA);
-            if (!verify_compliment_data(tvb, 0, io_data_size+3, io_data_size))
-                expert_add_info(pinfo, complement_item, &ei_cipsafety_not_complement_data);
-            proto_tree_add_item(tree, hf_cipsafety_crc_s5_0, tvb, (io_data_size*2)+3, 1, ENC_LITTLE_ENDIAN);
-            proto_tree_add_item(tree, hf_cipsafety_crc_s5_1, tvb, (io_data_size*2)+4, 1, ENC_LITTLE_ENDIAN);
-            proto_tree_add_item(tree, hf_cipsafety_timestamp, tvb, (io_data_size*2)+5, 2, ENC_LITTLE_ENDIAN);
-            crc_s5_item = proto_tree_add_item(tree, hf_cipsafety_crc_s5_2, tvb, (io_data_size*2)+7, 1, ENC_LITTLE_ENDIAN);
-
-            /* CRC-S5 doesn't use proto_tree_add_checksum because the checksum is broken up in non-consecutive bytes */
-            if (compute_crc && (packet_data != NULL))
-            {
-               test_crc_c5 = compute_crc_s5_long_data(compute_crc_s5_pid(&connection_triad),
-                                        ((timestamp != 0) ? packet_data->rollover_value : 0), mode_byte & MODE_BYTE_CRC_S5_EXTENDED_MASK, timestamp,
-                                        /* I/O data is duplicated because it will be complemented inline */
-                                        (guint8*)tvb_memdup(wmem_packet_scope(), tvb, 0, io_data_size), io_data_size);
-
-               tmp_c5 = tvb_get_guint8(tvb, (io_data_size*2)+3);
-               value_c5 = tmp_c5;
-               tmp_c5 = tvb_get_guint8(tvb, (io_data_size*2)+4);
-               value_c5 += ((tmp_c5 << 8) & 0xFF00);
-               tmp_c5 = tvb_get_guint8(tvb, (io_data_size*2)+7);
-               value_c5 += ((tmp_c5 << 16) & 0xFF0000);
-
-               if (test_crc_c5 == value_c5)
-               {
-                  proto_item_append_text(crc_s5_item, " [correct]");
-                  crc_s5_status_item = proto_tree_add_uint(tree, hf_cipsafety_crc_s5_status, tvb, (io_data_size*2)+7, 0, PROTO_CHECKSUM_E_GOOD);
-               }
-               else
-               {
-                   proto_item_append_text(crc_s5_item, " incorrect, should be 0x%08x", test_crc_c5);
-                   crc_s5_status_item = proto_tree_add_uint(tree, hf_cipsafety_crc_s5_status, tvb, (io_data_size*2)+7, 0, PROTO_CHECKSUM_E_BAD);
-                   expert_add_info_format(pinfo, crc_s5_item, &ei_cipsafety_crc_s5, "%s [should be 0x%08x]", expert_get_summary(&ei_cipsafety_crc_s5), test_crc_c5);
-               }
-            }
-            else
-            {
-               crc_s5_status_item = proto_tree_add_uint(tree, hf_cipsafety_crc_s5_status, tvb, (io_data_size*2)+7, 0, PROTO_CHECKSUM_E_UNVERIFIED);
-            }
-            proto_item_set_generated(crc_s5_status_item);
+            dissect_extended_format_3_to_250_byte_data(pinfo, tree, tvb, io_data_size, compute_crc, &connection_triad, packet_data);
 
             if (multicast)
             {
-               dissect_mcast_byte(tree, tvb, (io_data_size*2)+8);
-               proto_tree_add_item(tree, hf_cipsafety_time_correction, tvb, (io_data_size*2)+9, 2, ENC_LITTLE_ENDIAN);
-               proto_tree_add_item(tree, hf_cipsafety_crc_s5_0, tvb, (io_data_size*2)+11, 1, ENC_LITTLE_ENDIAN);
-               proto_tree_add_item(tree, hf_cipsafety_crc_s5_1, tvb, (io_data_size*2)+12, 1, ENC_LITTLE_ENDIAN);
-               proto_tree_add_item(tree, hf_cipsafety_crc_s5_2, tvb, (io_data_size*2)+13, 1, ENC_LITTLE_ENDIAN);
+               dissect_extended_format_time_correction_message(tree, tvb, (io_data_size * 2) + 8);
             }
          }
          break;
-      }
+      }  // END case CIP_SAFETY_EXTENDED_FORMAT
+      }  // END switch
    }
    else
    {
@@ -1962,9 +2113,10 @@ dissect_cipsafety(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* dat
 static int dissect_cipsafety_base_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
    cip_safety_info_t safety_info;
-   enip_conn_val_t eip_conn_info = {0};
+   cip_conn_info_t eip_conn_info;
+   memset(&eip_conn_info, 0, sizeof(eip_conn_info));
    safety_info.eip_conn_info = &eip_conn_info;
-   safety_info.compute_crc = FALSE;
+   safety_info.compute_crc = false;
 
    // Set up parameters that will trigger dissect_cip_safety_data to parse the correct format.
    safety_info.conn_type = ECIDT_T2O;
@@ -1977,9 +2129,10 @@ static int dissect_cipsafety_base_data(tvbuff_t *tvb, packet_info *pinfo, proto_
 static int dissect_cipsafety_extended_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
    cip_safety_info_t safety_info;
-   enip_conn_val_t eip_conn_info = {0};
+   cip_conn_info_t eip_conn_info;
+   memset(&eip_conn_info, 0, sizeof(eip_conn_info));
    safety_info.eip_conn_info = &eip_conn_info;
-   safety_info.compute_crc = FALSE;
+   safety_info.compute_crc = false;
 
    // Set up parameters that will trigger dissect_cip_safety_data to parse the correct format.
    safety_info.conn_type = ECIDT_T2O;
@@ -1992,9 +2145,10 @@ static int dissect_cipsafety_extended_data(tvbuff_t *tvb, packet_info *pinfo, pr
 static int dissect_cipsafety_base_time_coord(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
    cip_safety_info_t safety_info;
-   enip_conn_val_t eip_conn_info = {0};
+   cip_conn_info_t eip_conn_info;
+   memset(&eip_conn_info, 0, sizeof(eip_conn_info));
    safety_info.eip_conn_info = &eip_conn_info;
-   safety_info.compute_crc = FALSE;
+   safety_info.compute_crc = false;
 
    // Set up parameters that will trigger dissect_cip_safety_data to parse the correct format.
    safety_info.conn_type = ECIDT_O2T;
@@ -2007,9 +2161,10 @@ static int dissect_cipsafety_base_time_coord(tvbuff_t *tvb, packet_info *pinfo, 
 static int dissect_cipsafety_extended_time_coord(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
    cip_safety_info_t safety_info;
-   enip_conn_val_t eip_conn_info = {0};
+   cip_conn_info_t eip_conn_info;
+   memset(&eip_conn_info, 0, sizeof(eip_conn_info));
    safety_info.eip_conn_info = &eip_conn_info;
-   safety_info.compute_crc = FALSE;
+   safety_info.compute_crc = false;
 
    // Set up parameters that will trigger dissect_cip_safety_data to parse the correct format.
    safety_info.conn_type = ECIDT_O2T;
@@ -2040,66 +2195,66 @@ static int dissect_sercosiii_safety_network_number(packet_info *pinfo _U_, proto
     return 6;
 }
 
-attribute_info_t cip_safety_attribute_vals[] = {
+const attribute_info_t cip_safety_attribute_vals[] = {
 
    /* Safety Supervisor */
-   {0x39, TRUE, 99, -1, "Subclass", cip_uint, &hf_cip_ssupervisor_class_subclass, NULL},
-   {0x39, FALSE, 1, -1, "Number of Attributes", cip_usint, &hf_cip_ssupervisor_num_attr, NULL},
-   {0x39, FALSE, 2, -1, "Attribute List", cip_usint_array, &hf_cip_ssupervisor_attr_list, NULL},
-   {0x39, FALSE, 5, -1, "Manufacturer Name", cip_short_string, &hf_cip_ssupervisor_manufacture_name, NULL},
-   {0x39, FALSE, 6, -1, "Manufacturer Model Number", cip_short_string, &hf_cip_ssupervisor_manufacture_model_number, NULL},
-   {0x39, FALSE, 7, -1, "Software Revision Level", cip_short_string, &hf_cip_ssupervisor_sw_rev_level, NULL},
-   {0x39, FALSE, 8, -1, "Hardware Revision Level", cip_short_string, &hf_cip_ssupervisor_hw_rev_level, NULL},
-   {0x39, FALSE, 9, -1, "Manufacturer Serial Number", cip_short_string, &hf_cip_ssupervisor_manufacture_serial_number, NULL},
-   {0x39, FALSE, 10, -1, "Device Configuration", cip_short_string, &hf_cip_ssupervisor_device_config, NULL},
-   {0x39, FALSE, 11, -1, "Device Status", cip_usint, &hf_cip_ssupervisor_device_status, NULL},
-   {0x39, FALSE, 12, -1, "Exception Status", cip_byte, &hf_cip_ssupervisor_exception_status, NULL},
-   {0x39, FALSE, 13, -1, "Exception Detail Alarm", cip_dissector_func, NULL, dissect_s_supervisor_exception_detail_common},
-   {0x39, FALSE, 14, -1, "Exception Detail Warning", cip_dissector_func, NULL, dissect_s_supervisor_exception_detail_common},
-   {0x39, FALSE, 15, -1, "Alarm Enable", cip_bool, &hf_cip_ssupervisor_alarm_enable, NULL},
-   {0x39, FALSE, 16, -1, "Warning Enable", cip_bool, &hf_cip_ssupervisor_warning_enable, NULL},
-   {0x39, FALSE, 17, -1, "Time", cip_date_and_time, &hf_cip_ssupervisor_time, NULL},
-   {0x39, FALSE, 18, -1, "Clock Power Cycle Behavior", cip_usint, &hf_cip_ssupervisor_clock_power_cycle_behavior, NULL},
-   {0x39, FALSE, 19, -1, "Last Maintenance Date", cip_date, &hf_cip_ssupervisor_last_maintenance_date, NULL},
-   {0x39, FALSE, 20, -1, "Next Scheduled Maintenance Date", cip_date, &hf_cip_ssupervisor_next_scheduled_maintenance_date, NULL},
-   {0x39, FALSE, 21, -1, "Scheduled Maintenance Expiration Timer", cip_int, &hf_cip_ssupervisor_scheduled_maintenance_expiration_timer, NULL},
-   {0x39, FALSE, 22, -1, "Scheduled Maintenance Expiration Warning Enable", cip_bool, &hf_cip_ssupervisor_scheduled_maintenance_expiration_warning_enable, NULL},
-   {0x39, FALSE, 23, -1, "Run Hours", cip_udint, &hf_cip_ssupervisor_run_hours, NULL},
-   {0x39, FALSE, 24, -1, "Configuration Lock", cip_bool, &hf_cip_ssupervisor_configuration_lock, NULL},
-   {0x39, FALSE, 25, -1, "Configuration UNID", cip_dissector_func, NULL, dissect_s_supervisor_configuration_unid},
-   {0x39, FALSE, 26, -1, "Safety Configuration Identifier", cip_dissector_func, NULL, dissect_s_supervisor_safety_configuration_id},
-   {0x39, FALSE, 27, -1, "Target UNID", cip_dissector_func, NULL, dissect_s_supervisor_target_unid},
-   {0x39, FALSE, 28, -1, "Output Connection Point Owners", cip_dissector_func, NULL, dissect_s_supervisor_output_connection_point_owners},
-   {0x39, FALSE, 29, -1, "Proposed TUNID", cip_dissector_func, NULL, dissect_s_supervisor_proposed_tunid},
-   {0x39, FALSE, 99, -1, "Subclass", cip_uint, &hf_cip_ssupervisor_instance_subclass, NULL},
+   {0x39, true, 99, -1, "Subclass", cip_uint, &hf_cip_ssupervisor_class_subclass, NULL},
+   {0x39, false, 1, -1, "Number of Attributes", cip_usint, &hf_cip_ssupervisor_num_attr, NULL},
+   {0x39, false, 2, -1, "Attribute List", cip_usint_array, &hf_cip_ssupervisor_attr_list, NULL},
+   {0x39, false, 5, -1, "Manufacturer Name", cip_short_string, &hf_cip_ssupervisor_manufacture_name, NULL},
+   {0x39, false, 6, -1, "Manufacturer Model Number", cip_short_string, &hf_cip_ssupervisor_manufacture_model_number, NULL},
+   {0x39, false, 7, -1, "Software Revision Level", cip_short_string, &hf_cip_ssupervisor_sw_rev_level, NULL},
+   {0x39, false, 8, -1, "Hardware Revision Level", cip_short_string, &hf_cip_ssupervisor_hw_rev_level, NULL},
+   {0x39, false, 9, -1, "Manufacturer Serial Number", cip_short_string, &hf_cip_ssupervisor_manufacture_serial_number, NULL},
+   {0x39, false, 10, -1, "Device Configuration", cip_short_string, &hf_cip_ssupervisor_device_config, NULL},
+   {0x39, false, 11, -1, "Device Status", cip_usint, &hf_cip_ssupervisor_device_status, NULL},
+   {0x39, false, 12, -1, "Exception Status", cip_byte, &hf_cip_ssupervisor_exception_status, NULL},
+   {0x39, false, 13, -1, "Exception Detail Alarm", cip_dissector_func, NULL, dissect_s_supervisor_exception_detail_common},
+   {0x39, false, 14, -1, "Exception Detail Warning", cip_dissector_func, NULL, dissect_s_supervisor_exception_detail_common},
+   {0x39, false, 15, -1, "Alarm Enable", cip_bool, &hf_cip_ssupervisor_alarm_enable, NULL},
+   {0x39, false, 16, -1, "Warning Enable", cip_bool, &hf_cip_ssupervisor_warning_enable, NULL},
+   {0x39, false, 17, -1, "Time", cip_date_and_time, &hf_cip_ssupervisor_time, NULL},
+   {0x39, false, 18, -1, "Clock Power Cycle Behavior", cip_usint, &hf_cip_ssupervisor_clock_power_cycle_behavior, NULL},
+   {0x39, false, 19, -1, "Last Maintenance Date", cip_date, &hf_cip_ssupervisor_last_maintenance_date, NULL},
+   {0x39, false, 20, -1, "Next Scheduled Maintenance Date", cip_date, &hf_cip_ssupervisor_next_scheduled_maintenance_date, NULL},
+   {0x39, false, 21, -1, "Scheduled Maintenance Expiration Timer", cip_int, &hf_cip_ssupervisor_scheduled_maintenance_expiration_timer, NULL},
+   {0x39, false, 22, -1, "Scheduled Maintenance Expiration Warning Enable", cip_bool, &hf_cip_ssupervisor_scheduled_maintenance_expiration_warning_enable, NULL},
+   {0x39, false, 23, -1, "Run Hours", cip_udint, &hf_cip_ssupervisor_run_hours, NULL},
+   {0x39, false, 24, -1, "Configuration Lock", cip_bool, &hf_cip_ssupervisor_configuration_lock, NULL},
+   {0x39, false, 25, -1, "Configuration UNID (CFUNID)", cip_dissector_func, NULL, dissect_s_supervisor_configuration_unid},
+   {0x39, false, 26, -1, "Safety Configuration Identifier (SCID)", cip_dissector_func, NULL, dissect_s_supervisor_safety_configuration_id},
+   {0x39, false, 27, -1, "Target UNID (TUNID)", cip_dissector_func, NULL, dissect_s_supervisor_target_unid},
+   {0x39, false, 28, -1, "Output Connection Point Owners", cip_dissector_func, NULL, dissect_s_supervisor_output_connection_point_owners},
+   {0x39, false, 29, -1, "Proposed TUNID", cip_dissector_func, NULL, dissect_s_supervisor_proposed_tunid},
+   {0x39, false, 99, -1, "Subclass", cip_uint, &hf_cip_ssupervisor_instance_subclass, NULL},
 
    /* Safety Validator */
-   {0x3A, TRUE, 8, -1, "Safety Connection Fault Count", cip_uint, &hf_cip_svalidator_sconn_fault_count, NULL},
-   {0x3A, FALSE, 1, 0, "Safety Validator State", cip_usint, &hf_cip_svalidator_state, NULL},
-   {0x3A, FALSE, 2, 1, "Safety Validator Type", cip_dissector_func, NULL, dissect_s_validator_type},
-   {0x3A, FALSE, 3, 2, "Ping Interval ERI Multiplier", cip_uint, &hf_cip_svalidator_ping_eri, NULL},
-   {0x3A, FALSE, 4, 3, "Time Coord Msg Min Multiplier", cip_dissector_func, NULL, dissect_s_validator_time_coord_msg_min_mult},
-   {0x3A, FALSE, 5, 4, "Network Time Expectation Multiplier", cip_dissector_func, NULL, dissect_s_validator_network_time_multiplier},
-   {0x3A, FALSE, 6, 5, "Timeout Multiplier", cip_dissector_func, NULL, dissect_s_validator_timeout_multiplier},
-   {0x3A, FALSE, 7, 6, "Max Consumer Number", cip_usint, &hf_cip_svalidator_max_consumer_num, NULL},
-   {0x3A, FALSE, 8, 7, "Data Connection Instance", cip_uint, &hf_cip_svalidator_data_conn_inst, NULL},
-   {0x3A, FALSE, 9, 8, "Coordination Connection Instance", cip_dissector_func, NULL, dissect_s_validator_coordination_conn_inst},
-   {0x3A, FALSE, 10, 9, "Correction Connection Instance", cip_uint, &hf_cip_svalidator_correction_conn_inst, NULL},
-   {0x3A, FALSE, 11, 10, "CCO Binding", cip_uint, &hf_cip_svalidator_cco_binding, NULL},
-   {0x3A, FALSE, 12, 11, "Max Data Age", cip_uint, &hf_cip_svalidator_max_data_age, NULL},
-   {0x3A, FALSE, 13, 12, "Application Data Path", cip_dissector_func, NULL, dissect_s_validator_app_data_path},
-   /* TODO: GAA code can't get to "Error Code", because dissect_s_validator_app_data_path() will use
-      all remaining bytes. Waiting on clarification in a future spec update. */
-   {0x3A, FALSE, 14, 13, "Error Code", cip_uint, &hf_cip_svalidator_error_code, NULL},
-   {0x3A, FALSE, 15, -1, "Producer/Consumer Fault Counters", cip_dissector_func, NULL, dissect_s_validator_prod_cons_fault_count},
+   {0x3A, true, 8, -1, "Safety Connection Fault Count", cip_uint, &hf_cip_svalidator_sconn_fault_count, NULL},
+   {0x3A, false, 1, 0, "Safety Validator State", cip_usint, &hf_cip_svalidator_state, NULL},
+   {0x3A, false, 2, 1, "Safety Validator Type", cip_dissector_func, NULL, dissect_s_validator_type},
+   {0x3A, false, 3, 2, "Ping Interval EPI Multiplier", cip_uint, &hf_cip_svalidator_ping_epi, NULL},
+   {0x3A, false, 4, 3, "Time Coord Msg Min Multiplier", cip_dissector_func, NULL, dissect_s_validator_time_coord_msg_min_mult},
+   {0x3A, false, 5, 4, "Network Time Expectation Multiplier", cip_dissector_func, NULL, dissect_s_validator_network_time_multiplier},
+   {0x3A, false, 6, 5, "Timeout Multiplier", cip_dissector_func, NULL, dissect_s_validator_timeout_multiplier},
+   {0x3A, false, 7, 6, "Max Consumer Number", cip_usint, &hf_cip_svalidator_max_consumer_num, NULL},
+   {0x3A, false, 8, 7, "Data Connection Instance", cip_uint, &hf_cip_svalidator_data_conn_inst, NULL},
+   {0x3A, false, 9, 8, "Coordination Connection Instance", cip_dissector_func, NULL, dissect_s_validator_coordination_conn_inst},
+   {0x3A, false, 10, 9, "Correction Connection Instance", cip_uint, &hf_cip_svalidator_correction_conn_inst, NULL},
+   {0x3A, false, 11, 10, "CCO Binding", cip_uint, &hf_cip_svalidator_cco_binding, NULL},
+   {0x3A, false, 12, 11, "Max Data Age", cip_uint, &hf_cip_svalidator_max_data_age, NULL},
+   {0x3A, false, 13, 12, "Application Data Path", cip_dissector_func, NULL, dissect_s_validator_app_data_path},
+   /* Note: Get Attributes All can't get to "Error Code", because dissect_s_validator_app_data_path() will use
+      all remaining bytes. */
+   {0x3A, false, 14, 13, "Error Code", cip_uint, &hf_cip_svalidator_error_code, NULL},
+   {0x3A, false, 15, -1, "Producer/Consumer Fault Counters", cip_dissector_func, NULL, dissect_s_validator_prod_cons_fault_count},
 
-   /* Sercos III Link */
-   {0x4C, FALSE, 1, -1, "Safety Network Number", cip_dissector_func, NULL, dissect_sercosiii_safety_network_number},
-   {0x4C, FALSE, 2, -1, "Communication Cycle Time", cip_dint, &hf_cip_sercosiii_link_communication_cycle_time, NULL},
-   {0x4C, FALSE, 3, -1, "Interface Status", cip_word, &hf_cip_sercosiii_link_interface_status, NULL},
-   {0x4C, FALSE, 4, -1, "Error counter MST-P/S", cip_int, &hf_cip_sercosiii_link_error_count_mstps, NULL},
-   {0x4C, FALSE, 5, -1, "Error counter Port1 and Port2", cip_dissector_func, NULL, dissect_sercosiii_link_error_count_p1p2},
-   {0x4C, FALSE, 6, -1, "SERCOS address", cip_int, &hf_cip_sercosiii_link_sercos_address, NULL},
+   /* SERCOS III Link */
+   {0x4C, false, 1, -1, "Safety Network Number", cip_dissector_func, NULL, dissect_sercosiii_safety_network_number},
+   {0x4C, false, 2, -1, "Communication Cycle Time", cip_udint, &hf_cip_sercosiii_link_communication_cycle_time, NULL},
+   {0x4C, false, 3, -1, "Interface Status", cip_word, &hf_cip_sercosiii_link_interface_status, NULL},
+   {0x4C, false, 4, -1, "Error counter MST-P/S", cip_uint, &hf_cip_sercosiii_link_error_count_mstps, NULL},
+   {0x4C, false, 5, -1, "Error counter Port1 and Port2", cip_dissector_func, NULL, dissect_sercosiii_link_error_count_p1p2},
+   {0x4C, false, 6, -1, "SERCOS address", cip_uint, &hf_cip_sercosiii_link_sercos_address, NULL},
 };
 
 /*
@@ -2201,7 +2356,7 @@ proto_register_cipsafety(void)
       },
       { &hf_cipsafety_timestamp,
         { "Timestamp", "cipsafety.timestamp",
-          FT_UINT16, BASE_DEC, NULL, 0, NULL, HFILL }
+          FT_UINT16, BASE_CUSTOM, CF_FUNC(cip_safety_128us_fmt), 0, NULL, HFILL }
       },
       { &hf_cipsafety_ack_byte,
         { "ACK Byte", "cipsafety.ack_byte",
@@ -2288,33 +2443,38 @@ proto_register_cipsafety(void)
           FT_BYTES, BASE_NONE, NULL, 0, NULL, HFILL }
       },
 
+      { &hf_cip_safety_message_encoding,
+        { "Safety Message Encoding", "cipsafety.message_encoding",
+          FT_UINT32, BASE_DEC, VALS(safety_message_encoding_vals), 0, NULL, HFILL }
+      },
+
       { &hf_cip_sercosiii_link_snn,
         { "Data", "cipsafety.sercosiii_link.snn",
           FT_BYTES, BASE_NONE, NULL, 0, NULL, HFILL }
       },
       { &hf_cip_sercosiii_link_communication_cycle_time,
         { "Communication Cycle Time", "cipsafety.sercosiii_link.communication_cycle_time",
-          FT_INT32, BASE_DEC, NULL, 0, NULL, HFILL }
+          FT_UINT32, BASE_DEC, NULL, 0, NULL, HFILL }
       },
       { &hf_cip_sercosiii_link_interface_status,
-        { "Communication Cycle Time", "cipsafety.sercosiii_link.interface_status",
+        { "Interface Status", "cipsafety.sercosiii_link.interface_status",
           FT_UINT16, BASE_HEX, NULL, 0, NULL, HFILL }
       },
       { &hf_cip_sercosiii_link_error_count_mstps,
         { "Error Counter MST-P/S", "cipsafety.sercosiii_link.error_count_mstps",
-          FT_INT16, BASE_DEC, NULL, 0, NULL, HFILL }
+          FT_UINT16, BASE_DEC, NULL, 0, NULL, HFILL }
       },
       { &hf_cip_sercosiii_link_error_count_p1,
         { "Error Count Port 1", "cipsafety.sercosiii_link.error_count_p1",
-          FT_INT16, BASE_DEC, NULL, 0, NULL, HFILL }
+          FT_UINT16, BASE_DEC, NULL, 0, NULL, HFILL }
       },
       { &hf_cip_sercosiii_link_error_count_p2,
         { "Error Count Port 2", "cipsafety.sercosiii_link.error_count_p2",
-          FT_INT16, BASE_DEC, NULL, 0, NULL, HFILL }
+          FT_UINT16, BASE_DEC, NULL, 0, NULL, HFILL }
       },
       { &hf_cip_sercosiii_link_sercos_address,
         { "SERCOS Address", "cipsafety.sercosiii_link.sercos_address",
-          FT_INT16, BASE_DEC, NULL, 0, NULL, HFILL }
+          FT_UINT16, BASE_DEC, NULL, 0, NULL, HFILL }
       },
    };
 
@@ -2473,35 +2633,35 @@ proto_register_cipsafety(void)
       },
       { &hf_cip_ssupervisor_reset_attr_bitmap_macid,
         { "Preserve MacID", "cipsafety.ssupervisor.reset.attr_bitmap.macid",
-          FT_BOOLEAN, 8, TFS(&tfs_true_false), 0x01, NULL, HFILL }
+          FT_BOOLEAN, 8, NULL, 0x01, NULL, HFILL }
       },
       { &hf_cip_ssupervisor_reset_attr_bitmap_baudrate,
         { "Preserve Baud Rate", "cipsafety.ssupervisor.reset.attr_bitmap.baudrate",
-          FT_BOOLEAN, 8, TFS(&tfs_true_false), 0x02, NULL, HFILL }
+          FT_BOOLEAN, 8, NULL, 0x02, NULL, HFILL }
       },
       { &hf_cip_ssupervisor_reset_attr_bitmap_tunid,
         { "Preserve TUNID", "cipsafety.ssupervisor.reset.attr_bitmap.tunid",
-          FT_BOOLEAN, 8, TFS(&tfs_true_false), 0x04, NULL, HFILL }
+          FT_BOOLEAN, 8, NULL, 0x04, NULL, HFILL }
       },
       { &hf_cip_ssupervisor_reset_attr_bitmap_password,
         { "Preserve Password", "cipsafety.ssupervisor.reset.attr_bitmap.password",
-          FT_BOOLEAN, 8, TFS(&tfs_true_false), 0x08, NULL, HFILL }
+          FT_BOOLEAN, 8, NULL, 0x08, NULL, HFILL }
       },
       { &hf_cip_ssupervisor_reset_attr_bitmap_cfunid,
         { "Preserve CFUNID", "cipsafety.ssupervisor.reset.attr_bitmap.cfunid",
-          FT_BOOLEAN, 8, TFS(&tfs_true_false), 0x10, NULL, HFILL }
+          FT_BOOLEAN, 8, NULL, 0x10, NULL, HFILL }
       },
       { &hf_cip_ssupervisor_reset_attr_bitmap_ocpunid,
         { "Preserve OPCUNID", "cipsafety.ssupervisor.reset.attr_bitmap.ocpunid",
-          FT_BOOLEAN, 8, TFS(&tfs_true_false), 0x20, NULL, HFILL }
+          FT_BOOLEAN, 8, NULL, 0x20, NULL, HFILL }
       },
       { &hf_cip_ssupervisor_reset_attr_bitmap_reserved,
         { "Reserved", "cipsafety.ssupervisor.reset.attr_bitmap.reserved",
-          FT_BOOLEAN, 8, TFS(&tfs_true_false), 0x40, NULL, HFILL }
+          FT_BOOLEAN, 8, NULL, 0x40, NULL, HFILL }
       },
       { &hf_cip_ssupervisor_reset_attr_bitmap_extended,
         { "Use Extended Map", "cipsafety.ssupervisor.reset.attr_bitmap.extended",
-          FT_BOOLEAN, 8, TFS(&tfs_true_false), 0x80, NULL, HFILL }
+          FT_BOOLEAN, 8, NULL, 0x80, NULL, HFILL }
       },
       { &hf_cip_ssupervisor_reset_password_data_size,
         { "Data Size", "cipsafety.ssupervisor.reset_password.data_size",
@@ -2621,11 +2781,11 @@ proto_register_cipsafety(void)
       },
       { &hf_cip_ssupervisor_alarm_enable,
         { "Exception Detail Alarm", "cipsafety.ssupervisor.alarm_enable",
-          FT_BOOLEAN, BASE_NONE, TFS(&tfs_true_false), 0, NULL, HFILL }
+          FT_BOOLEAN, BASE_NONE, NULL, 0, NULL, HFILL }
       },
       { &hf_cip_ssupervisor_warning_enable,
         { "Exception Detail Warning", "cipsafety.ssupervisor.warning_enable",
-          FT_BOOLEAN, BASE_NONE, TFS(&tfs_true_false), 0, NULL, HFILL }
+          FT_BOOLEAN, BASE_NONE, NULL, 0, NULL, HFILL }
       },
       { &hf_cip_ssupervisor_time,
         { "Time", "cipsafety.ssupervisor.time",
@@ -2779,8 +2939,8 @@ proto_register_cipsafety(void)
         { "Safety Connection Type", "cipsafety.svalidator.type.conn_type",
           FT_UINT8, BASE_DEC, VALS(cip_svalidator_type_conn_type_vals), 0x7F, NULL, HFILL }
       },
-      { &hf_cip_svalidator_ping_eri,
-        { "Ping Interval EPI Multiplier", "cipsafety.svalidator.ping_eri",
+      { &hf_cip_svalidator_ping_epi,
+        { "Ping Interval EPI Multiplier", "cipsafety.svalidator.ping_epi",
           FT_UINT16, BASE_DEC, NULL, 0, NULL, HFILL }
       },
       { &hf_cip_svalidator_time_coord_msg_min_mult_size,
@@ -2789,7 +2949,7 @@ proto_register_cipsafety(void)
       },
       { &hf_cip_svalidator_time_coord_msg_min_mult_item,
         { "Time Coord Msg Min Multiplier", "cipsafety.svalidator.time_coord_msg_min_mult.item",
-          FT_UINT16, BASE_DEC|BASE_UNIT_STRING, &units_safety_128us, 0, NULL, HFILL }
+          FT_UINT16, BASE_CUSTOM, CF_FUNC(cip_safety_128us_fmt), 0, NULL, HFILL }
       },
       { &hf_cip_svalidator_network_time_multiplier_size,
         { "Network Time Expectation Multiplier Array Size", "cipsafety.svalidator.network_time_multiplier.size",
@@ -2797,7 +2957,7 @@ proto_register_cipsafety(void)
       },
       { &hf_cip_svalidator_network_time_multiplier_item,
         { "Network Time Expectation Multiplier", "cipsafety.svalidator.network_time_multiplier.item",
-          FT_UINT16, BASE_DEC|BASE_UNIT_STRING, &units_safety_128us, 0, NULL, HFILL }
+          FT_UINT16, BASE_CUSTOM, CF_FUNC(cip_safety_128us_fmt), 0, NULL, HFILL }
       },
       { &hf_cip_svalidator_timeout_multiplier_size,
         { "Timeout Multiplier Array Size", "cipsafety.svalidator.timeout_multiplier.size",
@@ -2809,7 +2969,7 @@ proto_register_cipsafety(void)
       },
       { &hf_cip_svalidator_max_consumer_num,
         { "Max Consumer Number", "cipsafety.svalidator.max_consumer_num",
-          FT_UINT8, BASE_DEC, NULL, 0, NULL, HFILL }
+          FT_UINT8, BASE_DEC|BASE_RANGE_STRING, RVALS(safety_max_consumer_numbers), 0, NULL, HFILL }
       },
       { &hf_cip_svalidator_data_conn_inst,
         { "Data Connection Instance", "cipsafety.svalidator.data_conn_inst",
@@ -2833,7 +2993,7 @@ proto_register_cipsafety(void)
       },
       { &hf_cip_svalidator_max_data_age,
         { "Max Data Age", "cipsafety.svalidator.max_data_age",
-          FT_UINT16, BASE_DEC, NULL, 0, NULL, HFILL }
+          FT_UINT16, BASE_CUSTOM, CF_FUNC(cip_safety_128us_fmt), 0, NULL, HFILL }
       },
       { &hf_cip_svalidator_error_code,
         { "Error Code", "cipsafety.svalidator.error_code",
@@ -2849,7 +3009,7 @@ proto_register_cipsafety(void)
       }
    };
 
-   static gint *ett[] = {
+   static int *ett[] = {
       &ett_cip_safety,
       &ett_path,
       &ett_cipsafety_mode_byte,
@@ -2857,7 +3017,7 @@ proto_register_cipsafety(void)
       &ett_cipsafety_mcast_byte
    };
 
-   static gint *ett_ssupervisor[] = {
+   static int *ett_ssupervisor[] = {
       &ett_cip_class_s_supervisor,
       &ett_ssupervisor_rrsc,
       &ett_ssupervisor_cmd_data,
@@ -2888,7 +3048,7 @@ proto_register_cipsafety(void)
       &ett_cip_ssupervisor_reset_attr_bitmap
    };
 
-   static gint *ett_svalidator[] = {
+   static int *ett_svalidator[] = {
       &ett_cip_class_s_validator,
       &ett_svalidator_rrsc,
       &ett_svalidator_cmd_data,
@@ -2896,17 +3056,17 @@ proto_register_cipsafety(void)
    };
 
    static ei_register_info ei[] = {
-      { &ei_cipsafety_tbd2_not_complemented, { "cipsafety.tbd2_not_complemented", PI_PROTOCOL, PI_WARN, "TBD_2_bit not complemented", EXPFILL }},
-      { &ei_cipsafety_tbd_not_copied, { "cipsafety.tbd_not_copied", PI_PROTOCOL, PI_WARN, "TBD bit not copied", EXPFILL }},
-      { &ei_cipsafety_run_idle_not_complemented, { "cipsafety.run_idle_not_complemented", PI_PROTOCOL, PI_WARN, "Run/Idle bit not complemented", EXPFILL }},
+      { &ei_cipsafety_tbd_not_complemented, { "cipsafety.tbd_not_complemented", PI_PROTOCOL, PI_ERROR, "TBD bit not complemented", EXPFILL }},
+      { &ei_cipsafety_tbd2_not_copied, { "cipsafety.tbd2_not_copied", PI_PROTOCOL, PI_ERROR, "TBD2 bit not copied", EXPFILL }},
+      { &ei_cipsafety_run_idle_not_complemented, { "cipsafety.run_idle_not_complemented", PI_PROTOCOL, PI_ERROR, "Run/Idle bit not complemented", EXPFILL }},
       { &ei_mal_io, { "cipsafety.malformed.io", PI_MALFORMED, PI_ERROR, "Malformed CIP Safety I/O packet", EXPFILL }},
       { &ei_mal_sercosiii_link_error_count_p1p2, { "cipsafety.malformed.sercosiii_link.error_count_p1p2", PI_MALFORMED, PI_ERROR, "Malformed SERCOS III Attribute 5", EXPFILL }},
-      { &ei_cipsafety_not_complement_data, { "cipsafety.not_complement_data", PI_PROTOCOL, PI_WARN, "Data not complemented", EXPFILL }},
-      { &ei_cipsafety_crc_s1, { "cipsafety.crc_s1.incorrect", PI_PROTOCOL, PI_WARN, "CRC-S1 incorrect", EXPFILL }},
-      { &ei_cipsafety_crc_s2, { "cipsafety.crc_s2.incorrect", PI_PROTOCOL, PI_WARN, "CRC-S2 incorrect", EXPFILL }},
-      { &ei_cipsafety_crc_s3, { "cipsafety.crc_s3.incorrect", PI_PROTOCOL, PI_WARN, "CRC-S3 incorrect", EXPFILL }},
-      { &ei_cipsafety_complement_crc_s3, { "cipsafety.complement_crc_s3.incorrect", PI_PROTOCOL, PI_WARN, "Complement CRC-S3 incorrect", EXPFILL }},
-      { &ei_cipsafety_crc_s5, { "cipsafety.crc_s5.incorrect", PI_PROTOCOL, PI_WARN, "CRC-S5 incorrect", EXPFILL }},
+      { &ei_cipsafety_not_complement_data, { "cipsafety.not_complement_data", PI_PROTOCOL, PI_ERROR, "Data not complemented", EXPFILL }},
+      { &ei_cipsafety_crc_s1, { "cipsafety.crc_s1.incorrect", PI_PROTOCOL, PI_ERROR, "CRC-S1 incorrect", EXPFILL }},
+      { &ei_cipsafety_crc_s2, { "cipsafety.crc_s2.incorrect", PI_PROTOCOL, PI_ERROR, "CRC-S2 incorrect", EXPFILL }},
+      { &ei_cipsafety_crc_s3, { "cipsafety.crc_s3.incorrect", PI_PROTOCOL, PI_ERROR, "CRC-S3 incorrect", EXPFILL }},
+      { &ei_cipsafety_complement_crc_s3, { "cipsafety.complement_crc_s3.incorrect", PI_PROTOCOL, PI_ERROR, "Complement CRC-S3 incorrect", EXPFILL }},
+      { &ei_cipsafety_crc_s5, { "cipsafety.crc_s5.incorrect", PI_PROTOCOL, PI_ERROR, "CRC-S5 incorrect", EXPFILL }},
       };
 
    static ei_register_info ei_ssupervisor[] = {
@@ -2930,6 +3090,8 @@ proto_register_cipsafety(void)
                         "Malformed Safety Supervisor Output Connection Point Owners (EPATH)", EXPFILL }},
       { &ei_mal_ssupervisor_proposed_tunid, { "cipsafety.ssupervisor.malformed.proposed_tunid", PI_MALFORMED, PI_ERROR,
                         "Malformed Safety Supervisor Proposed TUNID", EXPFILL }},
+      { &ei_info_ssupervisor_tunid_cancel, { "cipsafety.ssupervisor.info.cancel_propose_apply", PI_PROTOCOL, PI_WARN,
+                        "Cancel Proposed/Apply Operation", EXPFILL } },
    };
 
    static ei_register_info ei_svalidator[] = {
@@ -2958,7 +3120,7 @@ proto_register_cipsafety(void)
    expert_cip_safety = expert_register_protocol(proto_cipsafety);
    expert_register_field_array(expert_cip_safety, ei, array_length(ei));
 
-   cipsafety_handle = register_dissector( "cipsafety", dissect_cipsafety, proto_cipsafety);
+   /* cipsafety_handle = */ register_dissector( "cipsafety", dissect_cipsafety, proto_cipsafety);
 
    // Register different protocols for "Decode As".
    proto_cipsafety_base_data = proto_register_protocol_in_name_only("Common Industrial Protocol, Safety - Base - Data",
@@ -2993,6 +3155,7 @@ proto_register_cipsafety(void)
    /* Register CIP Safety objects */
    proto_cip_class_s_supervisor = proto_register_protocol("CIP Safety Supervisor",
        "CIPSSupervisor", "cipssupervisor");
+   cip_class_s_supervisor_handle = register_dissector("cipssupervisor",  dissect_cip_class_s_supervisor, proto_cip_class_s_supervisor );
    proto_register_field_array(proto_cip_class_s_supervisor, hf_ssupervisor, array_length(hf_ssupervisor));
    proto_register_subtree_array(ett_ssupervisor, array_length(ett_ssupervisor));
    expert_cip_class_s_supervisor = expert_register_protocol(proto_cip_class_s_supervisor);
@@ -3000,6 +3163,7 @@ proto_register_cipsafety(void)
 
    proto_cip_class_s_validator = proto_register_protocol("CIP Safety Validator",
        "CIPSValidator", "cipsvalidator");
+   cip_class_s_validator_handle = register_dissector("cipsvalidator",  dissect_cip_class_s_validator, proto_cip_class_s_validator );
    proto_register_field_array(proto_cip_class_s_validator, hf_svalidator, array_length(hf_svalidator));
    proto_register_subtree_array(ett_svalidator, array_length(ett_svalidator));
    expert_cip_class_s_validator = expert_register_protocol(proto_cip_class_s_validator);
@@ -3017,14 +3181,10 @@ proto_register_cipsafety(void)
 void
 proto_reg_handoff_cipsafety(void)
 {
-   dissector_handle_t cip_class_s_supervisor_handle;
-
-   /* Create and register dissector handle for Safety Supervisor */
-   cip_class_s_supervisor_handle = create_dissector_handle( dissect_cip_class_s_supervisor, proto_cip_class_s_supervisor );
+   /* Register dissector handle for Safety Supervisor */
    dissector_add_uint( "cip.class.iface", CI_CLS_SAFETY_SUPERVISOR, cip_class_s_supervisor_handle );
 
-   /* Create and register dissector handle for Safety Validator */
-   cip_class_s_validator_handle = create_dissector_handle( dissect_cip_class_s_validator, proto_cip_class_s_validator );
+   /* Register dissector handle for Safety Validator */
    dissector_add_uint( "cip.class.iface", CI_CLS_SAFETY_VALIDATOR, cip_class_s_validator_handle );
    heur_dissector_add("cip.sc", dissect_class_svalidator_heur, "CIP Safety Validator", "s_validator_cip", proto_cip_class_s_validator, HEURISTIC_ENABLE);
 

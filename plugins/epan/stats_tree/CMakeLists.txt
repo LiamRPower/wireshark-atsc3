@@ -12,33 +12,11 @@ include(WiresharkPlugin)
 # Plugin name and version info (major minor micro extra)
 set_module_info(stats_tree 0 0 1 0)
 
-set(PLUGIN_FILES
-	stats_tree_plugin.c
+set(TAP_SRC
 	pinfo_stats_tree.c
 )
 
-set_source_files_properties(
-	${PLUGIN_FILES}
-	PROPERTIES
-	COMPILE_FLAGS "${WERROR_COMMON_FLAGS}"
-)
-
-add_plugin_library(stats_tree epan)
-
-target_link_libraries(stats_tree epan)
-
-install_plugin(stats_tree epan)
-
-file(GLOB PLUGIN_HEADERS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "*.h")
-CHECKAPI(
-	NAME
-	  stats_tree
-	SWITCHES
-	  -g abort -g termoutput -build
-	SOURCES
-	  ${PLUGIN_FILES}
-	  ${PLUGIN_HEADERS}
-)
+add_wireshark_tap_plugin_library(stats_tree)
 
 #
 # Editor modelines  -  https://www.wireshark.org/tools/modelines.html

@@ -18,18 +18,18 @@
 void proto_register_mac_lte_framed(void);
 
 /* Initialize the protocol and registered fields. */
-static int proto_mac_lte_framed = -1;
+static int proto_mac_lte_framed;
 
-extern int proto_mac_lte;
+static int proto_mac_lte;
 
 /* Main dissection function. */
 static int dissect_mac_lte_framed(tvbuff_t *tvb, packet_info *pinfo,
                                    proto_tree *tree, void* data _U_)
 {
-    gint                 offset = 0;
+    int                  offset = 0;
     struct mac_lte_info  *p_mac_lte_info;
     tvbuff_t             *mac_tvb;
-    gboolean             infoAlreadySet = FALSE;
+    bool                 infoAlreadySet = false;
 
     /* Need to find enabled mac-lte dissector */
     dissector_handle_t   mac_lte_handle = find_dissector("mac-lte");
@@ -51,11 +51,11 @@ static int dissect_mac_lte_framed(tvbuff_t *tvb, packet_info *pinfo,
     p_mac_lte_info = (struct mac_lte_info*)p_get_proto_data(wmem_file_scope(), pinfo, proto_mac_lte, 0);
     if (p_mac_lte_info == NULL) {
         /* Allocate new info struct for this frame */
-        p_mac_lte_info = (struct mac_lte_info*)wmem_alloc0(wmem_file_scope(), sizeof(struct mac_lte_info));
-        infoAlreadySet = FALSE;
+        p_mac_lte_info = wmem_new0(wmem_file_scope(), struct mac_lte_info);
+        infoAlreadySet = false;
     }
     else {
-        infoAlreadySet = TRUE;
+        infoAlreadySet = true;
     }
 
     /* Dissect the fields to populate p_mac_lte */
@@ -84,6 +84,8 @@ void proto_register_mac_lte_framed(void)
 
     /* Allow other dissectors to find this one by name. */
     register_dissector("mac-lte-framed", dissect_mac_lte_framed, proto_mac_lte_framed);
+
+    proto_mac_lte = proto_get_id_by_filter_name("mac-lte");
 }
 
 /*

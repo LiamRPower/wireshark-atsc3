@@ -80,20 +80,20 @@
 #define LOGON_SAM_LOGON_RESPONSE_EX     23
 
 typedef struct ldap_call_response {
-  gboolean is_request;
-  guint32 req_frame;
+  bool is_request;
+  uint32_t req_frame;
   nstime_t req_time;
-  guint32 rep_frame;
-  guint messageId;
-  guint protocolOpTag;
+  uint32_t rep_frame;
+  unsigned messageId;
+  unsigned protocolOpTag;
 } ldap_call_response_t;
 
 WS_DLL_PUBLIC
-int dissect_mscldap_string(tvbuff_t *tvb, int offset, char *str, int max_len, gboolean prepend_dot _U_);
+int dissect_mscldap_string(wmem_allocator_t *scope, tvbuff_t *tvb, int offset, int max_len, char **str);
 
 WS_DLL_PUBLIC const value_string ldap_procedure_names[];
 
-/*#include "packet-ldap-exp.h" */
+#include "packet-ldap-val.h"
 
 #endif  /* PACKET_LDAP_H */
 

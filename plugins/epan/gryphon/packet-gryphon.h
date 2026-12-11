@@ -66,7 +66,7 @@
 #define CMD_SET_TIME            0x0b    /* set time */
 
 /* SD-type specific commands: should start at 0x40, global uniqueness  */
-/* is prefered, but not mandatory. */
+/* is preferred, but not mandatory. */
 
 /* SD_CARD command types: */
 
@@ -155,7 +155,7 @@
 
 /* Program loader (SD_PGM) commands: */
 
-#define CMD_PGM_DESC            (SD_PGM * 256 + 0x90)    /* Describe a program to to uploaded */
+#define CMD_PGM_DESC            (SD_PGM * 256 + 0x90)    /* Describe a program to be uploaded */
 #define CMD_PGM_UPLOAD          (SD_PGM * 256 + 0x91)    /* Upload a program to the Gryphon */
 #define CMD_PGM_DELETE          (SD_PGM * 256 + 0x92)    /* Delete an uploaded program */
 #define CMD_PGM_LIST            (SD_PGM * 256 + 0x93)    /* Get a list of uploaded programs */
@@ -563,18 +563,23 @@
 #define GDGLIN08        0x01    /* DG HC08 SUBTYPE */
 #define GDGLIN_BEACON   0x03    /* DG BEACON LIN SUBTYPE */
 
+/**
+ * @brief Tracks per-packet command state for matching Gryphon request and response frames within a dissection.
+ */
 typedef struct {
-    guint32 cmd;
-    guint32 cmd_context;    //typically just guint8, but let's room for expansion/improvement
-    guint32 ioctl_command;  //should be more generic, but IOCTL is currently the only user
-    guint32 req_frame_num;
-    guint32 rsp_frame_num;
-    nstime_t req_time;
+    uint32_t cmd;         /**< Gryphon command code identifying the type of operation for this packet. */
+    uint32_t cmd_context; /**< Context value associated with the command; stored as uint32_t to allow future expansion beyond a single byte. */
+    uint32_t ioctl_command; /**< IOCTL command code; currently the sole user of this field, intended to be generalised in future. */
+    uint32_t req_frame_num; /**< Wireshark frame number of the request packet associated with this transaction. */
+    uint32_t rsp_frame_num; /**< Wireshark frame number of the response packet associated with this transaction. */
+    nstime_t req_time;      /**< Timestamp of the request packet, used to calculate request/response latency. */
 } gryphon_pkt_info_t;
 
-/* List contains request data  */
+/**
+ * @brief Holds per-conversation state for a Gryphon session, storing outstanding request data across frames.
+ */
 typedef struct {
-    wmem_list_t *request_frame_data;
+    wmem_list_t *request_frame_data; /**< Linked list of outstanding request frame data entries, used to correlate requests with their responses. */
 } gryphon_conversation;
 
 

@@ -1,4 +1,5 @@
-/* persfilepath_opt.h
+/** @file
+ *
  * Definitions of routines to handle command-line options to set paths
  * for directories containing personal files (configuration, saved
  * captures)
@@ -17,27 +18,18 @@
 extern "C" {
 #endif /* __cplusplus */
 
-/*
- * process command line option that affects the paths of the directories
+/**
+ * @brief Process command line option that affects the paths of the directories
  * used for personal files (configuration, saved captures)
+ *
+ * @param opt The option being processed.
+ * @param optstr The string associated with the option, which should be in the format "opt:directory".
+ * @return true if the option was successfully processed, false otherwise.
  */
-extern gboolean persfilepath_opt(int opt, const char *optstr);
+extern bool persfilepath_opt(int opt, const char *optstr);
 
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
 
 #endif /* PERSFILEPATH_OPT_H */
-
-/*
- * Editor modelines  -  https://www.wireshark.org/tools/modelines.html
- *
- * Local variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * vi: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

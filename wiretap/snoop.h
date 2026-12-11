@@ -1,4 +1,4 @@
-/* snoop.h
+/** @file
  *
  * Wiretap Library
  * Copyright (c) 1998 by Gilbert Ramirez <gram@alumni.rice.edu>
@@ -9,12 +9,16 @@
 #ifndef __W_SNOOP_H__
 #define __W_SNOOP_H__
 
-#include <glib.h>
 #include "wtap.h"
-#include "ws_symbol_export.h"
 
-wtap_open_return_val snoop_open(wtap *wth, int *err, gchar **err_info);
-gboolean snoop_dump_open(wtap_dumper *wdh, int *err);
-int snoop_dump_can_write_encap(int encap);
+/**
+ * @brief Open a Snoop file for reading.
+ *
+ * @param wth Pointer to the wtap structure.
+ * @param err Error code if an error occurs.
+ * @param err_info Error information if an error occurs.
+ * @return wtap_open_return_val The result of opening the file.
+ */
+wtap_open_return_val snoop_open(wtap *wth, int *err, char **err_info);
 
 #endif

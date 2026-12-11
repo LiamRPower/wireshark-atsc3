@@ -16,8 +16,8 @@
 
 #include "credentials_dialog.h"
 #include <ui_credentials_dialog.h>
-#include <ui/tap-credentials.h>
-#include "wireshark_application.h"
+#include <epan/credentials.h>
+#include "main_application.h"
 #include "ui/qt/widgets/wireshark_file_dialog.h"
 #include "ui/qt/models/credentials_model.h"
 #include <ui/qt/models/url_link_delegate.h>
@@ -34,7 +34,7 @@ public:
 
     CredentialsUrlDelegate(QObject * parent) : UrlLinkDelegate(parent) {}
 
-    virtual void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
+    virtual void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
         bool ok = false;
         int val = index.data(Qt::UserRole).toInt(&ok);
@@ -51,6 +51,7 @@ CredentialsDialog::CredentialsDialog(QWidget &parent, CaptureFile &cf, PacketLis
     ui(new Ui::CredentialsDialog)
 {
     ui->setupUi(this);
+    loadGeometry();
     packet_list_ = packet_list;
 
     model_ = new CredentialsModel(this);
@@ -72,7 +73,7 @@ CredentialsDialog::CredentialsDialog(QWidget &parent, CaptureFile &cf, PacketLis
     ui->auths->setSortingEnabled(true);
     ui->auths->sortByColumn(CredentialsModel::COL_NUM, Qt::AscendingOrder);
 
-    connect(ui->auths, SIGNAL(clicked(const QModelIndex&)), this, SLOT(actionGoToPacket(const QModelIndex&)));
+    connect(ui->auths, &QTreeView::clicked, this, &CredentialsDialog::actionGoToPacket);
 
     registerTapListener("credentials", this, "", 0, tapReset, tapPacket, Q_NULLPTR);
     cf.retapPackets();
@@ -89,10 +90,10 @@ void CredentialsDialog::tapReset(void *tapdata)
     d->model_->clear();
 }
 
-tap_packet_status CredentialsDialog::tapPacket(void *tapdata, _packet_info *, epan_dissect *, const void *data)
+tap_packet_status CredentialsDialog::tapPacket(void *tapdata, _packet_info *, epan_dissect *, const void *data, tap_flags_t)
 {
     CredentialsDialog * d = (CredentialsDialog*) tapdata;
-    d->model_->addRecord((tap_credential_t*)data);
+    d->model_->addRecord((const tap_credential_t*)data);
     return TAP_PACKET_REDRAW;
 }
 
@@ -103,21 +104,9 @@ void CredentialsDialog::actionGoToPacket(const QModelIndex& idx)
 
     QVariant packet_data = idx.data(Qt::UserRole);
     QVariant hf_id = idx.data(CredentialsModel::ColumnHFID);
-    if (!hf_id.canConvert(QVariant::Int))
+    if (!hf_id.canConvert<int>())
         hf_id = QVariant::fromValue(0);
 
-    if (packet_data.canConvert(QVariant::Int))
+    if (packet_data.canConvert<int>())
         packet_list_->goToPacket(packet_data.toInt(), hf_id.toInt());
 }
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

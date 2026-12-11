@@ -1,4 +1,4 @@
-/* oss-fuzzshark.c
+/* fuzzshark.c
  *
  * Fuzzer variant of Wireshark for oss-fuzz
  *
@@ -10,6 +10,7 @@
  */
 
 #include <config.h>
+#define WS_LOG_DOMAIN  LOG_DOMAIN_MAIN
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -20,11 +21,15 @@
 
 #include <epan/epan.h>
 
-#include <ui/cmdarg_err.h>
+#include <wsutil/cmdarg_err.h>
+#include <ui/failure_message.h>
 #include <wsutil/filesystem.h>
+#include <app/application_flavor.h>
 #include <wsutil/privileges.h>
-#include <wsutil/report_message.h>
-#include <version_info.h>
+#include <wsutil/clopts_common.h>
+#include <wsutil/ws_getopt.h>
+#include <wsutil/wslog.h>
+#include <wsutil/version_info.h>
 
 #include <wiretap/wtap.h>
 
@@ -32,6 +37,7 @@
 #include <epan/timestamp.h>
 #include <epan/prefs.h>
 #include <epan/column.h>
+#include <epan/column-info.h>
 #include <epan/print.h>
 #include <epan/epan_dissect.h>
 #include <epan/disabled_protos.h>
@@ -48,57 +54,6 @@ static column_info fuzz_cinfo;
 static epan_t *fuzz_epan;
 static epan_dissect_t *fuzz_edt;
 
-/*
- * General errors and warnings are reported with an console message
- * in oss-fuzzshark.
- */
-static void
-failure_warning_message(const char *msg_format, va_list ap)
-{
-	fprintf(stderr, "oss-fuzzshark: ");
-	vfprintf(stderr, msg_format, ap);
-	fprintf(stderr, "\n");
-}
-
-/*
- * Open/create errors are reported with an console message in oss-fuzzshark.
- */
-static void
-open_failure_message(const char *filename, int err, gboolean for_writing)
-{
-	fprintf(stderr, "oss-fuzzshark: ");
-	fprintf(stderr, file_open_error_message(err, for_writing), filename);
-	fprintf(stderr, "\n");
-}
-
-/*
- * Read errors are reported with an console message in oss-fuzzshark.
- */
-static void
-read_failure_message(const char *filename, int err)
-{
-	cmdarg_err("An error occurred while reading from the file \"%s\": %s.", filename, g_strerror(err));
-}
-
-/*
- * Write errors are reported with an console message in oss-fuzzshark.
- */
-static void
-write_failure_message(const char *filename, int err)
-{
-	cmdarg_err("An error occurred while writing to the file \"%s\": %s.", filename, g_strerror(err));
-}
-
-/*
- * Report additional information for an error in command-line arguments.
- */
-static void
-failure_message_cont(const char *msg_format, va_list ap)
-{
-	vfprintf(stderr, msg_format, ap);
-	fprintf(stderr, "\n");
-}
-
 static int
 fuzzshark_pref_set(const char *name, const char *value)
 {
@@ -107,7 +62,7 @@ fuzzshark_pref_set(const char *name, const char *value)
 
 	prefs_set_pref_e ret;
 
-	g_snprintf(pref, sizeof(pref), "%s:%s", name, value);
+	snprintf(pref, sizeof(pref), "%s:%s", name, value);
 
 	ret = prefs_set_pref(pref, &errmsg);
 	g_free(errmsg);
@@ -116,7 +71,7 @@ fuzzshark_pref_set(const char *name, const char *value)
 }
 
 static const nstime_t *
-fuzzshark_get_frame_ts(struct packet_provider_data *prov _U_, guint32 frame_num _U_)
+fuzzshark_get_frame_ts(struct packet_provider_data *prov _U_, uint32_t frame_num _U_)
 {
 	static nstime_t empty;
 
@@ -130,7 +85,19 @@ fuzzshark_epan_new(void)
 		fuzzshark_get_frame_ts,
 		NULL,
 		NULL,
-		NULL
+		NULL,
+		NULL,
+		NULL,
+		NULL,
+		NULL,
+		NULL,
+		NULL,
+		NULL,
+		NULL,
+		NULL,
+		NULL,
+		NULL,
+		NULL,
 	};
 
 	return epan_new(NULL, &funcs);
@@ -177,14 +144,25 @@ fuzz_prefs_apply(void)
 }
 
 static int
-fuzz_init(int argc _U_, char **argv)
+fuzz_init(int argc, char **argv)
 {
-	char                *init_progfile_dir_error;
+	char                *configuration_init_error;
+
 
 	char                *err_msg = NULL;
 	e_prefs             *prefs_p;
 	int                  ret = EXIT_SUCCESS;
 	size_t               i;
+	static const struct ws_option long_options[] = {
+		LONGOPT_WSLOG
+		{0, 0, 0, 0 }
+	};
+	const struct file_extension_info* file_extensions;
+	unsigned num_extensions;
+	epan_app_data_t app_data;
+
+	/* Future proof by zeroing out all data */
+	memset(&app_data, 0, sizeof(app_data));
 
 	const char *fuzz_target =
 #if defined(FUZZ_DISSECTOR_TARGET)
@@ -203,6 +181,15 @@ fuzz_init(int argc _U_, char **argv)
 
 #if !defined(FUZZ_DISSECTOR_TABLE) && !defined(FUZZ_DISSECTOR_TARGET)
 	const char *fuzz_table = getenv("FUZZSHARK_TABLE");
+
+	/*
+	 * Set the program name.
+	 *
+	 * XXX - yes, this isn't main(), but it still needs to be
+	 * set, as many Wireshark library routines depend on it
+	 * being set.
+	 */
+	g_set_prgname("oss-fuzzshark");
 
 	if (!fuzz_table && !fuzz_target) {
 		fprintf(stderr,
@@ -250,7 +237,15 @@ fuzz_init(int argc _U_, char **argv)
 	g_setenv("WIRESHARK_DEBUG_WMEM_OVERRIDE", "simple", 0);
 	g_setenv("G_SLICE", "always-malloc", 0);
 
-	cmdarg_err_init(failure_warning_message, failure_message_cont);
+	cmdarg_err_init(stderr_cmdarg_err, stderr_cmdarg_err_cont);
+
+	/* Initialize log handler early so we can have proper logging during startup. */
+	ws_log_init(vcmdarg_err, "Fuzzshark Debug Console");
+
+	/* Early logging command-line initialization. */
+	ws_log_parse_args(&argc, argv, "v", long_options, vcmdarg_err, LOG_ARGS_NOEXIT);
+
+	ws_noisy("Finished log init and parsing command line log arguments");
 
 	/*
 	 * Get credential information for later use, and drop privileges
@@ -265,28 +260,40 @@ fuzz_init(int argc _U_, char **argv)
 	/*
 	 * Attempt to get the pathname of the executable file.
 	 */
-	init_progfile_dir_error = init_progfile_dir(argv[0]);
-	if (init_progfile_dir_error != NULL)
-		fprintf(stderr, "fuzzshark: Can't get pathname of oss-fuzzshark program: %s.\n", init_progfile_dir_error);
+	configuration_init_error = configuration_init(argv[0], "wireshark");
+	if (configuration_init_error != NULL) {
+		fprintf(stderr, "fuzzshark: Can't get pathname of oss-fuzzshark program: %s.\n", configuration_init_error);
+		g_free(configuration_init_error);
+	}
 
 	/* Initialize the version information. */
-	ws_init_version_info("OSS Fuzzshark (Wireshark)", NULL,
-	    epan_get_compiled_version_info, epan_get_runtime_version_info);
+	ws_init_version_info("OSS Fuzzshark", NULL, application_get_vcs_version_info,
+	    epan_gather_compile_info, epan_gather_runtime_info);
 
-	init_report_message(failure_warning_message, failure_warning_message,
-	     open_failure_message, read_failure_message, write_failure_message);
+	init_report_failure_message("fuzzshark");
 
 	timestamp_set_type(TS_RELATIVE);
 	timestamp_set_precision(TS_PREC_AUTO);
 	timestamp_set_seconds_type(TS_SECONDS_DEFAULT);
 
-	wtap_init(TRUE);
+	/*
+	 * Libwiretap must be initialized before libwireshark is, so that
+	 * dissection-time handlers for file-type-dependent blocks can
+	 * register using the file type/subtype value for the file type.
+	 */
+	application_file_extensions(&file_extensions, &num_extensions);
+	wtap_init(true, application_configuration_environment_prefix(), file_extensions, num_extensions);
 
 	/* Register all dissectors; we must do this before checking for the
 	   "-G" flag, as the "-G" flag dumps information registered by the
 	   dissectors, and we must do it before we read the preferences, in
 	   case any dissectors register preferences. */
-	if (!epan_init(NULL, NULL, FALSE))
+	app_data.env_var_prefix = application_configuration_environment_prefix();
+	app_data.col_fmt = application_columns();
+	app_data.num_cols = application_num_columns();
+	app_data.register_func = register_all_protocols;
+	app_data.handoff_func = register_all_protocol_handoffs;
+	if (!epan_init(NULL, NULL, false, &app_data))
 	{
 		ret = EPAN_INIT_FAIL;
 		goto clean_exit;
@@ -295,7 +302,7 @@ fuzz_init(int argc _U_, char **argv)
 	/* Load libwireshark settings from the current profile. */
 	prefs_p = epan_load_settings();
 
-	if (!color_filters_init(&err_msg, NULL))
+	if (!color_filters_init(&err_msg, NULL, application_configuration_environment_prefix()))
 	{
 		fprintf(stderr, "%s\n", err_msg);
 		g_free(err_msg);
@@ -317,7 +324,7 @@ fuzz_init(int argc _U_, char **argv)
 	fuzz_prefs_apply();
 
 	/* Build the column format array */
-	build_column_format_array(&fuzz_cinfo, prefs_p->num_cols, TRUE);
+	build_column_format_array(&fuzz_cinfo, prefs_p->num_cols, true);
 
 #if defined(FUZZ_DISSECTOR_TABLE) && defined(FUZZ_DISSECTOR_TARGET)
 # define FUZZ_EPAN 1
@@ -340,12 +347,12 @@ fuzz_init(int argc _U_, char **argv)
 #endif
 
 #ifdef FUZZ_EPAN
-	g_assert(fuzz_handle != NULL && "Requested dissector is not found!");
+	g_assert(fuzz_handle != NULL && "Requested dissector is not found.");
 	register_postdissector(fuzz_handle);
 #endif
 
 	fuzz_epan = fuzzshark_epan_new();
-	fuzz_edt = epan_dissect_new(fuzz_epan, TRUE, FALSE);
+	fuzz_edt = epan_dissect_new(fuzz_epan, true, false);
 
 	return 0;
 clean_exit:
@@ -356,32 +363,35 @@ clean_exit:
 
 #ifdef FUZZ_EPAN
 int
-LLVMFuzzerTestOneInput(const guint8 *buf, size_t real_len)
+LLVMFuzzerTestOneInput(const uint8_t *buf, size_t real_len)
 {
-	static guint32 framenum = 0;
+	static uint32_t framenum = 0;
 	epan_dissect_t *edt = fuzz_edt;
 
-	guint32 len = (guint32) real_len;
+	uint32_t len = (uint32_t) real_len;
 
 	wtap_rec rec;
 	frame_data fdlocal;
 
-	memset(&rec, 0, sizeof(rec));
+	wtap_rec_init(&rec, len);
 
-	rec.rec_type = REC_TYPE_PACKET;
+	/* wtap_setup_packet_rec(&rec, WTAP_ENCAP_ETHERNET); */
+	wtap_setup_packet_rec(&rec, INT16_MAX);
 	rec.rec_header.packet_header.caplen = len;
 	rec.rec_header.packet_header.len = len;
 
-	/* whdr.pkt_encap = WTAP_ENCAP_ETHERNET; */
-	rec.rec_header.packet_header.pkt_encap = G_MAXINT16;
 	rec.presence_flags = WTAP_HAS_TS | WTAP_HAS_CAP_LEN; /* most common flags... */
+
+	ws_buffer_append(&rec.data, buf, real_len);
 
 	frame_data_init(&fdlocal, ++framenum, &rec, /* offset */ 0, /* cum_bytes */ 0);
 	/* frame_data_set_before_dissect() not needed */
-	epan_dissect_run(edt, WTAP_FILE_TYPE_SUBTYPE_UNKNOWN, &rec, tvb_new_real_data(buf, len, len), &fdlocal, NULL /* &fuzz_cinfo */);
+	epan_dissect_run(edt, WTAP_FILE_TYPE_SUBTYPE_UNKNOWN, &rec, &fdlocal, NULL /* &fuzz_cinfo */);
 	frame_data_destroy(&fdlocal);
 
 	epan_dissect_reset(edt);
+
+	wtap_rec_cleanup(&rec);
 	return 0;
 }
 
@@ -392,13 +402,7 @@ LLVMFuzzerTestOneInput(const guint8 *buf, size_t real_len)
 int
 LLVMFuzzerInitialize(int *argc, char ***argv)
 {
-	int ret;
-
-	ret = fuzz_init(*argc, *argv);
-	if (ret != 0)
-		exit(ret);
-
-	return 0;
+	return fuzz_init(*argc, *argv);
 }
 
 /*

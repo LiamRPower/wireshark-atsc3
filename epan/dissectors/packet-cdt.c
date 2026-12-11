@@ -1,11 +1,8 @@
 /* Do not modify this file. Changes will be overwritten.                      */
 /* Generated automatically by the ASN.1 to Wireshark dissector compiler       */
 /* packet-cdt.c                                                               */
-/* asn2wrs.py -b -p cdt -c ./cdt.cnf -s ./packet-cdt-template -D . -O ../.. cdt.asn */
+/* asn2wrs.py -b -q -L -p cdt -c ./cdt.cnf -s ./packet-cdt-template -D . -O ../.. cdt.asn */
 
-/* Input file: packet-cdt-template.c */
-
-#line 1 "./asn1/cdt/packet-cdt-template.c"
 /* packet-cdt.c
  *
  * Routines for Compressed Data Type packet dissection.
@@ -27,7 +24,8 @@
 #include <epan/oids.h>
 #include <epan/expert.h>
 #include <epan/asn1.h>
-
+#include <epan/prefs.h>
+#include <wsutil/array.h>
 #include "packet-ber.h"
 #include "packet-p1.h"
 
@@ -39,54 +37,36 @@
 #define CDT_P3         3
 #define CDT_P7         4
 
-#define PNAME  "Compressed Data Type"
-#define PSNAME "CDT"
-#define PFNAME "cdt"
-
 void proto_register_cdt(void);
 void proto_reg_handoff_cdt(void);
 
-static proto_tree *top_tree = NULL;
-static proto_item *cdt_item = NULL;
+static proto_tree *top_tree;
+static proto_item *cdt_item;
 
-static guint32 content_type = 0;
+static uint32_t content_type;
 
 /* Initialize the protocol and registered fields */
-static int proto_cdt = -1;
-
-/*--- Included file: packet-cdt-hf.c ---*/
-#line 1 "./asn1/cdt/packet-cdt-hf.c"
-static int hf_cdt_CompressedData_PDU = -1;        /* CompressedData */
-static int hf_cdt_compressionAlgorithm = -1;      /* CompressionAlgorithmIdentifier */
-static int hf_cdt_compressedContentInfo = -1;     /* CompressedContentInfo */
-static int hf_cdt_algorithmID_ShortForm = -1;     /* AlgorithmID_ShortForm */
-static int hf_cdt_algorithmID_OID = -1;           /* OBJECT_IDENTIFIER */
-static int hf_cdt_contentType = -1;               /* T_contentType */
-static int hf_cdt_contentType_ShortForm = -1;     /* ContentType_ShortForm */
-static int hf_cdt_contentType_OID = -1;           /* T_contentType_OID */
-static int hf_cdt_compressedContent = -1;         /* CompressedContent */
-
-/*--- End of included file: packet-cdt-hf.c ---*/
-#line 49 "./asn1/cdt/packet-cdt-template.c"
+static int proto_cdt;
+static int hf_cdt_CompressedData_PDU;             /* CompressedData */
+static int hf_cdt_compressionAlgorithm;           /* CompressionAlgorithmIdentifier */
+static int hf_cdt_compressedContentInfo;          /* CompressedContentInfo */
+static int hf_cdt_algorithmID_ShortForm;          /* AlgorithmID_ShortForm */
+static int hf_cdt_algorithmID_OID;                /* OBJECT_IDENTIFIER */
+static int hf_cdt_contentType;                    /* T_contentType */
+static int hf_cdt_contentType_ShortForm;          /* ContentType_ShortForm */
+static int hf_cdt_contentType_OID;                /* T_contentType_OID */
+static int hf_cdt_compressedContent;              /* CompressedContent */
 
 /* Initialize the subtree pointers */
+static int ett_cdt_CompressedData;
+static int ett_cdt_CompressionAlgorithmIdentifier;
+static int ett_cdt_CompressedContentInfo;
+static int ett_cdt_T_contentType;
 
-/*--- Included file: packet-cdt-ett.c ---*/
-#line 1 "./asn1/cdt/packet-cdt-ett.c"
-static gint ett_cdt_CompressedData = -1;
-static gint ett_cdt_CompressionAlgorithmIdentifier = -1;
-static gint ett_cdt_CompressedContentInfo = -1;
-static gint ett_cdt_T_contentType = -1;
+static expert_field ei_cdt_unable_compress_content;
+static expert_field ei_cdt_unable_uncompress_content;
+static expert_field ei_cdt_too_deep;
 
-/*--- End of included file: packet-cdt-ett.c ---*/
-#line 52 "./asn1/cdt/packet-cdt-template.c"
-
-static expert_field ei_cdt_unable_compress_content = EI_INIT;
-static expert_field ei_cdt_unable_uncompress_content = EI_INIT;
-
-
-/*--- Included file: packet-cdt-fn.c ---*/
-#line 1 "./asn1/cdt/packet-cdt-fn.c"
 
 static const value_string cdt_AlgorithmID_ShortForm_vals[] = {
   {   0, "zlibCompress" },
@@ -94,22 +74,20 @@ static const value_string cdt_AlgorithmID_ShortForm_vals[] = {
 };
 
 
-static int
-dissect_cdt_AlgorithmID_ShortForm(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 19 "./asn1/cdt/cdt.cnf"
-  guint32 value;
+static unsigned
+dissect_cdt_AlgorithmID_ShortForm(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  uint32_t value;
 
     offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                                 &value);
 
   proto_item_append_text (cdt_item, ", %s",
-                          val_to_str (value, cdt_AlgorithmID_ShortForm_vals,
+                          val_to_str_const(value, cdt_AlgorithmID_ShortForm_vals,
                                       "unknown"));
 
   col_append_fstr (actx->pinfo->cinfo, COL_INFO, "%s ",
-                   val_to_str (value, cdt_AlgorithmID_ShortForm_vals,
+                   val_to_str_const(value, cdt_AlgorithmID_ShortForm_vals,
                                "unknown"));
-
 
 
   return offset;
@@ -117,8 +95,8 @@ dissect_cdt_AlgorithmID_ShortForm(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, 
 
 
 
-static int
-dissect_cdt_OBJECT_IDENTIFIER(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cdt_OBJECT_IDENTIFIER(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_object_identifier(implicit_tag, actx, tree, tvb, offset, hf_index, NULL);
 
   return offset;
@@ -137,8 +115,8 @@ static const ber_choice_t CompressionAlgorithmIdentifier_choice[] = {
   { 0, NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cdt_CompressionAlgorithmIdentifier(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cdt_CompressionAlgorithmIdentifier(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_choice(actx, tree, tvb, offset,
                                  CompressionAlgorithmIdentifier_choice, hf_index, ett_cdt_CompressionAlgorithmIdentifier,
                                  NULL);
@@ -157,21 +135,19 @@ static const value_string cdt_ContentType_ShortForm_vals[] = {
 };
 
 
-static int
-dissect_cdt_ContentType_ShortForm(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 34 "./asn1/cdt/cdt.cnf"
+static unsigned
+dissect_cdt_ContentType_ShortForm(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
 
     offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                                 &content_type);
 
   proto_item_append_text (cdt_item, ", %s",
-                          val_to_str (content_type, cdt_ContentType_ShortForm_vals,
+                          val_to_str_const(content_type, cdt_ContentType_ShortForm_vals,
                                       "unknown"));
 
   col_append_fstr (actx->pinfo->cinfo, COL_INFO, "%s ",
-                   val_to_str (content_type, cdt_ContentType_ShortForm_vals,
+                   val_to_str_const(content_type, cdt_ContentType_ShortForm_vals,
                                "unknown"));
-
 
 
   return offset;
@@ -179,15 +155,14 @@ dissect_cdt_ContentType_ShortForm(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, 
 
 
 
-static int
-dissect_cdt_T_contentType_OID(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 48 "./asn1/cdt/cdt.cnf"
+static unsigned
+dissect_cdt_T_contentType_OID(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   const char *obj_id = NULL;
 
     offset = dissect_ber_object_identifier_str(implicit_tag, actx, tree, tvb, offset, hf_index, &obj_id);
 
   if (obj_id) {
-    const char *name = oid_resolved_from_string (wmem_packet_scope(), obj_id);
+    const char *name = oid_resolved_from_string (actx->pinfo->pool, obj_id);
 
     if (!name) {
       name = obj_id;
@@ -197,7 +172,6 @@ dissect_cdt_T_contentType_OID(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int 
 
     col_append_fstr (actx->pinfo->cinfo, COL_INFO, "%s ", name);
   }
-
 
 
   return offset;
@@ -216,8 +190,8 @@ static const ber_choice_t T_contentType_choice[] = {
   { 0, NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cdt_T_contentType(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cdt_T_contentType(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_choice(actx, tree, tvb, offset,
                                  T_contentType_choice, hf_index, ett_cdt_T_contentType,
                                  NULL);
@@ -227,34 +201,39 @@ dissect_cdt_T_contentType(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offs
 
 
 
-static int
-dissect_cdt_CompressedContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 67 "./asn1/cdt/cdt.cnf"
+static unsigned
+dissect_cdt_CompressedContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   tvbuff_t   *next_tvb = NULL, *compr_tvb = NULL;
-  int         save_offset = offset;
+  unsigned    save_offset = offset;
 
     offset = dissect_ber_octet_string(implicit_tag, actx, tree, tvb, offset, hf_index,
                                        &compr_tvb);
 
   if (compr_tvb == NULL) {
-    proto_tree_add_expert(top_tree, actx->pinfo, &ei_cdt_unable_compress_content,
-							tvb, save_offset, -1);
+    proto_tree_add_expert_remaining(top_tree, actx->pinfo, &ei_cdt_unable_compress_content,
+							tvb, save_offset);
     col_append_str (actx->pinfo->cinfo, COL_INFO,
                     "[Error: Unable to get compressed content]");
     return offset;
   }
 
-  next_tvb = tvb_child_uncompress (tvb, compr_tvb, 0, tvb_reported_length (compr_tvb));
+  next_tvb = tvb_child_uncompress_zlib(tvb, compr_tvb, 0, tvb_reported_length (compr_tvb));
 
   if (next_tvb == NULL) {
-    proto_tree_add_expert(top_tree, actx->pinfo, &ei_cdt_unable_uncompress_content,
-							tvb, save_offset, -1);
+    proto_tree_add_expert_remaining(top_tree, actx->pinfo, &ei_cdt_unable_uncompress_content,
+							tvb, save_offset);
     col_append_str (actx->pinfo->cinfo, COL_INFO,
                     "[Error: Unable to uncompress content]");
     return offset;
   }
 
   add_new_data_source (actx->pinfo, next_tvb, "Uncompressed Content");
+
+   /* The content can contain compressed data again; stop before the layer limit */
+   if (wmem_list_count(actx->pinfo->layers) + 16 >= prefs.gui_max_tree_depth) {
+     proto_tree_add_expert_remaining(top_tree, actx->pinfo, &ei_cdt_too_deep, next_tvb, 0);
+     return offset;
+   }
 
    switch (content_type) {
    case CDT_UNDEFINED:
@@ -272,7 +251,6 @@ dissect_cdt_CompressedContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int 
    }
 
 
-
   return offset;
 }
 
@@ -283,8 +261,8 @@ static const ber_sequence_t CompressedContentInfo_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cdt_CompressedContentInfo(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cdt_CompressedContentInfo(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    CompressedContentInfo_sequence, hf_index, ett_cdt_CompressedContentInfo);
 
@@ -298,14 +276,12 @@ static const ber_sequence_t CompressedData_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-int
-dissect_cdt_CompressedData(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 11 "./asn1/cdt/cdt.cnf"
+unsigned
+dissect_cdt_CompressedData(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   content_type = 0;
 
     offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    CompressedData_sequence, hf_index, ett_cdt_CompressedData);
-
 
 
 
@@ -315,16 +291,13 @@ dissect_cdt_CompressedData(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int off
 /*--- PDUs ---*/
 
 static int dissect_CompressedData_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cdt_CompressedData(FALSE, tvb, offset, &asn1_ctx, tree, hf_cdt_CompressedData_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cdt_CompressedData(false, tvb, offset, &asn1_ctx, tree, hf_cdt_CompressedData_PDU);
   return offset;
 }
 
-
-/*--- End of included file: packet-cdt-fn.c ---*/
-#line 57 "./asn1/cdt/packet-cdt-template.c"
 
 
 /*--- proto_register_cdt -------------------------------------------*/
@@ -335,6 +308,8 @@ static int dissect_CompressedData_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_,
 void dissect_cdt (tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree)
 {
   proto_tree *tree = NULL;
+  proto_tree *saved_top_tree = top_tree;
+  proto_item *saved_cdt_item = cdt_item;
 
   /* save parent_tree so subdissectors can create new top nodes */
   top_tree = parent_tree;
@@ -350,15 +325,23 @@ void dissect_cdt (tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree)
   col_clear (pinfo->cinfo, COL_INFO);
 
   dissect_CompressedData_PDU (tvb, pinfo, tree, NULL);
+
+  /* Restore the trees of an enclosing CDT, they are gone after this packet */
+  top_tree = saved_top_tree;
+  cdt_item = saved_cdt_item;
+}
+
+static int
+dissect_cdt_ber(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
+{
+  dissect_cdt(tvb, pinfo, tree);
+  return tvb_captured_length(tvb);
 }
 
 void proto_register_cdt (void) {
 
   /* List of fields */
   static hf_register_info hf[] = {
-
-/*--- Included file: packet-cdt-hfarr.c ---*/
-#line 1 "./asn1/cdt/packet-cdt-hfarr.c"
     { &hf_cdt_CompressedData_PDU,
       { "CompressedData", "cdt.CompressedData_element",
         FT_NONE, BASE_NONE, NULL, 0,
@@ -395,34 +378,26 @@ void proto_register_cdt (void) {
       { "compressedContent", "cdt.compressedContent",
         FT_BYTES, BASE_NONE, NULL, 0,
         NULL, HFILL }},
-
-/*--- End of included file: packet-cdt-hfarr.c ---*/
-#line 89 "./asn1/cdt/packet-cdt-template.c"
   };
 
   /* List of subtrees */
-  static gint *ett[] = {
-
-/*--- Included file: packet-cdt-ettarr.c ---*/
-#line 1 "./asn1/cdt/packet-cdt-ettarr.c"
+  static int *ett[] = {
     &ett_cdt_CompressedData,
     &ett_cdt_CompressionAlgorithmIdentifier,
     &ett_cdt_CompressedContentInfo,
     &ett_cdt_T_contentType,
-
-/*--- End of included file: packet-cdt-ettarr.c ---*/
-#line 94 "./asn1/cdt/packet-cdt-template.c"
   };
 
   static ei_register_info ei[] = {
      { &ei_cdt_unable_compress_content, { "cdt.unable_compress_content", PI_UNDECODED, PI_ERROR, "Unable to get compressed content", EXPFILL }},
      { &ei_cdt_unable_uncompress_content, { "cdt.unable_uncompress_content", PI_UNDECODED, PI_ERROR, "Unable to get uncompressed content", EXPFILL }},
+     { &ei_cdt_too_deep, { "cdt.too_deep", PI_UNDECODED, PI_WARN, "Content nested too deep, not dissected", EXPFILL }},
   };
 
   expert_module_t* expert_cdt;
 
   /* Register protocol */
-  proto_cdt = proto_register_protocol (PNAME, PSNAME, PFNAME);
+  proto_cdt = proto_register_protocol ("Compressed Data Type", "CDT", "cdt");
 
   /* Register fields and subtrees */
   proto_register_field_array (proto_cdt, hf, array_length(hf));
@@ -434,12 +409,5 @@ void proto_register_cdt (void) {
 
 /*--- proto_reg_handoff_cdt ---------------------------------------*/
 void proto_reg_handoff_cdt (void) {
-
-/*--- Included file: packet-cdt-dis-tab.c ---*/
-#line 1 "./asn1/cdt/packet-cdt-dis-tab.c"
-  register_ber_oid_dissector("1.3.26.0.4406.0.4.2", dissect_CompressedData_PDU, proto_cdt, "cdt");
-
-
-/*--- End of included file: packet-cdt-dis-tab.c ---*/
-#line 117 "./asn1/cdt/packet-cdt-template.c"
+  register_ber_oid_dissector("1.3.26.0.4406.0.4.2", dissect_cdt_ber, proto_cdt, "cdt");
 }

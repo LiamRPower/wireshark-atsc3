@@ -1,4 +1,4 @@
--- 3GPP TS 36.423 V15.9.0 (2020-03)
+-- 3GPP TS 36.423 V19.1.0 (2025-12)
 -- 9.3.3	Elementary Procedure Definitions
 -- **************************************************************
 --
@@ -7,10 +7,10 @@
 -- **************************************************************
 
 X2AP-PDU-Descriptions {
-itu-t (0) identified-organization (4) etsi (0) mobileDomain (0) 
+itu-t (0) identified-organization (4) etsi (0) mobileDomain (0)
 eps-Access (21) modules (3) x2ap (2) version1 (1) x2ap-PDU-Descriptions (0) }
 
-DEFINITIONS AUTOMATIC TAGS ::= 
+DEFINITIONS AUTOMATIC TAGS ::=
 
 BEGIN
 
@@ -45,7 +45,7 @@ FROM X2AP-CommonDataTypes
 	ResourceStatusFailure,
 	ResourceStatusRequest,
 	ResourceStatusResponse,
-	ResourceStatusUpdate, 
+	ResourceStatusUpdate,
 	RLFIndication,
 	SNStatusTransfer,
 	UEContextRelease,
@@ -119,7 +119,26 @@ FROM X2AP-CommonDataTypes
 	GNBStatusIndication,
 	ENDCConfigurationTransfer,
 	DeactivateTrace,
-	TraceStart
+	TraceStart,
+	HandoverSuccess,
+	EarlyStatusTransfer,
+	ConditionalHandoverCancel,
+	ENDCResourceStatusRequest,
+	ENDCResourceStatusResponse,
+	ENDCResourceStatusFailure,
+	ENDCResourceStatusUpdate,
+	CellTrafficTrace,
+	F1CTrafficTransfer,
+	UERadioCapabilityIDMappingRequest,
+	UERadioCapabilityIDMappingResponse,
+	AccessAndMobilityIndication,
+	CPC-cancel,
+	RachIndication,
+	SCGFailureInformationReport,
+	SCGFailureTransfer
+
+
+
 
 
 FROM X2AP-PDU-Contents
@@ -127,16 +146,16 @@ FROM X2AP-PDU-Contents
 	id-cellActivation,
 	id-eNBConfigurationUpdate,
 	id-errorIndication,
-	id-handoverCancel, 
+	id-handoverCancel,
 	id-handoverReport,
 	id-handoverPreparation,
-	
+
 	id-loadIndication,
 	id-privateMessage,
 	id-reset,
-	
+
 	id-resourceStatusReporting,
-	id-resourceStatusReportingInitiation, 
+	id-resourceStatusReportingInitiation,
 	id-rLFIndication,
 	id-snStatusTransfer,
 	id-uEContextRelease,
@@ -174,7 +193,21 @@ FROM X2AP-PDU-Contents
 	id-gNBStatusIndication,
 	id-endcConfigurationTransfer,
 	id-deactivateTrace,
-	id-traceStart
+	id-traceStart,
+	id-handoverSuccess,
+	id-earlyStatusTransfer,
+	id-conditionalHandoverCancel,
+	id-endcresourceStatusReporting,
+	id-endcresourceStatusReportingInitiation,
+	id-cellTrafficTrace,
+	id-f1CTrafficTransfer,
+	id-UERadioCapabilityIDMapping,
+	id-accessAndMobilityIndication,
+	id-CPC-cancel,
+	id-rachIndication,
+	id-scgFailureInformationReport,
+	id-scgFailureTransfer
+
 
 
 
@@ -259,17 +292,19 @@ X2AP-ELEMENTARY-PROCEDURES-CLASS-1 X2AP-ELEMENTARY-PROCEDURE ::= {
 	x2Removal												|
 	retrieveUEContext										|
 	sgNBAdditionPreparation									|
-	meNBinitiatedSgNBModificationPreparation					|
+	meNBinitiatedSgNBModificationPreparation				|
 	sgNBinitiatedSgNBModification							|
-	meNBinitiatedSgNBRelease									|
-	sgNBinitiatedSgNBRelease									|
+	meNBinitiatedSgNBRelease								|
+	sgNBinitiatedSgNBRelease								|
 	sgNBChange												|
 	endcX2Setup												|
 	endcConfigurationUpdate									|
 	endcCellActivation										|
-	endcPartialReset											|
+	endcPartialReset										|
 	eUTRANRCellResourceCoordination							|
-	endcX2Removal											,
+	endcX2Removal											|
+	endcresourceStatusReportingInitiation					|
+	uERadioCapabilityIDMapping								,
 	...
 }
 
@@ -289,15 +324,26 @@ X2AP-ELEMENTARY-PROCEDURES-CLASS-2 X2AP-ELEMENTARY-PROCEDURE ::= {
 	meNBinitiatedSeNBRelease				|
 	seNBCounterCheck						|
 	sgNBReconfigurationCompletion			|
-	sgNBCounterCheck							|
+	sgNBCounterCheck						|
 	rRCTransfer								|
 	secondaryRATDataUsageReport				|
-	sgNBActivityNotification					|
+	sgNBActivityNotification				|
 	dataForwardingAddressIndication			|
 	gNBStatusIndication						|
 	endcConfigurationTransfer				|
 	deactivateTrace							|
-	traceStart								,
+	traceStart								|
+	handoverSuccess							|
+	earlyStatusTransfer						|
+	conditionalHandoverCancel				|
+	endcresourceStatusReporting				|
+	cellTrafficTrace						|
+	f1CTrafficTransfer						|
+	accessAndMobilityIndication				|
+	cPC-cancel								|
+	rachIndication							|
+	scgFailureInformationReport				|
+	scgFailureTransfer						,
 	...
 
 }
@@ -522,7 +568,7 @@ sgNBinitiatedSgNBModification		X2AP-ELEMENTARY-PROCEDURE ::= {
 	INITIATING MESSAGE		SgNBModificationRequired
 	SUCCESSFUL OUTCOME		SgNBModificationConfirm
 	UNSUCCESSFUL OUTCOME	SgNBModificationRefuse
-	PROCEDURE CODE			id-sgNBinitiatedSgNBModification	
+	PROCEDURE CODE			id-sgNBinitiatedSgNBModification
 	CRITICALITY				reject
 }
 
@@ -648,6 +694,89 @@ deactivateTrace X2AP-ELEMENTARY-PROCEDURE ::= {
 traceStart X2AP-ELEMENTARY-PROCEDURE ::= {
 	INITIATING MESSAGE		TraceStart
 	PROCEDURE CODE			id-traceStart
+	CRITICALITY				ignore
+}
+
+handoverSuccess X2AP-ELEMENTARY-PROCEDURE ::= {
+	INITIATING MESSAGE		HandoverSuccess
+	PROCEDURE CODE			id-handoverSuccess
+	CRITICALITY				ignore
+}
+
+earlyStatusTransfer		X2AP-ELEMENTARY-PROCEDURE ::= {
+	INITIATING MESSAGE		EarlyStatusTransfer
+	PROCEDURE CODE			id-earlyStatusTransfer
+	CRITICALITY				ignore
+}
+
+conditionalHandoverCancel X2AP-ELEMENTARY-PROCEDURE ::= {
+	INITIATING MESSAGE		ConditionalHandoverCancel
+	PROCEDURE CODE			id-conditionalHandoverCancel
+	CRITICALITY				ignore
+}
+
+endcresourceStatusReportingInitiation	X2AP-ELEMENTARY-PROCEDURE ::= {
+	INITIATING MESSAGE		ENDCResourceStatusRequest
+	SUCCESSFUL OUTCOME		ENDCResourceStatusResponse
+	UNSUCCESSFUL OUTCOME	ENDCResourceStatusFailure
+	PROCEDURE CODE			id-endcresourceStatusReportingInitiation
+	CRITICALITY				reject
+}
+
+endcresourceStatusReporting		X2AP-ELEMENTARY-PROCEDURE ::= {
+	INITIATING MESSAGE		ENDCResourceStatusUpdate
+	PROCEDURE CODE			id-endcresourceStatusReporting
+	CRITICALITY				ignore
+}
+
+cellTrafficTrace X2AP-ELEMENTARY-PROCEDURE ::= {
+	INITIATING MESSAGE		CellTrafficTrace
+	PROCEDURE CODE			id-cellTrafficTrace
+	CRITICALITY				ignore
+}
+
+f1CTrafficTransfer			X2AP-ELEMENTARY-PROCEDURE ::= {
+	INITIATING MESSAGE		F1CTrafficTransfer
+	PROCEDURE CODE			id-f1CTrafficTransfer
+	CRITICALITY				ignore
+}
+
+uERadioCapabilityIDMapping X2AP-ELEMENTARY-PROCEDURE ::= {
+	INITIATING MESSAGE		UERadioCapabilityIDMappingRequest
+	SUCCESSFUL OUTCOME		UERadioCapabilityIDMappingResponse
+	PROCEDURE CODE			id-UERadioCapabilityIDMapping
+	CRITICALITY				reject
+}
+
+accessAndMobilityIndication X2AP-ELEMENTARY-PROCEDURE ::={
+	INITIATING MESSAGE 		AccessAndMobilityIndication
+	PROCEDURE CODE			id-accessAndMobilityIndication
+	CRITICALITY 				ignore
+}
+
+
+cPC-cancel X2AP-ELEMENTARY-PROCEDURE ::= {
+	INITIATING MESSAGE		CPC-cancel
+	PROCEDURE CODE			id-CPC-cancel
+	CRITICALITY				ignore
+}
+
+
+rachIndication X2AP-ELEMENTARY-PROCEDURE ::= {
+	INITIATING MESSAGE		RachIndication
+	PROCEDURE CODE			id-rachIndication
+	CRITICALITY				ignore
+}
+
+scgFailureInformationReport X2AP-ELEMENTARY-PROCEDURE ::={
+	INITIATING MESSAGE 		SCGFailureInformationReport
+	PROCEDURE CODE			id-scgFailureInformationReport
+	CRITICALITY				ignore
+}
+
+scgFailureTransfer X2AP-ELEMENTARY-PROCEDURE ::={
+	INITIATING MESSAGE		SCGFailureTransfer
+	PROCEDURE CODE			id-scgFailureTransfer
 	CRITICALITY				ignore
 }
 

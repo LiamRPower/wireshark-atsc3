@@ -12,37 +12,39 @@
 
 #include "config.h"
 
-#include <glib.h>
+#include <wireshark.h>
 #include <sbc/sbc.h>
 
 #include "wsutil/codecs.h"
 
 #define SBC_BUFFER 8192
 
+void codec_register_sbc(void);
+
 static void *
-codec_sbc_init(void)
+codec_sbc_init(codec_context_t *ctx _U_)
 {
     sbc_t *sbc;
 
-    sbc = (sbc_t *) g_malloc(sizeof(sbc_t));
+    sbc = g_new(sbc_t, 1);
     sbc_init(sbc, 0L);
 
     return sbc;
 }
 
 static void
-codec_sbc_release(void *ctx)
+codec_sbc_release(codec_context_t *ctx)
 {
-    sbc_t *sbc = (sbc_t *) ctx;
+    sbc_t *sbc = (sbc_t *) ctx->priv;
 
     sbc_finish(sbc);
     g_free(sbc);
 }
 
 static unsigned
-codec_sbc_get_channels(void *ctx)
+codec_sbc_get_channels(codec_context_t *ctx)
 {
-    sbc_t *sbc = (sbc_t *) ctx;
+    sbc_t *sbc = (sbc_t *) ctx->priv;
     if (sbc->mode == SBC_MODE_MONO)
         return 1;
 
@@ -50,9 +52,9 @@ codec_sbc_get_channels(void *ctx)
 }
 
 static unsigned
-codec_sbc_get_frequency(void *ctx)
+codec_sbc_get_frequency(codec_context_t *ctx)
 {
-    sbc_t *sbc = (sbc_t *) ctx;
+    sbc_t *sbc = (sbc_t *) ctx->priv;
     int frequency;
 
     switch (sbc->frequency) {
@@ -79,39 +81,43 @@ codec_sbc_get_frequency(void *ctx)
 }
 
 static size_t
-codec_sbc_decode(void *ctx, const void *input, size_t inputSizeBytes, void *output,
-        size_t *outputSizeBytes)
+codec_sbc_decode(codec_context_t *ctx,
+        const void *input, size_t inputSizeBytes,
+        void *output, size_t *outputSizeBytes)
 {
-    size_t         size_in = (size_t) inputSizeBytes;
+    size_t         size_in = inputSizeBytes;
     size_t         size_out = SBC_BUFFER;
     size_t         len;
-    size_t         framelen;
+    ssize_t        framelen;
     size_t         xframe_pos = 0;
-    const guint8  *data_in  = (const guint8 *) input;
-    guint8        *data_out = (guint8 *) output;
-    sbc_t         *sbc = (sbc_t *) ctx;
-    guint8        *i_data;
-    guint8         tmp;
+    const uint8_t *data_in  = (const uint8_t *) input;
+    uint8_t       *data_out = (uint8_t *) output;
+    sbc_t         *sbc = (sbc_t *) ctx->priv;
 
+    /* XXX - This should presumably call sbc_parse on the input to set the
+     * various parameters the first time, then return the value from
+     * sbc_get_codesize() (uncompressed block size) as the necessary
+     * output size. See the opus codec. */
     if (!output || !outputSizeBytes) {
         return size_out;
     }
 
-    sbc->endian = SBC_BE;
-
     *outputSizeBytes = 0;
     while (xframe_pos < inputSizeBytes) {
         framelen = sbc_decode(sbc, data_in, size_in, data_out, size_out, &len);
+        if (framelen <= 0) {
+            // Error
+            break;
+        }
         xframe_pos += framelen;
         data_in += framelen;
-        *outputSizeBytes += len;
-
-        for (i_data = data_out; i_data < data_out + len; i_data += 2) {
-                tmp = i_data[0];
-                i_data[0] = i_data[1];
-                i_data[1] = tmp;
+        size_in -= framelen;
+        if (len > size_out) {
+            // Not enough room in output (multiple frames?)
+            break;
         }
-
+        size_out -= len;
+        *outputSizeBytes += len;
         data_out += len;
     }
 

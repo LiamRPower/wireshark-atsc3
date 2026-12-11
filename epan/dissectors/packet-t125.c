@@ -1,11 +1,8 @@
 /* Do not modify this file. Changes will be overwritten.                      */
 /* Generated automatically by the ASN.1 to Wireshark dissector compiler       */
 /* packet-t125.c                                                              */
-/* asn2wrs.py -b -p t125 -c ./t125.cnf -s ./packet-t125-template -D . -O ../.. MCS-PROTOCOL.asn */
+/* asn2wrs.py -b -q -L -p t125 -c ./t125.cnf -s ./packet-t125-template -D . -O ../.. MCS-PROTOCOL.asn */
 
-/* Input file: packet-t125-template.c */
-
-#line 1 "./asn1/t125/packet-t125-template.c"
 /* packet-t125.c
  * Routines for t125 packet dissection
  * Copyright 2007, Ronnie Sahlberg
@@ -22,17 +19,13 @@
 
 #include <epan/packet.h>
 #include <epan/exceptions.h>
+#include <wsutil/array.h>
 
 #include <epan/asn1.h>
 #include "packet-ber.h"
 #include "packet-per.h"
 
 #include "packet-t124.h"
-
-#define PNAME  "MULTIPOINT-COMMUNICATION-SERVICE T.125"
-#define PSNAME "T.125"
-#define PFNAME "t125"
-
 
 #define HF_T125_ERECT_DOMAIN_REQUEST 1
 #define HF_T125_DISCONNECT_PROVIDER_ULTIMATUM 8
@@ -47,61 +40,46 @@ void proto_register_t125(void);
 void proto_reg_handoff_t125(void);
 
 /* Initialize the protocol and registered fields */
-static int proto_t125 = -1;
-static proto_tree *top_tree = NULL;
-
-/*--- Included file: packet-t125-hf.c ---*/
-#line 1 "./asn1/t125/packet-t125-hf.c"
-static int hf_t125_ConnectMCSPDU_PDU = -1;        /* ConnectMCSPDU */
-static int hf_t125_maxChannelIds = -1;            /* INTEGER_0_MAX */
-static int hf_t125_maxUserIds = -1;               /* INTEGER_0_MAX */
-static int hf_t125_maxTokenIds = -1;              /* INTEGER_0_MAX */
-static int hf_t125_numPriorities = -1;            /* INTEGER_0_MAX */
-static int hf_t125_minThroughput = -1;            /* INTEGER_0_MAX */
-static int hf_t125_maxHeight = -1;                /* INTEGER_0_MAX */
-static int hf_t125_maxMCSPDUsize = -1;            /* INTEGER_0_MAX */
-static int hf_t125_protocolVersion = -1;          /* INTEGER_0_MAX */
-static int hf_t125_callingDomainSelector = -1;    /* OCTET_STRING */
-static int hf_t125_calledDomainSelector = -1;     /* OCTET_STRING */
-static int hf_t125_upwardFlag = -1;               /* BOOLEAN */
-static int hf_t125_targetParameters = -1;         /* DomainParameters */
-static int hf_t125_minimumParameters = -1;        /* DomainParameters */
-static int hf_t125_maximumParameters = -1;        /* DomainParameters */
-static int hf_t125_userData = -1;                 /* T_userData */
-static int hf_t125_result = -1;                   /* Result */
-static int hf_t125_calledConnectId = -1;          /* INTEGER_0_MAX */
-static int hf_t125_domainParameters = -1;         /* DomainParameters */
-static int hf_t125_userData_01 = -1;              /* T_userData_01 */
-static int hf_t125_dataPriority = -1;             /* DataPriority */
-static int hf_t125_connect_initial = -1;          /* Connect_Initial */
-static int hf_t125_connect_response = -1;         /* Connect_Response */
-static int hf_t125_connect_additional = -1;       /* Connect_Additional */
-static int hf_t125_connect_result = -1;           /* Connect_Result */
-
-/*--- End of included file: packet-t125-hf.c ---*/
-#line 45 "./asn1/t125/packet-t125-template.c"
+static int proto_t125;
+static proto_tree *top_tree;
+static int hf_t125_ConnectMCSPDU_PDU;             /* ConnectMCSPDU */
+static int hf_t125_maxChannelIds;                 /* INTEGER_0_MAX */
+static int hf_t125_maxUserIds;                    /* INTEGER_0_MAX */
+static int hf_t125_maxTokenIds;                   /* INTEGER_0_MAX */
+static int hf_t125_numPriorities;                 /* INTEGER_0_MAX */
+static int hf_t125_minThroughput;                 /* INTEGER_0_MAX */
+static int hf_t125_maxHeight;                     /* INTEGER_0_MAX */
+static int hf_t125_maxMCSPDUsize;                 /* INTEGER_0_MAX */
+static int hf_t125_protocolVersion;               /* INTEGER_0_MAX */
+static int hf_t125_callingDomainSelector;         /* OCTET_STRING */
+static int hf_t125_calledDomainSelector;          /* OCTET_STRING */
+static int hf_t125_upwardFlag;                    /* BOOLEAN */
+static int hf_t125_targetParameters;              /* DomainParameters */
+static int hf_t125_minimumParameters;             /* DomainParameters */
+static int hf_t125_maximumParameters;             /* DomainParameters */
+static int hf_t125_userData;                      /* T_userData */
+static int hf_t125_result;                        /* Result */
+static int hf_t125_calledConnectId;               /* INTEGER_0_MAX */
+static int hf_t125_domainParameters;              /* DomainParameters */
+static int hf_t125_userData_01;                   /* T_userData_01 */
+static int hf_t125_dataPriority;                  /* DataPriority */
+static int hf_t125_connect_initial;               /* Connect_Initial */
+static int hf_t125_connect_response;              /* Connect_Response */
+static int hf_t125_connect_additional;            /* Connect_Additional */
+static int hf_t125_connect_result;                /* Connect_Result */
 
 /* Initialize the subtree pointers */
-static int ett_t125 = -1;
+static int ett_t125;
 
-
-/*--- Included file: packet-t125-ett.c ---*/
-#line 1 "./asn1/t125/packet-t125-ett.c"
-static gint ett_t125_DomainParameters = -1;
-static gint ett_t125_Connect_Initial_U = -1;
-static gint ett_t125_Connect_Response_U = -1;
-static gint ett_t125_Connect_Additional_U = -1;
-static gint ett_t125_Connect_Result_U = -1;
-static gint ett_t125_ConnectMCSPDU = -1;
-
-/*--- End of included file: packet-t125-ett.c ---*/
-#line 50 "./asn1/t125/packet-t125-template.c"
+static int ett_t125_DomainParameters;
+static int ett_t125_Connect_Initial_U;
+static int ett_t125_Connect_Response_U;
+static int ett_t125_Connect_Additional_U;
+static int ett_t125_Connect_Result_U;
+static int ett_t125_ConnectMCSPDU;
 
 static heur_dissector_list_t t125_heur_subdissector_list;
 
-
-/*--- Included file: packet-t125-fn.c ---*/
-#line 1 "./asn1/t125/packet-t125-fn.c"
 
 static const value_string t125_DataPriority_vals[] = {
   {   0, "top" },
@@ -112,8 +90,8 @@ static const value_string t125_DataPriority_vals[] = {
 };
 
 
-static int
-dissect_t125_DataPriority(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_t125_DataPriority(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                   NULL);
 
@@ -122,10 +100,10 @@ dissect_t125_DataPriority(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offs
 
 
 
-static int
-dissect_t125_INTEGER_0_MAX(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_ber_integer64(implicit_tag, actx, tree, tvb, offset, hf_index,
-                                                NULL);
+static unsigned
+dissect_t125_INTEGER_0_MAX(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_integer64(implicit_tag, actx, tree, tvb, offset,
+                                                            0U, NO_BOUND, hf_index, NULL);
 
   return offset;
 }
@@ -143,8 +121,8 @@ static const ber_sequence_t DomainParameters_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_t125_DomainParameters(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_t125_DomainParameters(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    DomainParameters_sequence, hf_index, ett_t125_DomainParameters);
 
@@ -153,8 +131,8 @@ dissect_t125_DomainParameters(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int 
 
 
 
-static int
-dissect_t125_OCTET_STRING(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_t125_OCTET_STRING(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_octet_string(implicit_tag, actx, tree, tvb, offset, hf_index,
                                        NULL);
 
@@ -163,8 +141,8 @@ dissect_t125_OCTET_STRING(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offs
 
 
 
-static int
-dissect_t125_BOOLEAN(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_t125_BOOLEAN(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_boolean(implicit_tag, actx, tree, tvb, offset, hf_index, NULL);
 
   return offset;
@@ -172,18 +150,16 @@ dissect_t125_BOOLEAN(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U
 
 
 
-static int
-dissect_t125_T_userData(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 98 "./asn1/t125/t125.cnf"
-    tvbuff_t	*next_tvb = NULL;
-	heur_dtbl_entry_t *hdtbl_entry;
+static unsigned
+dissect_t125_T_userData(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  tvbuff_t *next_tvb = NULL;
+  heur_dtbl_entry_t *hdtbl_entry;
   offset = dissect_ber_octet_string(implicit_tag, actx, tree, tvb, offset, hf_index,
                                        &next_tvb);
 
-    if(next_tvb)
-    	dissector_try_heuristic(t125_heur_subdissector_list, next_tvb,
+  if(next_tvb)
+    (void) dissector_try_heuristic(t125_heur_subdissector_list, next_tvb,
 	     actx->pinfo, top_tree, &hdtbl_entry, NULL);
-
 
   return offset;
 }
@@ -200,8 +176,8 @@ static const ber_sequence_t Connect_Initial_U_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_t125_Connect_Initial_U(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_t125_Connect_Initial_U(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    Connect_Initial_U_sequence, hf_index, ett_t125_Connect_Initial_U);
 
@@ -210,10 +186,10 @@ dissect_t125_Connect_Initial_U(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int
 
 
 
-static int
-dissect_t125_Connect_Initial(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_t125_Connect_Initial(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_tagged_type(implicit_tag, actx, tree, tvb, offset,
-                                      hf_index, BER_CLASS_APP, 101, TRUE, dissect_t125_Connect_Initial_U);
+                                      hf_index, BER_CLASS_APP, 101, true, dissect_t125_Connect_Initial_U);
 
   return offset;
 }
@@ -240,8 +216,8 @@ static const value_string t125_Result_vals[] = {
 };
 
 
-static int
-dissect_t125_Result(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_t125_Result(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                   NULL);
 
@@ -250,19 +226,17 @@ dissect_t125_Result(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_
 
 
 
-static int
-dissect_t125_T_userData_01(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 108 "./asn1/t125/t125.cnf"
-    tvbuff_t	*next_tvb = NULL;
-	heur_dtbl_entry_t *hdtbl_entry;
+static unsigned
+dissect_t125_T_userData_01(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  tvbuff_t *next_tvb = NULL;
+  heur_dtbl_entry_t *hdtbl_entry;
 
   offset = dissect_ber_octet_string(implicit_tag, actx, tree, tvb, offset, hf_index,
                                        &next_tvb);
 
-    if(next_tvb)
-    	dissector_try_heuristic(t125_heur_subdissector_list, next_tvb,
+  if(next_tvb)
+    (void) dissector_try_heuristic(t125_heur_subdissector_list, next_tvb,
 	     actx->pinfo, top_tree, &hdtbl_entry, NULL);
-
 
   return offset;
 }
@@ -276,8 +250,8 @@ static const ber_sequence_t Connect_Response_U_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_t125_Connect_Response_U(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_t125_Connect_Response_U(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    Connect_Response_U_sequence, hf_index, ett_t125_Connect_Response_U);
 
@@ -286,10 +260,10 @@ dissect_t125_Connect_Response_U(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, in
 
 
 
-static int
-dissect_t125_Connect_Response(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_t125_Connect_Response(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_tagged_type(implicit_tag, actx, tree, tvb, offset,
-                                      hf_index, BER_CLASS_APP, 102, TRUE, dissect_t125_Connect_Response_U);
+                                      hf_index, BER_CLASS_APP, 102, true, dissect_t125_Connect_Response_U);
 
   return offset;
 }
@@ -301,8 +275,8 @@ static const ber_sequence_t Connect_Additional_U_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_t125_Connect_Additional_U(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_t125_Connect_Additional_U(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    Connect_Additional_U_sequence, hf_index, ett_t125_Connect_Additional_U);
 
@@ -311,10 +285,10 @@ dissect_t125_Connect_Additional_U(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, 
 
 
 
-static int
-dissect_t125_Connect_Additional(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_t125_Connect_Additional(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_tagged_type(implicit_tag, actx, tree, tvb, offset,
-                                      hf_index, BER_CLASS_APP, 103, TRUE, dissect_t125_Connect_Additional_U);
+                                      hf_index, BER_CLASS_APP, 103, true, dissect_t125_Connect_Additional_U);
 
   return offset;
 }
@@ -325,8 +299,8 @@ static const ber_sequence_t Connect_Result_U_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_t125_Connect_Result_U(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_t125_Connect_Result_U(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    Connect_Result_U_sequence, hf_index, ett_t125_Connect_Result_U);
 
@@ -335,10 +309,10 @@ dissect_t125_Connect_Result_U(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int 
 
 
 
-static int
-dissect_t125_Connect_Result(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_t125_Connect_Result(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_tagged_type(implicit_tag, actx, tree, tvb, offset,
-                                      hf_index, BER_CLASS_APP, 104, TRUE, dissect_t125_Connect_Result_U);
+                                      hf_index, BER_CLASS_APP, 104, true, dissect_t125_Connect_Result_U);
 
   return offset;
 }
@@ -360,8 +334,8 @@ static const ber_choice_t ConnectMCSPDU_choice[] = {
   { 0, NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_t125_ConnectMCSPDU(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_t125_ConnectMCSPDU(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_choice(actx, tree, tvb, offset,
                                  ConnectMCSPDU_choice, hf_index, ett_t125_ConnectMCSPDU,
                                  NULL);
@@ -372,25 +346,22 @@ dissect_t125_ConnectMCSPDU(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int off
 /*--- PDUs ---*/
 
 static int dissect_ConnectMCSPDU_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_t125_ConnectMCSPDU(FALSE, tvb, offset, &asn1_ctx, tree, hf_t125_ConnectMCSPDU_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_t125_ConnectMCSPDU(false, tvb, offset, &asn1_ctx, tree, hf_t125_ConnectMCSPDU_PDU);
   return offset;
 }
 
-
-/*--- End of included file: packet-t125-fn.c ---*/
-#line 54 "./asn1/t125/packet-t125-template.c"
 
 static int
 dissect_t125(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void *data _U_)
 {
   proto_item *item = NULL;
   proto_tree *tree = NULL;
-  gint8 ber_class;
-  gboolean pc;
-  gint32 tag;
+  int8_t ber_class;
+  bool pc;
+  int32_t tag;
 
   top_tree = parent_tree;
 
@@ -412,37 +383,37 @@ dissect_t125(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void *d
   return tvb_captured_length(tvb);
 }
 
-static gboolean
+static bool
 dissect_t125_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void *data _U_)
 {
-  gint8 ber_class;
-  gboolean pc;
-  gint32 tag;
-  volatile gboolean failed;
+  int8_t ber_class;
+  bool pc;
+  int32_t tag;
+  volatile bool failed;
 
   /*
    * We must catch all the "ran past the end of the packet" exceptions
-   * here and, if we catch one, just return FALSE.  It's too painful
+   * here and, if we catch one, just return false.  It's too painful
    * to have a version of dissect_per_sequence() that checks all
    * references to the tvbuff before making them and returning "no"
    * if they would fail.
    */
-  failed = FALSE;
+  failed = false;
   TRY {
     /* could be BER */
     get_ber_identifier(tvb, 0, &ber_class, &pc, &tag);
   } CATCH_BOUNDS_ERRORS {
-    failed = TRUE;
+    failed = true;
   } ENDTRY;
 
   if (failed) {
-      return FALSE;
+      return false;
   }
 
   if (((ber_class==BER_CLASS_APP) && ((tag>=101) && (tag<=104)))) {
     dissect_t125(tvb, pinfo, parent_tree, NULL);
 
-    return TRUE;
+    return true;
   }
 
   /*
@@ -450,7 +421,7 @@ dissect_t125_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, vo
    * This might not be enough, but since t125 only catch COTP packets,
    * it should not be a problem.
    */
-  guint8 first_byte = tvb_get_guint8(tvb, 0) >> 2;
+  uint8_t first_byte = tvb_get_uint8(tvb, 0) >> 2;
   switch (first_byte) {
     case HF_T125_ERECT_DOMAIN_REQUEST:
     case HF_T125_ATTACH_USER_REQUEST:
@@ -461,10 +432,10 @@ dissect_t125_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, vo
     case HF_T125_SEND_DATA_REQUEST:
     case HF_T125_SEND_DATA_INDICATION:
       dissect_t125(tvb, pinfo, parent_tree, NULL);
-      return TRUE;
+      return true;
   }
 
-  return FALSE;
+  return false;
 }
 
 
@@ -473,9 +444,6 @@ void proto_register_t125(void) {
 
   /* List of fields */
   static hf_register_info hf[] = {
-
-/*--- Included file: packet-t125-hfarr.c ---*/
-#line 1 "./asn1/t125/packet-t125-hfarr.c"
     { &hf_t125_ConnectMCSPDU_PDU,
       { "ConnectMCSPDU", "t125.ConnectMCSPDU",
         FT_UINT32, BASE_DEC, VALS(t125_ConnectMCSPDU_vals), 0,
@@ -576,35 +544,26 @@ void proto_register_t125(void) {
       { "connect-result", "t125.connect_result_element",
         FT_NONE, BASE_NONE, NULL, 0,
         NULL, HFILL }},
-
-/*--- End of included file: packet-t125-hfarr.c ---*/
-#line 146 "./asn1/t125/packet-t125-template.c"
   };
 
   /* List of subtrees */
-  static gint *ett[] = {
+  static int *ett[] = {
 	  &ett_t125,
-
-/*--- Included file: packet-t125-ettarr.c ---*/
-#line 1 "./asn1/t125/packet-t125-ettarr.c"
     &ett_t125_DomainParameters,
     &ett_t125_Connect_Initial_U,
     &ett_t125_Connect_Response_U,
     &ett_t125_Connect_Additional_U,
     &ett_t125_Connect_Result_U,
     &ett_t125_ConnectMCSPDU,
-
-/*--- End of included file: packet-t125-ettarr.c ---*/
-#line 152 "./asn1/t125/packet-t125-template.c"
   };
 
   /* Register protocol */
-  proto_t125 = proto_register_protocol(PNAME, PSNAME, PFNAME);
+  proto_t125 = proto_register_protocol("MULTIPOINT-COMMUNICATION-SERVICE T.125", "T.125", "t125");
   /* Register fields and subtrees */
   proto_register_field_array(proto_t125, hf, array_length(hf));
   proto_register_subtree_array(ett, array_length(ett));
 
-  t125_heur_subdissector_list= register_heur_dissector_list("t125", proto_t125);
+  t125_heur_subdissector_list= register_heur_dissector_list_with_description("t125", "T.125 User data", proto_t125);
 
   register_dissector("t125", dissect_t125, proto_t125);
 }

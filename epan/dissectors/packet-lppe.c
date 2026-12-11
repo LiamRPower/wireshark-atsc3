@@ -1,14 +1,11 @@
 /* Do not modify this file. Changes will be overwritten.                      */
 /* Generated automatically by the ASN.1 to Wireshark dissector compiler       */
 /* packet-lppe.c                                                              */
-/* asn2wrs.py -p lppe -c ./lppe.cnf -s ./packet-lppe-template -D . -O ../.. LPPe.asn */
+/* asn2wrs.py -q -L -p lppe -c ./lppe.cnf -s ./packet-lppe-template -D . -O ../.. LPPe.asn */
 
-/* Input file: packet-lppe-template.c */
-
-#line 1 "./asn1/lppe/packet-lppe-template.c"
 /* packet-lppe.c
  * Routines for LPP Extensions (LLPe) packet dissection
- * Copyright 2012-2018, Pascal Quantin <pascal@wireshark.org>
+ * Copyright 2012-2021, Pascal Quantin <pascal@wireshark.org>
  *
  * Wireshark - Network traffic analyzer
  * By Gerald Combs <gerald@wireshark.org>
@@ -16,2293 +13,2289 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * Ref Open Mobile Alliance OMA-TS-LPPe-V1_0-20160714-C
+ * Ref Open Mobile Alliance OMA-TS-LPPe-V1_0-20200630-D
+ * https://gitlab.com/wireshark/wireshark/uploads/e1059f6dc0fc9e3b875b37a9732df39a/OMA-TS-LPPe-V1_0-20200630-D.doc
  */
 
 #include "config.h"
 
 #include <epan/packet.h>
 #include <epan/asn1.h>
+#include <wsutil/array.h>
 
 #include "packet-per.h"
 #include "packet-lpp.h"
-
-#define PNAME  "LTE Positioning Protocol Extensions (LLPe)"
-#define PSNAME "LPPe"
-#define PFNAME "lppe"
-
-#ifdef _MSC_VER
-/* disable: "warning C4146: unary minus operator applied to unsigned type, result still unsigned" */
-#pragma warning(disable:4146)
-#endif
 
 void proto_register_lppe(void);
 void proto_reg_handoff_lppe(void);
 
 /* Initialize the protocol and registered fields */
-static int proto_lppe = -1;
+static int proto_lppe;
 
+static dissector_handle_t xml_handle;
 
-/*--- Included file: packet-lppe-hf.c ---*/
-#line 1 "./asn1/lppe/packet-lppe-hf.c"
-static int hf_lppe_OMA_LPPe_MessageExtension_PDU = -1;  /* OMA_LPPe_MessageExtension */
-static int hf_lppe_lppeCompatibilityLevel = -1;   /* OMA_LPPe_LPPeCompatibilityLevel */
-static int hf_lppe_lppeVersion = -1;              /* OMA_LPPe_LPPeVersion */
-static int hf_lppe_lppeMode = -1;                 /* OMA_LPPe_LPPeMode */
-static int hf_lppe_messageExtensionBody = -1;     /* OMA_LPPe_MessageExtensionBody */
-static int hf_lppe_majorVersion = -1;             /* INTEGER_0_255 */
-static int hf_lppe_minorVersion = -1;             /* INTEGER_0_255 */
-static int hf_lppe_requestCapabilities = -1;      /* OMA_LPPe_RequestCapabilities */
-static int hf_lppe_provideCapabilities = -1;      /* OMA_LPPe_ProvideCapabilities */
-static int hf_lppe_requestAssistanceData = -1;    /* OMA_LPPe_RequestAssistanceData */
-static int hf_lppe_provideAssistanceData = -1;    /* OMA_LPPe_ProvideAssistanceData */
-static int hf_lppe_requestLocationInformation = -1;  /* OMA_LPPe_RequestLocationInformation */
-static int hf_lppe_provideLocationInformation = -1;  /* OMA_LPPe_ProvideLocationInformation */
-static int hf_lppe_error = -1;                    /* OMA_LPPe_Error */
-static int hf_lppe_abort = -1;                    /* OMA_LPPe_Abort */
-static int hf_lppe_commonIEsRequestCapabilities = -1;  /* OMA_LPPe_CommonIEsRequestCapabilities */
-static int hf_lppe_agnss_RequestCapabilities = -1;  /* OMA_LPPe_AGNSS_RequestCapabilities */
-static int hf_lppe_otdoa_RequestCapabilities = -1;  /* OMA_LPPe_OTDOA_RequestCapabilities */
-static int hf_lppe_eotd_RequestCapabilities = -1;  /* OMA_LPPe_EOTD_RequestCapabilities */
-static int hf_lppe_otdoa_utra_RequestCapabilities = -1;  /* OMA_LPPe_OTDOA_UTRA_RequestCapabilities */
-static int hf_lppe_ecid_lte_RequestCapabilities = -1;  /* OMA_LPPe_ECID_LTE_RequestCapabilities */
-static int hf_lppe_ecid_gsm_RequestCapabilities = -1;  /* OMA_LPPe_ECID_GSM_RequestCapabilities */
-static int hf_lppe_ecid_utra_RequestCapabilities = -1;  /* OMA_LPPe_ECID_UTRA_RequestCapabilities */
-static int hf_lppe_wlan_ap_RequestCapabilities = -1;  /* OMA_LPPe_WLAN_AP_RequestCapabilities */
-static int hf_lppe_ecid_wimax_RequestCapabilities = -1;  /* OMA_LPPe_ECID_WiMax_RequestCapabilities */
-static int hf_lppe_sensor_RequestCapabilities = -1;  /* OMA_LPPe_Sensor_RequestCapabilities */
-static int hf_lppe_srn_RequestCapabilities = -1;  /* OMA_LPPe_SRN_RequestCapabilities */
-static int hf_lppe_commonIEsProvideCapabilities = -1;  /* OMA_LPPe_CommonIEsProvideCapabilities */
-static int hf_lppe_agnss_ProvideCapabilities = -1;  /* OMA_LPPe_AGNSS_ProvideCapabilities */
-static int hf_lppe_otdoa_ProvideCapabilities = -1;  /* OMA_LPPe_OTDOA_ProvideCapabilities */
-static int hf_lppe_eotd_ProvideCapabilities = -1;  /* OMA_LPPe_EOTD_ProvideCapabilities */
-static int hf_lppe_otdoa_utra_ProvideCapabilities = -1;  /* OMA_LPPe_OTDOA_UTRA_ProvideCapabilities */
-static int hf_lppe_ecid_lte_ProvideCapabilities = -1;  /* OMA_LPPe_ECID_LTE_ProvideCapabilities */
-static int hf_lppe_ecid_gsm_ProvideCapabilities = -1;  /* OMA_LPPe_ECID_GSM_ProvideCapabilities */
-static int hf_lppe_ecid_utra_ProvideCapabilities = -1;  /* OMA_LPPe_ECID_UTRA_ProvideCapabilities */
-static int hf_lppe_wlan_ap_ProvideCapabilities = -1;  /* OMA_LPPe_WLAN_AP_ProvideCapabilities */
-static int hf_lppe_ecid_wimax_ProvideCapabilities = -1;  /* OMA_LPPe_ECID_WiMax_ProvideCapabilities */
-static int hf_lppe_sensor_ProvideCapabilities = -1;  /* OMA_LPPe_Sensor_ProvideCapabilities */
-static int hf_lppe_srn_ProvideCapabilities = -1;  /* OMA_LPPe_SRN_ProvideCapabilities */
-static int hf_lppe_commonIEsRequestAssistanceData = -1;  /* OMA_LPPe_CommonIEsRequestAssistanceData */
-static int hf_lppe_agnss_RequestAssistanceData = -1;  /* OMA_LPPe_AGNSS_RequestAssistanceData */
-static int hf_lppe_otdoa_RequestAssistanceData = -1;  /* OMA_LPPe_OTDOA_RequestAssistanceData */
-static int hf_lppe_eotd_RequestAssistanceData = -1;  /* OMA_LPPe_EOTD_RequestAssistanceData */
-static int hf_lppe_otdoa_utra_RequestAssistanceData = -1;  /* OMA_LPPe_OTDOA_UTRA_RequestAssistanceData */
-static int hf_lppe_ecid_lte_RequestAssistanceData = -1;  /* OMA_LPPe_ECID_LTE_RequestAssistanceData */
-static int hf_lppe_ecid_gsm_RequestAssistanceData = -1;  /* OMA_LPPe_ECID_GSM_RequestAssistanceData */
-static int hf_lppe_ecid_utra_RequestAssistanceData = -1;  /* OMA_LPPe_ECID_UTRA_RequestAssistanceData */
-static int hf_lppe_wlan_ap_RequestAssistanceData = -1;  /* OMA_LPPe_WLAN_AP_RequestAssistanceData */
-static int hf_lppe_sensor_RequestAssistanceData = -1;  /* OMA_LPPe_Sensor_RequestAssistanceData */
-static int hf_lppe_srn_RequestAssistanceData = -1;  /* OMA_LPPe_SRN_RequestAssistanceData */
-static int hf_lppe_commonIEsProvideAssistanceData = -1;  /* OMA_LPPe_CommonIEsProvideAssistanceData */
-static int hf_lppe_agnss_ProvideAssistanceData = -1;  /* OMA_LPPe_AGNSS_ProvideAssistanceData */
-static int hf_lppe_otdoa_ProvideAssistanceData = -1;  /* OMA_LPPe_OTDOA_ProvideAssistanceData */
-static int hf_lppe_eotd_ProvideAssistanceData = -1;  /* OMA_LPPe_EOTD_ProvideAssistanceData */
-static int hf_lppe_otdoa_utra_ProvideAssistanceData = -1;  /* OMA_LPPe_OTDOA_UTRA_ProvideAssistanceData */
-static int hf_lppe_ecid_lte_ProvideAssistanceData = -1;  /* OMA_LPPe_ECID_LTE_ProvideAssistanceData */
-static int hf_lppe_ecid_gsm_ProvideAssistanceData = -1;  /* OMA_LPPe_ECID_GSM_ProvideAssistanceData */
-static int hf_lppe_ecid_utra_ProvideAssistanceData = -1;  /* OMA_LPPe_ECID_UTRA_ProvideAssistanceData */
-static int hf_lppe_wlan_ap_ProvideAssistanceData = -1;  /* OMA_LPPe_WLAN_AP_ProvideAssistanceData */
-static int hf_lppe_sensor_ProvideAssistanceData = -1;  /* OMA_LPPe_Sensor_ProvideAssistanceData */
-static int hf_lppe_srn_ProvideAssistanceData = -1;  /* OMA_LPPe_SRN_ProvideAssistanceData */
-static int hf_lppe_commonIEsRequestLocationInformation = -1;  /* OMA_LPPe_CommonIEsRequestLocationInformation */
-static int hf_lppe_agnss_RequestLocationInformation = -1;  /* OMA_LPPe_AGNSS_RequestLocationInformation */
-static int hf_lppe_otdoa_RequestLocationInformation = -1;  /* OMA_LPPe_OTDOA_RequestLocationInformation */
-static int hf_lppe_eotd_RequestLocationInformation = -1;  /* OMA_LPPe_EOTD_RequestLocationInformation */
-static int hf_lppe_otdoa_utra_RequestLocationInformation = -1;  /* OMA_LPPe_OTDOA_UTRA_RequestLocationInformation */
-static int hf_lppe_ecid_lte_RequestLocationInformation = -1;  /* OMA_LPPe_ECID_LTE_RequestLocationInformation */
-static int hf_lppe_ecid_gsm_RequestLocationInformation = -1;  /* OMA_LPPe_ECID_GSM_RequestLocationInformation */
-static int hf_lppe_ecid_utra_RequestLocationInformation = -1;  /* OMA_LPPe_ECID_UTRA_RequestLocationInformation */
-static int hf_lppe_wlan_ap_RequestLocationInformation = -1;  /* OMA_LPPe_WLAN_AP_RequestLocationInformation */
-static int hf_lppe_ecid_wimax_RequestLocationInformation = -1;  /* OMA_LPPe_ECID_WiMax_RequestLocationInformation */
-static int hf_lppe_sensor_RequestLocationInformation = -1;  /* OMA_LPPe_Sensor_RequestLocationInformation */
-static int hf_lppe_srn_RequestLocationInformation = -1;  /* OMA_LPPe_SRN_RequestLocationInformation */
-static int hf_lppe_commonIEsProvideLocationInformation = -1;  /* OMA_LPPe_CommonIEsProvideLocationInformation */
-static int hf_lppe_agnss_ProvideLocationInformation = -1;  /* OMA_LPPe_AGNSS_ProvideLocationInformation */
-static int hf_lppe_otdoa_ProvideLocationInformation = -1;  /* OMA_LPPe_OTDOA_ProvideLocationInformation */
-static int hf_lppe_eotd_ProvideLocationInformation = -1;  /* OMA_LPPe_EOTD_ProvideLocationInformation */
-static int hf_lppe_otdoa_utra_ProvideLocationInformation = -1;  /* OMA_LPPe_OTDOA_UTRA_ProvideLocationInformation */
-static int hf_lppe_ecid_lte_ProvideLocationInformation = -1;  /* OMA_LPPe_ECID_LTE_ProvideLocationInformation */
-static int hf_lppe_ecid_gsm_ProvideLocationInformation = -1;  /* OMA_LPPe_ECID_GSM_ProvideLocationInformation */
-static int hf_lppe_ecid_utra_ProvideLocationInformation = -1;  /* OMA_LPPe_ECID_UTRA_ProvideLocationInformation */
-static int hf_lppe_wlan_ap_ProvideLocationInformastion = -1;  /* OMA_LPPe_WLAN_AP_ProvideLocationInformation */
-static int hf_lppe_ecid_wimax_ProvideLocationInformastion = -1;  /* OMA_LPPe_ECID_WiMax_ProvideLocationInformation */
-static int hf_lppe_sensor_ProvideLocationInformation = -1;  /* OMA_LPPe_Sensor_ProvideLocationInformation */
-static int hf_lppe_srn_ProvideLocationInformation = -1;  /* OMA_LPPe_SRN_ProvideLocationInformation */
-static int hf_lppe_commonIEsAbort = -1;           /* OMA_LPPe_CommonIEsAbort */
-static int hf_lppe_agnssAbort = -1;               /* OMA_LPPe_AGNSS_Abort */
-static int hf_lppe_commonIEsError = -1;           /* OMA_LPPe_CommonIEsError */
-static int hf_lppe_dataSerialNumber = -1;         /* INTEGER_0_4294967295 */
-static int hf_lppe_containerID = -1;              /* INTEGER_0_65535 */
-static int hf_lppe_OMA_LPPe_AssistanceContainerProvideList_item = -1;  /* OMA_LPPe_AssistanceContainerProvide */
-static int hf_lppe_dataIdentifier = -1;           /* OMA_LPPe_VendorOrOperatorAssistanceDataIdentifier */
-static int hf_lppe_checkOrUpdateOrError = -1;     /* T_checkOrUpdateOrError */
-static int hf_lppe_dataResult = -1;               /* T_dataResult */
-static int hf_lppe_simulationResult = -1;         /* INTEGER_0_5000 */
-static int hf_lppe_data = -1;                     /* OMA_LPPe_AssistanceContainerData */
-static int hf_lppe_errorCode = -1;                /* OMA_LPPe_AssistanceContainerProvideError */
-static int hf_lppe_dataSerialNumber_01 = -1;      /* OMA_LPPe_AssistanceContainer_DataSerialNumber */
-static int hf_lppe_data_01 = -1;                  /* OCTET_STRING */
-static int hf_lppe_validityPeriod = -1;           /* OMA_LPPe_ValidityPeriod */
-static int hf_lppe_validityArea = -1;             /* OMA_LPPe_ValidityArea */
-static int hf_lppe_serverError = -1;              /* T_serverError */
-static int hf_lppe_OMA_LPPe_AssistanceContainerRequestList_item = -1;  /* OMA_LPPe_AssistanceContainerRequest */
-static int hf_lppe_simulatedReq = -1;             /* BOOLEAN */
-static int hf_lppe_checkOrUpdateReq = -1;         /* OMA_LPPe_AssistanceContainerCheckOrUpdateReq */
-static int hf_lppe_validityTimeRequest = -1;      /* OMA_LPPe_ValidityPeriod */
-static int hf_lppe_proprietaryRequestParameters = -1;  /* OCTET_STRING */
-static int hf_lppe_checkLatest = -1;              /* T_checkLatest */
-static int hf_lppe_locationAreaCode = -1;         /* BIT_STRING_SIZE_16 */
-static int hf_lppe_cellIdentity = -1;             /* BIT_STRING_SIZE_16 */
-static int hf_lppe_bsic = -1;                     /* INTEGER_0_63 */
-static int hf_lppe_bcch = -1;                     /* INTEGER_0_1023 */
-static int hf_lppe_countryCode = -1;              /* OCTET_STRING_SIZE_2 */
-static int hf_lppe_civicAddressElementList = -1;  /* OMA_LPPe_CivicAddressElementList */
-static int hf_lppe_OMA_LPPe_CivicAddressElementList_item = -1;  /* OMA_LPPe_CivicAddressElement */
-static int hf_lppe_caType = -1;                   /* INTEGER_0_511 */
-static int hf_lppe_caValue = -1;                  /* OCTET_STRING_SIZE_1_256 */
-static int hf_lppe_duration = -1;                 /* INTEGER_1_63 */
-static int hf_lppe_durationLSB = -1;              /* INTEGER_1_89 */
-static int hf_lppe_latitude = -1;                 /* INTEGER_M2147483648_2147483647 */
-static int hf_lppe_longitude = -1;                /* INTEGER_M2147483648_2147483647 */
-static int hf_lppe_cep = -1;                      /* INTEGER_0_255 */
-static int hf_lppe_uncertainty_semimajor = -1;    /* INTEGER_0_255 */
-static int hf_lppe_uncertainty_semiminor = -1;    /* INTEGER_0_255 */
-static int hf_lppe_offset_angle = -1;             /* INTEGER_0_179 */
-static int hf_lppe_confidenceHorizontal = -1;     /* INTEGER_0_99 */
-static int hf_lppe_altitude = -1;                 /* INTEGER_M64000_1280000 */
-static int hf_lppe_uncertainty_altitude = -1;     /* INTEGER_0_255 */
-static int hf_lppe_confidenceVertical = -1;       /* INTEGER_0_99 */
-static int hf_lppe_extUncertRange = -1;           /* BOOLEAN */
-static int hf_lppe_enu_origin = -1;               /* OMA_LPPe_HighAccuracy3Dposition */
-static int hf_lppe_east_component = -1;           /* INTEGER_0_511 */
-static int hf_lppe_negative_sign_east = -1;       /* NULL */
-static int hf_lppe_north_component = -1;          /* INTEGER_0_511 */
-static int hf_lppe_negative_sign_north = -1;      /* NULL */
-static int hf_lppe_up_component = -1;             /* INTEGER_0_511 */
-static int hf_lppe_negative_sign_up = -1;         /* NULL */
-static int hf_lppe_uncertainty_up_component = -1;  /* INTEGER_0_255 */
-static int hf_lppe_confidenceUp = -1;             /* INTEGER_0_99 */
-static int hf_lppe_vendorOrOperatorID = -1;       /* OMA_LPPe_VendorOrOperatorID */
-static int hf_lppe_locationInformationContainerDataList = -1;  /* OMA_LPPe_LocationInformationContainerDataList */
-static int hf_lppe_OMA_LPPe_LocationInformationContainerDataList_item = -1;  /* OMA_LPPe_LocationInformationContainerData */
-static int hf_lppe_containerID_01 = -1;           /* OMA_LPPe_LocationInformationContainerID */
-static int hf_lppe_containerData = -1;            /* OCTET_STRING */
-static int hf_lppe_locationInformationContainerRequestList = -1;  /* OMA_LPPe_LocationInformationContainerRequestList */
-static int hf_lppe_OMA_LPPe_LocationInformationContainerRequestList_item = -1;  /* OMA_LPPe_LocationInformationContainerRequestItem */
-static int hf_lppe_additionalInformation = -1;    /* OCTET_STRING */
-static int hf_lppe_dataID = -1;                   /* OMA_LPPe_AssistanceContainerID */
-static int hf_lppe_mapReference = -1;             /* OCTET_STRING_SIZE_1_64 */
-static int hf_lppe_mapSize = -1;                  /* INTEGER_1_5000 */
-static int hf_lppe_eulerAngles = -1;              /* T_eulerAngles */
-static int hf_lppe_alpha = -1;                    /* INTEGER_0_359 */
-static int hf_lppe_beta = -1;                     /* INTEGER_0_180 */
-static int hf_lppe_gamma = -1;                    /* INTEGER_0_359 */
-static int hf_lppe_referencePointUniqueID = -1;   /* OMA_LPPe_ReferencePointUniqueID */
-static int hf_lppe_referencePointGeographicLocation = -1;  /* T_referencePointGeographicLocation */
-static int hf_lppe_location3D = -1;               /* EllipsoidPointWithAltitude */
-static int hf_lppe_location3DwithUncertainty = -1;  /* EllipsoidPointWithAltitudeAndUncertaintyEllipsoid */
-static int hf_lppe_locationwithhighaccuracy = -1;  /* OMA_LPPe_HighAccuracy3Dposition */
-static int hf_lppe_referencePointCivicLocation = -1;  /* OMA_LPPe_CivicLocation */
-static int hf_lppe_referencePointFloorLevel = -1;  /* INTEGER_M20_235 */
-static int hf_lppe_relatedReferencePoints = -1;   /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointRelationship */
-static int hf_lppe_relatedReferencePoints_item = -1;  /* OMA_LPPe_ReferencePointRelationship */
-static int hf_lppe_mapDataInformation = -1;       /* OMA_LPPe_MapDataInformation */
-static int hf_lppe_OMA_LPPe_MapDataInformation_item = -1;  /* OMA_LPPe_MapDataReferenceElement */
-static int hf_lppe_mapDataUrl = -1;               /* T_mapDataUrl */
-static int hf_lppe_mapDataUrl_01 = -1;            /* OMA_LPPe_Uri */
-static int hf_lppe_mapDataRef = -1;               /* OMA_LPPe_MapDataReference */
-static int hf_lppe_mapProvider = -1;              /* T_mapProvider */
-static int hf_lppe_sameAsRefPointProvider = -1;   /* NULL */
-static int hf_lppe_notSameAsRefPointProvider = -1;  /* OMA_LPPe_VendorOrOperatorID */
-static int hf_lppe_mapAssociation = -1;           /* T_mapAssociation */
-static int hf_lppe_referencePointUniqueID_01 = -1;  /* NULL */
-static int hf_lppe_otherID = -1;                  /* VisibleString_SIZE_1_64 */
-static int hf_lppe_mapOffset = -1;                /* OMA_LPPe_RelativeLocation */
-static int hf_lppe_origin = -1;                   /* NULL */
-static int hf_lppe_mapHorizontalOrientation = -1;  /* INTEGER_0_359 */
-static int hf_lppe_relativeLocation = -1;         /* OMA_LPPe_RelativeLocation */
-static int hf_lppe_providerID = -1;               /* OMA_LPPe_VendorOrOperatorID */
-static int hf_lppe_providerAssignedID = -1;       /* OCTET_STRING */
-static int hf_lppe_version = -1;                  /* INTEGER_1_64 */
-static int hf_lppe_units = -1;                    /* T_units */
-static int hf_lppe_arc_second_units = -1;         /* T_arc_second_units */
-static int hf_lppe_relativeNorth = -1;            /* INTEGER_M524288_524287 */
-static int hf_lppe_relativeEast = -1;             /* INTEGER_M524288_524287 */
-static int hf_lppe_relativeAltitude = -1;         /* OMA_LPPe_RelativeAltitude */
-static int hf_lppe_horizontalUncertainty = -1;    /* OMA_LPPe_HorizontalUncertaintyAndConfidence */
-static int hf_lppe_uncShape = -1;                 /* T_uncShape */
-static int hf_lppe_circle = -1;                   /* INTEGER_0_127 */
-static int hf_lppe_ellipse = -1;                  /* T_ellipse */
-static int hf_lppe_semimajor = -1;                /* INTEGER_0_127 */
-static int hf_lppe_semiminor = -1;                /* INTEGER_0_127 */
-static int hf_lppe_offsetAngle = -1;              /* INTEGER_0_179 */
-static int hf_lppe_confidence = -1;               /* INTEGER_0_99 */
-static int hf_lppe_geodeticRelativeAltitude = -1;  /* OMA_LPPe_GeodeticRelativeAltitude */
-static int hf_lppe_civicRelativeAltitude = -1;    /* OMA_LPPe_CivicRelativeAltitude */
-static int hf_lppe_geodetic_height_depth = -1;    /* INTEGER_M32768_32767 */
-static int hf_lppe_geodetic_uncertainty_and_confidence = -1;  /* OMA_LPPe_GeodeticUncertaintyAndConfidence */
-static int hf_lppe_uncertainty = -1;              /* INTEGER_0_127 */
-static int hf_lppe_civic_floors = -1;             /* INTEGER_M255_256 */
-static int hf_lppe_civic_uncertainty_and_confidence = -1;  /* OMA_LPPe_CivicUncertaintyAndConfidence */
-static int hf_lppe_provider_ID = -1;              /* OMA_LPPe_VendorOrOperatorID */
-static int hf_lppe_server_ID = -1;                /* OCTET_STRING_SIZE_4 */
-static int hf_lppe_session_ID = -1;               /* OCTET_STRING_SIZE_4 */
-static int hf_lppe_regionSizeInv = -1;            /* INTEGER_1_255 */
-static int hf_lppe_areaWidth = -1;                /* INTEGER_2_9180 */
-static int hf_lppe_codedLatOfNWCorner = -1;       /* INTEGER_0_4589 */
-static int hf_lppe_codedLonOfNWCorner = -1;       /* INTEGER_0_9179 */
-static int hf_lppe_rleList = -1;                  /* OMA_LPPe_RleList */
-static int hf_lppe_OMA_LPPe_RleList_item = -1;    /* INTEGER_0_255 */
-static int hf_lppe_beginTime = -1;                /* GNSS_SystemTime */
-static int hf_lppe_beginTimeAlt = -1;             /* INTEGER_0_2881 */
-static int hf_lppe_duration_01 = -1;              /* INTEGER_1_2881 */
-static int hf_lppe_assistanceDataID = -1;         /* OMA_LPPe_AssistanceContainerID */
-static int hf_lppe_standard_VendorOrOperatorID = -1;  /* INTEGER_1_1024 */
-static int hf_lppe_nonStandard_VendorOrOperatorID = -1;  /* OMA_LPPe_NonStandard_VendorOrOperatorID */
-static int hf_lppe_encodedID = -1;                /* INTEGER_0_65535 */
-static int hf_lppe_visibleIdentification = -1;    /* OMA_LPPe_CharArray */
-static int hf_lppe_apMacAddress = -1;             /* BIT_STRING_SIZE_48 */
-static int hf_lppe_truncation = -1;               /* INTEGER_M127_128 */
-static int hf_lppe_areaType = -1;                 /* T_areaType */
-static int hf_lppe_componentList = -1;            /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_WLANFemtoCoverageAreaElement */
-static int hf_lppe_componentList_item = -1;       /* OMA_LPPe_WLANFemtoCoverageAreaElement */
-static int hf_lppe_refPointAndArea = -1;          /* T_refPointAndArea */
-static int hf_lppe_referenceLocation = -1;        /* T_referenceLocation */
-static int hf_lppe_referencePoint = -1;           /* OMA_LPPe_ReferencePointUniqueID */
-static int hf_lppe_locationAndArea = -1;          /* OMA_LPPe_RelativeLocation */
-static int hf_lppe_type = -1;                     /* T_type */
-static int hf_lppe_weight = -1;                   /* INTEGER_0_100 */
-static int hf_lppe_iP_Address_RequestCapabilities = -1;  /* OMA_LPPe_IP_Address_RequestCapabilities */
-static int hf_lppe_assistanceContainerSupportReq = -1;  /* OMA_LPPe_AssistanceContainerSupportReq */
-static int hf_lppe_locationInformationContainerSupportReq = -1;  /* OMA_LPPe_LocationInformationContainerSupportReq */
-static int hf_lppe_relativeLocationChange_RequestCapabilities = -1;  /* OMA_LPPe_RelativeLocationChange_RequestCapabilities */
-static int hf_lppe_highAccuracyFormatCapabilitiesReq = -1;  /* OMA_LPPe_HighAccuracyFormatCapabilitiesReq */
-static int hf_lppe_segmentedAssistanceData_ReqCapabilities = -1;  /* OMA_LPPe_SegmentedAssistanceData_ReqCapabilities */
-static int hf_lppe_referencePointCapabilitiesReq = -1;  /* OMA_LPPe_ReferencePointCapabilitiesReq */
-static int hf_lppe_scheduledLocation_RequestCapabilities = -1;  /* OMA_LPPe_ScheduledLocation_RequestCapabilities */
-static int hf_lppe_accessCapabilitiesReq = -1;    /* OMA_LPPe_AccessCapabilitiesReq */
-static int hf_lppe_segmentedLocationInformation_ReqCapabilities = -1;  /* OMA_LPPe_SegmentedLocationInformation_ReqCapabilities */
-static int hf_lppe_vendorOrOperatorIDList = -1;   /* OMA_LPPe_VendorOrOperatorIDList */
-static int hf_lppe_OMA_LPPe_VendorOrOperatorIDList_item = -1;  /* OMA_LPPe_VendorOrOperatorID */
-static int hf_lppe_referencePointProviderSupportListReq = -1;  /* SEQUENCE_SIZE_1_128_OF_OMA_LPPe_VendorOrOperatorID */
-static int hf_lppe_referencePointProviderSupportListReq_item = -1;  /* OMA_LPPe_VendorOrOperatorID */
-static int hf_lppe_iP_Address_Capabilities = -1;  /* OMA_LPPe_IP_Address_Capabilities */
-static int hf_lppe_assistanceContainerSupport = -1;  /* OMA_LPPe_AssistanceContainerSupport */
-static int hf_lppe_locationInformationContainerSupport = -1;  /* OMA_LPPe_LocationInformationContainerSupport */
-static int hf_lppe_relativeLocationChange_Capabilities = -1;  /* OMA_LPPe_RelativeLocationChange_Capabilities */
-static int hf_lppe_highAccuracyFormatCapabilities = -1;  /* OMA_LPPe_HighAccuracyFormatCapabilities */
-static int hf_lppe_segmentedAssistanceData_ProvideCapabs = -1;  /* OMA_LPPe_SegmentedAssistanceData_ProvideCapabs */
-static int hf_lppe_referencePointCapabilities = -1;  /* OMA_LPPe_ReferencePointCapabilities */
-static int hf_lppe_scheduledLocation_Capabilities = -1;  /* OMA_LPPe_ScheduledLocation_Capabilities */
-static int hf_lppe_accessCapabilities = -1;       /* OMA_LPPe_AccessCapabilities */
-static int hf_lppe_segmentedLocationInformation_ProvideCapabs = -1;  /* OMA_LPPe_SegmentedLocationInformation_ProvideCapabs */
-static int hf_lppe_iP_Address_support = -1;       /* T_iP_Address_support */
-static int hf_lppe_OMA_LPPe_AssistanceContainerSupport_item = -1;  /* OMA_LPPe_VendorOrOperatorAssistanceContainerList */
-static int hf_lppe_assistanceContainerList = -1;  /* OMA_LPPe_AssistanceContainerList */
-static int hf_lppe_OMA_LPPe_AssistanceContainerList_item = -1;  /* OMA_LPPe_AssistanceContainerID */
-static int hf_lppe_OMA_LPPe_LocationInformationContainerSupport_item = -1;  /* OMA_LPPe_VendorOrOperatorLocationInformationContainerList */
-static int hf_lppe_locationInformationContainerList = -1;  /* OMA_LPPe_LocationInformationContainerList */
-static int hf_lppe_OMA_LPPe_LocationInformationContainerList_item = -1;  /* OMA_LPPe_LocationInformationContainerID */
-static int hf_lppe_numberOfChanges = -1;          /* INTEGER_1_5 */
-static int hf_lppe_maxSegments = -1;              /* INTEGER_2_4096 */
-static int hf_lppe_maxSize = -1;                  /* INTEGER_1_5000 */
-static int hf_lppe_minSize = -1;                  /* INTEGER_1_5000 */
-static int hf_lppe_resume = -1;                   /* NULL */
-static int hf_lppe_relativeLocationReportingSupport = -1;  /* T_relativeLocationReportingSupport */
-static int hf_lppe_referencePointProviderSupportList = -1;  /* SEQUENCE_SIZE_1_128_OF_OMA_LPPe_ReferencePointProviderSupportElement */
-static int hf_lppe_referencePointProviderSupportList_item = -1;  /* OMA_LPPe_ReferencePointProviderSupportElement */
-static int hf_lppe_referencePointProvider = -1;   /* OMA_LPPe_VendorOrOperatorID */
-static int hf_lppe_mapDataSupport = -1;           /* T_mapDataSupport */
-static int hf_lppe_mapDataFormat = -1;            /* OCTET_STRING */
-static int hf_lppe_minimumWindow = -1;            /* INTEGER_1_1024 */
-static int hf_lppe_gnssTimeReference = -1;        /* GNSS_ID_Bitmap */
-static int hf_lppe_networkTimeReference = -1;     /* T_networkTimeReference */
-static int hf_lppe_accessTypeUnknown = -1;        /* NULL */
-static int hf_lppe_fixedAccessTypes = -1;         /* OMA_LPPe_FixedAccessTypes */
-static int hf_lppe_wirelessAccessTypes = -1;      /* OMA_LPPe_WirelessAccessTypes */
-static int hf_lppe_approximate_location = -1;     /* EllipsoidPointWithAltitudeAndUncertaintyEllipsoid */
-static int hf_lppe_assistanceContainerRequestList = -1;  /* OMA_LPPe_AssistanceContainerRequestList */
-static int hf_lppe_requestPeriodicADwithUpdate = -1;  /* OMA_LPPe_RequestPeriodicADwithUpdate */
-static int hf_lppe_segmentedADpreference = -1;    /* T_segmentedADpreference */
-static int hf_lppe_segmentedADResume = -1;        /* OMA_LPPe_SegmentedADResume */
-static int hf_lppe_referencePointAssistanceReq = -1;  /* OMA_LPPe_ReferencePointAssistanceReq */
-static int hf_lppe_periodicAD_session_ID = -1;    /* OCTET_STRING_SIZE_4 */
-static int hf_lppe_typeOfADRequest = -1;          /* TypeOfADRequest */
-static int hf_lppe_segmentedAD_session_ID = -1;   /* OMA_LPPe_Session_ID */
-static int hf_lppe_next_segment_number = -1;      /* INTEGER_1_4096 */
-static int hf_lppe_referencePointReq = -1;        /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_ReferencePointAssistanceReqElement */
-static int hf_lppe_referencePointReq_item = -1;   /* OMA_LPPe_ReferencePointAssistanceReqElement */
-static int hf_lppe_mapDataReq = -1;               /* OCTET_STRING */
-static int hf_lppe_assistanceContainerList_01 = -1;  /* OMA_LPPe_AssistanceContainerProvideList */
-static int hf_lppe_providePeriodicADwithUpdate = -1;  /* OMA_LPPe_ProvidePeriodicADwithUpdate */
-static int hf_lppe_segmentedADTransfer = -1;      /* OMA_LPPe_SegmentedADTransfer */
-static int hf_lppe_default_reference_point = -1;  /* OMA_LPPe_ReferencePoint */
-static int hf_lppe_typeOfADProvide = -1;          /* OMA_LPPe_TypeOfADProvide */
-static int hf_lppe_segment_number = -1;           /* INTEGER_1_4096 */
-static int hf_lppe_iP_Address_Request = -1;       /* OMA_LPPe_IP_Address_Request */
-static int hf_lppe_locationInformationContainerRequest = -1;  /* OMA_LPPe_LocationInformationContainerRequest */
-static int hf_lppe_requestPeriodicLocInfoWithUpdate = -1;  /* OMA_LPPe_RequestPeriodicLocInfoWithUpdate */
-static int hf_lppe_relativeLocationChange_Request = -1;  /* OMA_LPPe_RelativeLocationChange_Request */
-static int hf_lppe_localPositionRequest = -1;     /* OMA_LPPe_LocalPositionRequest */
-static int hf_lppe_scheduledLocation_Request = -1;  /* OMA_LPPe_ScheduledLocation_Request */
-static int hf_lppe_accessTypeRequest = -1;        /* OMA_LPPe_AccessTypeRequest */
-static int hf_lppe_segmentedLIpreference = -1;    /* T_segmentedLIpreference */
-static int hf_lppe_segmentedLIResume = -1;        /* OMA_LPPe_SegmentedLIResume */
-static int hf_lppe_typeOfLocInfoRequest = -1;     /* OMA_LPPe_TypeOfLocInfoRequest */
-static int hf_lppe_typeOfRequest = -1;            /* T_typeOfRequest */
-static int hf_lppe_referencePointReq_01 = -1;     /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointUniqueID */
-static int hf_lppe_referencePointReq_item_01 = -1;  /* OMA_LPPe_ReferencePointUniqueID */
-static int hf_lppe_gnssTime = -1;                 /* GNSS_SystemTime */
-static int hf_lppe_networkTime = -1;              /* NetworkTime */
-static int hf_lppe_relativeTime = -1;             /* INTEGER_1_1024 */
-static int hf_lppe_windowSize = -1;               /* INTEGER_1_1024 */
-static int hf_lppe_segmentedLI_session_ID = -1;   /* INTEGER_1_256 */
-static int hf_lppe_highAccuracy3Dposition = -1;   /* OMA_LPPe_HighAccuracy3Dposition */
-static int hf_lppe_localPosition = -1;            /* OMA_LPPe_LocalPosition */
-static int hf_lppe_highAccuracy3Dvelocity = -1;   /* OMA_LPPe_HighAccuracy3Dvelocity */
-static int hf_lppe_iP_Address_List = -1;          /* OMA_LPPe_IP_Address_List */
-static int hf_lppe_locationInformationContainer = -1;  /* OMA_LPPe_LocationInformationContainer */
-static int hf_lppe_providePeriodicLocInfoWithUpdate = -1;  /* OMA_LPPe_ProvidePeriodicLocInfowithUpdate */
-static int hf_lppe_relativeLocationChangeList = -1;  /* OMA_LPPe_RelativeLocationChangeList */
-static int hf_lppe_scheduledLocation = -1;        /* OMA_LPPe_ScheduledLocation */
-static int hf_lppe_accessTypes = -1;              /* OMA_LPPe_AccessTypes */
-static int hf_lppe_segmentedLITransfer = -1;      /* OMA_LPPe_SegmentedLITransfer */
-static int hf_lppe_locationInformationTimeStamp = -1;  /* OMA_LPPe_TimeStamp */
-static int hf_lppe_locationSource = -1;           /* OMA_LPPe_LocationSource */
-static int hf_lppe_subjectLocation = -1;          /* OMA_LPPe_RelativeLocation */
-static int hf_lppe_OMA_LPPe_IP_Address_List_item = -1;  /* OMA_LPPe_IP_Address */
-static int hf_lppe_local_IP_Address = -1;         /* T_local_IP_Address */
-static int hf_lppe_iPv4 = -1;                     /* BIT_STRING_SIZE_32 */
-static int hf_lppe_iPv6 = -1;                     /* BIT_STRING_SIZE_128 */
-static int hf_lppe_bearer = -1;                   /* OMA_LPPe_Bearer */
-static int hf_lppe_nat = -1;                      /* BOOLEAN */
-static int hf_lppe_typeOfLocInfoProvide = -1;     /* OMA_LPPe_TypeOfLocInfoProvide */
-static int hf_lppe_OMA_LPPe_RelativeLocationChangeList_item = -1;  /* OMA_LPPe_RelativeLocationChange */
-static int hf_lppe_relativeTime_01 = -1;          /* INTEGER_0_65535 */
-static int hf_lppe_transactionID = -1;            /* INTEGER_0_255 */
-static int hf_lppe_disposition = -1;              /* T_disposition */
-static int hf_lppe_actualWindow = -1;             /* T_actualWindow */
-static int hf_lppe_start = -1;                    /* INTEGER_M512_511 */
-static int hf_lppe_duration_02 = -1;              /* INTEGER_0_2047 */
-static int hf_lppe_relativeTime_02 = -1;          /* INTEGER_0_1024 */
-static int hf_lppe_agnss = -1;                    /* NULL */
-static int hf_lppe_otdoa = -1;                    /* NULL */
-static int hf_lppe_eotd = -1;                     /* NULL */
-static int hf_lppe_otdoaUTRA = -1;                /* NULL */
-static int hf_lppe_ecidLTE = -1;                  /* NULL */
-static int hf_lppe_ecidGSM = -1;                  /* NULL */
-static int hf_lppe_ecidUTRA = -1;                 /* NULL */
-static int hf_lppe_wlanAP = -1;                   /* NULL */
-static int hf_lppe_srn = -1;                      /* NULL */
-static int hf_lppe_sensors = -1;                  /* NULL */
-static int hf_lppe_abortCause = -1;               /* T_abortCause */
-static int hf_lppe_periodicSessionIDtoAbort = -1;  /* OCTET_STRING_SIZE_4 */
-static int hf_lppe_commonAssistData = -1;         /* OMA_LPPe_AGNSS_CommonAssistData */
-static int hf_lppe_genericAssistData = -1;        /* OMA_LPPe_AGNSS_GenericAssistData */
-static int hf_lppe_error_01 = -1;                 /* OMA_LPPe_AGNSS_Error */
-static int hf_lppe_ionosphericModel = -1;         /* OMA_LPPe_AGNSS_IonosphericModel */
-static int hf_lppe_troposphereModel = -1;         /* OMA_LPPe_AGNSS_TroposphereModel */
-static int hf_lppe_altitudeAssistance = -1;       /* OMA_LPPe_AGNSS_AltitudeAssistanceList */
-static int hf_lppe_solarRadiation = -1;           /* OMA_LPPe_AGNSS_SolarRadiation */
-static int hf_lppe_ccpAssistCommonProvide = -1;   /* OMA_LPPe_AGNSS_CCPassistCommonProvide */
-static int hf_lppe_OMA_LPPe_AGNSS_GenericAssistData_item = -1;  /* OMA_LPPe_AGNSS_GenericAssistDataElement */
-static int hf_lppe_gnss_ID = -1;                  /* GNSS_ID */
-static int hf_lppe_wideAreaIonoSurfacePerSVlist = -1;  /* OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVlist */
-static int hf_lppe_mechanicsForAllSVs = -1;       /* OMA_LPPe_AGNSS_MechanicsForAllSVs */
-static int hf_lppe_dcbsForAllSVs = -1;            /* OMA_LPPe_AGNSS_DCBsForAllSVs */
-static int hf_lppe_navModelDegradationModel = -1;  /* OMA_LPPe_AGNSS_NavModelDegradationModelList */
-static int hf_lppe_ccpAssistProvide = -1;         /* OMA_LPPe_AGNSS_CCPassistGenericProvide */
-static int hf_lppe_navModelList = -1;             /* OMA_LPPe_AGNSS_NavModelList */
-static int hf_lppe_staticModels = -1;             /* T_staticModels */
-static int hf_lppe_localKlobucharModelList = -1;  /* OMA_LPPe_AGNSS_LocalKlobucharModelList */
-static int hf_lppe_ionoStormIndication = -1;      /* OMA_LPPe_AGNSS_IonoStormIndication */
-static int hf_lppe_waIono = -1;                   /* T_waIono */
-static int hf_lppe_controlParameters = -1;        /* OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersProvide */
-static int hf_lppe_commonProvide = -1;            /* OMA_LPPe_AGNSS_WideAreaIonoSurfaceCommon */
-static int hf_lppe_OMA_LPPe_AGNSS_LocalKlobucharModelList_item = -1;  /* OMA_LPPe_AGNSS_LocalKlobucharModelElement */
-static int hf_lppe_klobucharModel = -1;           /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalKlobucharModel */
-static int hf_lppe_klobucharModel_item = -1;      /* OMA_LPPe_AGNSS_LocalKlobucharModel */
-static int hf_lppe_alfa0 = -1;                    /* INTEGER_M128_127 */
-static int hf_lppe_alfa1 = -1;                    /* INTEGER_M128_127 */
-static int hf_lppe_alfa2 = -1;                    /* INTEGER_M128_127 */
-static int hf_lppe_alfa3 = -1;                    /* INTEGER_M128_127 */
-static int hf_lppe_beta0 = -1;                    /* INTEGER_M128_127 */
-static int hf_lppe_beta1 = -1;                    /* INTEGER_M128_127 */
-static int hf_lppe_beta2 = -1;                    /* INTEGER_M128_127 */
-static int hf_lppe_beta3 = -1;                    /* INTEGER_M128_127 */
-static int hf_lppe_area = -1;                     /* OMA_LPPe_ValidityArea */
-static int hf_lppe_stormList = -1;                /* OMA_LPPe_AGNSS_StormList */
-static int hf_lppe_OMA_LPPe_AGNSS_StormList_item = -1;  /* OMA_LPPe_AGNSS_StormElement */
-static int hf_lppe_rleListIono = -1;              /* OMA_LPPe_AGNSS_RleListIono */
-static int hf_lppe_OMA_LPPe_AGNSS_RleListIono_item = -1;  /* OMA_LPPe_AGNSS_RleIonoElement */
-static int hf_lppe_regionCount = -1;              /* INTEGER_0_255 */
-static int hf_lppe_ionoIndex = -1;                /* T_ionoIndex */
-static int hf_lppe_noaaScales = -1;               /* OMA_LPPe_AGNSS_NoaaScales */
-static int hf_lppe_duration_03 = -1;              /* OMA_LPPe_Duration */
-static int hf_lppe_rate = -1;                     /* INTEGER_1_64 */
-static int hf_lppe_referencePosition = -1;        /* Ellipsoid_Point */
-static int hf_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVlist_item = -1;  /* OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVelement */
-static int hf_lppe_svID = -1;                     /* SV_ID */
-static int hf_lppe_a0 = -1;                       /* INTEGER_0_8191 */
-static int hf_lppe_e1 = -1;                       /* INTEGER_M4096_4095 */
-static int hf_lppe_n1 = -1;                       /* INTEGER_M4096_4095 */
-static int hf_lppe_e2 = -1;                       /* INTEGER_M4096_4095 */
-static int hf_lppe_n2 = -1;                       /* INTEGER_M4096_4095 */
-static int hf_lppe_en = -1;                       /* INTEGER_M4096_4095 */
-static int hf_lppe_troposphereDelayList = -1;     /* OMA_LPPe_AGNSS_LocalTroposphereDelayList */
-static int hf_lppe_surfaceParametersList = -1;    /* OMA_LPPe_AGNSS_LocalSurfaceParametersList */
-static int hf_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayList_item = -1;  /* OMA_LPPe_AGNSS_LocalTroposphereDelayAreaElement */
-static int hf_lppe_refAltitude = -1;              /* INTEGER_M1000_8192 */
-static int hf_lppe_gradientReferencePosition = -1;  /* Ellipsoid_Point */
-static int hf_lppe_delayList = -1;                /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement */
-static int hf_lppe_delayList_item = -1;           /* OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement */
-static int hf_lppe_zh0 = -1;                      /* INTEGER_0_4095 */
-static int hf_lppe_eh = -1;                       /* INTEGER_0_4095 */
-static int hf_lppe_zw0 = -1;                      /* INTEGER_0_4095 */
-static int hf_lppe_ew = -1;                       /* INTEGER_0_4095 */
-static int hf_lppe_gN = -1;                       /* INTEGER_M8192_8191 */
-static int hf_lppe_gE = -1;                       /* INTEGER_M8192_8191 */
-static int hf_lppe_mappingFunctionParameters = -1;  /* OMA_LPPe_AGNSS_MappingFunctionParameters */
-static int hf_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersList_item = -1;  /* OMA_LPPe_AGNSS_LocalSurfaceParametersAreaElement */
-static int hf_lppe_parameterList = -1;            /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement */
-static int hf_lppe_parameterList_item = -1;       /* OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement */
-static int hf_lppe_pressure = -1;                 /* INTEGER_M1024_1023 */
-static int hf_lppe_pressureRate = -1;             /* INTEGER_M128_127 */
-static int hf_lppe_gN_pressure = -1;              /* INTEGER_M128_127 */
-static int hf_lppe_gE_pressure = -1;              /* INTEGER_M128_127 */
-static int hf_lppe_temperature = -1;              /* INTEGER_M64_63 */
-static int hf_lppe_temperatureRate = -1;          /* INTEGER_M16_16 */
-static int hf_lppe_gN_temperature = -1;           /* INTEGER_M8_7 */
-static int hf_lppe_gE_temperature = -1;           /* INTEGER_M8_7 */
-static int hf_lppe_ah = -1;                       /* INTEGER_0_16383 */
-static int hf_lppe_bh = -1;                       /* INTEGER_0_16383 */
-static int hf_lppe_ch = -1;                       /* INTEGER_0_16383 */
-static int hf_lppe_aw = -1;                       /* INTEGER_0_16383 */
-static int hf_lppe_bw = -1;                       /* INTEGER_0_16383 */
-static int hf_lppe_cw = -1;                       /* INTEGER_0_16383 */
-static int hf_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceList_item = -1;  /* OMA_LPPe_AGNSS_AltitudeAssistanceAreaElement */
-static int hf_lppe_gradientReferencePosition_01 = -1;  /* EllipsoidPointWithAltitudeAndUncertaintyEllipsoid */
-static int hf_lppe_pressureAssistanceList = -1;   /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_PressureAssistanceElement */
-static int hf_lppe_pressureAssistanceList_item = -1;  /* OMA_LPPe_AGNSS_PressureAssistanceElement */
-static int hf_lppe_gN_01 = -1;                    /* INTEGER_M128_127 */
-static int hf_lppe_gE_01 = -1;                    /* INTEGER_M128_127 */
-static int hf_lppe_solarRadiation_01 = -1;        /* INTEGER_1000_2000 */
-static int hf_lppe_OMA_LPPe_AGNSS_MechanicsForAllSVs_item = -1;  /* OMA_LPPe_AGNSS_MechanicsElement */
-static int hf_lppe_svid = -1;                     /* SV_ID */
-static int hf_lppe_mass = -1;                     /* INTEGER_1_4095 */
-static int hf_lppe_effectiveReflectivityArea = -1;  /* INTEGER_1_511 */
-static int hf_lppe_pco = -1;                      /* OMA_LPPe_AGNSS_PCOelement */
-static int hf_lppe_svInfo = -1;                   /* T_svInfo */
-static int hf_lppe_svType = -1;                   /* OMA_LPPe_AGNSS_SVtype */
-static int hf_lppe_svNumber = -1;                 /* INTEGER_0_1000 */
-static int hf_lppe_xOffsetSBF = -1;               /* INTEGER_M30000_30000 */
-static int hf_lppe_yOffsetSBF = -1;               /* INTEGER_M30000_30000 */
-static int hf_lppe_zOffsetSBF = -1;               /* INTEGER_M30000_30000 */
-static int hf_lppe_OMA_LPPe_AGNSS_DCBsForAllSVs_item = -1;  /* OMA_LPPe_AGNSS_DCBlistElement */
-static int hf_lppe_reference = -1;                /* T_reference */
-static int hf_lppe_signal = -1;                   /* GNSS_SignalID */
-static int hf_lppe_pd = -1;                       /* T_pd */
-static int hf_lppe_dcbList = -1;                  /* OMA_LPPe_AGNSS_DCBlist */
-static int hf_lppe_OMA_LPPe_AGNSS_DCBlist_item = -1;  /* OMA_LPPe_AGNSS_DCBelement */
-static int hf_lppe_pd_01 = -1;                    /* T_pd_01 */
-static int hf_lppe_dcb = -1;                      /* INTEGER_M4096_4095 */
-static int hf_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelList_item = -1;  /* OMA_LPPe_AGNSS_NavModelDegradationModelElement */
-static int hf_lppe_clockDegradationModel = -1;    /* OMA_LPPe_AGNSS_ClockModelDegradationModel */
-static int hf_lppe_orbitDegradationModel = -1;    /* OMA_LPPe_AGNSS_OrbitModelDegradationModel */
-static int hf_lppe_clockRMS0 = -1;                /* INTEGER_0_31 */
-static int hf_lppe_clockRMS1 = -1;                /* INTEGER_0_7 */
-static int hf_lppe_orbitRMS0 = -1;                /* INTEGER_0_31 */
-static int hf_lppe_orbitRMS1 = -1;                /* INTEGER_0_7 */
-static int hf_lppe_ccpProvideCommonParameters = -1;  /* OMA_LPPe_AGNSS_CCPprovideCommonParameters */
-static int hf_lppe_ccpProvideControlParameters = -1;  /* OMA_LPPe_AGNSS_CCPprovideControlParameters */
-static int hf_lppe_ccpReferenceTime = -1;         /* GNSS_SystemTime */
-static int hf_lppe_ccpSupportArea = -1;           /* OMA_LPPe_AGNSS_CCPsupportArea */
-static int hf_lppe_ccpNeighborList = -1;          /* OMA_LPPe_AGNSS_CCPreferenceStationList */
-static int hf_lppe_ccpReferenceStationList = -1;  /* OMA_LPPe_AGNSS_CCPreferenceStationList */
-static int hf_lppe_areaDescription = -1;          /* OMA_LPPe_ValidityArea */
-static int hf_lppe_signalSupport = -1;            /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPsignalSupport */
-static int hf_lppe_signalSupport_item = -1;       /* OMA_LPPe_AGNSS_CCPsignalSupport */
-static int hf_lppe_gnss = -1;                     /* GNSS_ID */
-static int hf_lppe_signals = -1;                  /* GNSS_SignalIDs */
-static int hf_lppe_OMA_LPPe_AGNSS_CCPreferenceStationList_item = -1;  /* OMA_LPPe_AGNSS_CCPreferenceStationElement */
-static int hf_lppe_referenceStationID = -1;       /* OMA_LPPe_AGNSS_CCPreferenceStationID */
-static int hf_lppe_referenceStationLocation = -1;  /* OMA_LPPe_HighAccuracy3Dposition */
-static int hf_lppe_antennaDescription = -1;       /* OMA_LPPe_AGNSS_AntennaDescription */
-static int hf_lppe_OMA_LPPe_AGNSS_CCPassistGenericProvide_item = -1;  /* OMA_LPPe_AGNSS_CCPassistGenericProvideElement */
-static int hf_lppe_ccpPerSignalList = -1;         /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPperSignalElement */
-static int hf_lppe_ccpPerSignalList_item = -1;    /* OMA_LPPe_AGNSS_CCPperSignalElement */
-static int hf_lppe_signal_ID = -1;                /* GNSS_SignalID */
-static int hf_lppe_ccpPerSVlist = -1;             /* SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_CCPperSVelement */
-static int hf_lppe_ccpPerSVlist_item = -1;        /* OMA_LPPe_AGNSS_CCPperSVelement */
-static int hf_lppe_integerCodePhase = -1;         /* INTEGER_0_255 */
-static int hf_lppe_codePhase = -1;                /* INTEGER_0_14989622 */
-static int hf_lppe_codePhaseError = -1;           /* OMA_LPPe_AGNSS_CodePhaseError */
-static int hf_lppe_phaseRangeDelta = -1;          /* INTEGER_M524288_524287 */
-static int hf_lppe_phaseRangeRMSerror = -1;       /* INTEGER_0_127 */
-static int hf_lppe_lockIndicator = -1;            /* BOOLEAN */
-static int hf_lppe_codePhaseRMSError = -1;        /* INTEGER_0_63 */
-static int hf_lppe_cnr = -1;                      /* INTEGER_0_255 */
-static int hf_lppe_coordinateBased = -1;          /* OMA_LPPe_AGNSS_NavModel_CoordinateBased */
-static int hf_lppe_fixedInterval = -1;            /* T_fixedInterval */
-static int hf_lppe_interval = -1;                 /* INTEGER_1_30 */
-static int hf_lppe_bases = -1;                    /* T_bases */
-static int hf_lppe_baseForPosVel = -1;            /* INTEGER_M100000000_100000000 */
-static int hf_lppe_baseForCcRate = -1;            /* OMA_LPPe_AGNSS_NavModel_BigNumber */
-static int hf_lppe_referencedTo = -1;             /* T_referencedTo */
-static int hf_lppe_pointList = -1;                /* SEQUENCE_SIZE_1_97_OF_OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement */
-static int hf_lppe_pointList_item = -1;           /* OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement */
-static int hf_lppe_time_of_record = -1;           /* GNSS_SystemTime */
-static int hf_lppe_svIdList = -1;                 /* SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_NavModel_PVTelement */
-static int hf_lppe_svIdList_item = -1;            /* OMA_LPPe_AGNSS_NavModel_PVTelement */
-static int hf_lppe_svClockOffset = -1;            /* OMA_LPPe_AGNSS_NavModel_BigNumber */
-static int hf_lppe_ecefPositionX = -1;            /* OMA_LPPe_AGNSS_NavModel_BigNumber */
-static int hf_lppe_ecefPositionY = -1;            /* OMA_LPPe_AGNSS_NavModel_BigNumber */
-static int hf_lppe_ecefPositionZ = -1;            /* OMA_LPPe_AGNSS_NavModel_BigNumber */
-static int hf_lppe_clockPosSTD = -1;              /* OMA_LPPe_AGNSS_NavModel_STDmatrix */
-static int hf_lppe_rateRecord = -1;               /* T_rateRecord */
-static int hf_lppe_svClockRate = -1;              /* OMA_LPPe_AGNSS_NavModel_BigNumber */
-static int hf_lppe_ecefVelocityX = -1;            /* OMA_LPPe_AGNSS_NavModel_BigNumber */
-static int hf_lppe_ecefVelocityY = -1;            /* OMA_LPPe_AGNSS_NavModel_BigNumber */
-static int hf_lppe_ecefVelocityZ = -1;            /* OMA_LPPe_AGNSS_NavModel_BigNumber */
-static int hf_lppe_clockRateVelSTD = -1;          /* OMA_LPPe_AGNSS_NavModel_STDmatrix */
-static int hf_lppe_msb = -1;                      /* INTEGER_M1000000000_1000000000 */
-static int hf_lppe_lsb = -1;                      /* INTEGER_1_100 */
-static int hf_lppe_e11 = -1;                      /* INTEGER_0_1000 */
-static int hf_lppe_e22 = -1;                      /* INTEGER_0_1000 */
-static int hf_lppe_e33 = -1;                      /* INTEGER_0_1000 */
-static int hf_lppe_e44 = -1;                      /* INTEGER_0_1000000 */
-static int hf_lppe_e12 = -1;                      /* INTEGER_0_10000000 */
-static int hf_lppe_e13 = -1;                      /* INTEGER_0_10000000 */
-static int hf_lppe_e14 = -1;                      /* INTEGER_0_10000000 */
-static int hf_lppe_e23 = -1;                      /* INTEGER_0_10000000 */
-static int hf_lppe_e24 = -1;                      /* INTEGER_0_10000000 */
-static int hf_lppe_e34 = -1;                      /* INTEGER_0_10000000 */
-static int hf_lppe_commonAssistDataReq = -1;      /* OMA_LPPe_AGNSS_CommonAssistanceDataReq */
-static int hf_lppe_genericAssistDataReq = -1;     /* OMA_LPPe_AGNSS_GenericAssistanceDataReq */
-static int hf_lppe_ionosphericModelReq = -1;      /* OMA_LPPe_AGNSS_IonosphericModelReq */
-static int hf_lppe_troposphereModelReq = -1;      /* OMA_LPPe_AGNSS_TroposphereModelReq */
-static int hf_lppe_altitudeAssistanceReq = -1;    /* OMA_LPPe_AGNSS_AltitudeAssistanceReq */
-static int hf_lppe_solarRadiationRequest = -1;    /* OMA_LPPe_AGNSS_SolarRadiationReq */
-static int hf_lppe_ccpRequestControlParameters = -1;  /* OMA_LPPe_AGNSS_CCPrequestControlParameters */
-static int hf_lppe_OMA_LPPe_AGNSS_GenericAssistanceDataReq_item = -1;  /* OMA_LPPe_AGNSS_GenericAssistDataReqElement */
-static int hf_lppe_waIonoSurfaceReq = -1;         /* OMA_LPPe_AGNSS_WaIonoSurfaceRequest */
-static int hf_lppe_mechanicsReq = -1;             /* OMA_LPPe_AGNSS_MechanicsReq */
-static int hf_lppe_dcbReq = -1;                   /* OMA_LPPe_AGNSS_DCBreq */
-static int hf_lppe_navModelDegradationModelReq = -1;  /* OMA_LPPe_AGNSS_NavModelDegradationModelReq */
-static int hf_lppe_ccpAssistGenericReq = -1;      /* OMA_LPPe_AGNSS_CCPassistGenericReq */
-static int hf_lppe_navigationModelReq = -1;       /* OMA_LPPe_AGNSS_NavigationModelReq */
-static int hf_lppe_staticModels_01 = -1;          /* T_staticModels_01 */
-static int hf_lppe_ionoreq = -1;                  /* T_ionoreq */
-static int hf_lppe_requestBeginTime = -1;         /* GNSS_SystemTime */
-static int hf_lppe_periodicModels = -1;           /* T_periodicModels */
-static int hf_lppe_waIonoSurface = -1;            /* OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersRequest */
-static int hf_lppe_troposphereModelReq_01 = -1;   /* T_troposphereModelReq */
-static int hf_lppe_supportForMultipleGridPoints = -1;  /* BOOLEAN */
-static int hf_lppe_reference_01 = -1;             /* T_reference_01 */
-static int hf_lppe_pd_02 = -1;                    /* T_pd_02 */
-static int hf_lppe_massRequest = -1;              /* BOOLEAN */
-static int hf_lppe_effectiveReflectivityAreaRequest = -1;  /* BOOLEAN */
-static int hf_lppe_pcoRequest = -1;               /* BOOLEAN */
-static int hf_lppe_svInfoRequest = -1;            /* BOOLEAN */
-static int hf_lppe_ccpSupportAreaRequest = -1;    /* NULL */
-static int hf_lppe_ccpNeighborListRequest = -1;   /* NULL */
-static int hf_lppe_ccpCommonRequest = -1;         /* T_ccpCommonRequest */
-static int hf_lppe_refStation = -1;               /* T_refStation */
-static int hf_lppe_posBasedReferenceStationRequest = -1;  /* T_posBasedReferenceStationRequest */
-static int hf_lppe_requestedReferenceStationLocation = -1;  /* OMA_LPPe_HighAccuracy3Dposition */
-static int hf_lppe_qor = -1;                      /* OMA_LPPe_AGNSS_QoR */
-static int hf_lppe_idBasedReferenceStationRequest = -1;  /* OMA_LPPe_AGNSS_ReferenceStationIDlist */
-static int hf_lppe_referenceStationKillList = -1;  /* OMA_LPPe_AGNSS_ReferenceStationIDlist */
-static int hf_lppe_OMA_LPPe_AGNSS_ReferenceStationIDlist_item = -1;  /* OMA_LPPe_AGNSS_CCPreferenceStationID */
-static int hf_lppe_ccpAssist_SignalsReq = -1;     /* GNSS_SignalIDs */
-static int hf_lppe_navModelID_PrefList = -1;      /* T_navModelID_PrefList */
-static int hf_lppe_navModelID_PrefList_item = -1;  /* INTEGER_1_8 */
-static int hf_lppe_highAccuracyReferenceTime = -1;  /* GNSS_SystemTime */
-static int hf_lppe_highAccuracyMeasurements = -1;  /* OMA_LPPe_AGNSS_HAgnssProvide */
-static int hf_lppe_ionosphereMeasurements = -1;   /* OMA_LPPe_AGNSS_IonosphereMeasurements */
-static int hf_lppe_localSurfaceMeasurements = -1;  /* OMA_LPPe_AGNSS_LocalSurfaceMeasurements */
-static int hf_lppe_controlParameters_01 = -1;     /* T_controlParameters */
-static int hf_lppe_measurements = -1;             /* T_measurements */
-static int hf_lppe_position = -1;                 /* EllipsoidPointWithAltitudeAndUncertaintyEllipsoid */
-static int hf_lppe_referenceTime = -1;            /* GNSS_SystemTime */
-static int hf_lppe_localPressure = -1;            /* T_localPressure */
-static int hf_lppe_pressureUncertainty = -1;      /* INTEGER_0_127 */
-static int hf_lppe_antennaOrientation = -1;       /* OMA_LPPe_Orientation */
-static int hf_lppe_signalMeasurements = -1;       /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssMeasurementElement */
-static int hf_lppe_signalMeasurements_item = -1;  /* OMA_LPPe_AGNSS_HAgnssMeasurementElement */
-static int hf_lppe_haGNSSperSignalList = -1;      /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_HAgnssPerSignalElement */
-static int hf_lppe_haGNSSperSignalList_item = -1;  /* OMA_LPPe_HAgnssPerSignalElement */
-static int hf_lppe_haGNSSperSVlist = -1;          /* SEQUENCE_SIZE_1_64_OF_OMA_LPPe_HAgnssPerSVelement */
-static int hf_lppe_haGNSSperSVlist_item = -1;     /* OMA_LPPe_HAgnssPerSVelement */
-static int hf_lppe_multipathDetection = -1;       /* T_multipathDetection */
-static int hf_lppe_adr = -1;                      /* INTEGER_0_536870911 */
-static int hf_lppe_adrRMSerror = -1;              /* INTEGER_0_127 */
-static int hf_lppe_tecPerSV = -1;                 /* OMA_LPPe_AGNSS_TECPerSV */
-static int hf_lppe_tecAtZenith = -1;              /* OMA_LPPe_AGNSS_TECAtZenith */
-static int hf_lppe_OMA_LPPe_AGNSS_TECPerSV_item = -1;  /* OMA_LPPe_AGNSS_TECPerSVElement */
-static int hf_lppe_azimuth = -1;                  /* INTEGER_0_359 */
-static int hf_lppe_elevation = -1;                /* INTEGER_0_90 */
-static int hf_lppe_tecValue = -1;                 /* INTEGER_0_511 */
-static int hf_lppe_tecUncertainty = -1;           /* INTEGER_0_63 */
-static int hf_lppe_tecValueAtZenith = -1;         /* INTEGER_0_511 */
-static int hf_lppe_tecUncertaintyAtZenith = -1;   /* INTEGER_0_63 */
-static int hf_lppe_temperatureMeasurement = -1;   /* T_temperatureMeasurement */
-static int hf_lppe_temperatureUncertainty = -1;   /* INTEGER_0_7 */
-static int hf_lppe_positioningInstructions = -1;  /* OMA_LPPe_AGNSS_PositioningInstructions */
-static int hf_lppe_ionosphereMeasurementsReq = -1;  /* T_ionosphereMeasurementsReq */
-static int hf_lppe_localSurfaceMeasurementReq = -1;  /* OMA_LPPe_AGNSS_LocalSurfaceMeasurementReq */
-static int hf_lppe_highAccuracyMethodRequested = -1;  /* BOOLEAN */
-static int hf_lppe_haGNSSreq = -1;                /* OMA_LPPe_AGNSS_HAgnssRequestControlParameters */
-static int hf_lppe_rate_01 = -1;                  /* INTEGER_1_63 */
-static int hf_lppe_antennaInformationReq = -1;    /* T_antennaInformationReq */
-static int hf_lppe_pressureInformationReq = -1;   /* BOOLEAN */
-static int hf_lppe_signalReqList = -1;            /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssSignalReqElement */
-static int hf_lppe_signalReqList_item = -1;       /* OMA_LPPe_AGNSS_HAgnssSignalReqElement */
-static int hf_lppe_gnssID = -1;                   /* GNSS_ID */
-static int hf_lppe_assistanceDataSupportList = -1;  /* OMA_LPPe_AGNSS_AssistanceDataSupportList */
-static int hf_lppe_environmentObservationSupportList = -1;  /* OMA_LPPe_AGNSS_EnvironmentObservationSupportList */
-static int hf_lppe_haGNSSsupport = -1;            /* OMA_LPPe_AGNSS_HAgnssSupport */
-static int hf_lppe_commonAssistanceDataSupport = -1;  /* OMA_LPPe_AGNSS_CommonAssistanceDataSupport */
-static int hf_lppe_genericAssistanceDataSupport = -1;  /* OMA_LPPe_AGNSS_GenericAssistanceDataSupport */
-static int hf_lppe_ionosphereMeasurementSupport = -1;  /* T_ionosphereMeasurementSupport */
-static int hf_lppe_pressureMeasurementSupported = -1;  /* BOOLEAN */
-static int hf_lppe_temperatureMeasurementSupported = -1;  /* BOOLEAN */
-static int hf_lppe_ionosphericModelSupport = -1;  /* OMA_LPPe_AGNSS_IonosphericModelSupport */
-static int hf_lppe_troposphereModelSupport = -1;  /* OMA_LPPe_AGNSS_TroposphereModelSupport */
-static int hf_lppe_altitudeAssistanceSupport = -1;  /* OMA_LPPe_AGNSS_AltitudeAssistanceSupport */
-static int hf_lppe_solarRadiationSupport = -1;    /* OMA_LPPe_AGNSS_SolarRadiationSupport */
-static int hf_lppe_ccpSupport = -1;               /* OMA_LPPe_AGNSS_CCPsupport */
-static int hf_lppe_ionoModel = -1;                /* T_ionoModel */
-static int hf_lppe_tropoModel = -1;               /* T_tropoModel */
-static int hf_lppe_supportAreaAssistanceSupported = -1;  /* BOOLEAN */
-static int hf_lppe_multiReferenceStationSupported = -1;  /* BOOLEAN */
-static int hf_lppe_OMA_LPPe_AGNSS_GenericAssistanceDataSupport_item = -1;  /* OMA_LPPe_AGNSS_GenericAssistDataSupportElement */
-static int hf_lppe_mechnanicsSupport = -1;        /* OMA_LPPe_AGNSS_MechanicsSupport */
-static int hf_lppe_dcbSupport = -1;               /* OMA_LPPe_AGNSS_DCBsupport */
-static int hf_lppe_navModelAccuracyModelDegradationSupport = -1;  /* OMA_LPPe_AGNSS_NavModelAccuracyModelDegradationSupport */
-static int hf_lppe_ccpAssistanceSuppport = -1;    /* GNSS_SignalIDs */
-static int hf_lppe_navModelSupport = -1;          /* OMA_LPPe_AGNSS_NavModelSupport */
-static int hf_lppe_navModelSupport_01 = -1;       /* T_navModelSupport */
-static int hf_lppe_navModelSupport_item = -1;     /* INTEGER_1_8 */
-static int hf_lppe_modeSupport = -1;              /* T_modeSupport */
-static int hf_lppe_haGNSSpressureInformationSupport = -1;  /* BOOLEAN */
-static int hf_lppe_haGNSSantennaInformationSupport = -1;  /* T_haGNSSantennaInformationSupport */
-static int hf_lppe_haGNSSperGNSSsupport = -1;     /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_HAgnssPerGNSSsupport */
-static int hf_lppe_haGNSSperGNSSsupport_item = -1;  /* OMA_LPPe_AGNSS_HAgnssPerGNSSsupport */
-static int hf_lppe_haGNSSsignalSupport = -1;      /* GNSS_SignalIDs */
-static int hf_lppe_assistanceDataSupportListReq = -1;  /* NULL */
-static int hf_lppe_environmentObservationSupportListReq = -1;  /* NULL */
-static int hf_lppe_haGNSSsupportReq = -1;         /* NULL */
-static int hf_lppe_agnss_locationServerErrorCauses = -1;  /* OMA_LPPe_AGNSS_LocationServerErrorCauses */
-static int hf_lppe_agnss_targetDeviceErrorCauses = -1;  /* OMA_LPPe_AGNSS_TargetDeviceErrorCauses */
-static int hf_lppe_waIonoErrorCauses = -1;        /* T_waIonoErrorCauses */
-static int hf_lppe_ccpErrorCauses = -1;           /* T_ccpErrorCauses */
-static int hf_lppe_highAccuracyErrorCauses = -1;  /* T_highAccuracyErrorCauses */
-static int hf_lppe_ionosphereMeasurementErrorCauses = -1;  /* T_ionosphereMeasurementErrorCauses */
-static int hf_lppe_environmentObservationErrorCauses = -1;  /* T_environmentObservationErrorCauses */
-static int hf_lppe_haGNSSerrorCauses = -1;        /* T_haGNSSerrorCauses */
-static int hf_lppe_stationID = -1;                /* INTEGER_0_65535 */
-static int hf_lppe_antennaDescription_01 = -1;    /* T_antennaDescription */
-static int hf_lppe_igsAntennaName = -1;           /* OMA_LPPe_CharArray */
-static int hf_lppe_proprietaryName = -1;          /* OMA_LPPe_CharArray */
-static int hf_lppe_antennaSetupID = -1;           /* INTEGER_0_255 */
-static int hf_lppe_antennaSerialNumber = -1;      /* OMA_LPPe_CharArray */
-static int hf_lppe_targetDeviceAbortCauses = -1;  /* T_targetDeviceAbortCauses */
-static int hf_lppe_ccpAbort = -1;                 /* T_ccpAbort */
-static int hf_lppe_waIonoAbort = -1;              /* T_waIonoAbort */
-static int hf_lppe_otdoa_ReferenceCellInfo = -1;  /* OMA_LPPe_OTDOA_ReferenceCellInfo */
-static int hf_lppe_otdoa_NeighbourCellInfo = -1;  /* OMA_LPPe_OTDOA_NeighbourCellInfoList */
-static int hf_lppe_otdoa_Error = -1;              /* OMA_LPPe_OTDOA_Error */
-static int hf_lppe_referenceCellInfo = -1;        /* OTDOA_ReferenceCellInfo */
-static int hf_lppe_positionCalculationInfoRef = -1;  /* OMA_LPPe_OTDOA_PositionCalculationInfoRef */
-static int hf_lppe_systemFrameNumber = -1;        /* BIT_STRING_SIZE_10 */
-static int hf_lppe_rtdReferenceStd = -1;          /* OMA_LPPe_OTDOA_RTDquality */
-static int hf_lppe_cellLocation = -1;             /* T_cellLocation */
-static int hf_lppe_reference_point = -1;          /* OMA_LPPe_ReferencePoint */
-static int hf_lppe_relative_location = -1;        /* OMA_LPPe_RelativeLocation */
-static int hf_lppe_femtoCellInfo = -1;            /* T_femtoCellInfo */
-static int hf_lppe_location_reliability = -1;     /* INTEGER_1_100 */
-static int hf_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoList_item = -1;  /* OMA_LPPe_OTDOA_NeighbourFreqCellInfoList */
-static int hf_lppe_neighbourCellInfoList_eNB = -1;  /* SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB */
-static int hf_lppe_neighbourCellInfoList_eNB_item = -1;  /* OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB */
-static int hf_lppe_neighbourCellInfoList_HeNB = -1;  /* SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB */
-static int hf_lppe_neighbourCellInfoList_HeNB_item = -1;  /* OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB */
-static int hf_lppe_relative_Location = -1;        /* OMA_LPPe_RelativeLocation */
-static int hf_lppe_otdoa_eNB_CellDataList = -1;   /* SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_OTDOA_CellData */
-static int hf_lppe_otdoa_eNB_CellDataList_item = -1;  /* OMA_LPPe_OTDOA_CellData */
-static int hf_lppe_otdoa_HeNB_CellDataList = -1;  /* OMA_LPPe_OTDOA_CellData */
-static int hf_lppe_otdoa_NeighbourCellInfoElement = -1;  /* OTDOA_NeighbourCellInfoElement */
-static int hf_lppe_rtdInfo = -1;                  /* T_rtdInfo */
-static int hf_lppe_subframeOffset = -1;           /* INTEGER_0_10229 */
-static int hf_lppe_fineRTD = -1;                  /* INTEGER_0_99999 */
-static int hf_lppe_fineRTDstd = -1;               /* OMA_LPPe_OTDOA_RTDquality */
-static int hf_lppe_fineRTDdriftRate = -1;         /* INTEGER_M100_100 */
-static int hf_lppe_resolution = -1;               /* T_resolution */
-static int hf_lppe_quality = -1;                  /* INTEGER_0_127 */
-static int hf_lppe_lteCell = -1;                  /* T_lteCell */
-static int hf_lppe_physCellId = -1;               /* INTEGER_0_503 */
-static int hf_lppe_eARFCN = -1;                   /* ARFCN_ValueEUTRA */
-static int hf_lppe_ecgi = -1;                     /* CellGlobalIdEUTRA_AndUTRA */
-static int hf_lppe_eARFCN_ext = -1;               /* ARFCN_ValueEUTRA_v9a0 */
-static int hf_lppe_requestedCells = -1;           /* T_requestedCells */
-static int hf_lppe_otdoaLocationInformation = -1;  /* OMA_LPPe_OTDOA_LocationInformation */
-static int hf_lppe_otdoaError = -1;               /* OMA_LPPe_OTDOA_Error */
-static int hf_lppe_cellGlobalId = -1;             /* CellGlobalIdEUTRA_AndUTRA */
-static int hf_lppe_assistanceAvailability = -1;   /* BOOLEAN */
-static int hf_lppe_eNodeB_AD_sup = -1;            /* T_eNodeB_AD_sup */
-static int hf_lppe_home_eNodeB_AD_sup = -1;       /* T_home_eNodeB_AD_sup */
-static int hf_lppe_locationServerErrorCauses = -1;  /* OMA_LPPe_OTDOA_LocationServerErrorCauses */
-static int hf_lppe_targetDeviceErrorCauses = -1;  /* OMA_LPPe_OTDOA_TargetDeviceErrorCauses */
-static int hf_lppe_cause = -1;                    /* T_cause */
-static int hf_lppe_cause_01 = -1;                 /* T_cause_01 */
-static int hf_lppe_referenceBTS = -1;             /* OMA_LPPe_EOTD_ReferenceBTSForAssistance */
-static int hf_lppe_msrAssistDataList = -1;        /* OMA_LPPe_EOTD_MsrAssistDataList */
-static int hf_lppe_systemInfoAssistDataList = -1;  /* OMA_LPPe_EOTD_SystemInfoAssistDataList */
-static int hf_lppe_eotdError = -1;                /* OMA_LPPe_EOTD_Error */
-static int hf_lppe_bsicAndCarrier = -1;           /* OMA_LPPe_CellNonUniqueIDGERAN */
-static int hf_lppe_timeSlotScheme = -1;           /* OMA_LPPe_EOTD_TimeSlotScheme */
-static int hf_lppe_btsPosition = -1;              /* T_btsPosition */
-static int hf_lppe_ellipsoidPoint = -1;           /* Ellipsoid_Point */
-static int hf_lppe_ellipsoidPointWithAltitudeAndUncertaintyEllipsoid = -1;  /* EllipsoidPointWithAltitudeAndUncertaintyEllipsoid */
-static int hf_lppe_OMA_LPPe_EOTD_MsrAssistDataList_item = -1;  /* OMA_LPPe_EOTD_MsrAssistBTS */
-static int hf_lppe_multiFrameOffset = -1;         /* OMA_LPPe_EOTD_MultiFrameOffset */
-static int hf_lppe_roughRTD = -1;                 /* OMA_LPPe_EOTD_RoughRTD */
-static int hf_lppe_expectedOTD = -1;              /* OMA_LPPe_EOTD_ExpectedOTD */
-static int hf_lppe_calcAssistanceBTS = -1;        /* OMA_LPPe_EOTD_CalcAssistanceBTS */
-static int hf_lppe_OMA_LPPe_EOTD_SystemInfoAssistDataList_item = -1;  /* OMA_LPPe_EOTD_SystemInfoAssistBTS */
-static int hf_lppe_notPresent = -1;               /* NULL */
-static int hf_lppe_present = -1;                  /* OMA_LPPe_EOTD_AssistBTSData */
-static int hf_lppe_fineRTD_01 = -1;               /* OMA_LPPe_EOTD_FineRTD */
-static int hf_lppe_relativePos = -1;              /* OMA_LPPe_EOTD_relativePos */
-static int hf_lppe_relativeNorth_01 = -1;         /* OMA_LPPe_EOTD_RelDistance */
-static int hf_lppe_relativeEast_01 = -1;          /* OMA_LPPe_EOTD_RelDistance */
-static int hf_lppe_relativeAlt = -1;              /* OMA_LPPe_EOTD_RelativeAlt */
-static int hf_lppe_eotdAssistanceReq = -1;        /* T_eotdAssistanceReq */
-static int hf_lppe_eotdMsrElement = -1;           /* OMA_LPPe_EOTD_MsrElement */
-static int hf_lppe_refFrameNumber = -1;           /* INTEGER_0_42431 */
-static int hf_lppe_referenceTimeSlot = -1;        /* OMA_LPPe_EOTD_ModuloTimeSlot */
-static int hf_lppe_toaMeasurementsOfRef = -1;     /* OMA_LPPe_EOTD_TOA_MeasurementsOfRef */
-static int hf_lppe_stdResolution = -1;            /* BIT_STRING_SIZE_2 */
-static int hf_lppe_taCorrection = -1;             /* INTEGER_0_960 */
-static int hf_lppe_otd_FirstSetMsrs = -1;         /* SEQUENCE_SIZE_1_15_OF_OMA_LPPe_EOTD_MeasurementWithID */
-static int hf_lppe_otd_FirstSetMsrs_item = -1;    /* OMA_LPPe_EOTD_MeasurementWithID */
-static int hf_lppe_refQuality = -1;               /* BIT_STRING_SIZE_5 */
-static int hf_lppe_numOfMeasurements = -1;        /* BIT_STRING_SIZE_3 */
-static int hf_lppe_neighborIdentity = -1;         /* OMA_LPPe_EOTD_NeighborIdentity */
-static int hf_lppe_nborTimeSlot = -1;             /* OMA_LPPe_EOTD_ModuloTimeSlot */
-static int hf_lppe_eotdQuality = -1;              /* OMA_LPPe_EOTD_EOTDQuality */
-static int hf_lppe_otdValue = -1;                 /* OMA_LPPe_EOTD_OTDValue */
-static int hf_lppe_ci = -1;                       /* OMA_LPPe_EOTD_CellID */
-static int hf_lppe_multiFrameCarrier = -1;        /* OMA_LPPe_EOTD_MultiFrameCarrier */
-static int hf_lppe_requestIndex = -1;             /* OMA_LPPe_EOTD_RequestIndex */
-static int hf_lppe_systemInfoIndex = -1;          /* OMA_LPPe_EOTD_SystemInfoIndex */
-static int hf_lppe_ciAndLac = -1;                 /* OMA_LPPe_CellLocalIdGERAN */
-static int hf_lppe_nbrOfMeasurements = -1;        /* BIT_STRING_SIZE_3 */
-static int hf_lppe_stdOfEOTD = -1;                /* BIT_STRING_SIZE_5 */
-static int hf_lppe_bcchCarrier = -1;              /* OMA_LPPe_EOTD_BCCHCarrier */
-static int hf_lppe_eotdSupport = -1;              /* T_eotdSupport */
-static int hf_lppe_locationServerErrorCauses_01 = -1;  /* OMA_LPPe_EOTD_LocationServerErrorCauses */
-static int hf_lppe_targetDeviceErrorCauses_01 = -1;  /* OMA_LPPe_EOTD_TargetDeviceErrorCauses */
-static int hf_lppe_cause_02 = -1;                 /* T_cause_02 */
-static int hf_lppe_cause_03 = -1;                 /* T_cause_03 */
-static int hf_lppe_expectedOTD_01 = -1;           /* INTEGER_0_1250 */
-static int hf_lppe_expOTDUncertainty = -1;        /* INTEGER_0_7 */
-static int hf_lppe_referenceCellInfo_01 = -1;     /* OMA_LPPe_OTDOA_UTRA_ReferenceCellInfo */
-static int hf_lppe_neigborCellList = -1;          /* OMA_LPPe_OTDOA_UTRA_NeighborCellList */
-static int hf_lppe_otdoaUtraError = -1;           /* OMA_LPPe_OTDOA_UTRA_Error */
-static int hf_lppe_sfn = -1;                      /* INTEGER_0_4095 */
-static int hf_lppe_modeSpecificInfo = -1;         /* T_modeSpecificInfo */
-static int hf_lppe_fdd = -1;                      /* T_fdd */
-static int hf_lppe_primaryCPICH_info = -1;        /* OMA_LPPe_OTDOA_UTRA_PrimaryCPICH_Info */
-static int hf_lppe_tdd = -1;                      /* T_tdd */
-static int hf_lppe_cellAndChannelIdentity = -1;   /* OMA_LPPe_OTDOA_UTRA_CellAndChannelIdentity */
-static int hf_lppe_frequencyInfo = -1;            /* OMA_LPPe_UTRA_FrequencyInfo */
-static int hf_lppe_refPosAssist = -1;             /* OMA_LPPe_OTDOA_UTRA_RefPosAssist */
-static int hf_lppe_ipdl_parameters = -1;          /* OMA_LPPe_OTDOA_UTRA_IPDL_Parameters */
-static int hf_lppe_cellPosition = -1;             /* T_cellPosition */
-static int hf_lppe_ellipsoidPointWithAltitude = -1;  /* EllipsoidPointWithAltitude */
-static int hf_lppe_roundTripTime = -1;            /* INTEGER_0_32766 */
-static int hf_lppe_roundTripTimeExtension = -1;   /* INTEGER_0_70274 */
-static int hf_lppe_OMA_LPPe_OTDOA_UTRA_NeighborCellList_item = -1;  /* OMA_LPPe_OTDOA_UTRA_NeighborCellInfo */
-static int hf_lppe_modeSpecificInfo_01 = -1;      /* T_modeSpecificInfo_01 */
-static int hf_lppe_fdd_01 = -1;                   /* T_fdd_01 */
-static int hf_lppe_tdd_01 = -1;                   /* T_tdd_01 */
-static int hf_lppe_sfn_SFN_relTimeDifference = -1;  /* OMA_LPPe_OTDOA_UTRA_SFN_SFN_RelTimeDifference1 */
-static int hf_lppe_sfn_offsetValidity = -1;       /* OMA_LPPe_OTDOA_UTRA_SFN_OffsetValidity */
-static int hf_lppe_sfn_SFN_drift = -1;            /* OMA_LPPe_OTDOA_UTRA_SFN_SFN_Drift */
-static int hf_lppe_searchWindowSize = -1;         /* OMA_LPPe_OTDOA_UTRA_SearchWindowSize */
-static int hf_lppe_positioningAssistance = -1;    /* OMA_LPPe_OTDOA_UTRA_PositioningAssistance */
-static int hf_lppe_sfn_offset = -1;               /* INTEGER_0_4095 */
-static int hf_lppe_sfn_sfn_relTimeDifference = -1;  /* INTEGER_0_38399 */
-static int hf_lppe_relativeNorth_02 = -1;         /* INTEGER_M20000_20000 */
-static int hf_lppe_relativeEast_02 = -1;          /* INTEGER_M20000_20000 */
-static int hf_lppe_relativeAltitude_01 = -1;      /* INTEGER_M4000_4000 */
-static int hf_lppe_fineSFN_SFN = -1;              /* OMA_LPPe_OTDOA_UTRA_fineSFN_SFN */
-static int hf_lppe_modeSpecificInfo_02 = -1;      /* T_modeSpecificInfo_02 */
-static int hf_lppe_fdd_02 = -1;                   /* T_fdd_02 */
-static int hf_lppe_ip_spacing = -1;               /* OMA_LPPe_OTDOA_UTRA_IP_Spacing */
-static int hf_lppe_ip_length = -1;                /* OMA_LPPe_OTDOA_UTRA_IP_Length */
-static int hf_lppe_ip_Offset = -1;                /* INTEGER_0_9 */
-static int hf_lppe_seed = -1;                     /* INTEGER_0_63 */
-static int hf_lppe_burstModeParameters = -1;      /* OMA_LPPe_OTDOA_UTRA_BurstModeParameters */
-static int hf_lppe_tdd_02 = -1;                   /* T_tdd_02 */
-static int hf_lppe_ip_spacing_tdd = -1;           /* OMA_LPPe_OTDOA_UTRA_IP_Spacing_TDD */
-static int hf_lppe_ip_slot = -1;                  /* INTEGER_0_14 */
-static int hf_lppe_ip_start = -1;                 /* INTEGER_0_4095 */
-static int hf_lppe_ip_PCCPCH = -1;                /* OMA_LPPe_OTDOA_UTRA_IP_PCCPCH */
-static int hf_lppe_burstStart = -1;               /* INTEGER_0_15 */
-static int hf_lppe_burstLength = -1;              /* INTEGER_10_25 */
-static int hf_lppe_burstFreq = -1;                /* INTEGER_1_16 */
-static int hf_lppe_otdoaUtraAssistanceReq = -1;   /* T_otdoaUtraAssistanceReq */
-static int hf_lppe_otdoaUtraMeasurement = -1;     /* OMA_LPPe_OTDOA_UTRA_Measurement */
-static int hf_lppe_timeStampData = -1;            /* OMA_LPPe_OTDOA_UTRA_TimeStampData */
-static int hf_lppe_modeSpecificInfoMeas = -1;     /* T_modeSpecificInfoMeas */
-static int hf_lppe_fdd_03 = -1;                   /* T_fdd_03 */
-static int hf_lppe_referenceCellIdentity = -1;    /* OMA_LPPe_OTDOA_UTRA_PrimaryCPICH_Info */
-static int hf_lppe_ue_RX_TX_TimeDifferenceType2Info = -1;  /* OMA_LPPe_OTDOA_UTRA_UE_RX_TX_TimeDifferenceType2Info */
-static int hf_lppe_tdd_03 = -1;                   /* T_tdd_03 */
-static int hf_lppe_neighborList = -1;             /* OMA_LPPe_OTDOA_UTRA_NeighborList */
-static int hf_lppe_ue_RX_TX_timeDifferenceType2 = -1;  /* OMA_LPPe_OTDOA_UTRA_TimeDifferenceType2 */
-static int hf_lppe_neighborQuality = -1;          /* OMA_LPPe_OTDOA_UTRA_NeighborQuality */
-static int hf_lppe_OMA_LPPe_OTDOA_UTRA_NeighborList_item = -1;  /* OMA_LPPe_OTDOA_UTRA_Neighbor */
-static int hf_lppe_modeSpecificInfo_03 = -1;      /* T_modeSpecificInfo_03 */
-static int hf_lppe_fdd_04 = -1;                   /* T_fdd_04 */
-static int hf_lppe_neighborIdentity_01 = -1;      /* OMA_LPPe_OTDOA_UTRA_PrimaryCPICH_Info */
-static int hf_lppe_ue_RX_TX_timeDifferenceType2Info = -1;  /* OMA_LPPe_OTDOA_UTRA_UE_RX_TX_TimeDifferenceType2Info */
-static int hf_lppe_tdd_04 = -1;                   /* T_tdd_04 */
-static int hf_lppe_uarfcn = -1;                   /* ARFCN_ValueUTRA */
-static int hf_lppe_sfn_sfn_ObsTimeDifference2 = -1;  /* OMA_LPPe_OTDOA_UTRA_SFN_SFN_ObsTimeDifference2 */
-static int hf_lppe_quality_01 = -1;               /* OMA_LPPe_OTDOA_UTRA_Quality */
-static int hf_lppe_numberOfOTDOA_Measurements = -1;  /* BIT_STRING_SIZE_3 */
-static int hf_lppe_stdOfOTDOA_Measurements = -1;  /* BIT_STRING_SIZE_5 */
-static int hf_lppe_utraCellGlobalID = -1;         /* CellGlobalIdEUTRA_AndUTRA */
-static int hf_lppe_nonUniqueCellID = -1;          /* T_nonUniqueCellID */
-static int hf_lppe_primaryScramblingCode = -1;    /* OMA_LPPe_OTDOA_UTRA_PrimaryScramblingCode */
-static int hf_lppe_cellParametersId = -1;         /* OMA_LPPe_OTDOA_UTRA_CellParametersID */
-static int hf_lppe_ueBasedSupported = -1;         /* BOOLEAN */
-static int hf_lppe_ueAssistedSupported = -1;      /* BOOLEAN */
-static int hf_lppe_ipdlSupported = -1;            /* BOOLEAN */
-static int hf_lppe_locationServerErrorCauses_02 = -1;  /* OMA_LPPe_OTDOA_UTRA_LocationServerErrorCauses */
-static int hf_lppe_targetDeviceErrorCauses_02 = -1;  /* OMA_LPPe_OTDOA_UTRA_TargetDeviceErrorCauses */
-static int hf_lppe_cause_04 = -1;                 /* T_cause_04 */
-static int hf_lppe_cause_05 = -1;                 /* T_cause_05 */
-static int hf_lppe_burstType = -1;                /* OMA_LPPe_OTDOA_UTRA_BurstType */
-static int hf_lppe_midambleShift = -1;            /* OMA_LPPe_OTDOA_UTRA_MidambleShiftLong */
-static int hf_lppe_timeslot = -1;                 /* OMA_LPPe_OTDOA_UTRA_TimeSlotNumber */
-static int hf_lppe_cellParametersID = -1;         /* OMA_LPPe_OTDOA_UTRA_CellParametersID */
-static int hf_lppe_ecid_LTE_NetworkData = -1;     /* SEQUENCE_SIZE_1_maxLTENetworks_OF_OMA_LPPe_ECID_LTE_NetworkData */
-static int hf_lppe_ecid_LTE_NetworkData_item = -1;  /* OMA_LPPe_ECID_LTE_NetworkData */
-static int hf_lppe_ecid_LTE_Error = -1;           /* OMA_LPPe_ECID_LTE_Error */
-static int hf_lppe_plmn_Identity = -1;            /* T_plmn_Identity */
-static int hf_lppe_mcc = -1;                      /* T_mcc */
-static int hf_lppe_mcc_item = -1;                 /* INTEGER_0_9 */
-static int hf_lppe_mnc = -1;                      /* T_mnc */
-static int hf_lppe_mnc_item = -1;                 /* INTEGER_0_9 */
-static int hf_lppe_multiple_PLMNs = -1;           /* BOOLEAN */
-static int hf_lppe_reference_location = -1;       /* OMA_LPPe_ReferencePoint */
-static int hf_lppe_ecid_lte_eNodeB_list = -1;     /* SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_ECID_LTE_eNodeBData */
-static int hf_lppe_ecid_lte_eNodeB_list_item = -1;  /* OMA_LPPe_ECID_LTE_eNodeBData */
-static int hf_lppe_ecid_lte_HeNB_list = -1;       /* SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_ECID_LTE_HeNBData */
-static int hf_lppe_ecid_lte_HeNB_list_item = -1;  /* OMA_LPPe_ECID_LTE_HeNBData */
-static int hf_lppe_ecid_lte_eNodeB_CellData = -1;  /* SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_ECID_LTE_CellData */
-static int hf_lppe_ecid_lte_eNodeB_CellData_item = -1;  /* OMA_LPPe_ECID_LTE_CellData */
-static int hf_lppe_coverageArea = -1;             /* OMA_LPPe_WLANFemtoCoverageArea */
-static int hf_lppe_ecid_lte_HeNB_CellData = -1;   /* OMA_LPPe_ECID_LTE_CellData */
-static int hf_lppe_cellIdentity_01 = -1;          /* BIT_STRING_SIZE_28 */
-static int hf_lppe_dl_CarrierFreq = -1;           /* ARFCN_ValueEUTRA */
-static int hf_lppe_rs_transmit_power = -1;        /* INTEGER_M127_128 */
-static int hf_lppe_antennaPortConfig = -1;        /* T_antennaPortConfig */
-static int hf_lppe_antenna_gain = -1;             /* INTEGER_M127_128 */
-static int hf_lppe_beam_width = -1;               /* INTEGER_1_360 */
-static int hf_lppe_transmit_direction = -1;       /* INTEGER_0_360 */
-static int hf_lppe_frequency_accuracy = -1;       /* INTEGER_0_100 */
-static int hf_lppe_dl_CarrierFreq_ext = -1;       /* ARFCN_ValueEUTRA_v9a0 */
-static int hf_lppe_eNBrequestedAD = -1;           /* T_eNBrequestedAD */
-static int hf_lppe_heNBrequestedAD = -1;          /* T_heNBrequestedAD */
-static int hf_lppe_ecid_LTE_CombinedLocationInformation = -1;  /* SEQUENCE_SIZE_1_maxLTEECIDSize_OF_OMA_LPPe_ECID_LTE_LocationInformationList */
-static int hf_lppe_ecid_LTE_CombinedLocationInformation_item = -1;  /* OMA_LPPe_ECID_LTE_LocationInformationList */
-static int hf_lppe_ecid_LTE_LocationInformation = -1;  /* OMA_LPPe_ECID_LTE_LocationInformation */
-static int hf_lppe_relativeTimeStamp = -1;        /* INTEGER_0_65535 */
-static int hf_lppe_servingFlag = -1;              /* BOOLEAN */
-static int hf_lppe_lpp_ECID_SignalMeasurementInformation = -1;  /* ECID_SignalMeasurementInformation */
-static int hf_lppe_requestedMeasurements = -1;    /* T_requestedMeasurements */
-static int hf_lppe_ecid_lte_MeasSupported = -1;   /* T_ecid_lte_MeasSupported */
-static int hf_lppe_ecid_lte_eNodeB_ADSupported = -1;  /* T_ecid_lte_eNodeB_ADSupported */
-static int hf_lppe_ecid_utra_HeNB_ADSupported = -1;  /* T_ecid_utra_HeNB_ADSupported */
-static int hf_lppe_locationServerErrorCauses_03 = -1;  /* OMA_LPPe_ECID_LTE_LocationServerErrorCauses */
-static int hf_lppe_targetDeviceErrorCauses_03 = -1;  /* OMA_LPPe_ECID_LTE_TargetDeviceErrorCauses */
-static int hf_lppe_cause_06 = -1;                 /* T_cause_06 */
-static int hf_lppe_eNodeBMandatoryDataUnavailable = -1;  /* NULL */
-static int hf_lppe_eNodeBLocationsUnavailable = -1;  /* NULL */
-static int hf_lppe_eNodeBcellTransmitPowerUnavailable = -1;  /* NULL */
-static int hf_lppe_eNodeBcellAntennaPortConfigUnavailable = -1;  /* NULL */
-static int hf_lppe_eNodeBcallAntennaGainUnavailable = -1;  /* NULL */
-static int hf_lppe_eNodeBcellBeamWidthUnavailable = -1;  /* NULL */
-static int hf_lppe_eNodeBcellTransmitDirectionUnavailable = -1;  /* NULL */
-static int hf_lppe_eNodeBcellFrequencyAccuracyUnavailable = -1;  /* NULL */
-static int hf_lppe_eNodeBnonservingADUnavailable = -1;  /* NULL */
-static int hf_lppe_heNBMandatoryDataUnavailable = -1;  /* NULL */
-static int hf_lppe_heNBLocationUnavailable = -1;  /* NULL */
-static int hf_lppe_heNBLocationReliabilityUnavailable = -1;  /* NULL */
-static int hf_lppe_heNBcellTransmitPowerUnavailable = -1;  /* NULL */
-static int hf_lppe_heNBcellAntennaPortConfigUnavailable = -1;  /* NULL */
-static int hf_lppe_heNBcellFrequencyAccuracyUnavailable = -1;  /* NULL */
-static int hf_lppe_heNBCoverageAreaUnavailable = -1;  /* NULL */
-static int hf_lppe_heNBnonservingADUnavailable = -1;  /* NULL */
-static int hf_lppe_cause_07 = -1;                 /* T_cause_07 */
-static int hf_lppe_rsrpMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_rsrqMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_ueRxTxMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_non_servingMeasurementsNotAvailable = -1;  /* NULL */
-static int hf_lppe_historicMeasurementsNotAvailable = -1;  /* NULL */
-static int hf_lppe_ecid_gsm_NetworkData = -1;     /* SEQUENCE_SIZE_1_maxGSMNetworks_OF_OMA_LPPe_ECID_GSM_NetworkData */
-static int hf_lppe_ecid_gsm_NetworkData_item = -1;  /* OMA_LPPe_ECID_GSM_NetworkData */
-static int hf_lppe_ecid_gsm_Error = -1;           /* OMA_LPPe_ECID_GSM_Error */
-static int hf_lppe_plmn_Identity_01 = -1;         /* T_plmn_Identity_01 */
-static int hf_lppe_mcc_01 = -1;                   /* T_mcc_01 */
-static int hf_lppe_mnc_01 = -1;                   /* T_mnc_01 */
-static int hf_lppe_base_station_list = -1;        /* SEQUENCE_SIZE_1_maxGSMBaseStations_OF_OMA_LPPe_ECID_GSM_BaseStationData */
-static int hf_lppe_base_station_list_item = -1;   /* OMA_LPPe_ECID_GSM_BaseStationData */
-static int hf_lppe_ecid_gsm_CellData = -1;        /* SEQUENCE_SIZE_1_maxGSMCells_OF_OMA_LPPe_ECID_GSM_CellData */
-static int hf_lppe_ecid_gsm_CellData_item = -1;   /* OMA_LPPe_ECID_GSM_CellData */
-static int hf_lppe_cellNonUniqueIDGERAN = -1;     /* OMA_LPPe_CellNonUniqueIDGERAN */
-static int hf_lppe_cellLocalIDGERAN = -1;         /* OMA_LPPe_CellLocalIdGERAN */
-static int hf_lppe_transmit_power = -1;           /* INTEGER_M127_128 */
-static int hf_lppe_requestedAD = -1;              /* T_requestedAD */
-static int hf_lppe_ecid_GSM_CombinedLocationInformation = -1;  /* SEQUENCE_SIZE_1_maxGSMECIDSize_OF_OMA_LPPe_ECID_GSM_LocationInformationList */
-static int hf_lppe_ecid_GSM_CombinedLocationInformation_item = -1;  /* OMA_LPPe_ECID_GSM_LocationInformationList */
-static int hf_lppe_ecid_GSM_Error = -1;           /* OMA_LPPe_ECID_GSM_Error */
-static int hf_lppe_ecid_GSM_LocationInformation = -1;  /* OMA_LPPe_ECID_GSM_LocationInformation */
-static int hf_lppe_cellGlobalIdGERAN = -1;        /* CellGlobalIdGERAN */
-static int hf_lppe_rxLevel = -1;                  /* INTEGER_0_63 */
-static int hf_lppe_tA = -1;                       /* INTEGER_0_255 */
-static int hf_lppe_nMR_GERAN = -1;                /* OMA_LPPe_NMR_GERAN */
-static int hf_lppe_OMA_LPPe_NMR_GERAN_item = -1;  /* OMA_LPPe_NMR_GERAN_item */
-static int hf_lppe_requestedMeasurements_01 = -1;  /* T_requestedMeasurements_01 */
-static int hf_lppe_ecid_gsm_MeasSupported = -1;   /* T_ecid_gsm_MeasSupported */
-static int hf_lppe_ecid_gsm_ADSupported = -1;     /* T_ecid_gsm_ADSupported */
-static int hf_lppe_locationServerErrorCauses_04 = -1;  /* OMA_LPPe_ECID_GSM_LocationServerErrorCauses */
-static int hf_lppe_targetDeviceErrorCauses_04 = -1;  /* OMA_LPPe_ECID_GSM_TargetDeviceErrorCauses */
-static int hf_lppe_cause_08 = -1;                 /* T_cause_08 */
-static int hf_lppe_mandatoryDataUnavailable = -1;  /* NULL */
-static int hf_lppe_bsLocationsUnavailable = -1;   /* NULL */
-static int hf_lppe_cellTransmitPowerUnavailable = -1;  /* NULL */
-static int hf_lppe_callAntennaGainUnavailable = -1;  /* NULL */
-static int hf_lppe_cellBeamWidthUnavailable = -1;  /* NULL */
-static int hf_lppe_cellTransmitDirectionUnavailable = -1;  /* NULL */
-static int hf_lppe_cellFrequencyAccuracyUnavailable = -1;  /* NULL */
-static int hf_lppe_nonservingADUnavailable = -1;  /* NULL */
-static int hf_lppe_cause_09 = -1;                 /* T_cause_09 */
-static int hf_lppe_rxLevelMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_taMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_nMRMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_ecid_UTRA_NetworkData = -1;    /* SEQUENCE_SIZE_1_maxUTRANetworks_OF_OMA_LPPe_ECID_UTRA_NetworkData */
-static int hf_lppe_ecid_UTRA_NetworkData_item = -1;  /* OMA_LPPe_ECID_UTRA_NetworkData */
-static int hf_lppe_ecid_UTRA_Error = -1;          /* OMA_LPPe_ECID_UTRA_Error */
-static int hf_lppe_plmn_Identity_02 = -1;         /* T_plmn_Identity_02 */
-static int hf_lppe_mcc_02 = -1;                   /* T_mcc_02 */
-static int hf_lppe_mnc_02 = -1;                   /* T_mnc_02 */
-static int hf_lppe_ecid_utra_nodeB_list = -1;     /* SEQUENCE_SIZE_1_maxUTRAnodeBs_OF_OMA_LPPe_ECID_UTRA_NodeBData */
-static int hf_lppe_ecid_utra_nodeB_list_item = -1;  /* OMA_LPPe_ECID_UTRA_NodeBData */
-static int hf_lppe_ecid_utra_HNB_list = -1;       /* SEQUENCE_SIZE_1_maxUTRAHNBs_OF_OMA_LPPe_ECID_UTRA_HNBData */
-static int hf_lppe_ecid_utra_HNB_list_item = -1;  /* OMA_LPPe_ECID_UTRA_HNBData */
-static int hf_lppe_ecid_utra_nodeB_CellData = -1;  /* SEQUENCE_SIZE_1_maxUTRAMacroCells_OF_OMA_LPPe_ECID_UTRA_CellData */
-static int hf_lppe_ecid_utra_nodeB_CellData_item = -1;  /* OMA_LPPe_ECID_UTRA_CellData */
-static int hf_lppe_ecid_utra_HNB_CellData = -1;   /* OMA_LPPe_ECID_UTRA_CellData */
-static int hf_lppe_cellIdentity_02 = -1;          /* BIT_STRING_SIZE_32 */
-static int hf_lppe_modeSpecificInfo_04 = -1;      /* T_modeSpecificInfo_04 */
-static int hf_lppe_fdd_05 = -1;                   /* T_fdd_05 */
-static int hf_lppe_primaryCPICH_Scrambling_Code = -1;  /* OMA_LPPe_OTDOA_UTRA_PrimaryScramblingCode */
-static int hf_lppe_primaryCPICH_Tx_Power = -1;    /* INTEGER_M127_128 */
-static int hf_lppe_uarfcn_dl = -1;                /* ARFCN_ValueUTRA */
-static int hf_lppe_tdd_05 = -1;                   /* T_tdd_05 */
-static int hf_lppe_primaryCCPCH_Tx_Power = -1;    /* INTEGER_M127_128 */
-static int hf_lppe_uarfcn_nt = -1;                /* ARFCN_ValueUTRA */
-static int hf_lppe_nBrequestedAD = -1;            /* T_nBrequestedAD */
-static int hf_lppe_hNBrequestedAD = -1;           /* T_hNBrequestedAD */
-static int hf_lppe_ecid_UTRA_CombinedLocationInformation = -1;  /* SEQUENCE_SIZE_1_maxECIDUTRASize_OF_OMA_LPPe_ECID_UTRA_LocationInformationList */
-static int hf_lppe_ecid_UTRA_CombinedLocationInformation_item = -1;  /* OMA_LPPe_ECID_UTRA_LocationInformationList */
-static int hf_lppe_ecid_Error = -1;               /* OMA_LPPe_ECID_UTRA_Error */
-static int hf_lppe_ecid_utra_LocationInformation = -1;  /* OMA_LPPe_ECID_UTRA_LocationInformation */
-static int hf_lppe_cellGlobalIdUTRA = -1;         /* CellGlobalIdEUTRA_AndUTRA */
-static int hf_lppe_measuredResultsList = -1;      /* OMA_LPPe_ECID_UTRA_MeasuredResultsList */
-static int hf_lppe_utratimingAdvance = -1;        /* OMA_LPPe_ECID_UTRA_UTRATimingAdvance */
-static int hf_lppe_tA_01 = -1;                    /* INTEGER_0_8191 */
-static int hf_lppe_tAResolution = -1;             /* OMA_LPPe_ECID_UTRA_TAResolution */
-static int hf_lppe_chipRate = -1;                 /* OMA_LPPe_ECID_UTRA_ChipRate */
-static int hf_lppe_modeSpecificInfo_05 = -1;      /* OMA_LPPe_UTRA_ModeSpecificInfo */
-static int hf_lppe_fdd_06 = -1;                   /* OMA_LPPe_UTRA_FrequencyInfoFDD */
-static int hf_lppe_tdd_06 = -1;                   /* OMA_LPPe_UTRA_FrequencyInfoTDD */
-static int hf_lppe_uarfcn_UL = -1;                /* ARFCN_ValueUTRA */
-static int hf_lppe_uarfcn_DL = -1;                /* ARFCN_ValueUTRA */
-static int hf_lppe_uarfcn_Nt = -1;                /* ARFCN_ValueUTRA */
-static int hf_lppe_OMA_LPPe_ECID_UTRA_MeasuredResultsList_item = -1;  /* OMA_LPPe_ECID_UTRA_MeasuredResults */
-static int hf_lppe_utra_CarrierRSSI = -1;         /* OMA_LPPe_ECID_UTRA_CarrierRSSI */
-static int hf_lppe_cellMeasuredResultsList = -1;  /* OMA_LPPe_ECID_UTRA_CellMeasuredResultsList */
-static int hf_lppe_OMA_LPPe_ECID_UTRA_CellMeasuredResultsList_item = -1;  /* OMA_LPPe_ECID_UTRA_CellMeasuredResults */
-static int hf_lppe_modeSpecificInfo_06 = -1;      /* T_modeSpecificInfo_05 */
-static int hf_lppe_fdd_07 = -1;                   /* T_fdd_06 */
-static int hf_lppe_primaryCPICH_Info = -1;        /* OMA_LPPe_OTDOA_UTRA_PrimaryScramblingCode */
-static int hf_lppe_cpich_Ec_N0 = -1;              /* OMA_LPPe_ECID_UTRA_CPICH_Ec_N0 */
-static int hf_lppe_cpich_RSCP = -1;               /* OMA_LPPe_ECID_UTRA_CPICH_RSCP */
-static int hf_lppe_pathloss = -1;                 /* OMA_LPPe_ECID_UTRA_Pathloss */
-static int hf_lppe_tdd_07 = -1;                   /* T_tdd_06 */
-static int hf_lppe_primaryCCPCH_RSCP = -1;        /* OMA_LPPe_ECID_UTRA_PrimaryCCPCH_RSCP */
-static int hf_lppe_requestedMeasurements_02 = -1;  /* T_requestedMeasurements_02 */
-static int hf_lppe_ecid_utra_MeasSupported = -1;  /* T_ecid_utra_MeasSupported */
-static int hf_lppe_ecid_utra_nodeB_ADSupported = -1;  /* T_ecid_utra_nodeB_ADSupported */
-static int hf_lppe_ecid_utra_HNB_ADSupported = -1;  /* T_ecid_utra_HNB_ADSupported */
-static int hf_lppe_locationServerErrorCauses_05 = -1;  /* OMA_LPPe_ECID_UTRA_LocationServerErrorCauses */
-static int hf_lppe_targetDeviceErrorCauses_05 = -1;  /* OMA_LPPe_ECID_UTRA_TargetDeviceErrorCauses */
-static int hf_lppe_cause_10 = -1;                 /* T_cause_10 */
-static int hf_lppe_nodeBMandatoryDataUnavailable = -1;  /* NULL */
-static int hf_lppe_nodeBLocationUnavailable = -1;  /* NULL */
-static int hf_lppe_nodeBcellTransmitPowerUnavailable = -1;  /* NULL */
-static int hf_lppe_nodeBcallAntennaGainUnavailable = -1;  /* NULL */
-static int hf_lppe_nodeBcellBeamWidthUnavailable = -1;  /* NULL */
-static int hf_lppe_nodeBcellTransmitDirectionUnavailable = -1;  /* NULL */
-static int hf_lppe_nodeBcellFrequencyAccuracyUnavailable = -1;  /* NULL */
-static int hf_lppe_nodeBnonservingADUnavailable = -1;  /* NULL */
-static int hf_lppe_hNBMandatoryDataUnavailable = -1;  /* NULL */
-static int hf_lppe_hNBLocationUnavailable = -1;   /* NULL */
-static int hf_lppe_hNBLocationReliabilityUnavailable = -1;  /* NULL */
-static int hf_lppe_hNBcellTransmitPowerUnavailable = -1;  /* NULL */
-static int hf_lppe_hNBcellFrequencyAccuracyUnavailable = -1;  /* NULL */
-static int hf_lppe_hNBCoverageAreaUnavailable = -1;  /* NULL */
-static int hf_lppe_hNBnonservingADUnavailable = -1;  /* NULL */
-static int hf_lppe_cause_11 = -1;                 /* T_cause_11 */
-static int hf_lppe_mRLMeasurementsNotPossible = -1;  /* NULL */
-static int hf_lppe_tdd_timingAdvanceMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_mRL_utra_CarrierRSSIMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_mRL_FDD_cpich_Ec_N0MeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_mRL_FDD_cpich_RSCPMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_mRL_FDD_pathlossMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_mRL_TDD_primaryCCPCH_RSCPMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_mRL_TDD_pathlossMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_wlan_DataSet = -1;             /* SEQUENCE_SIZE_1_maxWLANDataSets_OF_OMA_LPPe_WLAN_DataSet */
-static int hf_lppe_wlan_DataSet_item = -1;        /* OMA_LPPe_WLAN_DataSet */
-static int hf_lppe_wlan_AP_Error = -1;            /* OMA_LPPe_WLAN_AP_Error */
-static int hf_lppe_plmn_Identity_03 = -1;         /* T_plmn_Identity_03 */
-static int hf_lppe_mcc_03 = -1;                   /* T_mcc_03 */
-static int hf_lppe_mnc_03 = -1;                   /* T_mnc_03 */
-static int hf_lppe_supported_channels_11a = -1;   /* Supported_Channels_11a */
-static int hf_lppe_supported_channels_11bg = -1;  /* Supported_Channels_11bg */
-static int hf_lppe_wlan_ap_list = -1;             /* SEQUENCE_SIZE_1_maxWLANAPs_OF_OMA_LPPe_WLAN_AP_Data */
-static int hf_lppe_wlan_ap_list_item = -1;        /* OMA_LPPe_WLAN_AP_Data */
-static int hf_lppe_ch34 = -1;                     /* BOOLEAN */
-static int hf_lppe_ch36 = -1;                     /* BOOLEAN */
-static int hf_lppe_ch38 = -1;                     /* BOOLEAN */
-static int hf_lppe_ch40 = -1;                     /* BOOLEAN */
-static int hf_lppe_ch42 = -1;                     /* BOOLEAN */
-static int hf_lppe_ch44 = -1;                     /* BOOLEAN */
-static int hf_lppe_ch46 = -1;                     /* BOOLEAN */
-static int hf_lppe_ch48 = -1;                     /* BOOLEAN */
-static int hf_lppe_ch52 = -1;                     /* BOOLEAN */
-static int hf_lppe_ch56 = -1;                     /* BOOLEAN */
-static int hf_lppe_ch60 = -1;                     /* BOOLEAN */
-static int hf_lppe_ch64 = -1;                     /* BOOLEAN */
-static int hf_lppe_ch149 = -1;                    /* BOOLEAN */
-static int hf_lppe_ch153 = -1;                    /* BOOLEAN */
-static int hf_lppe_ch157 = -1;                    /* BOOLEAN */
-static int hf_lppe_ch161 = -1;                    /* BOOLEAN */
-static int hf_lppe_ch1 = -1;                      /* BOOLEAN */
-static int hf_lppe_ch2 = -1;                      /* BOOLEAN */
-static int hf_lppe_ch3 = -1;                      /* BOOLEAN */
-static int hf_lppe_ch4 = -1;                      /* BOOLEAN */
-static int hf_lppe_ch5 = -1;                      /* BOOLEAN */
-static int hf_lppe_ch6 = -1;                      /* BOOLEAN */
-static int hf_lppe_ch7 = -1;                      /* BOOLEAN */
-static int hf_lppe_ch8 = -1;                      /* BOOLEAN */
-static int hf_lppe_ch9 = -1;                      /* BOOLEAN */
-static int hf_lppe_ch10 = -1;                     /* BOOLEAN */
-static int hf_lppe_ch11 = -1;                     /* BOOLEAN */
-static int hf_lppe_ch12 = -1;                     /* BOOLEAN */
-static int hf_lppe_ch13 = -1;                     /* BOOLEAN */
-static int hf_lppe_ch14 = -1;                     /* BOOLEAN */
-static int hf_lppe_wlan_ap_id = -1;               /* OMA_LPPe_WLAN_AP_ID */
-static int hf_lppe_wlan_ap_Type_Data = -1;        /* SEQUENCE_SIZE_1_maxWLANTypes_OF_OMA_LPPe_WLAN_AP_Type_Data */
-static int hf_lppe_wlan_ap_Type_Data_item = -1;   /* OMA_LPPe_WLAN_AP_Type_Data */
-static int hf_lppe_wlan_AP_Type = -1;             /* OMA_LPPe_WLAN_AP_Type */
-static int hf_lppe_requestedAD_01 = -1;           /* T_requestedAD_01 */
-static int hf_lppe_requestedAPTypes = -1;         /* OMA_LPPe_WLAN_AP_Type_List */
-static int hf_lppe_wlan_AP_CombinedLocationInformation = -1;  /* SEQUENCE_SIZE_1_maxWLANAPSize_OF_OMA_LPPe_WLAN_AP_LocationInformationList */
-static int hf_lppe_wlan_AP_CombinedLocationInformation_item = -1;  /* OMA_LPPe_WLAN_AP_LocationInformationList */
-static int hf_lppe_wlan_AP_LocationInformation = -1;  /* OMA_LPPe_WLAN_AP_LocationInformation */
-static int hf_lppe_apMACAddress = -1;             /* OMA_LPPe_WLAN_AP_ID */
-static int hf_lppe_apSSID = -1;                   /* OCTET_STRING_SIZE_1_32 */
-static int hf_lppe_apSignaltoNoise = -1;          /* INTEGER_M127_128 */
-static int hf_lppe_apDeviceType = -1;             /* OMA_LPPe_WLAN_AP_Type */
-static int hf_lppe_apPHYtype = -1;                /* OMA_LPPe_WLAN_AP_PHY_Type */
-static int hf_lppe_apSignalStrength = -1;         /* INTEGER_M127_128 */
-static int hf_lppe_apChannelFrequency = -1;       /* INTEGER_0_256 */
-static int hf_lppe_apRoundTripDelay = -1;         /* OMA_LPPe_WLAN_RTD */
-static int hf_lppe_ueTransmitPower = -1;          /* INTEGER_M127_128 */
-static int hf_lppe_ueAntennaGain = -1;            /* INTEGER_M127_128 */
-static int hf_lppe_apReportedLocation = -1;       /* OMA_LPPe_WLAN_ReportedLocation */
-static int hf_lppe_apTransmitPower = -1;          /* INTEGER_M127_128 */
-static int hf_lppe_apAntennaGain = -1;            /* INTEGER_M127_128 */
-static int hf_lppe_ueSignaltoNoise = -1;          /* INTEGER_M127_128 */
-static int hf_lppe_ueSignalStrength = -1;         /* INTEGER_M127_128 */
-static int hf_lppe_apSignalStrengthDelta = -1;    /* INTEGER_0_1 */
-static int hf_lppe_ueSignalStrengthDelta = -1;    /* INTEGER_0_1 */
-static int hf_lppe_apSignaltoNoiseDelta = -1;     /* INTEGER_0_1 */
-static int hf_lppe_ueSignaltoNoiseDelta = -1;     /* INTEGER_0_1 */
-static int hf_lppe_operatingClass = -1;           /* INTEGER_0_255 */
-static int hf_lppe_ueMacAddress = -1;             /* BIT_STRING_SIZE_48 */
-static int hf_lppe_rTDValue = -1;                 /* INTEGER_0_16777215 */
-static int hf_lppe_rTDUnits = -1;                 /* OMA_LPPe_WLAN_RTDUnits */
-static int hf_lppe_rTDAccuracy = -1;              /* INTEGER_0_255 */
-static int hf_lppe_locationDataLCI = -1;          /* OMA_LPPe_WLAN_LocationDataLCI */
-static int hf_lppe_latitudeResolution = -1;       /* BIT_STRING_SIZE_6 */
-static int hf_lppe_latitude_01 = -1;              /* BIT_STRING_SIZE_34 */
-static int hf_lppe_longitudeResolution = -1;      /* BIT_STRING_SIZE_6 */
-static int hf_lppe_longitude_01 = -1;             /* BIT_STRING_SIZE_34 */
-static int hf_lppe_altitudeType = -1;             /* BIT_STRING_SIZE_4 */
-static int hf_lppe_altitudeResolution = -1;       /* BIT_STRING_SIZE_6 */
-static int hf_lppe_altitude_01 = -1;              /* BIT_STRING_SIZE_30 */
-static int hf_lppe_datum = -1;                    /* BIT_STRING_SIZE_8 */
-static int hf_lppe_requestedMeasurements_03 = -1;  /* T_requestedMeasurements_03 */
-static int hf_lppe_additionalRequestedMeasurements = -1;  /* T_additionalRequestedMeasurements */
-static int hf_lppe_wlan_ecid_MeasSupported = -1;  /* T_wlan_ecid_MeasSupported */
-static int hf_lppe_wlan_types_Supported = -1;     /* OMA_LPPe_WLAN_AP_Type_List */
-static int hf_lppe_ap_Capability = -1;            /* OMA_LPPe_WLAN_AP_Capability */
-static int hf_lppe_wlan_ap_ADSupported = -1;      /* T_wlan_ap_ADSupported */
-static int hf_lppe_additional_wlan_ecid_MeasSupported = -1;  /* T_additional_wlan_ecid_MeasSupported */
-static int hf_lppe_apTypes = -1;                  /* OMA_LPPe_WLAN_AP_Type_List */
-static int hf_lppe_locationServerErrorCauses_06 = -1;  /* OMA_LPPe_WLAN_AP_LocationServerErrorCauses */
-static int hf_lppe_targetDeviceErrorCauses_06 = -1;  /* OMA_LPPe_WLAN_AP_TargetDeviceErrorCauses */
-static int hf_lppe_cause_12 = -1;                 /* T_cause_12 */
-static int hf_lppe_apMandatoryDataUnavailable = -1;  /* NULL */
-static int hf_lppe_apLocationsUnavailable = -1;   /* NULL */
-static int hf_lppe_apLocationReliabilityUnavailable = -1;  /* NULL */
-static int hf_lppe_apTransmitPowerUnavailable = -1;  /* NULL */
-static int hf_lppe_apAntennaGainUnavailable = -1;  /* NULL */
-static int hf_lppe_apCoverageAreaUnavailable = -1;  /* NULL */
-static int hf_lppe_apTPNotAvailable = -1;         /* NULL */
-static int hf_lppe_apAGNotAvailable = -1;         /* NULL */
-static int hf_lppe_ueSNNotAvailable = -1;         /* NULL */
-static int hf_lppe_ueRSSINotAvailable = -1;       /* NULL */
-static int hf_lppe_ocNotAvailable = -1;           /* NULL */
-static int hf_lppe_cause_13 = -1;                 /* T_cause_13 */
-static int hf_lppe_apSSIDnotAvailable = -1;       /* NULL */
-static int hf_lppe_apSNMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_apDevTypeNotAvailable = -1;    /* NULL */
-static int hf_lppe_apPhyTypeNotAvailable = -1;    /* NULL */
-static int hf_lppe_apRSSIMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_apChanFreqNotAvailable = -1;   /* NULL */
-static int hf_lppe_apRTDMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_ueTPNotAvailable = -1;         /* NULL */
-static int hf_lppe_ueAGNotAvailable = -1;         /* NULL */
-static int hf_lppe_apRecLocNotAvailable = -1;     /* NULL */
-static int hf_lppe_ueMACAddressNotAvailable = -1;  /* NULL */
-static int hf_lppe_ecid_wimax_CombinedLocationInformation = -1;  /* SEQUENCE_SIZE_1_maxWiMaxECIDSize_OF_OMA_LPPe_ECID_WiMax_LocationInformationList */
-static int hf_lppe_ecid_wimax_CombinedLocationInformation_item = -1;  /* OMA_LPPe_ECID_WiMax_LocationInformationList */
-static int hf_lppe_ecid_wimax_Error = -1;         /* OMA_LPPe_ECID_WiMax_Error */
-static int hf_lppe_ecid_wimax_LocationInformation = -1;  /* OMA_LPPe_ECID_WiMax_LocationInformation */
-static int hf_lppe_wimaxBsID = -1;                /* OMA_LPPe_ECID_WiMax_WimaxBsID */
-static int hf_lppe_wimaxRTD = -1;                 /* OMA_LPPe_ECID_WiMax_WimaxRTD */
-static int hf_lppe_wimaxNMRList = -1;             /* OMA_LPPe_ECID_WiMax_WimaxNMRList */
-static int hf_lppe_bsID_MSB = -1;                 /* BIT_STRING_SIZE_24 */
-static int hf_lppe_bsID_LSB = -1;                 /* BIT_STRING_SIZE_24 */
-static int hf_lppe_rTD = -1;                      /* INTEGER_0_65535 */
-static int hf_lppe_rTDstd = -1;                   /* INTEGER_0_1023 */
-static int hf_lppe_OMA_LPPe_ECID_WiMax_WimaxNMRList_item = -1;  /* OMA_LPPe_ECID_WiMax_WimaxNMR */
-static int hf_lppe_relDelay = -1;                 /* INTEGER_M32768_32767 */
-static int hf_lppe_relDelaystd = -1;              /* INTEGER_0_1023 */
-static int hf_lppe_rSSI = -1;                     /* INTEGER_0_255 */
-static int hf_lppe_rSSIstd = -1;                  /* INTEGER_0_63 */
-static int hf_lppe_bSTxPower = -1;                /* INTEGER_0_255 */
-static int hf_lppe_cINR = -1;                     /* INTEGER_0_255 */
-static int hf_lppe_cINRstd = -1;                  /* INTEGER_0_63 */
-static int hf_lppe_bSLocation = -1;               /* OMA_LPPe_WLAN_ReportedLocation */
-static int hf_lppe_requestedMeasurements_04 = -1;  /* T_requestedMeasurements_04 */
-static int hf_lppe_ecid_wimax_MeasSupported = -1;  /* T_ecid_wimax_MeasSupported */
-static int hf_lppe_locationServerErrorCauses_07 = -1;  /* OMA_LPPe_ECID_WiMax_LocationServerErrorCauses */
-static int hf_lppe_targetDeviceErrorCauses_07 = -1;  /* OMA_LPPe_ECID_WiMax_TargetDeviceErrorCauses */
-static int hf_lppe_cause_14 = -1;                 /* T_cause_14 */
-static int hf_lppe_cause_15 = -1;                 /* T_cause_15 */
-static int hf_lppe_rTDMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_rTDstdMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_nMRrelDelayMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_nMRrelDelaystdMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_nMRrSSIMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_nMRrSSIstdMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_nMRbSTxPowerMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_nMRcINRMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_nMRcINRstdMeasurementNotPossible = -1;  /* NULL */
-static int hf_lppe_nMRbSLocationNotAvailable = -1;  /* NULL */
-static int hf_lppe_atmosphericPressureAD = -1;    /* OMA_LPPe_AtmosphericPressureAD */
-static int hf_lppe_referencePressure = -1;        /* INTEGER_M20000_10000 */
-static int hf_lppe_period = -1;                   /* T_period */
-static int hf_lppe_pressureValidityPeriod = -1;   /* OMA_LPPe_ValidityPeriod */
-static int hf_lppe_referencePressureRate = -1;    /* INTEGER_M128_127 */
-static int hf_lppe_area_01 = -1;                  /* T_area */
-static int hf_lppe_pressureValidityArea = -1;     /* OMA_LPPe_PressureValidityArea */
-static int hf_lppe_centerPoint = -1;              /* Ellipsoid_Point */
-static int hf_lppe_validityAreaWidth = -1;        /* INTEGER_1_128 */
-static int hf_lppe_validityAreaHeight = -1;       /* INTEGER_1_128 */
-static int hf_lppe_pressureSensorAD = -1;         /* OMA_LPPe_PressureSensorAD */
-static int hf_lppe_motionStateList = -1;          /* OMA_LPPe_Sensor_MotionStateList */
-static int hf_lppe_sensorError = -1;              /* OMA_LPPe_Sensor_Error */
-static int hf_lppe_atmosphericPressure = -1;      /* OMA_LPPe_AtmosphericPressure */
-static int hf_lppe_OMA_LPPe_Sensor_MotionStateList_item = -1;  /* OMA_LPPe_Sensor_MotionStateElement */
-static int hf_lppe_primaryMotionState = -1;       /* T_primaryMotionState */
-static int hf_lppe_secondaryMotionState = -1;     /* T_secondaryMotionState */
-static int hf_lppe_pressureMeasurement = -1;      /* OMA_LPPe_PressureMeasurement */
-static int hf_lppe_pressureStats = -1;            /* PressureStats */
-static int hf_lppe_calibrationPoints = -1;        /* CalibrationPoints */
-static int hf_lppe_sensorMeanPressure = -1;       /* INTEGER_30000_115000 */
-static int hf_lppe_sensorStddevPressure = -1;     /* INTEGER_0_2000 */
-static int hf_lppe_duration_04 = -1;              /* INTEGER_5_40 */
-static int hf_lppe_CalibrationPoints_item = -1;   /* CalibrationPoints_item */
-static int hf_lppe_pressure_01 = -1;              /* OMA_LPPe_PressureMeasurement */
-static int hf_lppe_time = -1;                     /* UTCTime */
-static int hf_lppe_location = -1;                 /* EllipsoidPointWithAltitudeAndUncertaintyEllipsoid */
-static int hf_lppe_motionState = -1;              /* OMA_LPPe_Sensor_MotionStateList */
-static int hf_lppe_velocity = -1;                 /* Velocity */
-static int hf_lppe_sensorMeasurement = -1;        /* INTEGER_30000_115000 */
-static int hf_lppe_adjustment = -1;               /* INTEGER_M5000_5000 */
-static int hf_lppe_uncertainty_01 = -1;           /* T_uncertainty */
-static int hf_lppe_range = -1;                    /* INTEGER_0_1000 */
-static int hf_lppe_confidence_01 = -1;            /* INTEGER_1_100 */
-static int hf_lppe_temperature_01 = -1;           /* INTEGER_M100_150 */
-static int hf_lppe_motionStateReq = -1;           /* OMA_LPPe_Sensor_MotionStateRequest */
-static int hf_lppe_atmosphericPressureReq = -1;   /* OMA_LPPe_AtmosphericPressureRequest */
-static int hf_lppe_secondaryMotionStateRequest = -1;  /* NULL */
-static int hf_lppe_motionStateSupport = -1;       /* NULL */
-static int hf_lppe_secondarySupport = -1;         /* NULL */
-static int hf_lppe_atmosphericPressureADSupport = -1;  /* NULL */
-static int hf_lppe_atmosphericPressureSupport = -1;  /* NULL */
-static int hf_lppe_targetError = -1;              /* OMA_LPPe_Sensor_TargetError */
-static int hf_lppe_motionStateError = -1;         /* T_motionStateError */
-static int hf_lppe_secondaryMotionStateError = -1;  /* T_secondaryMotionStateError */
-static int hf_lppe_atmosphericPressureError = -1;  /* T_atmosphericPressureError */
-static int hf_lppe_srnGroup = -1;                 /* T_srnGroup */
-static int hf_lppe_srnGroupList = -1;             /* OMA_LPPe_SRN_SRNgroupList */
-static int hf_lppe_srnGroupUpdateResponse = -1;   /* OMA_LPPe_SRN_SRNgroupUpdateResponse */
-static int hf_lppe_antennaPattern = -1;           /* OMA_LPPe_SRN_AntennaPattern */
-static int hf_lppe_srnError = -1;                 /* OMA_LPPe_SRN_Error */
-static int hf_lppe_incompleteFlag = -1;           /* BOOLEAN */
-static int hf_lppe_defaultReferencePoint = -1;    /* OMA_LPPe_ReferencePoint */
-static int hf_lppe_groupList = -1;                /* SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_SRNgroup */
-static int hf_lppe_groupList_item = -1;           /* OMA_LPPe_SRN_SRNgroup */
-static int hf_lppe_srnGroupID = -1;               /* OMA_LPPe_SRN_SRNgroupUniqueID */
-static int hf_lppe_defaultSRNtype = -1;           /* OMA_LPPe_SRN_SRNtype */
-static int hf_lppe_referencePoint_01 = -1;        /* OMA_LPPe_ReferencePoint */
-static int hf_lppe_globalOrientation = -1;        /* NULL */
-static int hf_lppe_srnsInGroupList = -1;          /* SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNinfo */
-static int hf_lppe_srnsInGroupList_item = -1;     /* OMA_LPPe_SRN_SRNinfo */
-static int hf_lppe_srnID = -1;                    /* OMA_LPPe_SRN_SRNid */
-static int hf_lppe_srnType = -1;                  /* OMA_LPPe_SRN_SRNtype */
-static int hf_lppe_relativePosition = -1;         /* OMA_LPPe_RelativeLocation */
-static int hf_lppe_orientation = -1;              /* OMA_LPPe_Orientation */
-static int hf_lppe_OMA_LPPe_SRN_SRNgroupUpdateResponse_item = -1;  /* OMA_LPPe_SRN_SRNgroupUpdateResponseElement */
-static int hf_lppe_targetDataValidity = -1;       /* T_targetDataValidity */
-static int hf_lppe_updatedSRNgroup = -1;          /* OMA_LPPe_SRN_SRNgroup */
-static int hf_lppe_OMA_LPPe_SRN_AntennaPattern_item = -1;  /* OMA_LPPe_SRN_AntennaPatternElement */
-static int hf_lppe_identification = -1;           /* T_identification */
-static int hf_lppe_vendorOrOperator = -1;         /* OMA_LPPe_VendorOrOperatorID */
-static int hf_lppe_antennaPatternID = -1;         /* INTEGER_0_65535 */
-static int hf_lppe_antennaData = -1;              /* T_antennaData */
-static int hf_lppe_antennaPattern_01 = -1;        /* OMA_LPPe_SRN_AntennaPatternForChannels */
-static int hf_lppe_antennaContainer = -1;         /* OCTET_STRING */
-static int hf_lppe_evenGrid = -1;                 /* T_evenGrid */
-static int hf_lppe_inAzimuth = -1;                /* INTEGER_1_200 */
-static int hf_lppe_inElevation = -1;              /* INTEGER_1_150 */
-static int hf_lppe_patternList = -1;              /* SEQUENCE_SIZE_1_maxChannels_OF_OMA_LPPe_SRN_ChannelResponse */
-static int hf_lppe_patternList_item = -1;         /* OMA_LPPe_SRN_ChannelResponse */
-static int hf_lppe_channelNumber = -1;            /* INTEGER_1_maxChannels */
-static int hf_lppe_responseInElevation = -1;      /* SEQUENCE_SIZE_7_901_OF_OMA_LPPe_SRN_ResponseInElevation */
-static int hf_lppe_responseInElevation_item = -1;  /* OMA_LPPe_SRN_ResponseInElevation */
-static int hf_lppe_elevation_01 = -1;             /* INTEGER_0_900 */
-static int hf_lppe_responseInAzimuth = -1;        /* SEQUENCE_SIZE_18_3601_OF_OMA_LPPe_SRN_ResponseInAzimuth */
-static int hf_lppe_responseInAzimuth_item = -1;   /* OMA_LPPe_SRN_ResponseInAzimuth */
-static int hf_lppe_azimuth_01 = -1;               /* INTEGER_0_3599 */
-static int hf_lppe_response = -1;                 /* OMA_LPPe_ComplexNumber */
-static int hf_lppe_amplitude = -1;                /* INTEGER_0_1000 */
-static int hf_lppe_phase = -1;                    /* INTEGER_M1800_1799 */
-static int hf_lppe_srnGroup_01 = -1;              /* T_srnGroup_01 */
-static int hf_lppe_srnGroupRequest = -1;          /* OMA_LPPe_SRN_SRNgroupRequest */
-static int hf_lppe_srnGroupUpdateRequest = -1;    /* OMA_LPPe_SRN_SRNgroupUpdateRequest */
-static int hf_lppe_antennaPatternRequest = -1;    /* OMA_LPPe_SRN_AntennaPatternRequest */
-static int hf_lppe_doNotProvideList = -1;         /* OMA_LPPe_SRN_SRNProvideList */
-static int hf_lppe_doProvideList = -1;            /* OMA_LPPe_SRN_SRNProvideList */
-static int hf_lppe_groupList_01 = -1;             /* SEQUENCE_SIZE_1_256_OF_OMA_LPPe_SRN_SRNgroupUniqueID */
-static int hf_lppe_groupList_item_01 = -1;        /* OMA_LPPe_SRN_SRNgroupUniqueID */
-static int hf_lppe_categoryList = -1;             /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_Category */
-static int hf_lppe_categoryList_item = -1;        /* OMA_LPPe_SRN_Category */
-static int hf_lppe_OMA_LPPe_SRN_SRNgroupUpdateRequest_item = -1;  /* OMA_LPPe_SRN_SRNgroupUpdateRequestElement */
-static int hf_lppe_provideIndicationOnly = -1;    /* NULL */
-static int hf_lppe_inTheGroup = -1;               /* SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNid */
-static int hf_lppe_inTheGroup_item = -1;          /* OMA_LPPe_SRN_SRNid */
-static int hf_lppe_OMA_LPPe_SRN_AntennaPatternRequest_item = -1;  /* OMA_LPPe_SRN_AntennaPatternRequestElement */
-static int hf_lppe_antennaPatternID_01 = -1;      /* T_antennaPatternID */
-static int hf_lppe_srnMeasurementList = -1;       /* SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_MeasurementElement */
-static int hf_lppe_srnMeasurementList_item = -1;  /* OMA_LPPe_SRN_MeasurementElement */
-static int hf_lppe_srnCategory = -1;              /* OMA_LPPe_SRN_Category */
-static int hf_lppe_measurementList = -1;          /* SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_srnMeasurementElement */
-static int hf_lppe_measurementList_item = -1;     /* OMA_LPPe_SRN_srnMeasurementElement */
-static int hf_lppe_relativeTimeStamp_01 = -1;     /* INTEGER_0_1000 */
-static int hf_lppe_rssi = -1;                     /* INTEGER_M128_127 */
-static int hf_lppe_rtd = -1;                      /* OMA_LPPe_WLAN_RTD */
-static int hf_lppe_requestInfo = -1;              /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ReqLocInfo_Category */
-static int hf_lppe_requestInfo_item = -1;         /* OMA_LPPe_SRN_ReqLocInfo_Category */
-static int hf_lppe_category = -1;                 /* OMA_LPPe_SRN_Category */
-static int hf_lppe_multipleMeasurements = -1;     /* T_multipleMeasurements */
-static int hf_lppe_allowedMeasurements = -1;      /* OMA_LPPe_SRN_MeasurementMask */
-static int hf_lppe_historicMeasurementsRequested = -1;  /* NULL */
-static int hf_lppe_capabilitiesPerSRNCategory = -1;  /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ProvideCapabilitiesElement */
-static int hf_lppe_capabilitiesPerSRNCategory_item = -1;  /* OMA_LPPe_SRN_ProvideCapabilitiesElement */
-static int hf_lppe_supportedMeasurements = -1;    /* OMA_LPPe_SRN_MeasurementMask */
-static int hf_lppe_supportedAssistanceData = -1;  /* T_supportedAssistanceData */
-static int hf_lppe_historicMeasurementsSupported = -1;  /* NULL */
-static int hf_lppe_capabilitiesRequestedFor = -1;  /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_Category */
-static int hf_lppe_capabilitiesRequestedFor_item = -1;  /* OMA_LPPe_SRN_Category */
-static int hf_lppe_srnLocationServerErrorCauses = -1;  /* OMA_LPPe_SRN_LocationServerErrorCauses */
-static int hf_lppe_srnTargetDeviceErrorCauses = -1;  /* OMA_LPPe_SRN_TargetDeviceErrorCauses */
-static int hf_lppe_groupErrors = -1;              /* T_groupErrors */
-static int hf_lppe_groupUpdateErrors = -1;        /* T_groupUpdateErrors */
-static int hf_lppe_srnAntennaErrors = -1;         /* T_srnAntennaErrors */
-static int hf_lppe_srnErrorsPerCategory = -1;     /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_TargetDeviceError */
-static int hf_lppe_srnErrorsPerCategory_item = -1;  /* OMA_LPPe_SRN_TargetDeviceError */
-static int hf_lppe_srnErrors = -1;                /* T_srnErrors */
-static int hf_lppe_rssiNotAvailable = -1;         /* NULL */
-static int hf_lppe_rtdNotAvailable = -1;          /* NULL */
-static int hf_lppe_multipleSetsNotAvailable = -1;  /* NULL */
-static int hf_lppe_srnDataVersion = -1;           /* INTEGER_0_4294967295 */
-static int hf_lppe_srnERP = -1;                   /* INTEGER_M300_500 */
-static int hf_lppe_srnAntennaInfo = -1;           /* T_srnAntennaInfo */
-static int hf_lppe_switchingPatternID = -1;       /* INTEGER_0_65535 */
-static int hf_lppe_srnTechnologyType = -1;        /* OMA_LPPe_SRN_Technologies */
-static int hf_lppe_srnVendorInformation = -1;     /* T_srnVendorInformation */
-static int hf_lppe_vendor = -1;                   /* OMA_LPPe_VendorOrOperatorID */
-static int hf_lppe_vendorInfo = -1;               /* OCTET_STRING */
-static int hf_lppe_srn_id = -1;                   /* T_srn_id */
-static int hf_lppe_mac = -1;                      /* BIT_STRING_SIZE_48 */
-static int hf_lppe_nfc = -1;                      /* T_nfc */
-static int hf_lppe_manufacturer = -1;             /* BIT_STRING_SIZE_8 */
-static int hf_lppe_uniqueNumber = -1;             /* BIT_STRING_SIZE_48 */
-static int hf_lppe_mobileCode = -1;               /* T_mobileCode */
-static int hf_lppe_registryID = -1;               /* BIT_STRING_SIZE_12 */
-static int hf_lppe_remainingPart = -1;            /* OCTET_STRING_SIZE_1_16 */
-static int hf_lppe_resolutionIdentifier = -1;     /* OCTET_STRING_SIZE_1_18 */
-static int hf_lppe_other = -1;                    /* OCTET_STRING */
-static int hf_lppe_srnTechnologies = -1;          /* T_srnTechnologies */
-static int hf_lppe_srnMeasurements = -1;          /* T_srnMeasurements */
+static int hf_lppe_OMA_LPPe_MessageExtension_PDU;  /* OMA_LPPe_MessageExtension */
+static int hf_lppe_lppeCompatibilityLevel;        /* OMA_LPPe_LPPeCompatibilityLevel */
+static int hf_lppe_lppeVersion;                   /* OMA_LPPe_LPPeVersion */
+static int hf_lppe_lppeMode;                      /* OMA_LPPe_LPPeMode */
+static int hf_lppe_messageExtensionBody;          /* OMA_LPPe_MessageExtensionBody */
+static int hf_lppe_majorVersion;                  /* INTEGER_0_255 */
+static int hf_lppe_minorVersion;                  /* INTEGER_0_255 */
+static int hf_lppe_requestCapabilities;           /* OMA_LPPe_RequestCapabilities */
+static int hf_lppe_provideCapabilities;           /* OMA_LPPe_ProvideCapabilities */
+static int hf_lppe_requestAssistanceData;         /* OMA_LPPe_RequestAssistanceData */
+static int hf_lppe_provideAssistanceData;         /* OMA_LPPe_ProvideAssistanceData */
+static int hf_lppe_requestLocationInformation;    /* OMA_LPPe_RequestLocationInformation */
+static int hf_lppe_provideLocationInformation;    /* OMA_LPPe_ProvideLocationInformation */
+static int hf_lppe_error;                         /* OMA_LPPe_Error */
+static int hf_lppe_abort;                         /* OMA_LPPe_Abort */
+static int hf_lppe_commonIEsRequestCapabilities;  /* OMA_LPPe_CommonIEsRequestCapabilities */
+static int hf_lppe_agnss_RequestCapabilities;     /* OMA_LPPe_AGNSS_RequestCapabilities */
+static int hf_lppe_otdoa_RequestCapabilities;     /* OMA_LPPe_OTDOA_RequestCapabilities */
+static int hf_lppe_eotd_RequestCapabilities;      /* OMA_LPPe_EOTD_RequestCapabilities */
+static int hf_lppe_otdoa_utra_RequestCapabilities;  /* OMA_LPPe_OTDOA_UTRA_RequestCapabilities */
+static int hf_lppe_ecid_lte_RequestCapabilities;  /* OMA_LPPe_ECID_LTE_RequestCapabilities */
+static int hf_lppe_ecid_gsm_RequestCapabilities;  /* OMA_LPPe_ECID_GSM_RequestCapabilities */
+static int hf_lppe_ecid_utra_RequestCapabilities;  /* OMA_LPPe_ECID_UTRA_RequestCapabilities */
+static int hf_lppe_wlan_ap_RequestCapabilities;   /* OMA_LPPe_WLAN_AP_RequestCapabilities */
+static int hf_lppe_ecid_wimax_RequestCapabilities;  /* OMA_LPPe_ECID_WiMax_RequestCapabilities */
+static int hf_lppe_sensor_RequestCapabilities;    /* OMA_LPPe_Sensor_RequestCapabilities */
+static int hf_lppe_srn_RequestCapabilities;       /* OMA_LPPe_SRN_RequestCapabilities */
+static int hf_lppe_commonIEsProvideCapabilities;  /* OMA_LPPe_CommonIEsProvideCapabilities */
+static int hf_lppe_agnss_ProvideCapabilities;     /* OMA_LPPe_AGNSS_ProvideCapabilities */
+static int hf_lppe_otdoa_ProvideCapabilities;     /* OMA_LPPe_OTDOA_ProvideCapabilities */
+static int hf_lppe_eotd_ProvideCapabilities;      /* OMA_LPPe_EOTD_ProvideCapabilities */
+static int hf_lppe_otdoa_utra_ProvideCapabilities;  /* OMA_LPPe_OTDOA_UTRA_ProvideCapabilities */
+static int hf_lppe_ecid_lte_ProvideCapabilities;  /* OMA_LPPe_ECID_LTE_ProvideCapabilities */
+static int hf_lppe_ecid_gsm_ProvideCapabilities;  /* OMA_LPPe_ECID_GSM_ProvideCapabilities */
+static int hf_lppe_ecid_utra_ProvideCapabilities;  /* OMA_LPPe_ECID_UTRA_ProvideCapabilities */
+static int hf_lppe_wlan_ap_ProvideCapabilities;   /* OMA_LPPe_WLAN_AP_ProvideCapabilities */
+static int hf_lppe_ecid_wimax_ProvideCapabilities;  /* OMA_LPPe_ECID_WiMax_ProvideCapabilities */
+static int hf_lppe_sensor_ProvideCapabilities;    /* OMA_LPPe_Sensor_ProvideCapabilities */
+static int hf_lppe_srn_ProvideCapabilities;       /* OMA_LPPe_SRN_ProvideCapabilities */
+static int hf_lppe_commonIEsRequestAssistanceData;  /* OMA_LPPe_CommonIEsRequestAssistanceData */
+static int hf_lppe_agnss_RequestAssistanceData;   /* OMA_LPPe_AGNSS_RequestAssistanceData */
+static int hf_lppe_otdoa_RequestAssistanceData;   /* OMA_LPPe_OTDOA_RequestAssistanceData */
+static int hf_lppe_eotd_RequestAssistanceData;    /* OMA_LPPe_EOTD_RequestAssistanceData */
+static int hf_lppe_otdoa_utra_RequestAssistanceData;  /* OMA_LPPe_OTDOA_UTRA_RequestAssistanceData */
+static int hf_lppe_ecid_lte_RequestAssistanceData;  /* OMA_LPPe_ECID_LTE_RequestAssistanceData */
+static int hf_lppe_ecid_gsm_RequestAssistanceData;  /* OMA_LPPe_ECID_GSM_RequestAssistanceData */
+static int hf_lppe_ecid_utra_RequestAssistanceData;  /* OMA_LPPe_ECID_UTRA_RequestAssistanceData */
+static int hf_lppe_wlan_ap_RequestAssistanceData;  /* OMA_LPPe_WLAN_AP_RequestAssistanceData */
+static int hf_lppe_sensor_RequestAssistanceData;  /* OMA_LPPe_Sensor_RequestAssistanceData */
+static int hf_lppe_srn_RequestAssistanceData;     /* OMA_LPPe_SRN_RequestAssistanceData */
+static int hf_lppe_commonIEsProvideAssistanceData;  /* OMA_LPPe_CommonIEsProvideAssistanceData */
+static int hf_lppe_agnss_ProvideAssistanceData;   /* OMA_LPPe_AGNSS_ProvideAssistanceData */
+static int hf_lppe_otdoa_ProvideAssistanceData;   /* OMA_LPPe_OTDOA_ProvideAssistanceData */
+static int hf_lppe_eotd_ProvideAssistanceData;    /* OMA_LPPe_EOTD_ProvideAssistanceData */
+static int hf_lppe_otdoa_utra_ProvideAssistanceData;  /* OMA_LPPe_OTDOA_UTRA_ProvideAssistanceData */
+static int hf_lppe_ecid_lte_ProvideAssistanceData;  /* OMA_LPPe_ECID_LTE_ProvideAssistanceData */
+static int hf_lppe_ecid_gsm_ProvideAssistanceData;  /* OMA_LPPe_ECID_GSM_ProvideAssistanceData */
+static int hf_lppe_ecid_utra_ProvideAssistanceData;  /* OMA_LPPe_ECID_UTRA_ProvideAssistanceData */
+static int hf_lppe_wlan_ap_ProvideAssistanceData;  /* OMA_LPPe_WLAN_AP_ProvideAssistanceData */
+static int hf_lppe_sensor_ProvideAssistanceData;  /* OMA_LPPe_Sensor_ProvideAssistanceData */
+static int hf_lppe_srn_ProvideAssistanceData;     /* OMA_LPPe_SRN_ProvideAssistanceData */
+static int hf_lppe_commonIEsRequestLocationInformation;  /* OMA_LPPe_CommonIEsRequestLocationInformation */
+static int hf_lppe_agnss_RequestLocationInformation;  /* OMA_LPPe_AGNSS_RequestLocationInformation */
+static int hf_lppe_otdoa_RequestLocationInformation;  /* OMA_LPPe_OTDOA_RequestLocationInformation */
+static int hf_lppe_eotd_RequestLocationInformation;  /* OMA_LPPe_EOTD_RequestLocationInformation */
+static int hf_lppe_otdoa_utra_RequestLocationInformation;  /* OMA_LPPe_OTDOA_UTRA_RequestLocationInformation */
+static int hf_lppe_ecid_lte_RequestLocationInformation;  /* OMA_LPPe_ECID_LTE_RequestLocationInformation */
+static int hf_lppe_ecid_gsm_RequestLocationInformation;  /* OMA_LPPe_ECID_GSM_RequestLocationInformation */
+static int hf_lppe_ecid_utra_RequestLocationInformation;  /* OMA_LPPe_ECID_UTRA_RequestLocationInformation */
+static int hf_lppe_wlan_ap_RequestLocationInformation;  /* OMA_LPPe_WLAN_AP_RequestLocationInformation */
+static int hf_lppe_ecid_wimax_RequestLocationInformation;  /* OMA_LPPe_ECID_WiMax_RequestLocationInformation */
+static int hf_lppe_sensor_RequestLocationInformation;  /* OMA_LPPe_Sensor_RequestLocationInformation */
+static int hf_lppe_srn_RequestLocationInformation;  /* OMA_LPPe_SRN_RequestLocationInformation */
+static int hf_lppe_commonIEsProvideLocationInformation;  /* OMA_LPPe_CommonIEsProvideLocationInformation */
+static int hf_lppe_agnss_ProvideLocationInformation;  /* OMA_LPPe_AGNSS_ProvideLocationInformation */
+static int hf_lppe_otdoa_ProvideLocationInformation;  /* OMA_LPPe_OTDOA_ProvideLocationInformation */
+static int hf_lppe_eotd_ProvideLocationInformation;  /* OMA_LPPe_EOTD_ProvideLocationInformation */
+static int hf_lppe_otdoa_utra_ProvideLocationInformation;  /* OMA_LPPe_OTDOA_UTRA_ProvideLocationInformation */
+static int hf_lppe_ecid_lte_ProvideLocationInformation;  /* OMA_LPPe_ECID_LTE_ProvideLocationInformation */
+static int hf_lppe_ecid_gsm_ProvideLocationInformation;  /* OMA_LPPe_ECID_GSM_ProvideLocationInformation */
+static int hf_lppe_ecid_utra_ProvideLocationInformation;  /* OMA_LPPe_ECID_UTRA_ProvideLocationInformation */
+static int hf_lppe_wlan_ap_ProvideLocationInformastion;  /* OMA_LPPe_WLAN_AP_ProvideLocationInformation */
+static int hf_lppe_ecid_wimax_ProvideLocationInformastion;  /* OMA_LPPe_ECID_WiMax_ProvideLocationInformation */
+static int hf_lppe_sensor_ProvideLocationInformation;  /* OMA_LPPe_Sensor_ProvideLocationInformation */
+static int hf_lppe_srn_ProvideLocationInformation;  /* OMA_LPPe_SRN_ProvideLocationInformation */
+static int hf_lppe_commonIEsAbort;                /* OMA_LPPe_CommonIEsAbort */
+static int hf_lppe_agnssAbort;                    /* OMA_LPPe_AGNSS_Abort */
+static int hf_lppe_commonIEsError;                /* OMA_LPPe_CommonIEsError */
+static int hf_lppe_dataSerialNumber;              /* INTEGER_0_4294967295 */
+static int hf_lppe_containerID;                   /* INTEGER_0_65535 */
+static int hf_lppe_OMA_LPPe_AssistanceContainerProvideList_item;  /* OMA_LPPe_AssistanceContainerProvide */
+static int hf_lppe_dataIdentifier;                /* OMA_LPPe_VendorOrOperatorAssistanceDataIdentifier */
+static int hf_lppe_checkOrUpdateOrError;          /* T_checkOrUpdateOrError */
+static int hf_lppe_dataResult;                    /* T_dataResult */
+static int hf_lppe_simulationResult;              /* INTEGER_0_5000 */
+static int hf_lppe_data;                          /* OMA_LPPe_AssistanceContainerData */
+static int hf_lppe_errorCode;                     /* OMA_LPPe_AssistanceContainerProvideError */
+static int hf_lppe_dataSerialNumber_01;           /* OMA_LPPe_AssistanceContainer_DataSerialNumber */
+static int hf_lppe_data_01;                       /* OCTET_STRING */
+static int hf_lppe_validityPeriod;                /* OMA_LPPe_ValidityPeriod */
+static int hf_lppe_validityArea;                  /* OMA_LPPe_ValidityArea */
+static int hf_lppe_serverError;                   /* T_serverError */
+static int hf_lppe_OMA_LPPe_AssistanceContainerRequestList_item;  /* OMA_LPPe_AssistanceContainerRequest */
+static int hf_lppe_simulatedReq;                  /* BOOLEAN */
+static int hf_lppe_checkOrUpdateReq;              /* OMA_LPPe_AssistanceContainerCheckOrUpdateReq */
+static int hf_lppe_validityTimeRequest;           /* OMA_LPPe_ValidityPeriod */
+static int hf_lppe_proprietaryRequestParameters;  /* OCTET_STRING */
+static int hf_lppe_checkLatest;                   /* T_checkLatest */
+static int hf_lppe_locationAreaCode;              /* BIT_STRING_SIZE_16 */
+static int hf_lppe_cellIdentity;                  /* BIT_STRING_SIZE_16 */
+static int hf_lppe_bsic;                          /* INTEGER_0_63 */
+static int hf_lppe_bcch;                          /* INTEGER_0_1023 */
+static int hf_lppe_countryCode;                   /* OCTET_STRING_SIZE_2 */
+static int hf_lppe_civicAddressElementList;       /* OMA_LPPe_CivicAddressElementList */
+static int hf_lppe_OMA_LPPe_CivicAddressElementList_item;  /* OMA_LPPe_CivicAddressElement */
+static int hf_lppe_caType;                        /* INTEGER_0_511 */
+static int hf_lppe_caValue;                       /* OCTET_STRING_SIZE_1_256 */
+static int hf_lppe_civicLocation;                 /* T_civicLocation */
+static int hf_lppe_duration;                      /* INTEGER_1_63 */
+static int hf_lppe_durationLSB;                   /* INTEGER_1_89 */
+static int hf_lppe_latitude;                      /* INTEGER_M2147483648_2147483647 */
+static int hf_lppe_longitude;                     /* INTEGER_M2147483648_2147483647 */
+static int hf_lppe_cep;                           /* INTEGER_0_255 */
+static int hf_lppe_uncertainty_semimajor;         /* INTEGER_0_255 */
+static int hf_lppe_uncertainty_semiminor;         /* INTEGER_0_255 */
+static int hf_lppe_offset_angle;                  /* INTEGER_0_179 */
+static int hf_lppe_confidenceHorizontal;          /* INTEGER_0_99 */
+static int hf_lppe_altitude;                      /* INTEGER_M64000_1280000 */
+static int hf_lppe_uncertainty_altitude;          /* INTEGER_0_255 */
+static int hf_lppe_confidenceVertical;            /* INTEGER_0_99 */
+static int hf_lppe_extUncertRange;                /* BOOLEAN */
+static int hf_lppe_enu_origin;                    /* OMA_LPPe_HighAccuracy3Dposition */
+static int hf_lppe_east_component;                /* INTEGER_0_511 */
+static int hf_lppe_negative_sign_east;            /* NULL */
+static int hf_lppe_north_component;               /* INTEGER_0_511 */
+static int hf_lppe_negative_sign_north;           /* NULL */
+static int hf_lppe_up_component;                  /* INTEGER_0_511 */
+static int hf_lppe_negative_sign_up;              /* NULL */
+static int hf_lppe_uncertainty_up_component;      /* INTEGER_0_255 */
+static int hf_lppe_confidenceUp;                  /* INTEGER_0_99 */
+static int hf_lppe_vendorOrOperatorID;            /* OMA_LPPe_VendorOrOperatorID */
+static int hf_lppe_locationInformationContainerDataList;  /* OMA_LPPe_LocationInformationContainerDataList */
+static int hf_lppe_OMA_LPPe_LocationInformationContainerDataList_item;  /* OMA_LPPe_LocationInformationContainerData */
+static int hf_lppe_containerID_01;                /* OMA_LPPe_LocationInformationContainerID */
+static int hf_lppe_containerData;                 /* OCTET_STRING */
+static int hf_lppe_locationInformationContainerRequestList;  /* OMA_LPPe_LocationInformationContainerRequestList */
+static int hf_lppe_OMA_LPPe_LocationInformationContainerRequestList_item;  /* OMA_LPPe_LocationInformationContainerRequestItem */
+static int hf_lppe_additionalInformation;         /* OCTET_STRING */
+static int hf_lppe_dataID;                        /* OMA_LPPe_AssistanceContainerID */
+static int hf_lppe_mapReference;                  /* OCTET_STRING_SIZE_1_64 */
+static int hf_lppe_mapSize;                       /* INTEGER_1_5000 */
+static int hf_lppe_eulerAngles;                   /* T_eulerAngles */
+static int hf_lppe_alpha;                         /* INTEGER_0_359 */
+static int hf_lppe_beta;                          /* INTEGER_0_180 */
+static int hf_lppe_gamma;                         /* INTEGER_0_359 */
+static int hf_lppe_referencePointUniqueID;        /* OMA_LPPe_ReferencePointUniqueID */
+static int hf_lppe_referencePointGeographicLocation;  /* T_referencePointGeographicLocation */
+static int hf_lppe_location3D;                    /* EllipsoidPointWithAltitude */
+static int hf_lppe_location3DwithUncertainty;     /* EllipsoidPointWithAltitudeAndUncertaintyEllipsoid */
+static int hf_lppe_locationwithhighaccuracy;      /* OMA_LPPe_HighAccuracy3Dposition */
+static int hf_lppe_referencePointCivicLocation;   /* OMA_LPPe_CivicLocation */
+static int hf_lppe_referencePointFloorLevel;      /* INTEGER_M20_235 */
+static int hf_lppe_relatedReferencePoints;        /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointRelationship */
+static int hf_lppe_relatedReferencePoints_item;   /* OMA_LPPe_ReferencePointRelationship */
+static int hf_lppe_mapDataInformation;            /* OMA_LPPe_MapDataInformation */
+static int hf_lppe_OMA_LPPe_MapDataInformation_item;  /* OMA_LPPe_MapDataReferenceElement */
+static int hf_lppe_mapDataUrl_choice;             /* T_mapDataUrl_choice */
+static int hf_lppe_mapDataUrl;                    /* OMA_LPPe_Uri */
+static int hf_lppe_mapDataRef;                    /* OMA_LPPe_MapDataReference */
+static int hf_lppe_mapProvider;                   /* T_mapProvider */
+static int hf_lppe_sameAsRefPointProvider;        /* NULL */
+static int hf_lppe_notSameAsRefPointProvider;     /* OMA_LPPe_VendorOrOperatorID */
+static int hf_lppe_mapAssociation;                /* T_mapAssociation */
+static int hf_lppe_referencePointUniqueID_01;     /* NULL */
+static int hf_lppe_otherID;                       /* VisibleString_SIZE_1_64 */
+static int hf_lppe_mapOffset;                     /* OMA_LPPe_RelativeLocation */
+static int hf_lppe_origin;                        /* NULL */
+static int hf_lppe_mapHorizontalOrientation;      /* INTEGER_0_359 */
+static int hf_lppe_relativeLocation;              /* OMA_LPPe_RelativeLocation */
+static int hf_lppe_providerID;                    /* OMA_LPPe_VendorOrOperatorID */
+static int hf_lppe_providerAssignedID;            /* OCTET_STRING */
+static int hf_lppe_version;                       /* INTEGER_1_64 */
+static int hf_lppe_units;                         /* T_units */
+static int hf_lppe_arc_second_units;              /* T_arc_second_units */
+static int hf_lppe_relativeNorth;                 /* INTEGER_M524288_524287 */
+static int hf_lppe_relativeEast;                  /* INTEGER_M524288_524287 */
+static int hf_lppe_relativeAltitude;              /* OMA_LPPe_RelativeAltitude */
+static int hf_lppe_horizontalUncertainty;         /* OMA_LPPe_HorizontalUncertaintyAndConfidence */
+static int hf_lppe_uncShape;                      /* T_uncShape */
+static int hf_lppe_circle;                        /* INTEGER_0_127 */
+static int hf_lppe_ellipse;                       /* T_ellipse */
+static int hf_lppe_semimajor;                     /* INTEGER_0_127 */
+static int hf_lppe_semiminor;                     /* INTEGER_0_127 */
+static int hf_lppe_offsetAngle;                   /* INTEGER_0_179 */
+static int hf_lppe_confidence;                    /* INTEGER_0_99 */
+static int hf_lppe_geodeticRelativeAltitude;      /* OMA_LPPe_GeodeticRelativeAltitude */
+static int hf_lppe_civicRelativeAltitude;         /* OMA_LPPe_CivicRelativeAltitude */
+static int hf_lppe_geodetic_height_depth;         /* INTEGER_M32768_32767 */
+static int hf_lppe_geodetic_uncertainty_and_confidence;  /* OMA_LPPe_GeodeticUncertaintyAndConfidence */
+static int hf_lppe_uncertainty;                   /* INTEGER_0_127 */
+static int hf_lppe_civic_floors;                  /* INTEGER_M255_256 */
+static int hf_lppe_civic_uncertainty_and_confidence;  /* OMA_LPPe_CivicUncertaintyAndConfidence */
+static int hf_lppe_provider_ID;                   /* OMA_LPPe_VendorOrOperatorID */
+static int hf_lppe_server_ID;                     /* OCTET_STRING_SIZE_4 */
+static int hf_lppe_session_ID;                    /* OCTET_STRING_SIZE_4 */
+static int hf_lppe_regionSizeInv;                 /* INTEGER_1_255 */
+static int hf_lppe_areaWidth;                     /* INTEGER_2_9180 */
+static int hf_lppe_codedLatOfNWCorner;            /* INTEGER_0_4589 */
+static int hf_lppe_codedLonOfNWCorner;            /* INTEGER_0_9179 */
+static int hf_lppe_rleList;                       /* OMA_LPPe_RleList */
+static int hf_lppe_OMA_LPPe_RleList_item;         /* INTEGER_0_255 */
+static int hf_lppe_beginTime;                     /* GNSS_SystemTime */
+static int hf_lppe_beginTimeAlt;                  /* INTEGER_0_2881 */
+static int hf_lppe_duration_01;                   /* INTEGER_1_2881 */
+static int hf_lppe_assistanceDataID;              /* OMA_LPPe_AssistanceContainerID */
+static int hf_lppe_standard_VendorOrOperatorID;   /* INTEGER_1_1024 */
+static int hf_lppe_nonStandard_VendorOrOperatorID;  /* OMA_LPPe_NonStandard_VendorOrOperatorID */
+static int hf_lppe_encodedID;                     /* INTEGER_0_65535 */
+static int hf_lppe_visibleIdentification;         /* OMA_LPPe_CharArray */
+static int hf_lppe_apMacAddress;                  /* BIT_STRING_SIZE_48 */
+static int hf_lppe_truncation;                    /* INTEGER_M127_128 */
+static int hf_lppe_areaType;                      /* T_areaType */
+static int hf_lppe_componentList;                 /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_WLANFemtoCoverageAreaElement */
+static int hf_lppe_componentList_item;            /* OMA_LPPe_WLANFemtoCoverageAreaElement */
+static int hf_lppe_refPointAndArea;               /* T_refPointAndArea */
+static int hf_lppe_referenceLocation;             /* T_referenceLocation */
+static int hf_lppe_referencePoint;                /* OMA_LPPe_ReferencePointUniqueID */
+static int hf_lppe_locationAndArea;               /* OMA_LPPe_RelativeLocation */
+static int hf_lppe_type;                          /* T_type */
+static int hf_lppe_weight;                        /* INTEGER_0_100 */
+static int hf_lppe_iP_Address_RequestCapabilities;  /* OMA_LPPe_IP_Address_RequestCapabilities */
+static int hf_lppe_assistanceContainerSupportReq;  /* OMA_LPPe_AssistanceContainerSupportReq */
+static int hf_lppe_locationInformationContainerSupportReq;  /* OMA_LPPe_LocationInformationContainerSupportReq */
+static int hf_lppe_relativeLocationChange_RequestCapabilities;  /* OMA_LPPe_RelativeLocationChange_RequestCapabilities */
+static int hf_lppe_highAccuracyFormatCapabilitiesReq;  /* OMA_LPPe_HighAccuracyFormatCapabilitiesReq */
+static int hf_lppe_segmentedAssistanceData_ReqCapabilities;  /* OMA_LPPe_SegmentedAssistanceData_ReqCapabilities */
+static int hf_lppe_referencePointCapabilitiesReq;  /* OMA_LPPe_ReferencePointCapabilitiesReq */
+static int hf_lppe_scheduledLocation_RequestCapabilities;  /* OMA_LPPe_ScheduledLocation_RequestCapabilities */
+static int hf_lppe_accessCapabilitiesReq;         /* OMA_LPPe_AccessCapabilitiesReq */
+static int hf_lppe_segmentedLocationInformation_ReqCapabilities;  /* OMA_LPPe_SegmentedLocationInformation_ReqCapabilities */
+static int hf_lppe_vendorOrOperatorIDList;        /* OMA_LPPe_VendorOrOperatorIDList */
+static int hf_lppe_OMA_LPPe_VendorOrOperatorIDList_item;  /* OMA_LPPe_VendorOrOperatorID */
+static int hf_lppe_referencePointProviderSupportListReq;  /* SEQUENCE_SIZE_1_128_OF_OMA_LPPe_VendorOrOperatorID */
+static int hf_lppe_referencePointProviderSupportListReq_item;  /* OMA_LPPe_VendorOrOperatorID */
+static int hf_lppe_iP_Address_Capabilities;       /* OMA_LPPe_IP_Address_Capabilities */
+static int hf_lppe_assistanceContainerSupport;    /* OMA_LPPe_AssistanceContainerSupport */
+static int hf_lppe_locationInformationContainerSupport;  /* OMA_LPPe_LocationInformationContainerSupport */
+static int hf_lppe_relativeLocationChange_Capabilities;  /* OMA_LPPe_RelativeLocationChange_Capabilities */
+static int hf_lppe_highAccuracyFormatCapabilities;  /* OMA_LPPe_HighAccuracyFormatCapabilities */
+static int hf_lppe_segmentedAssistanceData_ProvideCapabs;  /* OMA_LPPe_SegmentedAssistanceData_ProvideCapabs */
+static int hf_lppe_referencePointCapabilities;    /* OMA_LPPe_ReferencePointCapabilities */
+static int hf_lppe_scheduledLocation_Capabilities;  /* OMA_LPPe_ScheduledLocation_Capabilities */
+static int hf_lppe_accessCapabilities;            /* OMA_LPPe_AccessCapabilities */
+static int hf_lppe_segmentedLocationInformation_ProvideCapabs;  /* OMA_LPPe_SegmentedLocationInformation_ProvideCapabs */
+static int hf_lppe_iP_Address_support;            /* T_iP_Address_support */
+static int hf_lppe_OMA_LPPe_AssistanceContainerSupport_item;  /* OMA_LPPe_VendorOrOperatorAssistanceContainerList */
+static int hf_lppe_assistanceContainerList;       /* OMA_LPPe_AssistanceContainerList */
+static int hf_lppe_OMA_LPPe_AssistanceContainerList_item;  /* OMA_LPPe_AssistanceContainerID */
+static int hf_lppe_OMA_LPPe_LocationInformationContainerSupport_item;  /* OMA_LPPe_VendorOrOperatorLocationInformationContainerList */
+static int hf_lppe_locationInformationContainerList;  /* OMA_LPPe_LocationInformationContainerList */
+static int hf_lppe_OMA_LPPe_LocationInformationContainerList_item;  /* OMA_LPPe_LocationInformationContainerID */
+static int hf_lppe_numberOfChanges;               /* INTEGER_1_5 */
+static int hf_lppe_maxSegments;                   /* INTEGER_2_4096 */
+static int hf_lppe_maxSize;                       /* INTEGER_1_5000 */
+static int hf_lppe_minSize;                       /* INTEGER_1_5000 */
+static int hf_lppe_resume;                        /* NULL */
+static int hf_lppe_relativeLocationReportingSupport;  /* T_relativeLocationReportingSupport */
+static int hf_lppe_referencePointProviderSupportList;  /* SEQUENCE_SIZE_1_128_OF_OMA_LPPe_ReferencePointProviderSupportElement */
+static int hf_lppe_referencePointProviderSupportList_item;  /* OMA_LPPe_ReferencePointProviderSupportElement */
+static int hf_lppe_referencePointProvider;        /* OMA_LPPe_VendorOrOperatorID */
+static int hf_lppe_mapDataSupport;                /* T_mapDataSupport */
+static int hf_lppe_mapDataFormat;                 /* OCTET_STRING */
+static int hf_lppe_minimumWindow;                 /* INTEGER_1_1024 */
+static int hf_lppe_gnssTimeReference;             /* GNSS_ID_Bitmap */
+static int hf_lppe_networkTimeReference;          /* T_networkTimeReference */
+static int hf_lppe_accessTypeUnknown;             /* NULL */
+static int hf_lppe_fixedAccessTypes;              /* OMA_LPPe_FixedAccessTypes */
+static int hf_lppe_wirelessAccessTypes;           /* OMA_LPPe_WirelessAccessTypes */
+static int hf_lppe_approximate_location;          /* EllipsoidPointWithAltitudeAndUncertaintyEllipsoid */
+static int hf_lppe_assistanceContainerRequestList;  /* OMA_LPPe_AssistanceContainerRequestList */
+static int hf_lppe_requestPeriodicADwithUpdate;   /* OMA_LPPe_RequestPeriodicADwithUpdate */
+static int hf_lppe_segmentedADpreference;         /* T_segmentedADpreference */
+static int hf_lppe_segmentedADResume;             /* OMA_LPPe_SegmentedADResume */
+static int hf_lppe_referencePointAssistanceReq;   /* OMA_LPPe_ReferencePointAssistanceReq */
+static int hf_lppe_periodicAD_session_ID;         /* OCTET_STRING_SIZE_4 */
+static int hf_lppe_typeOfADRequest;               /* TypeOfADRequest */
+static int hf_lppe_segmentedAD_session_ID;        /* OMA_LPPe_Session_ID */
+static int hf_lppe_next_segment_number;           /* INTEGER_1_4096 */
+static int hf_lppe_referencePointReq;             /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_ReferencePointAssistanceReqElement */
+static int hf_lppe_referencePointReq_item;        /* OMA_LPPe_ReferencePointAssistanceReqElement */
+static int hf_lppe_mapDataReq;                    /* OCTET_STRING */
+static int hf_lppe_assistanceContainerList_01;    /* OMA_LPPe_AssistanceContainerProvideList */
+static int hf_lppe_providePeriodicADwithUpdate;   /* OMA_LPPe_ProvidePeriodicADwithUpdate */
+static int hf_lppe_segmentedADTransfer;           /* OMA_LPPe_SegmentedADTransfer */
+static int hf_lppe_default_reference_point;       /* OMA_LPPe_ReferencePoint */
+static int hf_lppe_typeOfADProvide;               /* OMA_LPPe_TypeOfADProvide */
+static int hf_lppe_segment_number;                /* INTEGER_1_4096 */
+static int hf_lppe_iP_Address_Request;            /* OMA_LPPe_IP_Address_Request */
+static int hf_lppe_locationInformationContainerRequest;  /* OMA_LPPe_LocationInformationContainerRequest */
+static int hf_lppe_requestPeriodicLocInfoWithUpdate;  /* OMA_LPPe_RequestPeriodicLocInfoWithUpdate */
+static int hf_lppe_relativeLocationChange_Request;  /* OMA_LPPe_RelativeLocationChange_Request */
+static int hf_lppe_localPositionRequest;          /* OMA_LPPe_LocalPositionRequest */
+static int hf_lppe_scheduledLocation_Request;     /* OMA_LPPe_ScheduledLocation_Request */
+static int hf_lppe_accessTypeRequest;             /* OMA_LPPe_AccessTypeRequest */
+static int hf_lppe_segmentedLIpreference;         /* T_segmentedLIpreference */
+static int hf_lppe_segmentedLIResume;             /* OMA_LPPe_SegmentedLIResume */
+static int hf_lppe_civicLocation_Request;         /* OMA_LPPe_CivicLocation_Request */
+static int hf_lppe_typeOfLocInfoRequest;          /* OMA_LPPe_TypeOfLocInfoRequest */
+static int hf_lppe_typeOfRequest;                 /* T_typeOfRequest */
+static int hf_lppe_referencePointReq_01;          /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointUniqueID */
+static int hf_lppe_referencePointReq_item_01;     /* OMA_LPPe_ReferencePointUniqueID */
+static int hf_lppe_gnssTime;                      /* GNSS_SystemTime */
+static int hf_lppe_networkTime;                   /* NetworkTime */
+static int hf_lppe_relativeTime;                  /* INTEGER_1_1024 */
+static int hf_lppe_windowSize;                    /* INTEGER_1_1024 */
+static int hf_lppe_segmentedLI_session_ID;        /* INTEGER_1_256 */
+static int hf_lppe_format;                        /* T_format */
+static int hf_lppe_highAccuracy3Dposition;        /* OMA_LPPe_HighAccuracy3Dposition */
+static int hf_lppe_localPosition;                 /* OMA_LPPe_LocalPosition */
+static int hf_lppe_highAccuracy3Dvelocity;        /* OMA_LPPe_HighAccuracy3Dvelocity */
+static int hf_lppe_iP_Address_List;               /* OMA_LPPe_IP_Address_List */
+static int hf_lppe_locationInformationContainer;  /* OMA_LPPe_LocationInformationContainer */
+static int hf_lppe_providePeriodicLocInfoWithUpdate;  /* OMA_LPPe_ProvidePeriodicLocInfowithUpdate */
+static int hf_lppe_relativeLocationChangeList;    /* OMA_LPPe_RelativeLocationChangeList */
+static int hf_lppe_scheduledLocation;             /* OMA_LPPe_ScheduledLocation */
+static int hf_lppe_accessTypes;                   /* OMA_LPPe_AccessTypes */
+static int hf_lppe_segmentedLITransfer;           /* OMA_LPPe_SegmentedLITransfer */
+static int hf_lppe_locationInformationTimeStamp;  /* OMA_LPPe_TimeStamp */
+static int hf_lppe_locationSource;                /* OMA_LPPe_LocationSource */
+static int hf_lppe_civicLocation_pidf_lo;         /* OMA_LPPe_CivicLocation_pidf_lo */
+static int hf_lppe_subjectLocation;               /* OMA_LPPe_RelativeLocation */
+static int hf_lppe_OMA_LPPe_IP_Address_List_item;  /* OMA_LPPe_IP_Address */
+static int hf_lppe_local_IP_Address;              /* T_local_IP_Address */
+static int hf_lppe_iPv4;                          /* BIT_STRING_SIZE_32 */
+static int hf_lppe_iPv6;                          /* BIT_STRING_SIZE_128 */
+static int hf_lppe_bearer;                        /* OMA_LPPe_Bearer */
+static int hf_lppe_nat;                           /* BOOLEAN */
+static int hf_lppe_typeOfLocInfoProvide;          /* OMA_LPPe_TypeOfLocInfoProvide */
+static int hf_lppe_OMA_LPPe_RelativeLocationChangeList_item;  /* OMA_LPPe_RelativeLocationChange */
+static int hf_lppe_relativeTime_01;               /* INTEGER_0_65535 */
+static int hf_lppe_transactionID;                 /* INTEGER_0_255 */
+static int hf_lppe_disposition;                   /* T_disposition */
+static int hf_lppe_actualWindow;                  /* T_actualWindow */
+static int hf_lppe_start;                         /* INTEGER_M512_511 */
+static int hf_lppe_duration_02;                   /* INTEGER_0_2047 */
+static int hf_lppe_relativeTime_02;               /* INTEGER_0_1024 */
+static int hf_lppe_agnss;                         /* NULL */
+static int hf_lppe_otdoa;                         /* NULL */
+static int hf_lppe_eotd;                          /* NULL */
+static int hf_lppe_otdoaUTRA;                     /* NULL */
+static int hf_lppe_ecidLTE;                       /* NULL */
+static int hf_lppe_ecidGSM;                       /* NULL */
+static int hf_lppe_ecidUTRA;                      /* NULL */
+static int hf_lppe_wlanAP;                        /* NULL */
+static int hf_lppe_srn;                           /* NULL */
+static int hf_lppe_sensors;                       /* NULL */
+static int hf_lppe_nr_dl_tdoa;                    /* NULL */
+static int hf_lppe_nr_dl_aod;                     /* NULL */
+static int hf_lppe_ecidNR;                        /* NULL */
+static int hf_lppe_bt;                            /* NULL */
+static int hf_lppe_mbs;                           /* NULL */
+static int hf_lppe_baro_sensor;                   /* NULL */
+static int hf_lppe_motion_sensor;                 /* NULL */
+static int hf_lppe_abortCause;                    /* T_abortCause */
+static int hf_lppe_periodicSessionIDtoAbort;      /* OCTET_STRING_SIZE_4 */
+static int hf_lppe_commonAssistData;              /* OMA_LPPe_AGNSS_CommonAssistData */
+static int hf_lppe_genericAssistData;             /* OMA_LPPe_AGNSS_GenericAssistData */
+static int hf_lppe_error_01;                      /* OMA_LPPe_AGNSS_Error */
+static int hf_lppe_ionosphericModel;              /* OMA_LPPe_AGNSS_IonosphericModel */
+static int hf_lppe_troposphereModel;              /* OMA_LPPe_AGNSS_TroposphereModel */
+static int hf_lppe_altitudeAssistance;            /* OMA_LPPe_AGNSS_AltitudeAssistanceList */
+static int hf_lppe_solarRadiation;                /* OMA_LPPe_AGNSS_SolarRadiation */
+static int hf_lppe_ccpAssistCommonProvide;        /* OMA_LPPe_AGNSS_CCPassistCommonProvide */
+static int hf_lppe_OMA_LPPe_AGNSS_GenericAssistData_item;  /* OMA_LPPe_AGNSS_GenericAssistDataElement */
+static int hf_lppe_gnss_ID;                       /* GNSS_ID */
+static int hf_lppe_wideAreaIonoSurfacePerSVlist;  /* OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVlist */
+static int hf_lppe_mechanicsForAllSVs;            /* OMA_LPPe_AGNSS_MechanicsForAllSVs */
+static int hf_lppe_dcbsForAllSVs;                 /* OMA_LPPe_AGNSS_DCBsForAllSVs */
+static int hf_lppe_navModelDegradationModel;      /* OMA_LPPe_AGNSS_NavModelDegradationModelList */
+static int hf_lppe_ccpAssistProvide;              /* OMA_LPPe_AGNSS_CCPassistGenericProvide */
+static int hf_lppe_navModelList;                  /* OMA_LPPe_AGNSS_NavModelList */
+static int hf_lppe_staticModels;                  /* T_staticModels */
+static int hf_lppe_localKlobucharModelList;       /* OMA_LPPe_AGNSS_LocalKlobucharModelList */
+static int hf_lppe_ionoStormIndication;           /* OMA_LPPe_AGNSS_IonoStormIndication */
+static int hf_lppe_waIono;                        /* T_waIono */
+static int hf_lppe_controlParameters;             /* OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersProvide */
+static int hf_lppe_commonProvide;                 /* OMA_LPPe_AGNSS_WideAreaIonoSurfaceCommon */
+static int hf_lppe_OMA_LPPe_AGNSS_LocalKlobucharModelList_item;  /* OMA_LPPe_AGNSS_LocalKlobucharModelElement */
+static int hf_lppe_klobucharModel;                /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalKlobucharModel */
+static int hf_lppe_klobucharModel_item;           /* OMA_LPPe_AGNSS_LocalKlobucharModel */
+static int hf_lppe_alfa0;                         /* INTEGER_M128_127 */
+static int hf_lppe_alfa1;                         /* INTEGER_M128_127 */
+static int hf_lppe_alfa2;                         /* INTEGER_M128_127 */
+static int hf_lppe_alfa3;                         /* INTEGER_M128_127 */
+static int hf_lppe_beta0;                         /* INTEGER_M128_127 */
+static int hf_lppe_beta1;                         /* INTEGER_M128_127 */
+static int hf_lppe_beta2;                         /* INTEGER_M128_127 */
+static int hf_lppe_beta3;                         /* INTEGER_M128_127 */
+static int hf_lppe_area;                          /* OMA_LPPe_ValidityArea */
+static int hf_lppe_stormList;                     /* OMA_LPPe_AGNSS_StormList */
+static int hf_lppe_OMA_LPPe_AGNSS_StormList_item;  /* OMA_LPPe_AGNSS_StormElement */
+static int hf_lppe_rleListIono;                   /* OMA_LPPe_AGNSS_RleListIono */
+static int hf_lppe_OMA_LPPe_AGNSS_RleListIono_item;  /* OMA_LPPe_AGNSS_RleIonoElement */
+static int hf_lppe_regionCount;                   /* INTEGER_0_255 */
+static int hf_lppe_ionoIndex;                     /* T_ionoIndex */
+static int hf_lppe_noaaScales;                    /* OMA_LPPe_AGNSS_NoaaScales */
+static int hf_lppe_duration_03;                   /* OMA_LPPe_Duration */
+static int hf_lppe_rate;                          /* INTEGER_1_64 */
+static int hf_lppe_referencePosition;             /* Ellipsoid_Point */
+static int hf_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVlist_item;  /* OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVelement */
+static int hf_lppe_svID;                          /* SV_ID */
+static int hf_lppe_a0;                            /* INTEGER_0_8191 */
+static int hf_lppe_e1;                            /* INTEGER_M4096_4095 */
+static int hf_lppe_n1;                            /* INTEGER_M4096_4095 */
+static int hf_lppe_e2;                            /* INTEGER_M4096_4095 */
+static int hf_lppe_n2;                            /* INTEGER_M4096_4095 */
+static int hf_lppe_en;                            /* INTEGER_M4096_4095 */
+static int hf_lppe_troposphereDelayList;          /* OMA_LPPe_AGNSS_LocalTroposphereDelayList */
+static int hf_lppe_surfaceParametersList;         /* OMA_LPPe_AGNSS_LocalSurfaceParametersList */
+static int hf_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayList_item;  /* OMA_LPPe_AGNSS_LocalTroposphereDelayAreaElement */
+static int hf_lppe_refAltitude;                   /* INTEGER_M1000_8192 */
+static int hf_lppe_gradientReferencePosition;     /* Ellipsoid_Point */
+static int hf_lppe_delayList;                     /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement */
+static int hf_lppe_delayList_item;                /* OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement */
+static int hf_lppe_zh0;                           /* INTEGER_0_4095 */
+static int hf_lppe_eh;                            /* INTEGER_0_4095 */
+static int hf_lppe_zw0;                           /* INTEGER_0_4095 */
+static int hf_lppe_ew;                            /* INTEGER_0_4095 */
+static int hf_lppe_gN;                            /* INTEGER_M8192_8191 */
+static int hf_lppe_gE;                            /* INTEGER_M8192_8191 */
+static int hf_lppe_mappingFunctionParameters;     /* OMA_LPPe_AGNSS_MappingFunctionParameters */
+static int hf_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersList_item;  /* OMA_LPPe_AGNSS_LocalSurfaceParametersAreaElement */
+static int hf_lppe_parameterList;                 /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement */
+static int hf_lppe_parameterList_item;            /* OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement */
+static int hf_lppe_pressure;                      /* INTEGER_M1024_1023 */
+static int hf_lppe_pressureRate;                  /* INTEGER_M128_127 */
+static int hf_lppe_gN_pressure;                   /* INTEGER_M128_127 */
+static int hf_lppe_gE_pressure;                   /* INTEGER_M128_127 */
+static int hf_lppe_temperature;                   /* INTEGER_M64_63 */
+static int hf_lppe_temperatureRate;               /* INTEGER_M16_16 */
+static int hf_lppe_gN_temperature;                /* INTEGER_M8_7 */
+static int hf_lppe_gE_temperature;                /* INTEGER_M8_7 */
+static int hf_lppe_ah;                            /* INTEGER_0_16383 */
+static int hf_lppe_bh;                            /* INTEGER_0_16383 */
+static int hf_lppe_ch;                            /* INTEGER_0_16383 */
+static int hf_lppe_aw;                            /* INTEGER_0_16383 */
+static int hf_lppe_bw;                            /* INTEGER_0_16383 */
+static int hf_lppe_cw;                            /* INTEGER_0_16383 */
+static int hf_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceList_item;  /* OMA_LPPe_AGNSS_AltitudeAssistanceAreaElement */
+static int hf_lppe_gradientReferencePosition_01;  /* EllipsoidPointWithAltitudeAndUncertaintyEllipsoid */
+static int hf_lppe_pressureAssistanceList;        /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_PressureAssistanceElement */
+static int hf_lppe_pressureAssistanceList_item;   /* OMA_LPPe_AGNSS_PressureAssistanceElement */
+static int hf_lppe_gN_01;                         /* INTEGER_M128_127 */
+static int hf_lppe_gE_01;                         /* INTEGER_M128_127 */
+static int hf_lppe_solarRadiation_01;             /* INTEGER_1000_2000 */
+static int hf_lppe_OMA_LPPe_AGNSS_MechanicsForAllSVs_item;  /* OMA_LPPe_AGNSS_MechanicsElement */
+static int hf_lppe_svid;                          /* SV_ID */
+static int hf_lppe_mass;                          /* INTEGER_1_4095 */
+static int hf_lppe_effectiveReflectivityArea;     /* INTEGER_1_511 */
+static int hf_lppe_pco;                           /* OMA_LPPe_AGNSS_PCOelement */
+static int hf_lppe_svInfo;                        /* T_svInfo */
+static int hf_lppe_svType;                        /* OMA_LPPe_AGNSS_SVtype */
+static int hf_lppe_svNumber;                      /* INTEGER_0_1000 */
+static int hf_lppe_xOffsetSBF;                    /* INTEGER_M30000_30000 */
+static int hf_lppe_yOffsetSBF;                    /* INTEGER_M30000_30000 */
+static int hf_lppe_zOffsetSBF;                    /* INTEGER_M30000_30000 */
+static int hf_lppe_OMA_LPPe_AGNSS_DCBsForAllSVs_item;  /* OMA_LPPe_AGNSS_DCBlistElement */
+static int hf_lppe_reference;                     /* T_reference */
+static int hf_lppe_signal;                        /* GNSS_SignalID */
+static int hf_lppe_pd;                            /* T_pd */
+static int hf_lppe_dcbList;                       /* OMA_LPPe_AGNSS_DCBlist */
+static int hf_lppe_OMA_LPPe_AGNSS_DCBlist_item;   /* OMA_LPPe_AGNSS_DCBelement */
+static int hf_lppe_pd_01;                         /* T_pd_01 */
+static int hf_lppe_dcb;                           /* INTEGER_M4096_4095 */
+static int hf_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelList_item;  /* OMA_LPPe_AGNSS_NavModelDegradationModelElement */
+static int hf_lppe_clockDegradationModel;         /* OMA_LPPe_AGNSS_ClockModelDegradationModel */
+static int hf_lppe_orbitDegradationModel;         /* OMA_LPPe_AGNSS_OrbitModelDegradationModel */
+static int hf_lppe_clockRMS0;                     /* INTEGER_0_31 */
+static int hf_lppe_clockRMS1;                     /* INTEGER_0_7 */
+static int hf_lppe_orbitRMS0;                     /* INTEGER_0_31 */
+static int hf_lppe_orbitRMS1;                     /* INTEGER_0_7 */
+static int hf_lppe_ccpProvideCommonParameters;    /* OMA_LPPe_AGNSS_CCPprovideCommonParameters */
+static int hf_lppe_ccpProvideControlParameters;   /* OMA_LPPe_AGNSS_CCPprovideControlParameters */
+static int hf_lppe_ccpReferenceTime;              /* GNSS_SystemTime */
+static int hf_lppe_ccpSupportArea;                /* OMA_LPPe_AGNSS_CCPsupportArea */
+static int hf_lppe_ccpNeighborList;               /* OMA_LPPe_AGNSS_CCPreferenceStationList */
+static int hf_lppe_ccpReferenceStationList;       /* OMA_LPPe_AGNSS_CCPreferenceStationList */
+static int hf_lppe_areaDescription;               /* OMA_LPPe_ValidityArea */
+static int hf_lppe_signalSupport;                 /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPsignalSupport */
+static int hf_lppe_signalSupport_item;            /* OMA_LPPe_AGNSS_CCPsignalSupport */
+static int hf_lppe_gnss;                          /* GNSS_ID */
+static int hf_lppe_signals;                       /* GNSS_SignalIDs */
+static int hf_lppe_OMA_LPPe_AGNSS_CCPreferenceStationList_item;  /* OMA_LPPe_AGNSS_CCPreferenceStationElement */
+static int hf_lppe_referenceStationID;            /* OMA_LPPe_AGNSS_CCPreferenceStationID */
+static int hf_lppe_referenceStationLocation;      /* OMA_LPPe_HighAccuracy3Dposition */
+static int hf_lppe_antennaDescription;            /* OMA_LPPe_AGNSS_AntennaDescription */
+static int hf_lppe_OMA_LPPe_AGNSS_CCPassistGenericProvide_item;  /* OMA_LPPe_AGNSS_CCPassistGenericProvideElement */
+static int hf_lppe_ccpPerSignalList;              /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPperSignalElement */
+static int hf_lppe_ccpPerSignalList_item;         /* OMA_LPPe_AGNSS_CCPperSignalElement */
+static int hf_lppe_signal_ID;                     /* GNSS_SignalID */
+static int hf_lppe_ccpPerSVlist;                  /* SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_CCPperSVelement */
+static int hf_lppe_ccpPerSVlist_item;             /* OMA_LPPe_AGNSS_CCPperSVelement */
+static int hf_lppe_integerCodePhase;              /* INTEGER_0_255 */
+static int hf_lppe_codePhase;                     /* INTEGER_0_14989622 */
+static int hf_lppe_codePhaseError;                /* OMA_LPPe_AGNSS_CodePhaseError */
+static int hf_lppe_phaseRangeDelta;               /* INTEGER_M524288_524287 */
+static int hf_lppe_phaseRangeRMSerror;            /* INTEGER_0_127 */
+static int hf_lppe_lockIndicator;                 /* BOOLEAN */
+static int hf_lppe_codePhaseRMSError;             /* INTEGER_0_63 */
+static int hf_lppe_cnr;                           /* INTEGER_0_255 */
+static int hf_lppe_coordinateBased;               /* OMA_LPPe_AGNSS_NavModel_CoordinateBased */
+static int hf_lppe_fixedInterval;                 /* T_fixedInterval */
+static int hf_lppe_interval;                      /* INTEGER_1_30 */
+static int hf_lppe_bases;                         /* T_bases */
+static int hf_lppe_baseForPosVel;                 /* INTEGER_M100000000_100000000 */
+static int hf_lppe_baseForCcRate;                 /* OMA_LPPe_AGNSS_NavModel_BigNumber */
+static int hf_lppe_referencedTo;                  /* T_referencedTo */
+static int hf_lppe_pointList;                     /* SEQUENCE_SIZE_1_97_OF_OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement */
+static int hf_lppe_pointList_item;                /* OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement */
+static int hf_lppe_time_of_record;                /* GNSS_SystemTime */
+static int hf_lppe_svIdList;                      /* SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_NavModel_PVTelement */
+static int hf_lppe_svIdList_item;                 /* OMA_LPPe_AGNSS_NavModel_PVTelement */
+static int hf_lppe_svClockOffset;                 /* OMA_LPPe_AGNSS_NavModel_BigNumber */
+static int hf_lppe_ecefPositionX;                 /* OMA_LPPe_AGNSS_NavModel_BigNumber */
+static int hf_lppe_ecefPositionY;                 /* OMA_LPPe_AGNSS_NavModel_BigNumber */
+static int hf_lppe_ecefPositionZ;                 /* OMA_LPPe_AGNSS_NavModel_BigNumber */
+static int hf_lppe_clockPosSTD;                   /* OMA_LPPe_AGNSS_NavModel_STDmatrix */
+static int hf_lppe_rateRecord;                    /* T_rateRecord */
+static int hf_lppe_svClockRate;                   /* OMA_LPPe_AGNSS_NavModel_BigNumber */
+static int hf_lppe_ecefVelocityX;                 /* OMA_LPPe_AGNSS_NavModel_BigNumber */
+static int hf_lppe_ecefVelocityY;                 /* OMA_LPPe_AGNSS_NavModel_BigNumber */
+static int hf_lppe_ecefVelocityZ;                 /* OMA_LPPe_AGNSS_NavModel_BigNumber */
+static int hf_lppe_clockRateVelSTD;               /* OMA_LPPe_AGNSS_NavModel_STDmatrix */
+static int hf_lppe_msb;                           /* INTEGER_M1000000000_1000000000 */
+static int hf_lppe_lsb;                           /* INTEGER_1_100 */
+static int hf_lppe_e11;                           /* INTEGER_0_1000 */
+static int hf_lppe_e22;                           /* INTEGER_0_1000 */
+static int hf_lppe_e33;                           /* INTEGER_0_1000 */
+static int hf_lppe_e44;                           /* INTEGER_0_1000000 */
+static int hf_lppe_e12;                           /* INTEGER_0_10000000 */
+static int hf_lppe_e13;                           /* INTEGER_0_10000000 */
+static int hf_lppe_e14;                           /* INTEGER_0_10000000 */
+static int hf_lppe_e23;                           /* INTEGER_0_10000000 */
+static int hf_lppe_e24;                           /* INTEGER_0_10000000 */
+static int hf_lppe_e34;                           /* INTEGER_0_10000000 */
+static int hf_lppe_commonAssistDataReq;           /* OMA_LPPe_AGNSS_CommonAssistanceDataReq */
+static int hf_lppe_genericAssistDataReq;          /* OMA_LPPe_AGNSS_GenericAssistanceDataReq */
+static int hf_lppe_ionosphericModelReq;           /* OMA_LPPe_AGNSS_IonosphericModelReq */
+static int hf_lppe_troposphereModelReq;           /* OMA_LPPe_AGNSS_TroposphereModelReq */
+static int hf_lppe_altitudeAssistanceReq;         /* OMA_LPPe_AGNSS_AltitudeAssistanceReq */
+static int hf_lppe_solarRadiationRequest;         /* OMA_LPPe_AGNSS_SolarRadiationReq */
+static int hf_lppe_ccpRequestControlParameters;   /* OMA_LPPe_AGNSS_CCPrequestControlParameters */
+static int hf_lppe_OMA_LPPe_AGNSS_GenericAssistanceDataReq_item;  /* OMA_LPPe_AGNSS_GenericAssistDataReqElement */
+static int hf_lppe_waIonoSurfaceReq;              /* OMA_LPPe_AGNSS_WaIonoSurfaceRequest */
+static int hf_lppe_mechanicsReq;                  /* OMA_LPPe_AGNSS_MechanicsReq */
+static int hf_lppe_dcbReq;                        /* OMA_LPPe_AGNSS_DCBreq */
+static int hf_lppe_navModelDegradationModelReq;   /* OMA_LPPe_AGNSS_NavModelDegradationModelReq */
+static int hf_lppe_ccpAssistGenericReq;           /* OMA_LPPe_AGNSS_CCPassistGenericReq */
+static int hf_lppe_navigationModelReq;            /* OMA_LPPe_AGNSS_NavigationModelReq */
+static int hf_lppe_staticModels_01;               /* T_staticModels_01 */
+static int hf_lppe_ionoreq;                       /* T_ionoreq */
+static int hf_lppe_requestBeginTime;              /* GNSS_SystemTime */
+static int hf_lppe_periodicModels;                /* T_periodicModels */
+static int hf_lppe_waIonoSurface;                 /* OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersRequest */
+static int hf_lppe_troposphereModelReq_01;        /* T_troposphereModelReq */
+static int hf_lppe_supportForMultipleGridPoints;  /* BOOLEAN */
+static int hf_lppe_reference_01;                  /* T_reference_01 */
+static int hf_lppe_pd_02;                         /* T_pd_02 */
+static int hf_lppe_massRequest;                   /* BOOLEAN */
+static int hf_lppe_effectiveReflectivityAreaRequest;  /* BOOLEAN */
+static int hf_lppe_pcoRequest;                    /* BOOLEAN */
+static int hf_lppe_svInfoRequest;                 /* BOOLEAN */
+static int hf_lppe_ccpSupportAreaRequest;         /* NULL */
+static int hf_lppe_ccpNeighborListRequest;        /* NULL */
+static int hf_lppe_ccpCommonRequest;              /* T_ccpCommonRequest */
+static int hf_lppe_refStation;                    /* T_refStation */
+static int hf_lppe_posBasedReferenceStationRequest;  /* T_posBasedReferenceStationRequest */
+static int hf_lppe_requestedReferenceStationLocation;  /* OMA_LPPe_HighAccuracy3Dposition */
+static int hf_lppe_qor;                           /* OMA_LPPe_AGNSS_QoR */
+static int hf_lppe_idBasedReferenceStationRequest;  /* OMA_LPPe_AGNSS_ReferenceStationIDlist */
+static int hf_lppe_referenceStationKillList;      /* OMA_LPPe_AGNSS_ReferenceStationIDlist */
+static int hf_lppe_OMA_LPPe_AGNSS_ReferenceStationIDlist_item;  /* OMA_LPPe_AGNSS_CCPreferenceStationID */
+static int hf_lppe_ccpAssist_SignalsReq;          /* GNSS_SignalIDs */
+static int hf_lppe_navModelID_PrefList;           /* T_navModelID_PrefList */
+static int hf_lppe_navModelID_PrefList_item;      /* INTEGER_1_8 */
+static int hf_lppe_highAccuracyReferenceTime;     /* GNSS_SystemTime */
+static int hf_lppe_highAccuracyMeasurements;      /* OMA_LPPe_AGNSS_HAgnssProvide */
+static int hf_lppe_ionosphereMeasurements;        /* OMA_LPPe_AGNSS_IonosphereMeasurements */
+static int hf_lppe_localSurfaceMeasurements;      /* OMA_LPPe_AGNSS_LocalSurfaceMeasurements */
+static int hf_lppe_controlParameters_01;          /* T_controlParameters */
+static int hf_lppe_measurements;                  /* T_measurements */
+static int hf_lppe_position;                      /* EllipsoidPointWithAltitudeAndUncertaintyEllipsoid */
+static int hf_lppe_referenceTime;                 /* GNSS_SystemTime */
+static int hf_lppe_localPressure;                 /* T_localPressure */
+static int hf_lppe_pressureUncertainty;           /* INTEGER_0_127 */
+static int hf_lppe_antennaOrientation;            /* OMA_LPPe_Orientation */
+static int hf_lppe_signalMeasurements;            /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssMeasurementElement */
+static int hf_lppe_signalMeasurements_item;       /* OMA_LPPe_AGNSS_HAgnssMeasurementElement */
+static int hf_lppe_haGNSSperSignalList;           /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_HAgnssPerSignalElement */
+static int hf_lppe_haGNSSperSignalList_item;      /* OMA_LPPe_HAgnssPerSignalElement */
+static int hf_lppe_haGNSSperSVlist;               /* SEQUENCE_SIZE_1_64_OF_OMA_LPPe_HAgnssPerSVelement */
+static int hf_lppe_haGNSSperSVlist_item;          /* OMA_LPPe_HAgnssPerSVelement */
+static int hf_lppe_multipathDetection;            /* T_multipathDetection */
+static int hf_lppe_adr;                           /* INTEGER_0_536870911 */
+static int hf_lppe_adrRMSerror;                   /* INTEGER_0_127 */
+static int hf_lppe_tecPerSV;                      /* OMA_LPPe_AGNSS_TECPerSV */
+static int hf_lppe_tecAtZenith;                   /* OMA_LPPe_AGNSS_TECAtZenith */
+static int hf_lppe_OMA_LPPe_AGNSS_TECPerSV_item;  /* OMA_LPPe_AGNSS_TECPerSVElement */
+static int hf_lppe_azimuth;                       /* INTEGER_0_359 */
+static int hf_lppe_elevation;                     /* INTEGER_0_90 */
+static int hf_lppe_tecValue;                      /* INTEGER_0_511 */
+static int hf_lppe_tecUncertainty;                /* INTEGER_0_63 */
+static int hf_lppe_tecValueAtZenith;              /* INTEGER_0_511 */
+static int hf_lppe_tecUncertaintyAtZenith;        /* INTEGER_0_63 */
+static int hf_lppe_temperatureMeasurement;        /* T_temperatureMeasurement */
+static int hf_lppe_temperatureUncertainty;        /* INTEGER_0_7 */
+static int hf_lppe_positioningInstructions;       /* OMA_LPPe_AGNSS_PositioningInstructions */
+static int hf_lppe_ionosphereMeasurementsReq;     /* T_ionosphereMeasurementsReq */
+static int hf_lppe_localSurfaceMeasurementReq;    /* OMA_LPPe_AGNSS_LocalSurfaceMeasurementReq */
+static int hf_lppe_highAccuracyMethodRequested;   /* BOOLEAN */
+static int hf_lppe_haGNSSreq;                     /* OMA_LPPe_AGNSS_HAgnssRequestControlParameters */
+static int hf_lppe_rate_01;                       /* INTEGER_1_63 */
+static int hf_lppe_antennaInformationReq;         /* T_antennaInformationReq */
+static int hf_lppe_pressureInformationReq;        /* BOOLEAN */
+static int hf_lppe_signalReqList;                 /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssSignalReqElement */
+static int hf_lppe_signalReqList_item;            /* OMA_LPPe_AGNSS_HAgnssSignalReqElement */
+static int hf_lppe_gnssID;                        /* GNSS_ID */
+static int hf_lppe_assistanceDataSupportList;     /* OMA_LPPe_AGNSS_AssistanceDataSupportList */
+static int hf_lppe_environmentObservationSupportList;  /* OMA_LPPe_AGNSS_EnvironmentObservationSupportList */
+static int hf_lppe_haGNSSsupport;                 /* OMA_LPPe_AGNSS_HAgnssSupport */
+static int hf_lppe_commonAssistanceDataSupport;   /* OMA_LPPe_AGNSS_CommonAssistanceDataSupport */
+static int hf_lppe_genericAssistanceDataSupport;  /* OMA_LPPe_AGNSS_GenericAssistanceDataSupport */
+static int hf_lppe_ionosphereMeasurementSupport;  /* T_ionosphereMeasurementSupport */
+static int hf_lppe_pressureMeasurementSupported;  /* BOOLEAN */
+static int hf_lppe_temperatureMeasurementSupported;  /* BOOLEAN */
+static int hf_lppe_ionosphericModelSupport;       /* OMA_LPPe_AGNSS_IonosphericModelSupport */
+static int hf_lppe_troposphereModelSupport;       /* OMA_LPPe_AGNSS_TroposphereModelSupport */
+static int hf_lppe_altitudeAssistanceSupport;     /* OMA_LPPe_AGNSS_AltitudeAssistanceSupport */
+static int hf_lppe_solarRadiationSupport;         /* OMA_LPPe_AGNSS_SolarRadiationSupport */
+static int hf_lppe_ccpSupport;                    /* OMA_LPPe_AGNSS_CCPsupport */
+static int hf_lppe_ionoModel;                     /* T_ionoModel */
+static int hf_lppe_tropoModel;                    /* T_tropoModel */
+static int hf_lppe_supportAreaAssistanceSupported;  /* BOOLEAN */
+static int hf_lppe_multiReferenceStationSupported;  /* BOOLEAN */
+static int hf_lppe_OMA_LPPe_AGNSS_GenericAssistanceDataSupport_item;  /* OMA_LPPe_AGNSS_GenericAssistDataSupportElement */
+static int hf_lppe_mechnanicsSupport;             /* OMA_LPPe_AGNSS_MechanicsSupport */
+static int hf_lppe_dcbSupport;                    /* OMA_LPPe_AGNSS_DCBsupport */
+static int hf_lppe_navModelAccuracyModelDegradationSupport;  /* OMA_LPPe_AGNSS_NavModelAccuracyModelDegradationSupport */
+static int hf_lppe_ccpAssistanceSuppport;         /* GNSS_SignalIDs */
+static int hf_lppe_navModelSupport;               /* OMA_LPPe_AGNSS_NavModelSupport */
+static int hf_lppe_navModelSupport_01;            /* T_navModelSupport */
+static int hf_lppe_navModelSupport_item;          /* INTEGER_1_8 */
+static int hf_lppe_modeSupport;                   /* T_modeSupport */
+static int hf_lppe_haGNSSpressureInformationSupport;  /* BOOLEAN */
+static int hf_lppe_haGNSSantennaInformationSupport;  /* T_haGNSSantennaInformationSupport */
+static int hf_lppe_haGNSSperGNSSsupport;          /* SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_HAgnssPerGNSSsupport */
+static int hf_lppe_haGNSSperGNSSsupport_item;     /* OMA_LPPe_AGNSS_HAgnssPerGNSSsupport */
+static int hf_lppe_haGNSSsignalSupport;           /* GNSS_SignalIDs */
+static int hf_lppe_assistanceDataSupportListReq;  /* NULL */
+static int hf_lppe_environmentObservationSupportListReq;  /* NULL */
+static int hf_lppe_haGNSSsupportReq;              /* NULL */
+static int hf_lppe_agnss_locationServerErrorCauses;  /* OMA_LPPe_AGNSS_LocationServerErrorCauses */
+static int hf_lppe_agnss_targetDeviceErrorCauses;  /* OMA_LPPe_AGNSS_TargetDeviceErrorCauses */
+static int hf_lppe_waIonoErrorCauses;             /* T_waIonoErrorCauses */
+static int hf_lppe_ccpErrorCauses;                /* T_ccpErrorCauses */
+static int hf_lppe_highAccuracyErrorCauses;       /* T_highAccuracyErrorCauses */
+static int hf_lppe_ionosphereMeasurementErrorCauses;  /* T_ionosphereMeasurementErrorCauses */
+static int hf_lppe_environmentObservationErrorCauses;  /* T_environmentObservationErrorCauses */
+static int hf_lppe_haGNSSerrorCauses;             /* T_haGNSSerrorCauses */
+static int hf_lppe_stationID;                     /* INTEGER_0_65535 */
+static int hf_lppe_antennaDescription_01;         /* T_antennaDescription */
+static int hf_lppe_igsAntennaName;                /* OMA_LPPe_CharArray */
+static int hf_lppe_proprietaryName;               /* OMA_LPPe_CharArray */
+static int hf_lppe_antennaSetupID;                /* INTEGER_0_255 */
+static int hf_lppe_antennaSerialNumber;           /* OMA_LPPe_CharArray */
+static int hf_lppe_targetDeviceAbortCauses;       /* T_targetDeviceAbortCauses */
+static int hf_lppe_ccpAbort;                      /* T_ccpAbort */
+static int hf_lppe_waIonoAbort;                   /* T_waIonoAbort */
+static int hf_lppe_otdoa_ReferenceCellInfo;       /* OMA_LPPe_OTDOA_ReferenceCellInfo */
+static int hf_lppe_otdoa_NeighbourCellInfo;       /* OMA_LPPe_OTDOA_NeighbourCellInfoList */
+static int hf_lppe_otdoa_Error;                   /* OMA_LPPe_OTDOA_Error */
+static int hf_lppe_referenceCellInfo;             /* OTDOA_ReferenceCellInfo */
+static int hf_lppe_positionCalculationInfoRef;    /* OMA_LPPe_OTDOA_PositionCalculationInfoRef */
+static int hf_lppe_systemFrameNumber;             /* BIT_STRING_SIZE_10 */
+static int hf_lppe_rtdReferenceStd;               /* OMA_LPPe_OTDOA_RTDquality */
+static int hf_lppe_cellLocation;                  /* T_cellLocation */
+static int hf_lppe_reference_point;               /* OMA_LPPe_ReferencePoint */
+static int hf_lppe_relative_location;             /* OMA_LPPe_RelativeLocation */
+static int hf_lppe_femtoCellInfo;                 /* T_femtoCellInfo */
+static int hf_lppe_location_reliability;          /* INTEGER_1_100 */
+static int hf_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoList_item;  /* OMA_LPPe_OTDOA_NeighbourFreqCellInfoList */
+static int hf_lppe_neighbourCellInfoList_eNB;     /* SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB */
+static int hf_lppe_neighbourCellInfoList_eNB_item;  /* OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB */
+static int hf_lppe_neighbourCellInfoList_HeNB;    /* SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB */
+static int hf_lppe_neighbourCellInfoList_HeNB_item;  /* OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB */
+static int hf_lppe_relative_Location;             /* OMA_LPPe_RelativeLocation */
+static int hf_lppe_otdoa_eNB_CellDataList;        /* SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_OTDOA_CellData */
+static int hf_lppe_otdoa_eNB_CellDataList_item;   /* OMA_LPPe_OTDOA_CellData */
+static int hf_lppe_otdoa_HeNB_CellDataList;       /* OMA_LPPe_OTDOA_CellData */
+static int hf_lppe_otdoa_NeighbourCellInfoElement;  /* OTDOA_NeighbourCellInfoElement */
+static int hf_lppe_rtdInfo;                       /* T_rtdInfo */
+static int hf_lppe_subframeOffset;                /* INTEGER_0_10229 */
+static int hf_lppe_fineRTD;                       /* INTEGER_0_99999 */
+static int hf_lppe_fineRTDstd;                    /* OMA_LPPe_OTDOA_RTDquality */
+static int hf_lppe_fineRTDdriftRate;              /* INTEGER_M100_100 */
+static int hf_lppe_resolution;                    /* T_resolution */
+static int hf_lppe_quality;                       /* INTEGER_0_127 */
+static int hf_lppe_lteCell;                       /* T_lteCell */
+static int hf_lppe_physCellId;                    /* INTEGER_0_503 */
+static int hf_lppe_eARFCN;                        /* ARFCN_ValueEUTRA */
+static int hf_lppe_ecgi;                          /* CellGlobalIdEUTRA_AndUTRA */
+static int hf_lppe_eARFCN_ext;                    /* ARFCN_ValueEUTRA_v9a0 */
+static int hf_lppe_requestedCells;                /* T_requestedCells */
+static int hf_lppe_otdoaLocationInformation;      /* OMA_LPPe_OTDOA_LocationInformation */
+static int hf_lppe_otdoaError;                    /* OMA_LPPe_OTDOA_Error */
+static int hf_lppe_cellGlobalId;                  /* CellGlobalIdEUTRA_AndUTRA */
+static int hf_lppe_assistanceAvailability;        /* BOOLEAN */
+static int hf_lppe_eNodeB_AD_sup;                 /* T_eNodeB_AD_sup */
+static int hf_lppe_home_eNodeB_AD_sup;            /* T_home_eNodeB_AD_sup */
+static int hf_lppe_locationServerErrorCauses;     /* OMA_LPPe_OTDOA_LocationServerErrorCauses */
+static int hf_lppe_targetDeviceErrorCauses;       /* OMA_LPPe_OTDOA_TargetDeviceErrorCauses */
+static int hf_lppe_cause;                         /* T_cause */
+static int hf_lppe_cause_01;                      /* T_cause_01 */
+static int hf_lppe_referenceBTS;                  /* OMA_LPPe_EOTD_ReferenceBTSForAssistance */
+static int hf_lppe_msrAssistDataList;             /* OMA_LPPe_EOTD_MsrAssistDataList */
+static int hf_lppe_systemInfoAssistDataList;      /* OMA_LPPe_EOTD_SystemInfoAssistDataList */
+static int hf_lppe_eotdError;                     /* OMA_LPPe_EOTD_Error */
+static int hf_lppe_bsicAndCarrier;                /* OMA_LPPe_CellNonUniqueIDGERAN */
+static int hf_lppe_timeSlotScheme;                /* OMA_LPPe_EOTD_TimeSlotScheme */
+static int hf_lppe_btsPosition;                   /* T_btsPosition */
+static int hf_lppe_ellipsoidPoint;                /* Ellipsoid_Point */
+static int hf_lppe_ellipsoidPointWithAltitudeAndUncertaintyEllipsoid;  /* EllipsoidPointWithAltitudeAndUncertaintyEllipsoid */
+static int hf_lppe_OMA_LPPe_EOTD_MsrAssistDataList_item;  /* OMA_LPPe_EOTD_MsrAssistBTS */
+static int hf_lppe_multiFrameOffset;              /* OMA_LPPe_EOTD_MultiFrameOffset */
+static int hf_lppe_roughRTD;                      /* OMA_LPPe_EOTD_RoughRTD */
+static int hf_lppe_expectedOTD;                   /* OMA_LPPe_EOTD_ExpectedOTD */
+static int hf_lppe_calcAssistanceBTS;             /* OMA_LPPe_EOTD_CalcAssistanceBTS */
+static int hf_lppe_OMA_LPPe_EOTD_SystemInfoAssistDataList_item;  /* OMA_LPPe_EOTD_SystemInfoAssistBTS */
+static int hf_lppe_notPresent;                    /* NULL */
+static int hf_lppe_present;                       /* OMA_LPPe_EOTD_AssistBTSData */
+static int hf_lppe_fineRTD_01;                    /* OMA_LPPe_EOTD_FineRTD */
+static int hf_lppe_relativePos;                   /* OMA_LPPe_EOTD_relativePos */
+static int hf_lppe_relativeNorth_01;              /* OMA_LPPe_EOTD_RelDistance */
+static int hf_lppe_relativeEast_01;               /* OMA_LPPe_EOTD_RelDistance */
+static int hf_lppe_relativeAlt;                   /* OMA_LPPe_EOTD_RelativeAlt */
+static int hf_lppe_eotdAssistanceReq;             /* T_eotdAssistanceReq */
+static int hf_lppe_eotdMsrElement;                /* OMA_LPPe_EOTD_MsrElement */
+static int hf_lppe_refFrameNumber;                /* INTEGER_0_42431 */
+static int hf_lppe_referenceTimeSlot;             /* OMA_LPPe_EOTD_ModuloTimeSlot */
+static int hf_lppe_toaMeasurementsOfRef;          /* OMA_LPPe_EOTD_TOA_MeasurementsOfRef */
+static int hf_lppe_stdResolution;                 /* BIT_STRING_SIZE_2 */
+static int hf_lppe_taCorrection;                  /* INTEGER_0_960 */
+static int hf_lppe_otd_FirstSetMsrs;              /* SEQUENCE_SIZE_1_15_OF_OMA_LPPe_EOTD_MeasurementWithID */
+static int hf_lppe_otd_FirstSetMsrs_item;         /* OMA_LPPe_EOTD_MeasurementWithID */
+static int hf_lppe_refQuality;                    /* BIT_STRING_SIZE_5 */
+static int hf_lppe_numOfMeasurements;             /* BIT_STRING_SIZE_3 */
+static int hf_lppe_neighborIdentity;              /* OMA_LPPe_EOTD_NeighborIdentity */
+static int hf_lppe_nborTimeSlot;                  /* OMA_LPPe_EOTD_ModuloTimeSlot */
+static int hf_lppe_eotdQuality;                   /* OMA_LPPe_EOTD_EOTDQuality */
+static int hf_lppe_otdValue;                      /* OMA_LPPe_EOTD_OTDValue */
+static int hf_lppe_ci;                            /* OMA_LPPe_EOTD_CellID */
+static int hf_lppe_multiFrameCarrier;             /* OMA_LPPe_EOTD_MultiFrameCarrier */
+static int hf_lppe_requestIndex;                  /* OMA_LPPe_EOTD_RequestIndex */
+static int hf_lppe_systemInfoIndex;               /* OMA_LPPe_EOTD_SystemInfoIndex */
+static int hf_lppe_ciAndLac;                      /* OMA_LPPe_CellLocalIdGERAN */
+static int hf_lppe_nbrOfMeasurements;             /* BIT_STRING_SIZE_3 */
+static int hf_lppe_stdOfEOTD;                     /* BIT_STRING_SIZE_5 */
+static int hf_lppe_bcchCarrier;                   /* OMA_LPPe_EOTD_BCCHCarrier */
+static int hf_lppe_eotdSupport;                   /* T_eotdSupport */
+static int hf_lppe_locationServerErrorCauses_01;  /* OMA_LPPe_EOTD_LocationServerErrorCauses */
+static int hf_lppe_targetDeviceErrorCauses_01;    /* OMA_LPPe_EOTD_TargetDeviceErrorCauses */
+static int hf_lppe_cause_02;                      /* T_cause_02 */
+static int hf_lppe_cause_03;                      /* T_cause_03 */
+static int hf_lppe_expectedOTD_01;                /* INTEGER_0_1250 */
+static int hf_lppe_expOTDUncertainty;             /* INTEGER_0_7 */
+static int hf_lppe_referenceCellInfo_01;          /* OMA_LPPe_OTDOA_UTRA_ReferenceCellInfo */
+static int hf_lppe_neigborCellList;               /* OMA_LPPe_OTDOA_UTRA_NeighborCellList */
+static int hf_lppe_otdoaUtraError;                /* OMA_LPPe_OTDOA_UTRA_Error */
+static int hf_lppe_sfn;                           /* INTEGER_0_4095 */
+static int hf_lppe_modeSpecificInfo;              /* T_modeSpecificInfo */
+static int hf_lppe_fdd;                           /* T_fdd */
+static int hf_lppe_primaryCPICH_info;             /* OMA_LPPe_OTDOA_UTRA_PrimaryCPICH_Info */
+static int hf_lppe_tdd;                           /* T_tdd */
+static int hf_lppe_cellAndChannelIdentity;        /* OMA_LPPe_OTDOA_UTRA_CellAndChannelIdentity */
+static int hf_lppe_frequencyInfo;                 /* OMA_LPPe_UTRA_FrequencyInfo */
+static int hf_lppe_refPosAssist;                  /* OMA_LPPe_OTDOA_UTRA_RefPosAssist */
+static int hf_lppe_ipdl_parameters;               /* OMA_LPPe_OTDOA_UTRA_IPDL_Parameters */
+static int hf_lppe_cellPosition;                  /* T_cellPosition */
+static int hf_lppe_ellipsoidPointWithAltitude;    /* EllipsoidPointWithAltitude */
+static int hf_lppe_roundTripTime;                 /* INTEGER_0_32766 */
+static int hf_lppe_roundTripTimeExtension;        /* INTEGER_0_70274 */
+static int hf_lppe_OMA_LPPe_OTDOA_UTRA_NeighborCellList_item;  /* OMA_LPPe_OTDOA_UTRA_NeighborCellInfo */
+static int hf_lppe_modeSpecificInfo_01;           /* T_modeSpecificInfo_01 */
+static int hf_lppe_fdd_01;                        /* T_fdd_01 */
+static int hf_lppe_tdd_01;                        /* T_tdd_01 */
+static int hf_lppe_sfn_SFN_relTimeDifference;     /* OMA_LPPe_OTDOA_UTRA_SFN_SFN_RelTimeDifference1 */
+static int hf_lppe_sfn_offsetValidity;            /* OMA_LPPe_OTDOA_UTRA_SFN_OffsetValidity */
+static int hf_lppe_sfn_SFN_drift;                 /* OMA_LPPe_OTDOA_UTRA_SFN_SFN_Drift */
+static int hf_lppe_searchWindowSize;              /* OMA_LPPe_OTDOA_UTRA_SearchWindowSize */
+static int hf_lppe_positioningAssistance;         /* OMA_LPPe_OTDOA_UTRA_PositioningAssistance */
+static int hf_lppe_sfn_offset;                    /* INTEGER_0_4095 */
+static int hf_lppe_sfn_sfn_relTimeDifference;     /* INTEGER_0_38399 */
+static int hf_lppe_relativeNorth_02;              /* INTEGER_M20000_20000 */
+static int hf_lppe_relativeEast_02;               /* INTEGER_M20000_20000 */
+static int hf_lppe_relativeAltitude_01;           /* INTEGER_M4000_4000 */
+static int hf_lppe_fineSFN_SFN;                   /* OMA_LPPe_OTDOA_UTRA_fineSFN_SFN */
+static int hf_lppe_modeSpecificInfo_02;           /* T_modeSpecificInfo_02 */
+static int hf_lppe_fdd_02;                        /* T_fdd_02 */
+static int hf_lppe_ip_spacing;                    /* OMA_LPPe_OTDOA_UTRA_IP_Spacing */
+static int hf_lppe_ip_length;                     /* OMA_LPPe_OTDOA_UTRA_IP_Length */
+static int hf_lppe_ip_Offset;                     /* INTEGER_0_9 */
+static int hf_lppe_seed;                          /* INTEGER_0_63 */
+static int hf_lppe_burstModeParameters;           /* OMA_LPPe_OTDOA_UTRA_BurstModeParameters */
+static int hf_lppe_tdd_02;                        /* T_tdd_02 */
+static int hf_lppe_ip_spacing_tdd;                /* OMA_LPPe_OTDOA_UTRA_IP_Spacing_TDD */
+static int hf_lppe_ip_slot;                       /* INTEGER_0_14 */
+static int hf_lppe_ip_start;                      /* INTEGER_0_4095 */
+static int hf_lppe_ip_PCCPCH;                     /* OMA_LPPe_OTDOA_UTRA_IP_PCCPCH */
+static int hf_lppe_burstStart;                    /* INTEGER_0_15 */
+static int hf_lppe_burstLength;                   /* INTEGER_10_25 */
+static int hf_lppe_burstFreq;                     /* INTEGER_1_16 */
+static int hf_lppe_otdoaUtraAssistanceReq;        /* T_otdoaUtraAssistanceReq */
+static int hf_lppe_otdoaUtraMeasurement;          /* OMA_LPPe_OTDOA_UTRA_Measurement */
+static int hf_lppe_timeStampData;                 /* OMA_LPPe_OTDOA_UTRA_TimeStampData */
+static int hf_lppe_modeSpecificInfoMeas;          /* T_modeSpecificInfoMeas */
+static int hf_lppe_fdd_03;                        /* T_fdd_03 */
+static int hf_lppe_referenceCellIdentity;         /* OMA_LPPe_OTDOA_UTRA_PrimaryCPICH_Info */
+static int hf_lppe_ue_RX_TX_TimeDifferenceType2Info;  /* OMA_LPPe_OTDOA_UTRA_UE_RX_TX_TimeDifferenceType2Info */
+static int hf_lppe_tdd_03;                        /* T_tdd_03 */
+static int hf_lppe_neighborList;                  /* OMA_LPPe_OTDOA_UTRA_NeighborList */
+static int hf_lppe_ue_RX_TX_timeDifferenceType2;  /* OMA_LPPe_OTDOA_UTRA_TimeDifferenceType2 */
+static int hf_lppe_neighborQuality;               /* OMA_LPPe_OTDOA_UTRA_NeighborQuality */
+static int hf_lppe_OMA_LPPe_OTDOA_UTRA_NeighborList_item;  /* OMA_LPPe_OTDOA_UTRA_Neighbor */
+static int hf_lppe_modeSpecificInfo_03;           /* T_modeSpecificInfo_03 */
+static int hf_lppe_fdd_04;                        /* T_fdd_04 */
+static int hf_lppe_neighborIdentity_01;           /* OMA_LPPe_OTDOA_UTRA_PrimaryCPICH_Info */
+static int hf_lppe_ue_RX_TX_timeDifferenceType2Info;  /* OMA_LPPe_OTDOA_UTRA_UE_RX_TX_TimeDifferenceType2Info */
+static int hf_lppe_tdd_04;                        /* T_tdd_04 */
+static int hf_lppe_uarfcn;                        /* ARFCN_ValueUTRA */
+static int hf_lppe_sfn_sfn_ObsTimeDifference2;    /* OMA_LPPe_OTDOA_UTRA_SFN_SFN_ObsTimeDifference2 */
+static int hf_lppe_quality_01;                    /* OMA_LPPe_OTDOA_UTRA_Quality */
+static int hf_lppe_numberOfOTDOA_Measurements;    /* BIT_STRING_SIZE_3 */
+static int hf_lppe_stdOfOTDOA_Measurements;       /* BIT_STRING_SIZE_5 */
+static int hf_lppe_utraCellGlobalID;              /* CellGlobalIdEUTRA_AndUTRA */
+static int hf_lppe_nonUniqueCellID;               /* T_nonUniqueCellID */
+static int hf_lppe_primaryScramblingCode;         /* OMA_LPPe_OTDOA_UTRA_PrimaryScramblingCode */
+static int hf_lppe_cellParametersId;              /* OMA_LPPe_OTDOA_UTRA_CellParametersID */
+static int hf_lppe_ueBasedSupported;              /* BOOLEAN */
+static int hf_lppe_ueAssistedSupported;           /* BOOLEAN */
+static int hf_lppe_ipdlSupported;                 /* BOOLEAN */
+static int hf_lppe_locationServerErrorCauses_02;  /* OMA_LPPe_OTDOA_UTRA_LocationServerErrorCauses */
+static int hf_lppe_targetDeviceErrorCauses_02;    /* OMA_LPPe_OTDOA_UTRA_TargetDeviceErrorCauses */
+static int hf_lppe_cause_04;                      /* T_cause_04 */
+static int hf_lppe_cause_05;                      /* T_cause_05 */
+static int hf_lppe_burstType;                     /* OMA_LPPe_OTDOA_UTRA_BurstType */
+static int hf_lppe_midambleShift;                 /* OMA_LPPe_OTDOA_UTRA_MidambleShiftLong */
+static int hf_lppe_timeslot;                      /* OMA_LPPe_OTDOA_UTRA_TimeSlotNumber */
+static int hf_lppe_cellParametersID;              /* OMA_LPPe_OTDOA_UTRA_CellParametersID */
+static int hf_lppe_ecid_LTE_NetworkData;          /* SEQUENCE_SIZE_1_maxLTENetworks_OF_OMA_LPPe_ECID_LTE_NetworkData */
+static int hf_lppe_ecid_LTE_NetworkData_item;     /* OMA_LPPe_ECID_LTE_NetworkData */
+static int hf_lppe_ecid_LTE_Error;                /* OMA_LPPe_ECID_LTE_Error */
+static int hf_lppe_plmn_Identity;                 /* T_plmn_Identity */
+static int hf_lppe_mcc;                           /* T_mcc */
+static int hf_lppe_mcc_item;                      /* INTEGER_0_9 */
+static int hf_lppe_mnc;                           /* T_mnc */
+static int hf_lppe_mnc_item;                      /* INTEGER_0_9 */
+static int hf_lppe_multiple_PLMNs;                /* BOOLEAN */
+static int hf_lppe_reference_location;            /* OMA_LPPe_ReferencePoint */
+static int hf_lppe_ecid_lte_eNodeB_list;          /* SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_ECID_LTE_eNodeBData */
+static int hf_lppe_ecid_lte_eNodeB_list_item;     /* OMA_LPPe_ECID_LTE_eNodeBData */
+static int hf_lppe_ecid_lte_HeNB_list;            /* SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_ECID_LTE_HeNBData */
+static int hf_lppe_ecid_lte_HeNB_list_item;       /* OMA_LPPe_ECID_LTE_HeNBData */
+static int hf_lppe_ecid_lte_eNodeB_CellData;      /* SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_ECID_LTE_CellData */
+static int hf_lppe_ecid_lte_eNodeB_CellData_item;  /* OMA_LPPe_ECID_LTE_CellData */
+static int hf_lppe_coverageArea;                  /* OMA_LPPe_WLANFemtoCoverageArea */
+static int hf_lppe_ecid_lte_HeNB_CellData;        /* OMA_LPPe_ECID_LTE_CellData */
+static int hf_lppe_cellIdentity_01;               /* BIT_STRING_SIZE_28 */
+static int hf_lppe_dl_CarrierFreq;                /* ARFCN_ValueEUTRA */
+static int hf_lppe_rs_transmit_power;             /* INTEGER_M127_128 */
+static int hf_lppe_antennaPortConfig;             /* T_antennaPortConfig */
+static int hf_lppe_antenna_gain;                  /* INTEGER_M127_128 */
+static int hf_lppe_beam_width;                    /* INTEGER_1_360 */
+static int hf_lppe_transmit_direction;            /* INTEGER_0_360 */
+static int hf_lppe_frequency_accuracy;            /* INTEGER_0_100 */
+static int hf_lppe_dl_CarrierFreq_ext;            /* ARFCN_ValueEUTRA_v9a0 */
+static int hf_lppe_eNBrequestedAD;                /* T_eNBrequestedAD */
+static int hf_lppe_heNBrequestedAD;               /* T_heNBrequestedAD */
+static int hf_lppe_ecid_LTE_CombinedLocationInformation;  /* SEQUENCE_SIZE_1_maxLTEECIDSize_OF_OMA_LPPe_ECID_LTE_LocationInformationList */
+static int hf_lppe_ecid_LTE_CombinedLocationInformation_item;  /* OMA_LPPe_ECID_LTE_LocationInformationList */
+static int hf_lppe_ecid_LTE_LocationInformation;  /* OMA_LPPe_ECID_LTE_LocationInformation */
+static int hf_lppe_relativeTimeStamp;             /* INTEGER_0_65535 */
+static int hf_lppe_servingFlag;                   /* BOOLEAN */
+static int hf_lppe_lpp_ECID_SignalMeasurementInformation;  /* ECID_SignalMeasurementInformation */
+static int hf_lppe_requestedMeasurements;         /* T_requestedMeasurements */
+static int hf_lppe_ecid_lte_MeasSupported;        /* T_ecid_lte_MeasSupported */
+static int hf_lppe_ecid_lte_eNodeB_ADSupported;   /* T_ecid_lte_eNodeB_ADSupported */
+static int hf_lppe_ecid_utra_HeNB_ADSupported;    /* T_ecid_utra_HeNB_ADSupported */
+static int hf_lppe_locationServerErrorCauses_03;  /* OMA_LPPe_ECID_LTE_LocationServerErrorCauses */
+static int hf_lppe_targetDeviceErrorCauses_03;    /* OMA_LPPe_ECID_LTE_TargetDeviceErrorCauses */
+static int hf_lppe_cause_06;                      /* T_cause_06 */
+static int hf_lppe_eNodeBMandatoryDataUnavailable;  /* NULL */
+static int hf_lppe_eNodeBLocationsUnavailable;    /* NULL */
+static int hf_lppe_eNodeBcellTransmitPowerUnavailable;  /* NULL */
+static int hf_lppe_eNodeBcellAntennaPortConfigUnavailable;  /* NULL */
+static int hf_lppe_eNodeBcallAntennaGainUnavailable;  /* NULL */
+static int hf_lppe_eNodeBcellBeamWidthUnavailable;  /* NULL */
+static int hf_lppe_eNodeBcellTransmitDirectionUnavailable;  /* NULL */
+static int hf_lppe_eNodeBcellFrequencyAccuracyUnavailable;  /* NULL */
+static int hf_lppe_eNodeBnonservingADUnavailable;  /* NULL */
+static int hf_lppe_heNBMandatoryDataUnavailable;  /* NULL */
+static int hf_lppe_heNBLocationUnavailable;       /* NULL */
+static int hf_lppe_heNBLocationReliabilityUnavailable;  /* NULL */
+static int hf_lppe_heNBcellTransmitPowerUnavailable;  /* NULL */
+static int hf_lppe_heNBcellAntennaPortConfigUnavailable;  /* NULL */
+static int hf_lppe_heNBcellFrequencyAccuracyUnavailable;  /* NULL */
+static int hf_lppe_heNBCoverageAreaUnavailable;   /* NULL */
+static int hf_lppe_heNBnonservingADUnavailable;   /* NULL */
+static int hf_lppe_cause_07;                      /* T_cause_07 */
+static int hf_lppe_rsrpMeasurementNotPossible;    /* NULL */
+static int hf_lppe_rsrqMeasurementNotPossible;    /* NULL */
+static int hf_lppe_ueRxTxMeasurementNotPossible;  /* NULL */
+static int hf_lppe_non_servingMeasurementsNotAvailable;  /* NULL */
+static int hf_lppe_historicMeasurementsNotAvailable;  /* NULL */
+static int hf_lppe_ecid_gsm_NetworkData;          /* SEQUENCE_SIZE_1_maxGSMNetworks_OF_OMA_LPPe_ECID_GSM_NetworkData */
+static int hf_lppe_ecid_gsm_NetworkData_item;     /* OMA_LPPe_ECID_GSM_NetworkData */
+static int hf_lppe_ecid_gsm_Error;                /* OMA_LPPe_ECID_GSM_Error */
+static int hf_lppe_plmn_Identity_01;              /* T_plmn_Identity_01 */
+static int hf_lppe_mcc_01;                        /* T_mcc_01 */
+static int hf_lppe_mnc_01;                        /* T_mnc_01 */
+static int hf_lppe_base_station_list;             /* SEQUENCE_SIZE_1_maxGSMBaseStations_OF_OMA_LPPe_ECID_GSM_BaseStationData */
+static int hf_lppe_base_station_list_item;        /* OMA_LPPe_ECID_GSM_BaseStationData */
+static int hf_lppe_ecid_gsm_CellData;             /* SEQUENCE_SIZE_1_maxGSMCells_OF_OMA_LPPe_ECID_GSM_CellData */
+static int hf_lppe_ecid_gsm_CellData_item;        /* OMA_LPPe_ECID_GSM_CellData */
+static int hf_lppe_cellNonUniqueIDGERAN;          /* OMA_LPPe_CellNonUniqueIDGERAN */
+static int hf_lppe_cellLocalIDGERAN;              /* OMA_LPPe_CellLocalIdGERAN */
+static int hf_lppe_transmit_power;                /* INTEGER_M127_128 */
+static int hf_lppe_requestedAD;                   /* T_requestedAD */
+static int hf_lppe_ecid_GSM_CombinedLocationInformation;  /* SEQUENCE_SIZE_1_maxGSMECIDSize_OF_OMA_LPPe_ECID_GSM_LocationInformationList */
+static int hf_lppe_ecid_GSM_CombinedLocationInformation_item;  /* OMA_LPPe_ECID_GSM_LocationInformationList */
+static int hf_lppe_ecid_GSM_Error;                /* OMA_LPPe_ECID_GSM_Error */
+static int hf_lppe_ecid_GSM_LocationInformation;  /* OMA_LPPe_ECID_GSM_LocationInformation */
+static int hf_lppe_cellGlobalIdGERAN;             /* CellGlobalIdGERAN */
+static int hf_lppe_rxLevel;                       /* INTEGER_0_63 */
+static int hf_lppe_tA;                            /* INTEGER_0_255 */
+static int hf_lppe_nMR_GERAN;                     /* OMA_LPPe_NMR_GERAN */
+static int hf_lppe_OMA_LPPe_NMR_GERAN_item;       /* OMA_LPPe_NMR_GERAN_item */
+static int hf_lppe_requestedMeasurements_01;      /* T_requestedMeasurements_01 */
+static int hf_lppe_ecid_gsm_MeasSupported;        /* T_ecid_gsm_MeasSupported */
+static int hf_lppe_ecid_gsm_ADSupported;          /* T_ecid_gsm_ADSupported */
+static int hf_lppe_locationServerErrorCauses_04;  /* OMA_LPPe_ECID_GSM_LocationServerErrorCauses */
+static int hf_lppe_targetDeviceErrorCauses_04;    /* OMA_LPPe_ECID_GSM_TargetDeviceErrorCauses */
+static int hf_lppe_cause_08;                      /* T_cause_08 */
+static int hf_lppe_mandatoryDataUnavailable;      /* NULL */
+static int hf_lppe_bsLocationsUnavailable;        /* NULL */
+static int hf_lppe_cellTransmitPowerUnavailable;  /* NULL */
+static int hf_lppe_callAntennaGainUnavailable;    /* NULL */
+static int hf_lppe_cellBeamWidthUnavailable;      /* NULL */
+static int hf_lppe_cellTransmitDirectionUnavailable;  /* NULL */
+static int hf_lppe_cellFrequencyAccuracyUnavailable;  /* NULL */
+static int hf_lppe_nonservingADUnavailable;       /* NULL */
+static int hf_lppe_cause_09;                      /* T_cause_09 */
+static int hf_lppe_rxLevelMeasurementNotPossible;  /* NULL */
+static int hf_lppe_taMeasurementNotPossible;      /* NULL */
+static int hf_lppe_nMRMeasurementNotPossible;     /* NULL */
+static int hf_lppe_ecid_UTRA_NetworkData;         /* SEQUENCE_SIZE_1_maxUTRANetworks_OF_OMA_LPPe_ECID_UTRA_NetworkData */
+static int hf_lppe_ecid_UTRA_NetworkData_item;    /* OMA_LPPe_ECID_UTRA_NetworkData */
+static int hf_lppe_ecid_UTRA_Error;               /* OMA_LPPe_ECID_UTRA_Error */
+static int hf_lppe_plmn_Identity_02;              /* T_plmn_Identity_02 */
+static int hf_lppe_mcc_02;                        /* T_mcc_02 */
+static int hf_lppe_mnc_02;                        /* T_mnc_02 */
+static int hf_lppe_ecid_utra_nodeB_list;          /* SEQUENCE_SIZE_1_maxUTRAnodeBs_OF_OMA_LPPe_ECID_UTRA_NodeBData */
+static int hf_lppe_ecid_utra_nodeB_list_item;     /* OMA_LPPe_ECID_UTRA_NodeBData */
+static int hf_lppe_ecid_utra_HNB_list;            /* SEQUENCE_SIZE_1_maxUTRAHNBs_OF_OMA_LPPe_ECID_UTRA_HNBData */
+static int hf_lppe_ecid_utra_HNB_list_item;       /* OMA_LPPe_ECID_UTRA_HNBData */
+static int hf_lppe_ecid_utra_nodeB_CellData;      /* SEQUENCE_SIZE_1_maxUTRAMacroCells_OF_OMA_LPPe_ECID_UTRA_CellData */
+static int hf_lppe_ecid_utra_nodeB_CellData_item;  /* OMA_LPPe_ECID_UTRA_CellData */
+static int hf_lppe_ecid_utra_HNB_CellData;        /* OMA_LPPe_ECID_UTRA_CellData */
+static int hf_lppe_cellIdentity_02;               /* BIT_STRING_SIZE_32 */
+static int hf_lppe_modeSpecificInfo_04;           /* T_modeSpecificInfo_04 */
+static int hf_lppe_fdd_05;                        /* T_fdd_05 */
+static int hf_lppe_primaryCPICH_Scrambling_Code;  /* OMA_LPPe_OTDOA_UTRA_PrimaryScramblingCode */
+static int hf_lppe_primaryCPICH_Tx_Power;         /* INTEGER_M127_128 */
+static int hf_lppe_uarfcn_dl;                     /* ARFCN_ValueUTRA */
+static int hf_lppe_tdd_05;                        /* T_tdd_05 */
+static int hf_lppe_primaryCCPCH_Tx_Power;         /* INTEGER_M127_128 */
+static int hf_lppe_uarfcn_nt;                     /* ARFCN_ValueUTRA */
+static int hf_lppe_nBrequestedAD;                 /* T_nBrequestedAD */
+static int hf_lppe_hNBrequestedAD;                /* T_hNBrequestedAD */
+static int hf_lppe_ecid_UTRA_CombinedLocationInformation;  /* SEQUENCE_SIZE_1_maxECIDUTRASize_OF_OMA_LPPe_ECID_UTRA_LocationInformationList */
+static int hf_lppe_ecid_UTRA_CombinedLocationInformation_item;  /* OMA_LPPe_ECID_UTRA_LocationInformationList */
+static int hf_lppe_ecid_Error;                    /* OMA_LPPe_ECID_UTRA_Error */
+static int hf_lppe_ecid_utra_LocationInformation;  /* OMA_LPPe_ECID_UTRA_LocationInformation */
+static int hf_lppe_cellGlobalIdUTRA;              /* CellGlobalIdEUTRA_AndUTRA */
+static int hf_lppe_measuredResultsList;           /* OMA_LPPe_ECID_UTRA_MeasuredResultsList */
+static int hf_lppe_utratimingAdvance;             /* OMA_LPPe_ECID_UTRA_UTRATimingAdvance */
+static int hf_lppe_tA_01;                         /* INTEGER_0_8191 */
+static int hf_lppe_tAResolution;                  /* OMA_LPPe_ECID_UTRA_TAResolution */
+static int hf_lppe_chipRate;                      /* OMA_LPPe_ECID_UTRA_ChipRate */
+static int hf_lppe_modeSpecificInfo_05;           /* OMA_LPPe_UTRA_ModeSpecificInfo */
+static int hf_lppe_fdd_06;                        /* OMA_LPPe_UTRA_FrequencyInfoFDD */
+static int hf_lppe_tdd_06;                        /* OMA_LPPe_UTRA_FrequencyInfoTDD */
+static int hf_lppe_uarfcn_UL;                     /* ARFCN_ValueUTRA */
+static int hf_lppe_uarfcn_DL;                     /* ARFCN_ValueUTRA */
+static int hf_lppe_uarfcn_Nt;                     /* ARFCN_ValueUTRA */
+static int hf_lppe_OMA_LPPe_ECID_UTRA_MeasuredResultsList_item;  /* OMA_LPPe_ECID_UTRA_MeasuredResults */
+static int hf_lppe_utra_CarrierRSSI;              /* OMA_LPPe_ECID_UTRA_CarrierRSSI */
+static int hf_lppe_cellMeasuredResultsList;       /* OMA_LPPe_ECID_UTRA_CellMeasuredResultsList */
+static int hf_lppe_OMA_LPPe_ECID_UTRA_CellMeasuredResultsList_item;  /* OMA_LPPe_ECID_UTRA_CellMeasuredResults */
+static int hf_lppe_modeSpecificInfo_06;           /* T_modeSpecificInfo_05 */
+static int hf_lppe_fdd_07;                        /* T_fdd_06 */
+static int hf_lppe_primaryCPICH_Info;             /* OMA_LPPe_OTDOA_UTRA_PrimaryScramblingCode */
+static int hf_lppe_cpich_Ec_N0;                   /* OMA_LPPe_ECID_UTRA_CPICH_Ec_N0 */
+static int hf_lppe_cpich_RSCP;                    /* OMA_LPPe_ECID_UTRA_CPICH_RSCP */
+static int hf_lppe_pathloss;                      /* OMA_LPPe_ECID_UTRA_Pathloss */
+static int hf_lppe_tdd_07;                        /* T_tdd_06 */
+static int hf_lppe_primaryCCPCH_RSCP;             /* OMA_LPPe_ECID_UTRA_PrimaryCCPCH_RSCP */
+static int hf_lppe_requestedMeasurements_02;      /* T_requestedMeasurements_02 */
+static int hf_lppe_ecid_utra_MeasSupported;       /* T_ecid_utra_MeasSupported */
+static int hf_lppe_ecid_utra_nodeB_ADSupported;   /* T_ecid_utra_nodeB_ADSupported */
+static int hf_lppe_ecid_utra_HNB_ADSupported;     /* T_ecid_utra_HNB_ADSupported */
+static int hf_lppe_locationServerErrorCauses_05;  /* OMA_LPPe_ECID_UTRA_LocationServerErrorCauses */
+static int hf_lppe_targetDeviceErrorCauses_05;    /* OMA_LPPe_ECID_UTRA_TargetDeviceErrorCauses */
+static int hf_lppe_cause_10;                      /* T_cause_10 */
+static int hf_lppe_nodeBMandatoryDataUnavailable;  /* NULL */
+static int hf_lppe_nodeBLocationUnavailable;      /* NULL */
+static int hf_lppe_nodeBcellTransmitPowerUnavailable;  /* NULL */
+static int hf_lppe_nodeBcallAntennaGainUnavailable;  /* NULL */
+static int hf_lppe_nodeBcellBeamWidthUnavailable;  /* NULL */
+static int hf_lppe_nodeBcellTransmitDirectionUnavailable;  /* NULL */
+static int hf_lppe_nodeBcellFrequencyAccuracyUnavailable;  /* NULL */
+static int hf_lppe_nodeBnonservingADUnavailable;  /* NULL */
+static int hf_lppe_hNBMandatoryDataUnavailable;   /* NULL */
+static int hf_lppe_hNBLocationUnavailable;        /* NULL */
+static int hf_lppe_hNBLocationReliabilityUnavailable;  /* NULL */
+static int hf_lppe_hNBcellTransmitPowerUnavailable;  /* NULL */
+static int hf_lppe_hNBcellFrequencyAccuracyUnavailable;  /* NULL */
+static int hf_lppe_hNBCoverageAreaUnavailable;    /* NULL */
+static int hf_lppe_hNBnonservingADUnavailable;    /* NULL */
+static int hf_lppe_cause_11;                      /* T_cause_11 */
+static int hf_lppe_mRLMeasurementsNotPossible;    /* NULL */
+static int hf_lppe_tdd_timingAdvanceMeasurementNotPossible;  /* NULL */
+static int hf_lppe_mRL_utra_CarrierRSSIMeasurementNotPossible;  /* NULL */
+static int hf_lppe_mRL_FDD_cpich_Ec_N0MeasurementNotPossible;  /* NULL */
+static int hf_lppe_mRL_FDD_cpich_RSCPMeasurementNotPossible;  /* NULL */
+static int hf_lppe_mRL_FDD_pathlossMeasurementNotPossible;  /* NULL */
+static int hf_lppe_mRL_TDD_primaryCCPCH_RSCPMeasurementNotPossible;  /* NULL */
+static int hf_lppe_mRL_TDD_pathlossMeasurementNotPossible;  /* NULL */
+static int hf_lppe_wlan_DataSet;                  /* SEQUENCE_SIZE_1_maxWLANDataSets_OF_OMA_LPPe_WLAN_DataSet */
+static int hf_lppe_wlan_DataSet_item;             /* OMA_LPPe_WLAN_DataSet */
+static int hf_lppe_wlan_AP_Error;                 /* OMA_LPPe_WLAN_AP_Error */
+static int hf_lppe_plmn_Identity_03;              /* T_plmn_Identity_03 */
+static int hf_lppe_mcc_03;                        /* T_mcc_03 */
+static int hf_lppe_mnc_03;                        /* T_mnc_03 */
+static int hf_lppe_supported_channels_11a;        /* Supported_Channels_11a */
+static int hf_lppe_supported_channels_11bg;       /* Supported_Channels_11bg */
+static int hf_lppe_wlan_ap_list;                  /* SEQUENCE_SIZE_1_maxWLANAPs_OF_OMA_LPPe_WLAN_AP_Data */
+static int hf_lppe_wlan_ap_list_item;             /* OMA_LPPe_WLAN_AP_Data */
+static int hf_lppe_ch34;                          /* BOOLEAN */
+static int hf_lppe_ch36;                          /* BOOLEAN */
+static int hf_lppe_ch38;                          /* BOOLEAN */
+static int hf_lppe_ch40;                          /* BOOLEAN */
+static int hf_lppe_ch42;                          /* BOOLEAN */
+static int hf_lppe_ch44;                          /* BOOLEAN */
+static int hf_lppe_ch46;                          /* BOOLEAN */
+static int hf_lppe_ch48;                          /* BOOLEAN */
+static int hf_lppe_ch52;                          /* BOOLEAN */
+static int hf_lppe_ch56;                          /* BOOLEAN */
+static int hf_lppe_ch60;                          /* BOOLEAN */
+static int hf_lppe_ch64;                          /* BOOLEAN */
+static int hf_lppe_ch149;                         /* BOOLEAN */
+static int hf_lppe_ch153;                         /* BOOLEAN */
+static int hf_lppe_ch157;                         /* BOOLEAN */
+static int hf_lppe_ch161;                         /* BOOLEAN */
+static int hf_lppe_ch1;                           /* BOOLEAN */
+static int hf_lppe_ch2;                           /* BOOLEAN */
+static int hf_lppe_ch3;                           /* BOOLEAN */
+static int hf_lppe_ch4;                           /* BOOLEAN */
+static int hf_lppe_ch5;                           /* BOOLEAN */
+static int hf_lppe_ch6;                           /* BOOLEAN */
+static int hf_lppe_ch7;                           /* BOOLEAN */
+static int hf_lppe_ch8;                           /* BOOLEAN */
+static int hf_lppe_ch9;                           /* BOOLEAN */
+static int hf_lppe_ch10;                          /* BOOLEAN */
+static int hf_lppe_ch11;                          /* BOOLEAN */
+static int hf_lppe_ch12;                          /* BOOLEAN */
+static int hf_lppe_ch13;                          /* BOOLEAN */
+static int hf_lppe_ch14;                          /* BOOLEAN */
+static int hf_lppe_wlan_ap_id;                    /* OMA_LPPe_WLAN_AP_ID */
+static int hf_lppe_wlan_ap_Type_Data;             /* SEQUENCE_SIZE_1_maxWLANTypes_OF_OMA_LPPe_WLAN_AP_Type_Data */
+static int hf_lppe_wlan_ap_Type_Data_item;        /* OMA_LPPe_WLAN_AP_Type_Data */
+static int hf_lppe_wlan_AP_Type;                  /* OMA_LPPe_WLAN_AP_Type */
+static int hf_lppe_requestedAD_01;                /* T_requestedAD_01 */
+static int hf_lppe_requestedAPTypes;              /* OMA_LPPe_WLAN_AP_Type_List */
+static int hf_lppe_wlan_AP_CombinedLocationInformation;  /* SEQUENCE_SIZE_1_maxWLANAPSize_OF_OMA_LPPe_WLAN_AP_LocationInformationList */
+static int hf_lppe_wlan_AP_CombinedLocationInformation_item;  /* OMA_LPPe_WLAN_AP_LocationInformationList */
+static int hf_lppe_wlan_AP_LocationInformation;   /* OMA_LPPe_WLAN_AP_LocationInformation */
+static int hf_lppe_apMACAddress;                  /* OMA_LPPe_WLAN_AP_ID */
+static int hf_lppe_apSSID;                        /* OCTET_STRING_SIZE_1_32 */
+static int hf_lppe_apSignaltoNoise;               /* INTEGER_M127_128 */
+static int hf_lppe_apDeviceType;                  /* OMA_LPPe_WLAN_AP_Type */
+static int hf_lppe_apPHYtype;                     /* OMA_LPPe_WLAN_AP_PHY_Type */
+static int hf_lppe_apSignalStrength;              /* INTEGER_M127_128 */
+static int hf_lppe_apChannelFrequency;            /* INTEGER_0_256 */
+static int hf_lppe_apRoundTripDelay;              /* OMA_LPPe_WLAN_RTD */
+static int hf_lppe_ueTransmitPower;               /* INTEGER_M127_128 */
+static int hf_lppe_ueAntennaGain;                 /* INTEGER_M127_128 */
+static int hf_lppe_apReportedLocation;            /* OMA_LPPe_WLAN_ReportedLocation */
+static int hf_lppe_apTransmitPower;               /* INTEGER_M127_128 */
+static int hf_lppe_apAntennaGain;                 /* INTEGER_M127_128 */
+static int hf_lppe_ueSignaltoNoise;               /* INTEGER_M127_128 */
+static int hf_lppe_ueSignalStrength;              /* INTEGER_M127_128 */
+static int hf_lppe_apSignalStrengthDelta;         /* INTEGER_0_1 */
+static int hf_lppe_ueSignalStrengthDelta;         /* INTEGER_0_1 */
+static int hf_lppe_apSignaltoNoiseDelta;          /* INTEGER_0_1 */
+static int hf_lppe_ueSignaltoNoiseDelta;          /* INTEGER_0_1 */
+static int hf_lppe_operatingClass;                /* INTEGER_0_255 */
+static int hf_lppe_ueMacAddress;                  /* BIT_STRING_SIZE_48 */
+static int hf_lppe_rTDValue;                      /* INTEGER_0_16777215 */
+static int hf_lppe_rTDUnits;                      /* OMA_LPPe_WLAN_RTDUnits */
+static int hf_lppe_rTDAccuracy;                   /* INTEGER_0_255 */
+static int hf_lppe_locationDataLCI;               /* OMA_LPPe_WLAN_LocationDataLCI */
+static int hf_lppe_latitudeResolution;            /* BIT_STRING_SIZE_6 */
+static int hf_lppe_oma_LPPe_WLAN_LocationDataLCI_latitude;  /* BIT_STRING_SIZE_34 */
+static int hf_lppe_longitudeResolution;           /* BIT_STRING_SIZE_6 */
+static int hf_lppe_oma_LPPe_WLAN_LocationDataLCI_longitude;  /* BIT_STRING_SIZE_34 */
+static int hf_lppe_altitudeType;                  /* BIT_STRING_SIZE_4 */
+static int hf_lppe_altitudeResolution;            /* BIT_STRING_SIZE_6 */
+static int hf_lppe_oma_LPPe_WLAN_LocationDataLCI_altitude;  /* BIT_STRING_SIZE_30 */
+static int hf_lppe_datum;                         /* BIT_STRING_SIZE_8 */
+static int hf_lppe_requestedMeasurements_03;      /* T_requestedMeasurements_03 */
+static int hf_lppe_additionalRequestedMeasurements;  /* T_additionalRequestedMeasurements */
+static int hf_lppe_wlan_ecid_MeasSupported;       /* T_wlan_ecid_MeasSupported */
+static int hf_lppe_wlan_types_Supported;          /* OMA_LPPe_WLAN_AP_Type_List */
+static int hf_lppe_ap_Capability;                 /* OMA_LPPe_WLAN_AP_Capability */
+static int hf_lppe_wlan_ap_ADSupported;           /* T_wlan_ap_ADSupported */
+static int hf_lppe_additional_wlan_ecid_MeasSupported;  /* T_additional_wlan_ecid_MeasSupported */
+static int hf_lppe_apTypes;                       /* OMA_LPPe_WLAN_AP_Type_List */
+static int hf_lppe_locationServerErrorCauses_06;  /* OMA_LPPe_WLAN_AP_LocationServerErrorCauses */
+static int hf_lppe_targetDeviceErrorCauses_06;    /* OMA_LPPe_WLAN_AP_TargetDeviceErrorCauses */
+static int hf_lppe_cause_12;                      /* T_cause_12 */
+static int hf_lppe_apMandatoryDataUnavailable;    /* NULL */
+static int hf_lppe_apLocationsUnavailable;        /* NULL */
+static int hf_lppe_apLocationReliabilityUnavailable;  /* NULL */
+static int hf_lppe_apTransmitPowerUnavailable;    /* NULL */
+static int hf_lppe_apAntennaGainUnavailable;      /* NULL */
+static int hf_lppe_apCoverageAreaUnavailable;     /* NULL */
+static int hf_lppe_apTPNotAvailable;              /* NULL */
+static int hf_lppe_apAGNotAvailable;              /* NULL */
+static int hf_lppe_ueSNNotAvailable;              /* NULL */
+static int hf_lppe_ueRSSINotAvailable;            /* NULL */
+static int hf_lppe_ocNotAvailable;                /* NULL */
+static int hf_lppe_cause_13;                      /* T_cause_13 */
+static int hf_lppe_apSSIDnotAvailable;            /* NULL */
+static int hf_lppe_apSNMeasurementNotPossible;    /* NULL */
+static int hf_lppe_apDevTypeNotAvailable;         /* NULL */
+static int hf_lppe_apPhyTypeNotAvailable;         /* NULL */
+static int hf_lppe_apRSSIMeasurementNotPossible;  /* NULL */
+static int hf_lppe_apChanFreqNotAvailable;        /* NULL */
+static int hf_lppe_apRTDMeasurementNotPossible;   /* NULL */
+static int hf_lppe_ueTPNotAvailable;              /* NULL */
+static int hf_lppe_ueAGNotAvailable;              /* NULL */
+static int hf_lppe_apRecLocNotAvailable;          /* NULL */
+static int hf_lppe_ueMACAddressNotAvailable;      /* NULL */
+static int hf_lppe_ecid_wimax_CombinedLocationInformation;  /* SEQUENCE_SIZE_1_maxWiMaxECIDSize_OF_OMA_LPPe_ECID_WiMax_LocationInformationList */
+static int hf_lppe_ecid_wimax_CombinedLocationInformation_item;  /* OMA_LPPe_ECID_WiMax_LocationInformationList */
+static int hf_lppe_ecid_wimax_Error;              /* OMA_LPPe_ECID_WiMax_Error */
+static int hf_lppe_ecid_wimax_LocationInformation;  /* OMA_LPPe_ECID_WiMax_LocationInformation */
+static int hf_lppe_wimaxBsID;                     /* OMA_LPPe_ECID_WiMax_WimaxBsID */
+static int hf_lppe_wimaxRTD;                      /* OMA_LPPe_ECID_WiMax_WimaxRTD */
+static int hf_lppe_wimaxNMRList;                  /* OMA_LPPe_ECID_WiMax_WimaxNMRList */
+static int hf_lppe_bsID_MSB;                      /* BIT_STRING_SIZE_24 */
+static int hf_lppe_bsID_LSB;                      /* BIT_STRING_SIZE_24 */
+static int hf_lppe_rTD;                           /* INTEGER_0_65535 */
+static int hf_lppe_rTDstd;                        /* INTEGER_0_1023 */
+static int hf_lppe_OMA_LPPe_ECID_WiMax_WimaxNMRList_item;  /* OMA_LPPe_ECID_WiMax_WimaxNMR */
+static int hf_lppe_relDelay;                      /* INTEGER_M32768_32767 */
+static int hf_lppe_relDelaystd;                   /* INTEGER_0_1023 */
+static int hf_lppe_rSSI;                          /* INTEGER_0_255 */
+static int hf_lppe_rSSIstd;                       /* INTEGER_0_63 */
+static int hf_lppe_bSTxPower;                     /* INTEGER_0_255 */
+static int hf_lppe_cINR;                          /* INTEGER_0_255 */
+static int hf_lppe_cINRstd;                       /* INTEGER_0_63 */
+static int hf_lppe_bSLocation;                    /* OMA_LPPe_WLAN_ReportedLocation */
+static int hf_lppe_requestedMeasurements_04;      /* T_requestedMeasurements_04 */
+static int hf_lppe_ecid_wimax_MeasSupported;      /* T_ecid_wimax_MeasSupported */
+static int hf_lppe_locationServerErrorCauses_07;  /* OMA_LPPe_ECID_WiMax_LocationServerErrorCauses */
+static int hf_lppe_targetDeviceErrorCauses_07;    /* OMA_LPPe_ECID_WiMax_TargetDeviceErrorCauses */
+static int hf_lppe_cause_14;                      /* T_cause_14 */
+static int hf_lppe_cause_15;                      /* T_cause_15 */
+static int hf_lppe_rTDMeasurementNotPossible;     /* NULL */
+static int hf_lppe_rTDstdMeasurementNotPossible;  /* NULL */
+static int hf_lppe_nMRrelDelayMeasurementNotPossible;  /* NULL */
+static int hf_lppe_nMRrelDelaystdMeasurementNotPossible;  /* NULL */
+static int hf_lppe_nMRrSSIMeasurementNotPossible;  /* NULL */
+static int hf_lppe_nMRrSSIstdMeasurementNotPossible;  /* NULL */
+static int hf_lppe_nMRbSTxPowerMeasurementNotPossible;  /* NULL */
+static int hf_lppe_nMRcINRMeasurementNotPossible;  /* NULL */
+static int hf_lppe_nMRcINRstdMeasurementNotPossible;  /* NULL */
+static int hf_lppe_nMRbSLocationNotAvailable;     /* NULL */
+static int hf_lppe_atmosphericPressureAD;         /* OMA_LPPe_AtmosphericPressureAD */
+static int hf_lppe_referencePressure;             /* INTEGER_M20000_10000 */
+static int hf_lppe_period;                        /* T_period */
+static int hf_lppe_pressureValidityPeriod;        /* OMA_LPPe_ValidityPeriod */
+static int hf_lppe_referencePressureRate;         /* INTEGER_M128_127 */
+static int hf_lppe_area_01;                       /* T_area */
+static int hf_lppe_pressureValidityArea;          /* OMA_LPPe_PressureValidityArea */
+static int hf_lppe_centerPoint;                   /* Ellipsoid_Point */
+static int hf_lppe_validityAreaWidth;             /* INTEGER_1_128 */
+static int hf_lppe_validityAreaHeight;            /* INTEGER_1_128 */
+static int hf_lppe_pressureSensorAD;              /* OMA_LPPe_PressureSensorAD */
+static int hf_lppe_motionStateList;               /* OMA_LPPe_Sensor_MotionStateList */
+static int hf_lppe_sensorError;                   /* OMA_LPPe_Sensor_Error */
+static int hf_lppe_atmosphericPressure;           /* OMA_LPPe_AtmosphericPressure */
+static int hf_lppe_OMA_LPPe_Sensor_MotionStateList_item;  /* OMA_LPPe_Sensor_MotionStateElement */
+static int hf_lppe_primaryMotionState;            /* T_primaryMotionState */
+static int hf_lppe_secondaryMotionState;          /* T_secondaryMotionState */
+static int hf_lppe_pressureMeasurement;           /* OMA_LPPe_PressureMeasurement */
+static int hf_lppe_pressureStats;                 /* PressureStats */
+static int hf_lppe_calibrationPoints;             /* CalibrationPoints */
+static int hf_lppe_sensorMeanPressure;            /* INTEGER_30000_115000 */
+static int hf_lppe_sensorStddevPressure;          /* INTEGER_0_2000 */
+static int hf_lppe_duration_04;                   /* INTEGER_5_40 */
+static int hf_lppe_CalibrationPoints_item;        /* CalibrationPoints_item */
+static int hf_lppe_pressure_01;                   /* OMA_LPPe_PressureMeasurement */
+static int hf_lppe_time;                          /* UTCTime */
+static int hf_lppe_location;                      /* EllipsoidPointWithAltitudeAndUncertaintyEllipsoid */
+static int hf_lppe_motionState;                   /* OMA_LPPe_Sensor_MotionStateList */
+static int hf_lppe_velocity;                      /* Velocity */
+static int hf_lppe_sensorMeasurement;             /* INTEGER_30000_115000 */
+static int hf_lppe_adjustment;                    /* INTEGER_M5000_5000 */
+static int hf_lppe_uncertainty_01;                /* T_uncertainty */
+static int hf_lppe_range;                         /* INTEGER_0_1000 */
+static int hf_lppe_confidence_01;                 /* INTEGER_1_100 */
+static int hf_lppe_temperature_01;                /* INTEGER_M100_150 */
+static int hf_lppe_motionStateReq;                /* OMA_LPPe_Sensor_MotionStateRequest */
+static int hf_lppe_atmosphericPressureReq;        /* OMA_LPPe_AtmosphericPressureRequest */
+static int hf_lppe_secondaryMotionStateRequest;   /* NULL */
+static int hf_lppe_motionStateSupport;            /* NULL */
+static int hf_lppe_secondarySupport;              /* NULL */
+static int hf_lppe_atmosphericPressureADSupport;  /* NULL */
+static int hf_lppe_atmosphericPressureSupport;    /* NULL */
+static int hf_lppe_targetError;                   /* OMA_LPPe_Sensor_TargetError */
+static int hf_lppe_motionStateError;              /* T_motionStateError */
+static int hf_lppe_secondaryMotionStateError;     /* T_secondaryMotionStateError */
+static int hf_lppe_atmosphericPressureError;      /* T_atmosphericPressureError */
+static int hf_lppe_srnGroup;                      /* T_srnGroup */
+static int hf_lppe_srnGroupList;                  /* OMA_LPPe_SRN_SRNgroupList */
+static int hf_lppe_srnGroupUpdateResponse;        /* OMA_LPPe_SRN_SRNgroupUpdateResponse */
+static int hf_lppe_antennaPattern;                /* OMA_LPPe_SRN_AntennaPattern */
+static int hf_lppe_srnError;                      /* OMA_LPPe_SRN_Error */
+static int hf_lppe_incompleteFlag;                /* BOOLEAN */
+static int hf_lppe_defaultReferencePoint;         /* OMA_LPPe_ReferencePoint */
+static int hf_lppe_groupList;                     /* SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_SRNgroup */
+static int hf_lppe_groupList_item;                /* OMA_LPPe_SRN_SRNgroup */
+static int hf_lppe_srnGroupID;                    /* OMA_LPPe_SRN_SRNgroupUniqueID */
+static int hf_lppe_defaultSRNtype;                /* OMA_LPPe_SRN_SRNtype */
+static int hf_lppe_referencePoint_01;             /* OMA_LPPe_ReferencePoint */
+static int hf_lppe_globalOrientation;             /* NULL */
+static int hf_lppe_srnsInGroupList;               /* SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNinfo */
+static int hf_lppe_srnsInGroupList_item;          /* OMA_LPPe_SRN_SRNinfo */
+static int hf_lppe_srnID;                         /* OMA_LPPe_SRN_SRNid */
+static int hf_lppe_srnType;                       /* OMA_LPPe_SRN_SRNtype */
+static int hf_lppe_relativePosition;              /* OMA_LPPe_RelativeLocation */
+static int hf_lppe_orientation;                   /* OMA_LPPe_Orientation */
+static int hf_lppe_OMA_LPPe_SRN_SRNgroupUpdateResponse_item;  /* OMA_LPPe_SRN_SRNgroupUpdateResponseElement */
+static int hf_lppe_targetDataValidity;            /* T_targetDataValidity */
+static int hf_lppe_updatedSRNgroup;               /* OMA_LPPe_SRN_SRNgroup */
+static int hf_lppe_OMA_LPPe_SRN_AntennaPattern_item;  /* OMA_LPPe_SRN_AntennaPatternElement */
+static int hf_lppe_identification;                /* T_identification */
+static int hf_lppe_vendorOrOperator;              /* OMA_LPPe_VendorOrOperatorID */
+static int hf_lppe_antennaPatternID;              /* INTEGER_0_65535 */
+static int hf_lppe_antennaData;                   /* T_antennaData */
+static int hf_lppe_antennaPattern_01;             /* OMA_LPPe_SRN_AntennaPatternForChannels */
+static int hf_lppe_antennaContainer;              /* OCTET_STRING */
+static int hf_lppe_evenGrid;                      /* T_evenGrid */
+static int hf_lppe_inAzimuth;                     /* INTEGER_1_200 */
+static int hf_lppe_inElevation;                   /* INTEGER_1_150 */
+static int hf_lppe_patternList;                   /* SEQUENCE_SIZE_1_maxChannels_OF_OMA_LPPe_SRN_ChannelResponse */
+static int hf_lppe_patternList_item;              /* OMA_LPPe_SRN_ChannelResponse */
+static int hf_lppe_channelNumber;                 /* INTEGER_1_maxChannels */
+static int hf_lppe_responseInElevation;           /* SEQUENCE_SIZE_7_901_OF_OMA_LPPe_SRN_ResponseInElevation */
+static int hf_lppe_responseInElevation_item;      /* OMA_LPPe_SRN_ResponseInElevation */
+static int hf_lppe_elevation_01;                  /* INTEGER_0_900 */
+static int hf_lppe_responseInAzimuth;             /* SEQUENCE_SIZE_18_3601_OF_OMA_LPPe_SRN_ResponseInAzimuth */
+static int hf_lppe_responseInAzimuth_item;        /* OMA_LPPe_SRN_ResponseInAzimuth */
+static int hf_lppe_azimuth_01;                    /* INTEGER_0_3599 */
+static int hf_lppe_response;                      /* OMA_LPPe_ComplexNumber */
+static int hf_lppe_amplitude;                     /* INTEGER_0_1000 */
+static int hf_lppe_phase;                         /* INTEGER_M1800_1799 */
+static int hf_lppe_srnGroup_01;                   /* T_srnGroup_01 */
+static int hf_lppe_srnGroupRequest;               /* OMA_LPPe_SRN_SRNgroupRequest */
+static int hf_lppe_srnGroupUpdateRequest;         /* OMA_LPPe_SRN_SRNgroupUpdateRequest */
+static int hf_lppe_antennaPatternRequest;         /* OMA_LPPe_SRN_AntennaPatternRequest */
+static int hf_lppe_doNotProvideList;              /* OMA_LPPe_SRN_SRNProvideList */
+static int hf_lppe_doProvideList;                 /* OMA_LPPe_SRN_SRNProvideList */
+static int hf_lppe_groupList_01;                  /* SEQUENCE_SIZE_1_256_OF_OMA_LPPe_SRN_SRNgroupUniqueID */
+static int hf_lppe_groupList_item_01;             /* OMA_LPPe_SRN_SRNgroupUniqueID */
+static int hf_lppe_categoryList;                  /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_Category */
+static int hf_lppe_categoryList_item;             /* OMA_LPPe_SRN_Category */
+static int hf_lppe_OMA_LPPe_SRN_SRNgroupUpdateRequest_item;  /* OMA_LPPe_SRN_SRNgroupUpdateRequestElement */
+static int hf_lppe_provideIndicationOnly;         /* NULL */
+static int hf_lppe_inTheGroup;                    /* SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNid */
+static int hf_lppe_inTheGroup_item;               /* OMA_LPPe_SRN_SRNid */
+static int hf_lppe_OMA_LPPe_SRN_AntennaPatternRequest_item;  /* OMA_LPPe_SRN_AntennaPatternRequestElement */
+static int hf_lppe_antennaPatternID_01;           /* T_antennaPatternID */
+static int hf_lppe_srnMeasurementList;            /* SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_MeasurementElement */
+static int hf_lppe_srnMeasurementList_item;       /* OMA_LPPe_SRN_MeasurementElement */
+static int hf_lppe_srnCategory;                   /* OMA_LPPe_SRN_Category */
+static int hf_lppe_measurementList;               /* SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_srnMeasurementElement */
+static int hf_lppe_measurementList_item;          /* OMA_LPPe_SRN_srnMeasurementElement */
+static int hf_lppe_relativeTimeStamp_01;          /* INTEGER_0_1000 */
+static int hf_lppe_rssi;                          /* INTEGER_M128_127 */
+static int hf_lppe_rtd;                           /* OMA_LPPe_WLAN_RTD */
+static int hf_lppe_requestInfo;                   /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ReqLocInfo_Category */
+static int hf_lppe_requestInfo_item;              /* OMA_LPPe_SRN_ReqLocInfo_Category */
+static int hf_lppe_category;                      /* OMA_LPPe_SRN_Category */
+static int hf_lppe_multipleMeasurements;          /* T_multipleMeasurements */
+static int hf_lppe_allowedMeasurements;           /* OMA_LPPe_SRN_MeasurementMask */
+static int hf_lppe_historicMeasurementsRequested;  /* NULL */
+static int hf_lppe_capabilitiesPerSRNCategory;    /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ProvideCapabilitiesElement */
+static int hf_lppe_capabilitiesPerSRNCategory_item;  /* OMA_LPPe_SRN_ProvideCapabilitiesElement */
+static int hf_lppe_supportedMeasurements;         /* OMA_LPPe_SRN_MeasurementMask */
+static int hf_lppe_supportedAssistanceData;       /* T_supportedAssistanceData */
+static int hf_lppe_historicMeasurementsSupported;  /* NULL */
+static int hf_lppe_capabilitiesRequestedFor;      /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_Category */
+static int hf_lppe_capabilitiesRequestedFor_item;  /* OMA_LPPe_SRN_Category */
+static int hf_lppe_srnLocationServerErrorCauses;  /* OMA_LPPe_SRN_LocationServerErrorCauses */
+static int hf_lppe_srnTargetDeviceErrorCauses;    /* OMA_LPPe_SRN_TargetDeviceErrorCauses */
+static int hf_lppe_groupErrors;                   /* T_groupErrors */
+static int hf_lppe_groupUpdateErrors;             /* T_groupUpdateErrors */
+static int hf_lppe_srnAntennaErrors;              /* T_srnAntennaErrors */
+static int hf_lppe_srnErrorsPerCategory;          /* SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_TargetDeviceError */
+static int hf_lppe_srnErrorsPerCategory_item;     /* OMA_LPPe_SRN_TargetDeviceError */
+static int hf_lppe_srnErrors;                     /* T_srnErrors */
+static int hf_lppe_rssiNotAvailable;              /* NULL */
+static int hf_lppe_rtdNotAvailable;               /* NULL */
+static int hf_lppe_multipleSetsNotAvailable;      /* NULL */
+static int hf_lppe_srnDataVersion;                /* INTEGER_0_4294967295 */
+static int hf_lppe_srnERP;                        /* INTEGER_M300_500 */
+static int hf_lppe_srnAntennaInfo;                /* T_srnAntennaInfo */
+static int hf_lppe_switchingPatternID;            /* INTEGER_0_65535 */
+static int hf_lppe_srnTechnologyType;             /* OMA_LPPe_SRN_Technologies */
+static int hf_lppe_srnVendorInformation;          /* T_srnVendorInformation */
+static int hf_lppe_vendor;                        /* OMA_LPPe_VendorOrOperatorID */
+static int hf_lppe_vendorInfo;                    /* OCTET_STRING */
+static int hf_lppe_srn_id;                        /* T_srn_id */
+static int hf_lppe_mac;                           /* BIT_STRING_SIZE_48 */
+static int hf_lppe_nfc;                           /* T_nfc */
+static int hf_lppe_manufacturer;                  /* BIT_STRING_SIZE_8 */
+static int hf_lppe_uniqueNumber;                  /* BIT_STRING_SIZE_48 */
+static int hf_lppe_mobileCode;                    /* T_mobileCode */
+static int hf_lppe_registryID;                    /* BIT_STRING_SIZE_12 */
+static int hf_lppe_remainingPart;                 /* OCTET_STRING_SIZE_1_16 */
+static int hf_lppe_resolutionIdentifier;          /* OCTET_STRING_SIZE_1_18 */
+static int hf_lppe_other;                         /* OCTET_STRING */
+static int hf_lppe_srnTechnologies;               /* T_srnTechnologies */
+static int hf_lppe_srnMeasurements;               /* T_srnMeasurements */
 /* named bits */
-static int hf_lppe_OMA_LPPe_FixedAccessTypes_cable = -1;
-static int hf_lppe_OMA_LPPe_FixedAccessTypes_dsl = -1;
-static int hf_lppe_OMA_LPPe_FixedAccessTypes_lan = -1;
-static int hf_lppe_OMA_LPPe_FixedAccessTypes_pstn = -1;
-static int hf_lppe_OMA_LPPe_FixedAccessTypes_other = -1;
-static int hf_lppe_OMA_LPPe_WirelessAccessTypes_gsm = -1;
-static int hf_lppe_OMA_LPPe_WirelessAccessTypes_utra = -1;
-static int hf_lppe_OMA_LPPe_WirelessAccessTypes_lte = -1;
-static int hf_lppe_OMA_LPPe_WirelessAccessTypes_wimax = -1;
-static int hf_lppe_OMA_LPPe_WirelessAccessTypes_wifi = -1;
-static int hf_lppe_OMA_LPPe_WirelessAccessTypes_other = -1;
-static int hf_lppe_OMA_LPPe_WLAN_AP_Type_List_ieee802_11a = -1;
-static int hf_lppe_OMA_LPPe_WLAN_AP_Type_List_ieee802_11b = -1;
-static int hf_lppe_OMA_LPPe_WLAN_AP_Type_List_ieee802_11g = -1;
-static int hf_lppe_OMA_LPPe_WLAN_AP_Type_List_ieee802_11n = -1;
-static int hf_lppe_OMA_LPPe_WLAN_AP_Type_List_ieee802_11ac = -1;
-static int hf_lppe_OMA_LPPe_WLAN_AP_Type_List_ieee802_11ad = -1;
-static int hf_lppe_T_iP_Address_support_iPv4 = -1;
-static int hf_lppe_T_iP_Address_support_iPv6 = -1;
-static int hf_lppe_T_iP_Address_support_nat = -1;
-static int hf_lppe_OMA_LPPe_HighAccuracyFormatCapabilities_hAposition = -1;
-static int hf_lppe_OMA_LPPe_HighAccuracyFormatCapabilities_hAvelocity = -1;
-static int hf_lppe_T_relativeLocationReportingSupport_geo = -1;
-static int hf_lppe_T_relativeLocationReportingSupport_civic = -1;
-static int hf_lppe_T_relativeLocationReportingSupport_otherProviders = -1;
-static int hf_lppe_T_ionoreq_klobucharModel = -1;
-static int hf_lppe_T_ionoreq_ionoStormWarning = -1;
-static int hf_lppe_T_troposphereModelReq_delay = -1;
-static int hf_lppe_T_troposphereModelReq_surface = -1;
-static int hf_lppe_T_ionosphereMeasurementsReq_tecPerSV = -1;
-static int hf_lppe_T_ionosphereMeasurementsReq_zenithTEC = -1;
-static int hf_lppe_T_ionosphereMeasurementSupport_tecPerSVsupport = -1;
-static int hf_lppe_T_ionosphereMeasurementSupport_zenithTecSupport = -1;
-static int hf_lppe_T_ionoModel_localKlobuchar = -1;
-static int hf_lppe_T_ionoModel_ionoStormWarning = -1;
-static int hf_lppe_T_ionoModel_wideAreaIonoSurface = -1;
-static int hf_lppe_T_tropoModel_localTroposphereDelay = -1;
-static int hf_lppe_T_tropoModel_surfaceParameters = -1;
-static int hf_lppe_T_modeSupport_ueBased = -1;
-static int hf_lppe_T_modeSupport_ueAssisted = -1;
-static int hf_lppe_T_haGNSSantennaInformationSupport_antennaDescriptionSupported = -1;
-static int hf_lppe_T_haGNSSantennaInformationSupport_antennaOrientationSupported = -1;
-static int hf_lppe_T_requestedCells_eNBs = -1;
-static int hf_lppe_T_requestedCells_heNBs = -1;
-static int hf_lppe_T_eotdAssistanceReq_ueAssisted = -1;
-static int hf_lppe_T_eotdAssistanceReq_ueBased = -1;
-static int hf_lppe_T_eotdSupport_ueBased = -1;
-static int hf_lppe_T_eotdSupport_ueAssisted = -1;
-static int hf_lppe_T_otdoaUtraAssistanceReq_ueAssisted = -1;
-static int hf_lppe_T_otdoaUtraAssistanceReq_ueBased = -1;
-static int hf_lppe_T_eNBrequestedAD_bslist = -1;
-static int hf_lppe_T_eNBrequestedAD_bslocation = -1;
-static int hf_lppe_T_eNBrequestedAD_transmit_power = -1;
-static int hf_lppe_T_eNBrequestedAD_antennaPortConfig = -1;
-static int hf_lppe_T_eNBrequestedAD_antenna_gain = -1;
-static int hf_lppe_T_eNBrequestedAD_beam_width = -1;
-static int hf_lppe_T_eNBrequestedAD_transmit_direction = -1;
-static int hf_lppe_T_eNBrequestedAD_frequency_accuracy = -1;
-static int hf_lppe_T_eNBrequestedAD_non_serving = -1;
-static int hf_lppe_T_heNBrequestedAD_bslist = -1;
-static int hf_lppe_T_heNBrequestedAD_bslocation = -1;
-static int hf_lppe_T_heNBrequestedAD_locationreliability = -1;
-static int hf_lppe_T_heNBrequestedAD_transmit_power = -1;
-static int hf_lppe_T_heNBrequestedAD_antennaPortConfig = -1;
-static int hf_lppe_T_heNBrequestedAD_frequency_accuracy = -1;
-static int hf_lppe_T_heNBrequestedAD_coveragearea = -1;
-static int hf_lppe_T_heNBrequestedAD_non_serving = -1;
-static int hf_lppe_T_requestedMeasurements_rsrp = -1;
-static int hf_lppe_T_requestedMeasurements_rsrq = -1;
-static int hf_lppe_T_requestedMeasurements_ueRxTx = -1;
-static int hf_lppe_T_requestedMeasurements_non_serving = -1;
-static int hf_lppe_T_requestedMeasurements_historic = -1;
-static int hf_lppe_T_ecid_lte_MeasSupported_rsrp = -1;
-static int hf_lppe_T_ecid_lte_MeasSupported_rsrq = -1;
-static int hf_lppe_T_ecid_lte_MeasSupported_ueRxTx = -1;
-static int hf_lppe_T_ecid_lte_MeasSupported_non_serving = -1;
-static int hf_lppe_T_ecid_lte_MeasSupported_historic = -1;
-static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_bslist = -1;
-static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_bslocation = -1;
-static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_transmit_power = -1;
-static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_antennaPortConfig = -1;
-static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_antenna_gain = -1;
-static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_beam_width = -1;
-static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_transmit_direction = -1;
-static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_frequency_accuracy = -1;
-static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_non_serving = -1;
-static int hf_lppe_T_ecid_utra_HeNB_ADSupported_bslist = -1;
-static int hf_lppe_T_ecid_utra_HeNB_ADSupported_bslocation = -1;
-static int hf_lppe_T_ecid_utra_HeNB_ADSupported_locationreliability = -1;
-static int hf_lppe_T_ecid_utra_HeNB_ADSupported_transmit_power = -1;
-static int hf_lppe_T_ecid_utra_HeNB_ADSupported_antennaPortConfig = -1;
-static int hf_lppe_T_ecid_utra_HeNB_ADSupported_frequency_accuracy = -1;
-static int hf_lppe_T_ecid_utra_HeNB_ADSupported_coveragearea = -1;
-static int hf_lppe_T_ecid_utra_HeNB_ADSupported_non_serving = -1;
-static int hf_lppe_T_requestedAD_bslist = -1;
-static int hf_lppe_T_requestedAD_bslocation = -1;
-static int hf_lppe_T_requestedAD_transmit_power = -1;
-static int hf_lppe_T_requestedAD_antenna_gain = -1;
-static int hf_lppe_T_requestedAD_beam_width = -1;
-static int hf_lppe_T_requestedAD_transmit_direction = -1;
-static int hf_lppe_T_requestedAD_frequency_accuracy = -1;
-static int hf_lppe_T_requestedAD_non_serving = -1;
-static int hf_lppe_T_requestedMeasurements_01_rxLevel = -1;
-static int hf_lppe_T_requestedMeasurements_01_tA = -1;
-static int hf_lppe_T_requestedMeasurements_01_nMR_GERAN = -1;
-static int hf_lppe_T_requestedMeasurements_01_non_serving = -1;
-static int hf_lppe_T_requestedMeasurements_01_historic = -1;
-static int hf_lppe_T_ecid_gsm_MeasSupported_rxLevel = -1;
-static int hf_lppe_T_ecid_gsm_MeasSupported_tA = -1;
-static int hf_lppe_T_ecid_gsm_MeasSupported_nMR_GERAN = -1;
-static int hf_lppe_T_ecid_gsm_MeasSupported_non_serving = -1;
-static int hf_lppe_T_ecid_gsm_MeasSupported_historic = -1;
-static int hf_lppe_T_ecid_gsm_ADSupported_bslist = -1;
-static int hf_lppe_T_ecid_gsm_ADSupported_bslocation = -1;
-static int hf_lppe_T_ecid_gsm_ADSupported_transmit_power = -1;
-static int hf_lppe_T_ecid_gsm_ADSupported_antenna_gain = -1;
-static int hf_lppe_T_ecid_gsm_ADSupported_beam_width = -1;
-static int hf_lppe_T_ecid_gsm_ADSupported_transmit_direction = -1;
-static int hf_lppe_T_ecid_gsm_ADSupported_frequency_accuracy = -1;
-static int hf_lppe_T_ecid_gsm_ADSupported_non_serving = -1;
-static int hf_lppe_T_nBrequestedAD_bslist = -1;
-static int hf_lppe_T_nBrequestedAD_bslocation = -1;
-static int hf_lppe_T_nBrequestedAD_transmit_power = -1;
-static int hf_lppe_T_nBrequestedAD_antenna_gain = -1;
-static int hf_lppe_T_nBrequestedAD_beam_width = -1;
-static int hf_lppe_T_nBrequestedAD_transmit_direction = -1;
-static int hf_lppe_T_nBrequestedAD_frequency_accuracy = -1;
-static int hf_lppe_T_nBrequestedAD_non_serving = -1;
-static int hf_lppe_T_hNBrequestedAD_bslist = -1;
-static int hf_lppe_T_hNBrequestedAD_bslocation = -1;
-static int hf_lppe_T_hNBrequestedAD_locationreliability = -1;
-static int hf_lppe_T_hNBrequestedAD_transmit_power = -1;
-static int hf_lppe_T_hNBrequestedAD_frequency_accuracy = -1;
-static int hf_lppe_T_hNBrequestedAD_coveragearea = -1;
-static int hf_lppe_T_hNBrequestedAD_non_serving = -1;
-static int hf_lppe_T_requestedMeasurements_02_measuredResultsList = -1;
-static int hf_lppe_T_requestedMeasurements_02_tdd_timingAdvance = -1;
-static int hf_lppe_T_requestedMeasurements_02_mRL_utra_CarrierRSSI = -1;
-static int hf_lppe_T_requestedMeasurements_02_mRL_FDD_cpich_Ec_N0 = -1;
-static int hf_lppe_T_requestedMeasurements_02_mRL_FDD_cpich_RSCP = -1;
-static int hf_lppe_T_requestedMeasurements_02_mRL_FDD_pathloss = -1;
-static int hf_lppe_T_requestedMeasurements_02_mRL_TDD_primaryCCPCH_RSCP = -1;
-static int hf_lppe_T_requestedMeasurements_02_mRL_TDD_pathloss = -1;
-static int hf_lppe_T_requestedMeasurements_02_non_serving = -1;
-static int hf_lppe_T_requestedMeasurements_02_historic = -1;
-static int hf_lppe_T_ecid_utra_MeasSupported_measuredResultsList = -1;
-static int hf_lppe_T_ecid_utra_MeasSupported_tdd_timingAdvance = -1;
-static int hf_lppe_T_ecid_utra_MeasSupported_mRL_utra_CarrierRSSI = -1;
-static int hf_lppe_T_ecid_utra_MeasSupported_mRL_FDD_cpich_Ec_N0 = -1;
-static int hf_lppe_T_ecid_utra_MeasSupported_mRL_FDD_cpich_RSCP = -1;
-static int hf_lppe_T_ecid_utra_MeasSupported_mRL_FDD_pathloss = -1;
-static int hf_lppe_T_ecid_utra_MeasSupported_mRL_TDD_primaryCCPCH_RSCP = -1;
-static int hf_lppe_T_ecid_utra_MeasSupported_mRL_TDD_pathloss = -1;
-static int hf_lppe_T_ecid_utra_MeasSupported_non_serving = -1;
-static int hf_lppe_T_ecid_utra_MeasSupported_historic = -1;
-static int hf_lppe_T_ecid_utra_nodeB_ADSupported_bslist = -1;
-static int hf_lppe_T_ecid_utra_nodeB_ADSupported_bslocation = -1;
-static int hf_lppe_T_ecid_utra_nodeB_ADSupported_transmit_power = -1;
-static int hf_lppe_T_ecid_utra_nodeB_ADSupported_antenna_gain = -1;
-static int hf_lppe_T_ecid_utra_nodeB_ADSupported_beam_width = -1;
-static int hf_lppe_T_ecid_utra_nodeB_ADSupported_transmit_direction = -1;
-static int hf_lppe_T_ecid_utra_nodeB_ADSupported_frequency_accuracy = -1;
-static int hf_lppe_T_ecid_utra_nodeB_ADSupported_non_serving = -1;
-static int hf_lppe_T_ecid_utra_HNB_ADSupported_bslist = -1;
-static int hf_lppe_T_ecid_utra_HNB_ADSupported_bslocation = -1;
-static int hf_lppe_T_ecid_utra_HNB_ADSupported_locationreliability = -1;
-static int hf_lppe_T_ecid_utra_HNB_ADSupported_transmit_power = -1;
-static int hf_lppe_T_ecid_utra_HNB_ADSupported_frequency_accuracy = -1;
-static int hf_lppe_T_ecid_utra_HNB_ADSupported_coveragearea = -1;
-static int hf_lppe_T_ecid_utra_HNB_ADSupported_non_serving = -1;
-static int hf_lppe_T_requestedAD_01_aplist = -1;
-static int hf_lppe_T_requestedAD_01_aplocation = -1;
-static int hf_lppe_T_requestedAD_01_locationreliability = -1;
-static int hf_lppe_T_requestedAD_01_transmit_power = -1;
-static int hf_lppe_T_requestedAD_01_antenna_gain = -1;
-static int hf_lppe_T_requestedAD_01_coveragearea = -1;
-static int hf_lppe_T_requestedAD_01_non_serving = -1;
-static int hf_lppe_T_requestedMeasurements_03_apSSID = -1;
-static int hf_lppe_T_requestedMeasurements_03_apSN = -1;
-static int hf_lppe_T_requestedMeasurements_03_apDevType = -1;
-static int hf_lppe_T_requestedMeasurements_03_apPhyType = -1;
-static int hf_lppe_T_requestedMeasurements_03_apRSSI = -1;
-static int hf_lppe_T_requestedMeasurements_03_apChanFreq = -1;
-static int hf_lppe_T_requestedMeasurements_03_apRTD = -1;
-static int hf_lppe_T_requestedMeasurements_03_ueTP = -1;
-static int hf_lppe_T_requestedMeasurements_03_ueAG = -1;
-static int hf_lppe_T_requestedMeasurements_03_apRepLoc = -1;
-static int hf_lppe_T_requestedMeasurements_03_non_serving = -1;
-static int hf_lppe_T_requestedMeasurements_03_historic = -1;
-static int hf_lppe_T_requestedMeasurements_03_apTP = -1;
-static int hf_lppe_T_requestedMeasurements_03_apAG = -1;
-static int hf_lppe_T_requestedMeasurements_03_ueSN = -1;
-static int hf_lppe_T_requestedMeasurements_03_ueRSSI = -1;
-static int hf_lppe_T_additionalRequestedMeasurements_oc = -1;
-static int hf_lppe_T_additionalRequestedMeasurements_ueMacAddr = -1;
-static int hf_lppe_T_wlan_ecid_MeasSupported_apSSID = -1;
-static int hf_lppe_T_wlan_ecid_MeasSupported_apSN = -1;
-static int hf_lppe_T_wlan_ecid_MeasSupported_apDevType = -1;
-static int hf_lppe_T_wlan_ecid_MeasSupported_apPhyType = -1;
-static int hf_lppe_T_wlan_ecid_MeasSupported_apRSSI = -1;
-static int hf_lppe_T_wlan_ecid_MeasSupported_apChanFreq = -1;
-static int hf_lppe_T_wlan_ecid_MeasSupported_apRTD = -1;
-static int hf_lppe_T_wlan_ecid_MeasSupported_ueTP = -1;
-static int hf_lppe_T_wlan_ecid_MeasSupported_ueAG = -1;
-static int hf_lppe_T_wlan_ecid_MeasSupported_apRepLoc = -1;
-static int hf_lppe_T_wlan_ecid_MeasSupported_non_serving = -1;
-static int hf_lppe_T_wlan_ecid_MeasSupported_historic = -1;
-static int hf_lppe_T_wlan_ecid_MeasSupported_apTP = -1;
-static int hf_lppe_T_wlan_ecid_MeasSupported_apAG = -1;
-static int hf_lppe_T_wlan_ecid_MeasSupported_ueSN = -1;
-static int hf_lppe_T_wlan_ecid_MeasSupported_ueRSSI = -1;
-static int hf_lppe_T_wlan_ap_ADSupported_aplist = -1;
-static int hf_lppe_T_wlan_ap_ADSupported_aplocation = -1;
-static int hf_lppe_T_wlan_ap_ADSupported_locationreliability = -1;
-static int hf_lppe_T_wlan_ap_ADSupported_transmit_power = -1;
-static int hf_lppe_T_wlan_ap_ADSupported_antenna_gain = -1;
-static int hf_lppe_T_wlan_ap_ADSupported_coveragearea = -1;
-static int hf_lppe_T_wlan_ap_ADSupported_non_serving = -1;
-static int hf_lppe_T_additional_wlan_ecid_MeasSupported_oc = -1;
-static int hf_lppe_T_additional_wlan_ecid_MeasSupported_ueMacAddr = -1;
-static int hf_lppe_T_requestedMeasurements_04_rTD = -1;
-static int hf_lppe_T_requestedMeasurements_04_rTDstd = -1;
-static int hf_lppe_T_requestedMeasurements_04_nMR = -1;
-static int hf_lppe_T_requestedMeasurements_04_nMRrelDelay = -1;
-static int hf_lppe_T_requestedMeasurements_04_nMRrelDelaystd = -1;
-static int hf_lppe_T_requestedMeasurements_04_nMRrSSI = -1;
-static int hf_lppe_T_requestedMeasurements_04_nMRrSSIstd = -1;
-static int hf_lppe_T_requestedMeasurements_04_nMRbSTxPower = -1;
-static int hf_lppe_T_requestedMeasurements_04_nMRcINR = -1;
-static int hf_lppe_T_requestedMeasurements_04_nMRcINRstd = -1;
-static int hf_lppe_T_requestedMeasurements_04_nMRbSLocation = -1;
-static int hf_lppe_T_requestedMeasurements_04_non_serving = -1;
-static int hf_lppe_T_requestedMeasurements_04_historic = -1;
-static int hf_lppe_T_ecid_wimax_MeasSupported_rTD = -1;
-static int hf_lppe_T_ecid_wimax_MeasSupported_rTDstd = -1;
-static int hf_lppe_T_ecid_wimax_MeasSupported_nMR = -1;
-static int hf_lppe_T_ecid_wimax_MeasSupported_nMRrelDelay = -1;
-static int hf_lppe_T_ecid_wimax_MeasSupported_nMRrelDelaystd = -1;
-static int hf_lppe_T_ecid_wimax_MeasSupported_nMRrSSI = -1;
-static int hf_lppe_T_ecid_wimax_MeasSupported_nMRrSSIstd = -1;
-static int hf_lppe_T_ecid_wimax_MeasSupported_nMRbSTxPower = -1;
-static int hf_lppe_T_ecid_wimax_MeasSupported_nMRcINR = -1;
-static int hf_lppe_T_ecid_wimax_MeasSupported_nMRcINRstd = -1;
-static int hf_lppe_T_ecid_wimax_MeasSupported_nMRbSLocation = -1;
-static int hf_lppe_T_ecid_wimax_MeasSupported_non_serving = -1;
-static int hf_lppe_T_ecid_wimax_MeasSupported_historic = -1;
-static int hf_lppe_T_secondaryMotionState_stationary = -1;
-static int hf_lppe_T_secondaryMotionState_pedestrian = -1;
-static int hf_lppe_T_secondaryMotionState_running = -1;
-static int hf_lppe_T_secondaryMotionState_cycling = -1;
-static int hf_lppe_T_secondaryMotionState_car = -1;
-static int hf_lppe_T_secondaryMotionState_train = -1;
-static int hf_lppe_T_secondaryMotionState_aeroplane = -1;
-static int hf_lppe_T_secondaryMotionState_boat = -1;
-static int hf_lppe_T_secondaryMotionState_fidgeting = -1;
-static int hf_lppe_T_supportedAssistanceData_srnGroup = -1;
-static int hf_lppe_T_supportedAssistanceData_antennaPattern = -1;
-static int hf_lppe_T_srnMeasurements_rssi = -1;
-static int hf_lppe_T_srnMeasurements_rtd = -1;
-
-/*--- End of included file: packet-lppe-hf.c ---*/
-#line 38 "./asn1/lppe/packet-lppe-template.c"
+static int hf_lppe_OMA_LPPe_FixedAccessTypes_cable;
+static int hf_lppe_OMA_LPPe_FixedAccessTypes_dsl;
+static int hf_lppe_OMA_LPPe_FixedAccessTypes_lan;
+static int hf_lppe_OMA_LPPe_FixedAccessTypes_pstn;
+static int hf_lppe_OMA_LPPe_FixedAccessTypes_other;
+static int hf_lppe_OMA_LPPe_WirelessAccessTypes_gsm;
+static int hf_lppe_OMA_LPPe_WirelessAccessTypes_utra;
+static int hf_lppe_OMA_LPPe_WirelessAccessTypes_lte;
+static int hf_lppe_OMA_LPPe_WirelessAccessTypes_wimax;
+static int hf_lppe_OMA_LPPe_WirelessAccessTypes_wifi;
+static int hf_lppe_OMA_LPPe_WirelessAccessTypes_other;
+static int hf_lppe_OMA_LPPe_WirelessAccessTypes_nr;
+static int hf_lppe_OMA_LPPe_WLAN_AP_Type_List_ieee802_11a;
+static int hf_lppe_OMA_LPPe_WLAN_AP_Type_List_ieee802_11b;
+static int hf_lppe_OMA_LPPe_WLAN_AP_Type_List_ieee802_11g;
+static int hf_lppe_OMA_LPPe_WLAN_AP_Type_List_ieee802_11n;
+static int hf_lppe_OMA_LPPe_WLAN_AP_Type_List_ieee802_11ac;
+static int hf_lppe_OMA_LPPe_WLAN_AP_Type_List_ieee802_11ad;
+static int hf_lppe_T_iP_Address_support_iPv4;
+static int hf_lppe_T_iP_Address_support_iPv6;
+static int hf_lppe_T_iP_Address_support_nat;
+static int hf_lppe_OMA_LPPe_HighAccuracyFormatCapabilities_hAposition;
+static int hf_lppe_OMA_LPPe_HighAccuracyFormatCapabilities_hAvelocity;
+static int hf_lppe_OMA_LPPe_HighAccuracyFormatCapabilities_pidf_lo;
+static int hf_lppe_T_relativeLocationReportingSupport_geo;
+static int hf_lppe_T_relativeLocationReportingSupport_civic;
+static int hf_lppe_T_relativeLocationReportingSupport_otherProviders;
+static int hf_lppe_T_ionoreq_klobucharModel;
+static int hf_lppe_T_ionoreq_ionoStormWarning;
+static int hf_lppe_T_troposphereModelReq_delay;
+static int hf_lppe_T_troposphereModelReq_surface;
+static int hf_lppe_T_ionosphereMeasurementsReq_tecPerSV;
+static int hf_lppe_T_ionosphereMeasurementsReq_zenithTEC;
+static int hf_lppe_T_ionosphereMeasurementSupport_tecPerSVsupport;
+static int hf_lppe_T_ionosphereMeasurementSupport_zenithTecSupport;
+static int hf_lppe_T_ionoModel_localKlobuchar;
+static int hf_lppe_T_ionoModel_ionoStormWarning;
+static int hf_lppe_T_ionoModel_wideAreaIonoSurface;
+static int hf_lppe_T_tropoModel_localTroposphereDelay;
+static int hf_lppe_T_tropoModel_surfaceParameters;
+static int hf_lppe_T_modeSupport_ueBased;
+static int hf_lppe_T_modeSupport_ueAssisted;
+static int hf_lppe_T_haGNSSantennaInformationSupport_antennaDescriptionSupported;
+static int hf_lppe_T_haGNSSantennaInformationSupport_antennaOrientationSupported;
+static int hf_lppe_T_requestedCells_eNBs;
+static int hf_lppe_T_requestedCells_heNBs;
+static int hf_lppe_T_eotdAssistanceReq_ueAssisted;
+static int hf_lppe_T_eotdAssistanceReq_ueBased;
+static int hf_lppe_T_eotdSupport_ueBased;
+static int hf_lppe_T_eotdSupport_ueAssisted;
+static int hf_lppe_T_otdoaUtraAssistanceReq_ueAssisted;
+static int hf_lppe_T_otdoaUtraAssistanceReq_ueBased;
+static int hf_lppe_T_eNBrequestedAD_bslist;
+static int hf_lppe_T_eNBrequestedAD_bslocation;
+static int hf_lppe_T_eNBrequestedAD_transmit_power;
+static int hf_lppe_T_eNBrequestedAD_antennaPortConfig;
+static int hf_lppe_T_eNBrequestedAD_antenna_gain;
+static int hf_lppe_T_eNBrequestedAD_beam_width;
+static int hf_lppe_T_eNBrequestedAD_transmit_direction;
+static int hf_lppe_T_eNBrequestedAD_frequency_accuracy;
+static int hf_lppe_T_eNBrequestedAD_non_serving;
+static int hf_lppe_T_heNBrequestedAD_bslist;
+static int hf_lppe_T_heNBrequestedAD_bslocation;
+static int hf_lppe_T_heNBrequestedAD_locationreliability;
+static int hf_lppe_T_heNBrequestedAD_transmit_power;
+static int hf_lppe_T_heNBrequestedAD_antennaPortConfig;
+static int hf_lppe_T_heNBrequestedAD_frequency_accuracy;
+static int hf_lppe_T_heNBrequestedAD_coveragearea;
+static int hf_lppe_T_heNBrequestedAD_non_serving;
+static int hf_lppe_T_requestedMeasurements_rsrp;
+static int hf_lppe_T_requestedMeasurements_rsrq;
+static int hf_lppe_T_requestedMeasurements_ueRxTx;
+static int hf_lppe_T_requestedMeasurements_non_serving;
+static int hf_lppe_T_requestedMeasurements_historic;
+static int hf_lppe_T_ecid_lte_MeasSupported_rsrp;
+static int hf_lppe_T_ecid_lte_MeasSupported_rsrq;
+static int hf_lppe_T_ecid_lte_MeasSupported_ueRxTx;
+static int hf_lppe_T_ecid_lte_MeasSupported_non_serving;
+static int hf_lppe_T_ecid_lte_MeasSupported_historic;
+static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_bslist;
+static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_bslocation;
+static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_transmit_power;
+static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_antennaPortConfig;
+static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_antenna_gain;
+static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_beam_width;
+static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_transmit_direction;
+static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_frequency_accuracy;
+static int hf_lppe_T_ecid_lte_eNodeB_ADSupported_non_serving;
+static int hf_lppe_T_ecid_utra_HeNB_ADSupported_bslist;
+static int hf_lppe_T_ecid_utra_HeNB_ADSupported_bslocation;
+static int hf_lppe_T_ecid_utra_HeNB_ADSupported_locationreliability;
+static int hf_lppe_T_ecid_utra_HeNB_ADSupported_transmit_power;
+static int hf_lppe_T_ecid_utra_HeNB_ADSupported_antennaPortConfig;
+static int hf_lppe_T_ecid_utra_HeNB_ADSupported_frequency_accuracy;
+static int hf_lppe_T_ecid_utra_HeNB_ADSupported_coveragearea;
+static int hf_lppe_T_ecid_utra_HeNB_ADSupported_non_serving;
+static int hf_lppe_T_requestedAD_bslist;
+static int hf_lppe_T_requestedAD_bslocation;
+static int hf_lppe_T_requestedAD_transmit_power;
+static int hf_lppe_T_requestedAD_antenna_gain;
+static int hf_lppe_T_requestedAD_beam_width;
+static int hf_lppe_T_requestedAD_transmit_direction;
+static int hf_lppe_T_requestedAD_frequency_accuracy;
+static int hf_lppe_T_requestedAD_non_serving;
+static int hf_lppe_T_requestedMeasurements_01_rxLevel;
+static int hf_lppe_T_requestedMeasurements_01_tA;
+static int hf_lppe_T_requestedMeasurements_01_nMR_GERAN;
+static int hf_lppe_T_requestedMeasurements_01_non_serving;
+static int hf_lppe_T_requestedMeasurements_01_historic;
+static int hf_lppe_T_ecid_gsm_MeasSupported_rxLevel;
+static int hf_lppe_T_ecid_gsm_MeasSupported_tA;
+static int hf_lppe_T_ecid_gsm_MeasSupported_nMR_GERAN;
+static int hf_lppe_T_ecid_gsm_MeasSupported_non_serving;
+static int hf_lppe_T_ecid_gsm_MeasSupported_historic;
+static int hf_lppe_T_ecid_gsm_ADSupported_bslist;
+static int hf_lppe_T_ecid_gsm_ADSupported_bslocation;
+static int hf_lppe_T_ecid_gsm_ADSupported_transmit_power;
+static int hf_lppe_T_ecid_gsm_ADSupported_antenna_gain;
+static int hf_lppe_T_ecid_gsm_ADSupported_beam_width;
+static int hf_lppe_T_ecid_gsm_ADSupported_transmit_direction;
+static int hf_lppe_T_ecid_gsm_ADSupported_frequency_accuracy;
+static int hf_lppe_T_ecid_gsm_ADSupported_non_serving;
+static int hf_lppe_T_nBrequestedAD_bslist;
+static int hf_lppe_T_nBrequestedAD_bslocation;
+static int hf_lppe_T_nBrequestedAD_transmit_power;
+static int hf_lppe_T_nBrequestedAD_antenna_gain;
+static int hf_lppe_T_nBrequestedAD_beam_width;
+static int hf_lppe_T_nBrequestedAD_transmit_direction;
+static int hf_lppe_T_nBrequestedAD_frequency_accuracy;
+static int hf_lppe_T_nBrequestedAD_non_serving;
+static int hf_lppe_T_hNBrequestedAD_bslist;
+static int hf_lppe_T_hNBrequestedAD_bslocation;
+static int hf_lppe_T_hNBrequestedAD_locationreliability;
+static int hf_lppe_T_hNBrequestedAD_transmit_power;
+static int hf_lppe_T_hNBrequestedAD_frequency_accuracy;
+static int hf_lppe_T_hNBrequestedAD_coveragearea;
+static int hf_lppe_T_hNBrequestedAD_non_serving;
+static int hf_lppe_T_requestedMeasurements_02_measuredResultsList;
+static int hf_lppe_T_requestedMeasurements_02_tdd_timingAdvance;
+static int hf_lppe_T_requestedMeasurements_02_mRL_utra_CarrierRSSI;
+static int hf_lppe_T_requestedMeasurements_02_mRL_FDD_cpich_Ec_N0;
+static int hf_lppe_T_requestedMeasurements_02_mRL_FDD_cpich_RSCP;
+static int hf_lppe_T_requestedMeasurements_02_mRL_FDD_pathloss;
+static int hf_lppe_T_requestedMeasurements_02_mRL_TDD_primaryCCPCH_RSCP;
+static int hf_lppe_T_requestedMeasurements_02_mRL_TDD_pathloss;
+static int hf_lppe_T_requestedMeasurements_02_non_serving;
+static int hf_lppe_T_requestedMeasurements_02_historic;
+static int hf_lppe_T_ecid_utra_MeasSupported_measuredResultsList;
+static int hf_lppe_T_ecid_utra_MeasSupported_tdd_timingAdvance;
+static int hf_lppe_T_ecid_utra_MeasSupported_mRL_utra_CarrierRSSI;
+static int hf_lppe_T_ecid_utra_MeasSupported_mRL_FDD_cpich_Ec_N0;
+static int hf_lppe_T_ecid_utra_MeasSupported_mRL_FDD_cpich_RSCP;
+static int hf_lppe_T_ecid_utra_MeasSupported_mRL_FDD_pathloss;
+static int hf_lppe_T_ecid_utra_MeasSupported_mRL_TDD_primaryCCPCH_RSCP;
+static int hf_lppe_T_ecid_utra_MeasSupported_mRL_TDD_pathloss;
+static int hf_lppe_T_ecid_utra_MeasSupported_non_serving;
+static int hf_lppe_T_ecid_utra_MeasSupported_historic;
+static int hf_lppe_T_ecid_utra_nodeB_ADSupported_bslist;
+static int hf_lppe_T_ecid_utra_nodeB_ADSupported_bslocation;
+static int hf_lppe_T_ecid_utra_nodeB_ADSupported_transmit_power;
+static int hf_lppe_T_ecid_utra_nodeB_ADSupported_antenna_gain;
+static int hf_lppe_T_ecid_utra_nodeB_ADSupported_beam_width;
+static int hf_lppe_T_ecid_utra_nodeB_ADSupported_transmit_direction;
+static int hf_lppe_T_ecid_utra_nodeB_ADSupported_frequency_accuracy;
+static int hf_lppe_T_ecid_utra_nodeB_ADSupported_non_serving;
+static int hf_lppe_T_ecid_utra_HNB_ADSupported_bslist;
+static int hf_lppe_T_ecid_utra_HNB_ADSupported_bslocation;
+static int hf_lppe_T_ecid_utra_HNB_ADSupported_locationreliability;
+static int hf_lppe_T_ecid_utra_HNB_ADSupported_transmit_power;
+static int hf_lppe_T_ecid_utra_HNB_ADSupported_frequency_accuracy;
+static int hf_lppe_T_ecid_utra_HNB_ADSupported_coveragearea;
+static int hf_lppe_T_ecid_utra_HNB_ADSupported_non_serving;
+static int hf_lppe_T_requestedAD_01_aplist;
+static int hf_lppe_T_requestedAD_01_aplocation;
+static int hf_lppe_T_requestedAD_01_locationreliability;
+static int hf_lppe_T_requestedAD_01_transmit_power;
+static int hf_lppe_T_requestedAD_01_antenna_gain;
+static int hf_lppe_T_requestedAD_01_coveragearea;
+static int hf_lppe_T_requestedAD_01_non_serving;
+static int hf_lppe_T_requestedMeasurements_03_apSSID;
+static int hf_lppe_T_requestedMeasurements_03_apSN;
+static int hf_lppe_T_requestedMeasurements_03_apDevType;
+static int hf_lppe_T_requestedMeasurements_03_apPhyType;
+static int hf_lppe_T_requestedMeasurements_03_apRSSI;
+static int hf_lppe_T_requestedMeasurements_03_apChanFreq;
+static int hf_lppe_T_requestedMeasurements_03_apRTD;
+static int hf_lppe_T_requestedMeasurements_03_ueTP;
+static int hf_lppe_T_requestedMeasurements_03_ueAG;
+static int hf_lppe_T_requestedMeasurements_03_apRepLoc;
+static int hf_lppe_T_requestedMeasurements_03_non_serving;
+static int hf_lppe_T_requestedMeasurements_03_historic;
+static int hf_lppe_T_requestedMeasurements_03_apTP;
+static int hf_lppe_T_requestedMeasurements_03_apAG;
+static int hf_lppe_T_requestedMeasurements_03_ueSN;
+static int hf_lppe_T_requestedMeasurements_03_ueRSSI;
+static int hf_lppe_T_additionalRequestedMeasurements_oc;
+static int hf_lppe_T_additionalRequestedMeasurements_ueMacAddr;
+static int hf_lppe_T_wlan_ecid_MeasSupported_apSSID;
+static int hf_lppe_T_wlan_ecid_MeasSupported_apSN;
+static int hf_lppe_T_wlan_ecid_MeasSupported_apDevType;
+static int hf_lppe_T_wlan_ecid_MeasSupported_apPhyType;
+static int hf_lppe_T_wlan_ecid_MeasSupported_apRSSI;
+static int hf_lppe_T_wlan_ecid_MeasSupported_apChanFreq;
+static int hf_lppe_T_wlan_ecid_MeasSupported_apRTD;
+static int hf_lppe_T_wlan_ecid_MeasSupported_ueTP;
+static int hf_lppe_T_wlan_ecid_MeasSupported_ueAG;
+static int hf_lppe_T_wlan_ecid_MeasSupported_apRepLoc;
+static int hf_lppe_T_wlan_ecid_MeasSupported_non_serving;
+static int hf_lppe_T_wlan_ecid_MeasSupported_historic;
+static int hf_lppe_T_wlan_ecid_MeasSupported_apTP;
+static int hf_lppe_T_wlan_ecid_MeasSupported_apAG;
+static int hf_lppe_T_wlan_ecid_MeasSupported_ueSN;
+static int hf_lppe_T_wlan_ecid_MeasSupported_ueRSSI;
+static int hf_lppe_T_wlan_ap_ADSupported_aplist;
+static int hf_lppe_T_wlan_ap_ADSupported_aplocation;
+static int hf_lppe_T_wlan_ap_ADSupported_locationreliability;
+static int hf_lppe_T_wlan_ap_ADSupported_transmit_power;
+static int hf_lppe_T_wlan_ap_ADSupported_antenna_gain;
+static int hf_lppe_T_wlan_ap_ADSupported_coveragearea;
+static int hf_lppe_T_wlan_ap_ADSupported_non_serving;
+static int hf_lppe_T_additional_wlan_ecid_MeasSupported_oc;
+static int hf_lppe_T_additional_wlan_ecid_MeasSupported_ueMacAddr;
+static int hf_lppe_T_requestedMeasurements_04_rTD;
+static int hf_lppe_T_requestedMeasurements_04_rTDstd;
+static int hf_lppe_T_requestedMeasurements_04_nMR;
+static int hf_lppe_T_requestedMeasurements_04_nMRrelDelay;
+static int hf_lppe_T_requestedMeasurements_04_nMRrelDelaystd;
+static int hf_lppe_T_requestedMeasurements_04_nMRrSSI;
+static int hf_lppe_T_requestedMeasurements_04_nMRrSSIstd;
+static int hf_lppe_T_requestedMeasurements_04_nMRbSTxPower;
+static int hf_lppe_T_requestedMeasurements_04_nMRcINR;
+static int hf_lppe_T_requestedMeasurements_04_nMRcINRstd;
+static int hf_lppe_T_requestedMeasurements_04_nMRbSLocation;
+static int hf_lppe_T_requestedMeasurements_04_non_serving;
+static int hf_lppe_T_requestedMeasurements_04_historic;
+static int hf_lppe_T_ecid_wimax_MeasSupported_rTD;
+static int hf_lppe_T_ecid_wimax_MeasSupported_rTDstd;
+static int hf_lppe_T_ecid_wimax_MeasSupported_nMR;
+static int hf_lppe_T_ecid_wimax_MeasSupported_nMRrelDelay;
+static int hf_lppe_T_ecid_wimax_MeasSupported_nMRrelDelaystd;
+static int hf_lppe_T_ecid_wimax_MeasSupported_nMRrSSI;
+static int hf_lppe_T_ecid_wimax_MeasSupported_nMRrSSIstd;
+static int hf_lppe_T_ecid_wimax_MeasSupported_nMRbSTxPower;
+static int hf_lppe_T_ecid_wimax_MeasSupported_nMRcINR;
+static int hf_lppe_T_ecid_wimax_MeasSupported_nMRcINRstd;
+static int hf_lppe_T_ecid_wimax_MeasSupported_nMRbSLocation;
+static int hf_lppe_T_ecid_wimax_MeasSupported_non_serving;
+static int hf_lppe_T_ecid_wimax_MeasSupported_historic;
+static int hf_lppe_T_secondaryMotionState_stationary;
+static int hf_lppe_T_secondaryMotionState_pedestrian;
+static int hf_lppe_T_secondaryMotionState_running;
+static int hf_lppe_T_secondaryMotionState_cycling;
+static int hf_lppe_T_secondaryMotionState_car;
+static int hf_lppe_T_secondaryMotionState_train;
+static int hf_lppe_T_secondaryMotionState_aeroplane;
+static int hf_lppe_T_secondaryMotionState_boat;
+static int hf_lppe_T_secondaryMotionState_fidgeting;
+static int hf_lppe_T_supportedAssistanceData_srnGroup;
+static int hf_lppe_T_supportedAssistanceData_antennaPattern;
+static int hf_lppe_T_srnMeasurements_rssi;
+static int hf_lppe_T_srnMeasurements_rtd;
 
 /* Initialize the subtree pointers */
-static gint ett_lppe = -1;
-
-/*--- Included file: packet-lppe-ett.c ---*/
-#line 1 "./asn1/lppe/packet-lppe-ett.c"
-static gint ett_lppe_OMA_LPPe_MessageExtension = -1;
-static gint ett_lppe_OMA_LPPe_LPPeVersion = -1;
-static gint ett_lppe_OMA_LPPe_MessageExtensionBody = -1;
-static gint ett_lppe_OMA_LPPe_RequestCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_ProvideCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_RequestAssistanceData = -1;
-static gint ett_lppe_OMA_LPPe_ProvideAssistanceData = -1;
-static gint ett_lppe_OMA_LPPe_RequestLocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_ProvideLocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_Abort = -1;
-static gint ett_lppe_OMA_LPPe_Error = -1;
-static gint ett_lppe_OMA_LPPe_AssistanceContainer_DataSerialNumber = -1;
-static gint ett_lppe_OMA_LPPe_AssistanceContainerID = -1;
-static gint ett_lppe_OMA_LPPe_AssistanceContainerProvideList = -1;
-static gint ett_lppe_OMA_LPPe_AssistanceContainerProvide = -1;
-static gint ett_lppe_T_dataResult = -1;
-static gint ett_lppe_OMA_LPPe_AssistanceContainerData = -1;
-static gint ett_lppe_OMA_LPPe_AssistanceContainerProvideError = -1;
-static gint ett_lppe_OMA_LPPe_AssistanceContainerRequestList = -1;
-static gint ett_lppe_OMA_LPPe_AssistanceContainerRequest = -1;
-static gint ett_lppe_OMA_LPPe_AssistanceContainerCheckOrUpdateReq = -1;
-static gint ett_lppe_OMA_LPPe_CellLocalIdGERAN = -1;
-static gint ett_lppe_OMA_LPPe_CellNonUniqueIDGERAN = -1;
-static gint ett_lppe_OMA_LPPe_CivicLocation = -1;
-static gint ett_lppe_OMA_LPPe_CivicAddressElementList = -1;
-static gint ett_lppe_OMA_LPPe_CivicAddressElement = -1;
-static gint ett_lppe_OMA_LPPe_Duration = -1;
-static gint ett_lppe_OMA_LPPe_FixedAccessTypes = -1;
-static gint ett_lppe_OMA_LPPe_HighAccuracy3Dposition = -1;
-static gint ett_lppe_OMA_LPPe_HighAccuracy3Dvelocity = -1;
-static gint ett_lppe_OMA_LPPe_LocationInformationContainerID = -1;
-static gint ett_lppe_OMA_LPPe_LocationInformationContainer = -1;
-static gint ett_lppe_OMA_LPPe_LocationInformationContainerDataList = -1;
-static gint ett_lppe_OMA_LPPe_LocationInformationContainerData = -1;
-static gint ett_lppe_OMA_LPPe_LocationInformationContainerRequest = -1;
-static gint ett_lppe_OMA_LPPe_LocationInformationContainerRequestList = -1;
-static gint ett_lppe_OMA_LPPe_LocationInformationContainerRequestItem = -1;
-static gint ett_lppe_OMA_LPPe_MapDataReference = -1;
-static gint ett_lppe_OMA_LPPe_Orientation = -1;
-static gint ett_lppe_T_eulerAngles = -1;
-static gint ett_lppe_OMA_LPPe_ReferencePoint = -1;
-static gint ett_lppe_T_referencePointGeographicLocation = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointRelationship = -1;
-static gint ett_lppe_OMA_LPPe_MapDataInformation = -1;
-static gint ett_lppe_OMA_LPPe_MapDataReferenceElement = -1;
-static gint ett_lppe_T_mapDataUrl = -1;
-static gint ett_lppe_T_mapProvider = -1;
-static gint ett_lppe_T_mapAssociation = -1;
-static gint ett_lppe_OMA_LPPe_ReferencePointRelationship = -1;
-static gint ett_lppe_OMA_LPPe_ReferencePointUniqueID = -1;
-static gint ett_lppe_OMA_LPPe_RelativeLocation = -1;
-static gint ett_lppe_OMA_LPPe_HorizontalUncertaintyAndConfidence = -1;
-static gint ett_lppe_T_uncShape = -1;
-static gint ett_lppe_T_ellipse = -1;
-static gint ett_lppe_OMA_LPPe_RelativeAltitude = -1;
-static gint ett_lppe_OMA_LPPe_GeodeticRelativeAltitude = -1;
-static gint ett_lppe_OMA_LPPe_GeodeticUncertaintyAndConfidence = -1;
-static gint ett_lppe_OMA_LPPe_CivicRelativeAltitude = -1;
-static gint ett_lppe_OMA_LPPe_CivicUncertaintyAndConfidence = -1;
-static gint ett_lppe_OMA_LPPe_Session_ID = -1;
-static gint ett_lppe_OMA_LPPe_ValidityArea = -1;
-static gint ett_lppe_OMA_LPPe_RleList = -1;
-static gint ett_lppe_OMA_LPPe_ValidityPeriod = -1;
-static gint ett_lppe_OMA_LPPe_VendorOrOperatorAssistanceDataIdentifier = -1;
-static gint ett_lppe_OMA_LPPe_VendorOrOperatorID = -1;
-static gint ett_lppe_OMA_LPPe_NonStandard_VendorOrOperatorID = -1;
-static gint ett_lppe_OMA_LPPe_WirelessAccessTypes = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_AP_ID = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_AP_Type_List = -1;
-static gint ett_lppe_OMA_LPPe_WLANFemtoCoverageArea = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_WLANFemtoCoverageAreaElement = -1;
-static gint ett_lppe_OMA_LPPe_WLANFemtoCoverageAreaElement = -1;
-static gint ett_lppe_T_refPointAndArea = -1;
-static gint ett_lppe_OMA_LPPe_CommonIEsRequestCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_IP_Address_RequestCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_AssistanceContainerSupportReq = -1;
-static gint ett_lppe_OMA_LPPe_LocationInformationContainerSupportReq = -1;
-static gint ett_lppe_OMA_LPPe_VendorOrOperatorIDList = -1;
-static gint ett_lppe_OMA_LPPe_RelativeLocationChange_RequestCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_HighAccuracyFormatCapabilitiesReq = -1;
-static gint ett_lppe_OMA_LPPe_SegmentedAssistanceData_ReqCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_ReferencePointCapabilitiesReq = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_128_OF_OMA_LPPe_VendorOrOperatorID = -1;
-static gint ett_lppe_OMA_LPPe_ScheduledLocation_RequestCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_AccessCapabilitiesReq = -1;
-static gint ett_lppe_OMA_LPPe_SegmentedLocationInformation_ReqCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_CommonIEsProvideCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_IP_Address_Capabilities = -1;
-static gint ett_lppe_T_iP_Address_support = -1;
-static gint ett_lppe_OMA_LPPe_AssistanceContainerSupport = -1;
-static gint ett_lppe_OMA_LPPe_VendorOrOperatorAssistanceContainerList = -1;
-static gint ett_lppe_OMA_LPPe_AssistanceContainerList = -1;
-static gint ett_lppe_OMA_LPPe_LocationInformationContainerSupport = -1;
-static gint ett_lppe_OMA_LPPe_VendorOrOperatorLocationInformationContainerList = -1;
-static gint ett_lppe_OMA_LPPe_LocationInformationContainerList = -1;
-static gint ett_lppe_OMA_LPPe_RelativeLocationChange_Capabilities = -1;
-static gint ett_lppe_OMA_LPPe_HighAccuracyFormatCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_SegmentedAssistanceData_ProvideCapabs = -1;
-static gint ett_lppe_OMA_LPPe_ReferencePointCapabilities = -1;
-static gint ett_lppe_T_relativeLocationReportingSupport = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_128_OF_OMA_LPPe_ReferencePointProviderSupportElement = -1;
-static gint ett_lppe_OMA_LPPe_ReferencePointProviderSupportElement = -1;
-static gint ett_lppe_T_mapDataSupport = -1;
-static gint ett_lppe_OMA_LPPe_ScheduledLocation_Capabilities = -1;
-static gint ett_lppe_OMA_LPPe_AccessCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_SegmentedLocationInformation_ProvideCapabs = -1;
-static gint ett_lppe_OMA_LPPe_CommonIEsRequestAssistanceData = -1;
-static gint ett_lppe_OMA_LPPe_RequestPeriodicADwithUpdate = -1;
-static gint ett_lppe_OMA_LPPe_SegmentedADResume = -1;
-static gint ett_lppe_OMA_LPPe_ReferencePointAssistanceReq = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_ReferencePointAssistanceReqElement = -1;
-static gint ett_lppe_OMA_LPPe_ReferencePointAssistanceReqElement = -1;
-static gint ett_lppe_OMA_LPPe_CommonIEsProvideAssistanceData = -1;
-static gint ett_lppe_OMA_LPPe_ProvidePeriodicADwithUpdate = -1;
-static gint ett_lppe_OMA_LPPe_SegmentedADTransfer = -1;
-static gint ett_lppe_OMA_LPPe_CommonIEsRequestLocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_IP_Address_Request = -1;
-static gint ett_lppe_OMA_LPPe_RequestPeriodicLocInfoWithUpdate = -1;
-static gint ett_lppe_OMA_LPPe_RelativeLocationChange_Request = -1;
-static gint ett_lppe_OMA_LPPe_LocalPositionRequest = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointUniqueID = -1;
-static gint ett_lppe_OMA_LPPe_ScheduledLocation_Request = -1;
-static gint ett_lppe_OMA_LPPe_AccessTypeRequest = -1;
-static gint ett_lppe_OMA_LPPe_SegmentedLIResume = -1;
-static gint ett_lppe_OMA_LPPe_CommonIEsProvideLocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_LocalPosition = -1;
-static gint ett_lppe_OMA_LPPe_IP_Address_List = -1;
-static gint ett_lppe_OMA_LPPe_IP_Address = -1;
-static gint ett_lppe_T_local_IP_Address = -1;
-static gint ett_lppe_OMA_LPPe_ProvidePeriodicLocInfowithUpdate = -1;
-static gint ett_lppe_OMA_LPPe_RelativeLocationChangeList = -1;
-static gint ett_lppe_OMA_LPPe_RelativeLocationChange = -1;
-static gint ett_lppe_OMA_LPPe_ScheduledLocation = -1;
-static gint ett_lppe_T_actualWindow = -1;
-static gint ett_lppe_OMA_LPPe_AccessTypes = -1;
-static gint ett_lppe_OMA_LPPe_SegmentedLITransfer = -1;
-static gint ett_lppe_OMA_LPPe_TimeStamp = -1;
-static gint ett_lppe_OMA_LPPe_LocationSource = -1;
-static gint ett_lppe_OMA_LPPe_CommonIEsAbort = -1;
-static gint ett_lppe_OMA_LPPe_CommonIEsError = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_ProvideAssistanceData = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CommonAssistData = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_GenericAssistData = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_GenericAssistDataElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_IonosphericModel = -1;
-static gint ett_lppe_T_staticModels = -1;
-static gint ett_lppe_T_waIono = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_LocalKlobucharModelList = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_LocalKlobucharModelElement = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalKlobucharModel = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_LocalKlobucharModel = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_IonoStormIndication = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_StormList = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_StormElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_RleListIono = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_RleIonoElement = -1;
-static gint ett_lppe_T_ionoIndex = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersProvide = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfaceCommon = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVlist = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVelement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_TroposphereModel = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayList = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayAreaElement = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersList = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersAreaElement = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_MappingFunctionParameters = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceList = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceAreaElement = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_PressureAssistanceElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_PressureAssistanceElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_SolarRadiation = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_MechanicsForAllSVs = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_MechanicsElement = -1;
-static gint ett_lppe_T_svInfo = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_PCOelement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_DCBsForAllSVs = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_DCBlistElement = -1;
-static gint ett_lppe_T_reference = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_DCBlist = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_DCBelement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelList = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_ClockModelDegradationModel = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_OrbitModelDegradationModel = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CCPassistCommonProvide = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CCPprovideCommonParameters = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CCPprovideControlParameters = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CCPsupportArea = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPsignalSupport = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CCPsignalSupport = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CCPreferenceStationList = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CCPreferenceStationElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CCPassistGenericProvide = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CCPassistGenericProvideElement = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPperSignalElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CCPperSignalElement = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_CCPperSVelement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CCPperSVelement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CodePhaseError = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_NavModelList = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_NavModel_CoordinateBased = -1;
-static gint ett_lppe_T_fixedInterval = -1;
-static gint ett_lppe_T_bases = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_97_OF_OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_NavModel_PVTelement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_NavModel_PVTelement = -1;
-static gint ett_lppe_T_rateRecord = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_NavModel_BigNumber = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_NavModel_STDmatrix = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_RequestAssistanceData = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CommonAssistanceDataReq = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_GenericAssistanceDataReq = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_GenericAssistDataReqElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_IonosphericModelReq = -1;
-static gint ett_lppe_T_staticModels_01 = -1;
-static gint ett_lppe_T_ionoreq = -1;
-static gint ett_lppe_T_periodicModels = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersRequest = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_TroposphereModelReq = -1;
-static gint ett_lppe_T_troposphereModelReq = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceReq = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_SolarRadiationReq = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_WaIonoSurfaceRequest = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelReq = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_DCBreq = -1;
-static gint ett_lppe_T_reference_01 = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_MechanicsReq = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CCPrequestControlParameters = -1;
-static gint ett_lppe_T_ccpCommonRequest = -1;
-static gint ett_lppe_T_refStation = -1;
-static gint ett_lppe_T_posBasedReferenceStationRequest = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_ReferenceStationIDlist = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CCPassistGenericReq = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_NavigationModelReq = -1;
-static gint ett_lppe_T_navModelID_PrefList = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_ProvideLocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_HAgnssProvide = -1;
-static gint ett_lppe_T_controlParameters = -1;
-static gint ett_lppe_T_measurements = -1;
-static gint ett_lppe_T_localPressure = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssMeasurementElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_HAgnssMeasurementElement = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_HAgnssPerSignalElement = -1;
-static gint ett_lppe_OMA_LPPe_HAgnssPerSignalElement = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_HAgnssPerSVelement = -1;
-static gint ett_lppe_OMA_LPPe_HAgnssPerSVelement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_IonosphereMeasurements = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_TECPerSV = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_TECPerSVElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_TECAtZenith = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_LocalSurfaceMeasurements = -1;
-static gint ett_lppe_T_temperatureMeasurement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_RequestLocationInformation = -1;
-static gint ett_lppe_T_ionosphereMeasurementsReq = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_PositioningInstructions = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_LocalSurfaceMeasurementReq = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_HAgnssRequestControlParameters = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssSignalReqElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_HAgnssSignalReqElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_ProvideCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_AssistanceDataSupportList = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_EnvironmentObservationSupportList = -1;
-static gint ett_lppe_T_ionosphereMeasurementSupport = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CommonAssistanceDataSupport = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_IonosphericModelSupport = -1;
-static gint ett_lppe_T_ionoModel = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_TroposphereModelSupport = -1;
-static gint ett_lppe_T_tropoModel = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceSupport = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_SolarRadiationSupport = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CCPsupport = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_GenericAssistanceDataSupport = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_GenericAssistDataSupportElement = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_MechanicsSupport = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_DCBsupport = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_NavModelAccuracyModelDegradationSupport = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_NavModelSupport = -1;
-static gint ett_lppe_T_navModelSupport = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_HAgnssSupport = -1;
-static gint ett_lppe_T_modeSupport = -1;
-static gint ett_lppe_T_haGNSSantennaInformationSupport = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_HAgnssPerGNSSsupport = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_HAgnssPerGNSSsupport = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_RequestCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_Error = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_LocationServerErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_TargetDeviceErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_CCPreferenceStationID = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_AntennaDescription = -1;
-static gint ett_lppe_T_antennaDescription = -1;
-static gint ett_lppe_OMA_LPPe_AGNSS_Abort = -1;
-static gint ett_lppe_T_targetDeviceAbortCauses = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_ProvideAssistanceData = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_ReferenceCellInfo = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_PositionCalculationInfoRef = -1;
-static gint ett_lppe_T_cellLocation = -1;
-static gint ett_lppe_T_femtoCellInfo = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoList = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_NeighbourFreqCellInfoList = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_OTDOA_CellData = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_CellData = -1;
-static gint ett_lppe_T_rtdInfo = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_RTDquality = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_RequestAssistanceData = -1;
-static gint ett_lppe_T_lteCell = -1;
-static gint ett_lppe_T_requestedCells = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_ProvideLocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_LocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_RequestLocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_ProvideCapabilities = -1;
-static gint ett_lppe_T_eNodeB_AD_sup = -1;
-static gint ett_lppe_T_home_eNodeB_AD_sup = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_RequestCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_Error = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_LocationServerErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_TargetDeviceErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_ProvideAssistanceData = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_ReferenceBTSForAssistance = -1;
-static gint ett_lppe_T_btsPosition = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_MsrAssistDataList = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_MsrAssistBTS = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_SystemInfoAssistDataList = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_SystemInfoAssistBTS = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_AssistBTSData = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_CalcAssistanceBTS = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_relativePos = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_RequestAssistanceData = -1;
-static gint ett_lppe_T_eotdAssistanceReq = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_ProvideLocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_MsrElement = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_15_OF_OMA_LPPe_EOTD_MeasurementWithID = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_TOA_MeasurementsOfRef = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_MeasurementWithID = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_NeighborIdentity = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_EOTDQuality = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_MultiFrameCarrier = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_RequestLocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_ProvideCapabilities = -1;
-static gint ett_lppe_T_eotdSupport = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_RequestCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_Error = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_LocationServerErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_TargetDeviceErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_EOTD_ExpectedOTD = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_ProvideAssistanceData = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_ReferenceCellInfo = -1;
-static gint ett_lppe_T_modeSpecificInfo = -1;
-static gint ett_lppe_T_fdd = -1;
-static gint ett_lppe_T_tdd = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_RefPosAssist = -1;
-static gint ett_lppe_T_cellPosition = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_NeighborCellList = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_NeighborCellInfo = -1;
-static gint ett_lppe_T_modeSpecificInfo_01 = -1;
-static gint ett_lppe_T_fdd_01 = -1;
-static gint ett_lppe_T_tdd_01 = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_SFN_SFN_RelTimeDifference1 = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_PositioningAssistance = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_IPDL_Parameters = -1;
-static gint ett_lppe_T_modeSpecificInfo_02 = -1;
-static gint ett_lppe_T_fdd_02 = -1;
-static gint ett_lppe_T_tdd_02 = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_BurstModeParameters = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_RequestAssistanceData = -1;
-static gint ett_lppe_T_otdoaUtraAssistanceReq = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_ProvideLocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_Measurement = -1;
-static gint ett_lppe_T_modeSpecificInfoMeas = -1;
-static gint ett_lppe_T_fdd_03 = -1;
-static gint ett_lppe_T_tdd_03 = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_UE_RX_TX_TimeDifferenceType2Info = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_NeighborList = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_Neighbor = -1;
-static gint ett_lppe_T_modeSpecificInfo_03 = -1;
-static gint ett_lppe_T_fdd_04 = -1;
-static gint ett_lppe_T_tdd_04 = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_NeighborQuality = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_Quality = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_TimeStampData = -1;
-static gint ett_lppe_T_nonUniqueCellID = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_RequestLocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_ProvideCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_RequestCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_Error = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_LocationServerErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_TargetDeviceErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_PrimaryCPICH_Info = -1;
-static gint ett_lppe_OMA_LPPe_OTDOA_UTRA_CellAndChannelIdentity = -1;
-static gint ett_lppe_OMA_LPPe_ECID_LTE_ProvideAssistanceData = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxLTENetworks_OF_OMA_LPPe_ECID_LTE_NetworkData = -1;
-static gint ett_lppe_OMA_LPPe_ECID_LTE_NetworkData = -1;
-static gint ett_lppe_T_plmn_Identity = -1;
-static gint ett_lppe_T_mcc = -1;
-static gint ett_lppe_T_mnc = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_ECID_LTE_eNodeBData = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_ECID_LTE_HeNBData = -1;
-static gint ett_lppe_OMA_LPPe_ECID_LTE_eNodeBData = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_ECID_LTE_CellData = -1;
-static gint ett_lppe_OMA_LPPe_ECID_LTE_HeNBData = -1;
-static gint ett_lppe_OMA_LPPe_ECID_LTE_CellData = -1;
-static gint ett_lppe_OMA_LPPe_ECID_LTE_RequestAssistanceData = -1;
-static gint ett_lppe_T_eNBrequestedAD = -1;
-static gint ett_lppe_T_heNBrequestedAD = -1;
-static gint ett_lppe_OMA_LPPe_ECID_LTE_ProvideLocationInformation = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxLTEECIDSize_OF_OMA_LPPe_ECID_LTE_LocationInformationList = -1;
-static gint ett_lppe_OMA_LPPe_ECID_LTE_LocationInformationList = -1;
-static gint ett_lppe_OMA_LPPe_ECID_LTE_LocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_ECID_LTE_RequestLocationInformation = -1;
-static gint ett_lppe_T_requestedMeasurements = -1;
-static gint ett_lppe_OMA_LPPe_ECID_LTE_ProvideCapabilities = -1;
-static gint ett_lppe_T_ecid_lte_MeasSupported = -1;
-static gint ett_lppe_T_ecid_lte_eNodeB_ADSupported = -1;
-static gint ett_lppe_T_ecid_utra_HeNB_ADSupported = -1;
-static gint ett_lppe_OMA_LPPe_ECID_LTE_RequestCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_ECID_LTE_Error = -1;
-static gint ett_lppe_OMA_LPPe_ECID_LTE_LocationServerErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_ECID_LTE_TargetDeviceErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_ECID_GSM_ProvideAssistanceData = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxGSMNetworks_OF_OMA_LPPe_ECID_GSM_NetworkData = -1;
-static gint ett_lppe_OMA_LPPe_ECID_GSM_NetworkData = -1;
-static gint ett_lppe_T_plmn_Identity_01 = -1;
-static gint ett_lppe_T_mcc_01 = -1;
-static gint ett_lppe_T_mnc_01 = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxGSMBaseStations_OF_OMA_LPPe_ECID_GSM_BaseStationData = -1;
-static gint ett_lppe_OMA_LPPe_ECID_GSM_BaseStationData = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxGSMCells_OF_OMA_LPPe_ECID_GSM_CellData = -1;
-static gint ett_lppe_OMA_LPPe_ECID_GSM_CellData = -1;
-static gint ett_lppe_OMA_LPPe_ECID_GSM_RequestAssistanceData = -1;
-static gint ett_lppe_T_requestedAD = -1;
-static gint ett_lppe_OMA_LPPe_ECID_GSM_ProvideLocationInformation = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxGSMECIDSize_OF_OMA_LPPe_ECID_GSM_LocationInformationList = -1;
-static gint ett_lppe_OMA_LPPe_ECID_GSM_LocationInformationList = -1;
-static gint ett_lppe_OMA_LPPe_ECID_GSM_LocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_NMR_GERAN = -1;
-static gint ett_lppe_OMA_LPPe_NMR_GERAN_item = -1;
-static gint ett_lppe_OMA_LPPe_ECID_GSM_RequestLocationInformation = -1;
-static gint ett_lppe_T_requestedMeasurements_01 = -1;
-static gint ett_lppe_OMA_LPPe_ECID_GSM_ProvideCapabilities = -1;
-static gint ett_lppe_T_ecid_gsm_MeasSupported = -1;
-static gint ett_lppe_T_ecid_gsm_ADSupported = -1;
-static gint ett_lppe_OMA_LPPe_ECID_GSM_RequestCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_ECID_GSM_Error = -1;
-static gint ett_lppe_OMA_LPPe_ECID_GSM_LocationServerErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_ECID_GSM_TargetDeviceErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_ProvideAssistanceData = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxUTRANetworks_OF_OMA_LPPe_ECID_UTRA_NetworkData = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_NetworkData = -1;
-static gint ett_lppe_T_plmn_Identity_02 = -1;
-static gint ett_lppe_T_mcc_02 = -1;
-static gint ett_lppe_T_mnc_02 = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxUTRAnodeBs_OF_OMA_LPPe_ECID_UTRA_NodeBData = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxUTRAHNBs_OF_OMA_LPPe_ECID_UTRA_HNBData = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_NodeBData = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxUTRAMacroCells_OF_OMA_LPPe_ECID_UTRA_CellData = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_HNBData = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_CellData = -1;
-static gint ett_lppe_T_modeSpecificInfo_04 = -1;
-static gint ett_lppe_T_fdd_05 = -1;
-static gint ett_lppe_T_tdd_05 = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_RequestAssistanceData = -1;
-static gint ett_lppe_T_nBrequestedAD = -1;
-static gint ett_lppe_T_hNBrequestedAD = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_ProvideLocationInformation = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxECIDUTRASize_OF_OMA_LPPe_ECID_UTRA_LocationInformationList = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_LocationInformationList = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_LocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_UTRATimingAdvance = -1;
-static gint ett_lppe_OMA_LPPe_UTRA_FrequencyInfo = -1;
-static gint ett_lppe_OMA_LPPe_UTRA_ModeSpecificInfo = -1;
-static gint ett_lppe_OMA_LPPe_UTRA_FrequencyInfoFDD = -1;
-static gint ett_lppe_OMA_LPPe_UTRA_FrequencyInfoTDD = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_MeasuredResultsList = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_MeasuredResults = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_CellMeasuredResultsList = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_CellMeasuredResults = -1;
-static gint ett_lppe_T_modeSpecificInfo_05 = -1;
-static gint ett_lppe_T_fdd_06 = -1;
-static gint ett_lppe_T_tdd_06 = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_RequestLocationInformation = -1;
-static gint ett_lppe_T_requestedMeasurements_02 = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_ProvideCapabilities = -1;
-static gint ett_lppe_T_ecid_utra_MeasSupported = -1;
-static gint ett_lppe_T_ecid_utra_nodeB_ADSupported = -1;
-static gint ett_lppe_T_ecid_utra_HNB_ADSupported = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_RequestCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_Error = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_LocationServerErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_ECID_UTRA_TargetDeviceErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_AP_ProvideAssistanceData = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxWLANDataSets_OF_OMA_LPPe_WLAN_DataSet = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_DataSet = -1;
-static gint ett_lppe_T_plmn_Identity_03 = -1;
-static gint ett_lppe_T_mcc_03 = -1;
-static gint ett_lppe_T_mnc_03 = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxWLANAPs_OF_OMA_LPPe_WLAN_AP_Data = -1;
-static gint ett_lppe_Supported_Channels_11a = -1;
-static gint ett_lppe_Supported_Channels_11bg = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_AP_Data = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxWLANTypes_OF_OMA_LPPe_WLAN_AP_Type_Data = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_AP_Type_Data = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_AP_RequestAssistanceData = -1;
-static gint ett_lppe_T_requestedAD_01 = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_AP_ProvideLocationInformation = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxWLANAPSize_OF_OMA_LPPe_WLAN_AP_LocationInformationList = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_AP_LocationInformationList = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_AP_LocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_RTD = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_ReportedLocation = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_LocationDataLCI = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_AP_RequestLocationInformation = -1;
-static gint ett_lppe_T_requestedMeasurements_03 = -1;
-static gint ett_lppe_T_additionalRequestedMeasurements = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_AP_ProvideCapabilities = -1;
-static gint ett_lppe_T_wlan_ecid_MeasSupported = -1;
-static gint ett_lppe_T_wlan_ap_ADSupported = -1;
-static gint ett_lppe_T_additional_wlan_ecid_MeasSupported = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_AP_Capability = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_AP_RequestCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_AP_Error = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_AP_LocationServerErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_WLAN_AP_TargetDeviceErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_ECID_WiMax_ProvideLocationInformation = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxWiMaxECIDSize_OF_OMA_LPPe_ECID_WiMax_LocationInformationList = -1;
-static gint ett_lppe_OMA_LPPe_ECID_WiMax_LocationInformationList = -1;
-static gint ett_lppe_OMA_LPPe_ECID_WiMax_LocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_ECID_WiMax_WimaxBsID = -1;
-static gint ett_lppe_OMA_LPPe_ECID_WiMax_WimaxRTD = -1;
-static gint ett_lppe_OMA_LPPe_ECID_WiMax_WimaxNMRList = -1;
-static gint ett_lppe_OMA_LPPe_ECID_WiMax_WimaxNMR = -1;
-static gint ett_lppe_OMA_LPPe_ECID_WiMax_RequestLocationInformation = -1;
-static gint ett_lppe_T_requestedMeasurements_04 = -1;
-static gint ett_lppe_OMA_LPPe_ECID_WiMax_ProvideCapabilities = -1;
-static gint ett_lppe_T_ecid_wimax_MeasSupported = -1;
-static gint ett_lppe_OMA_LPPe_ECID_WiMax_RequestCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_ECID_WiMax_Error = -1;
-static gint ett_lppe_OMA_LPPe_ECID_WiMax_LocationServerErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_ECID_WiMax_TargetDeviceErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_Sensor_ProvideAssistanceData = -1;
-static gint ett_lppe_OMA_LPPe_AtmosphericPressureAD = -1;
-static gint ett_lppe_T_period = -1;
-static gint ett_lppe_T_area = -1;
-static gint ett_lppe_OMA_LPPe_PressureValidityArea = -1;
-static gint ett_lppe_OMA_LPPe_Sensor_RequestAssistanceData = -1;
-static gint ett_lppe_OMA_LPPe_PressureSensorAD = -1;
-static gint ett_lppe_OMA_LPPe_Sensor_ProvideLocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_Sensor_MotionStateList = -1;
-static gint ett_lppe_OMA_LPPe_Sensor_MotionStateElement = -1;
-static gint ett_lppe_T_secondaryMotionState = -1;
-static gint ett_lppe_OMA_LPPe_AtmosphericPressure = -1;
-static gint ett_lppe_PressureStats = -1;
-static gint ett_lppe_CalibrationPoints = -1;
-static gint ett_lppe_CalibrationPoints_item = -1;
-static gint ett_lppe_OMA_LPPe_PressureMeasurement = -1;
-static gint ett_lppe_T_uncertainty = -1;
-static gint ett_lppe_OMA_LPPe_Sensor_RequestLocationInformation = -1;
-static gint ett_lppe_OMA_LPPe_Sensor_MotionStateRequest = -1;
-static gint ett_lppe_OMA_LPPe_AtmosphericPressureRequest = -1;
-static gint ett_lppe_OMA_LPPe_Sensor_ProvideCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_Sensor_RequestCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_Sensor_Error = -1;
-static gint ett_lppe_OMA_LPPe_Sensor_TargetError = -1;
-static gint ett_lppe_OMA_LPPe_SRN_ProvideAssistanceData = -1;
-static gint ett_lppe_T_srnGroup = -1;
-static gint ett_lppe_OMA_LPPe_SRN_SRNgroupList = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_SRNgroup = -1;
-static gint ett_lppe_OMA_LPPe_SRN_SRNgroup = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNinfo = -1;
-static gint ett_lppe_OMA_LPPe_SRN_SRNinfo = -1;
-static gint ett_lppe_OMA_LPPe_SRN_SRNgroupUpdateResponse = -1;
-static gint ett_lppe_OMA_LPPe_SRN_SRNgroupUpdateResponseElement = -1;
-static gint ett_lppe_OMA_LPPe_SRN_AntennaPattern = -1;
-static gint ett_lppe_OMA_LPPe_SRN_AntennaPatternElement = -1;
-static gint ett_lppe_T_identification = -1;
-static gint ett_lppe_T_antennaData = -1;
-static gint ett_lppe_OMA_LPPe_SRN_AntennaPatternForChannels = -1;
-static gint ett_lppe_T_evenGrid = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_maxChannels_OF_OMA_LPPe_SRN_ChannelResponse = -1;
-static gint ett_lppe_OMA_LPPe_SRN_ChannelResponse = -1;
-static gint ett_lppe_SEQUENCE_SIZE_7_901_OF_OMA_LPPe_SRN_ResponseInElevation = -1;
-static gint ett_lppe_OMA_LPPe_SRN_ResponseInElevation = -1;
-static gint ett_lppe_SEQUENCE_SIZE_18_3601_OF_OMA_LPPe_SRN_ResponseInAzimuth = -1;
-static gint ett_lppe_OMA_LPPe_SRN_ResponseInAzimuth = -1;
-static gint ett_lppe_OMA_LPPe_ComplexNumber = -1;
-static gint ett_lppe_OMA_LPPe_SRN_RequestAssistanceData = -1;
-static gint ett_lppe_T_srnGroup_01 = -1;
-static gint ett_lppe_OMA_LPPe_SRN_SRNgroupRequest = -1;
-static gint ett_lppe_OMA_LPPe_SRN_SRNProvideList = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_256_OF_OMA_LPPe_SRN_SRNgroupUniqueID = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_Category = -1;
-static gint ett_lppe_OMA_LPPe_SRN_SRNgroupUpdateRequest = -1;
-static gint ett_lppe_OMA_LPPe_SRN_SRNgroupUpdateRequestElement = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNid = -1;
-static gint ett_lppe_OMA_LPPe_SRN_AntennaPatternRequest = -1;
-static gint ett_lppe_OMA_LPPe_SRN_AntennaPatternRequestElement = -1;
-static gint ett_lppe_T_antennaPatternID = -1;
-static gint ett_lppe_OMA_LPPe_SRN_ProvideLocationInformation = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_MeasurementElement = -1;
-static gint ett_lppe_OMA_LPPe_SRN_MeasurementElement = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_srnMeasurementElement = -1;
-static gint ett_lppe_OMA_LPPe_SRN_srnMeasurementElement = -1;
-static gint ett_lppe_OMA_LPPe_SRN_RequestLocationInformation = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ReqLocInfo_Category = -1;
-static gint ett_lppe_OMA_LPPe_SRN_ReqLocInfo_Category = -1;
-static gint ett_lppe_OMA_LPPe_SRN_ProvideCapabilities = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ProvideCapabilitiesElement = -1;
-static gint ett_lppe_OMA_LPPe_SRN_ProvideCapabilitiesElement = -1;
-static gint ett_lppe_T_supportedAssistanceData = -1;
-static gint ett_lppe_OMA_LPPe_SRN_RequestCapabilities = -1;
-static gint ett_lppe_OMA_LPPe_SRN_Error = -1;
-static gint ett_lppe_OMA_LPPe_SRN_LocationServerErrorCauses = -1;
-static gint ett_lppe_OMA_LPPe_SRN_TargetDeviceErrorCauses = -1;
-static gint ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_TargetDeviceError = -1;
-static gint ett_lppe_OMA_LPPe_SRN_TargetDeviceError = -1;
-static gint ett_lppe_OMA_LPPe_SRN_SRNgroupUniqueID = -1;
-static gint ett_lppe_OMA_LPPe_SRN_SRNtype = -1;
-static gint ett_lppe_T_srnAntennaInfo = -1;
-static gint ett_lppe_OMA_LPPe_SRN_Category = -1;
-static gint ett_lppe_T_srnVendorInformation = -1;
-static gint ett_lppe_OMA_LPPe_SRN_SRNid = -1;
-static gint ett_lppe_T_srn_id = -1;
-static gint ett_lppe_T_nfc = -1;
-static gint ett_lppe_T_mobileCode = -1;
-static gint ett_lppe_OMA_LPPe_SRN_Technologies = -1;
-static gint ett_lppe_OMA_LPPe_SRN_MeasurementMask = -1;
-static gint ett_lppe_T_srnMeasurements = -1;
-
-/*--- End of included file: packet-lppe-ett.c ---*/
-#line 42 "./asn1/lppe/packet-lppe-template.c"
+static int ett_lppe;
+static int ett_lppe_civicLocation;
+static int ett_lppe_OMA_LPPe_MessageExtension;
+static int ett_lppe_OMA_LPPe_LPPeVersion;
+static int ett_lppe_OMA_LPPe_MessageExtensionBody;
+static int ett_lppe_OMA_LPPe_RequestCapabilities;
+static int ett_lppe_OMA_LPPe_ProvideCapabilities;
+static int ett_lppe_OMA_LPPe_RequestAssistanceData;
+static int ett_lppe_OMA_LPPe_ProvideAssistanceData;
+static int ett_lppe_OMA_LPPe_RequestLocationInformation;
+static int ett_lppe_OMA_LPPe_ProvideLocationInformation;
+static int ett_lppe_OMA_LPPe_Abort;
+static int ett_lppe_OMA_LPPe_Error;
+static int ett_lppe_OMA_LPPe_AssistanceContainer_DataSerialNumber;
+static int ett_lppe_OMA_LPPe_AssistanceContainerID;
+static int ett_lppe_OMA_LPPe_AssistanceContainerProvideList;
+static int ett_lppe_OMA_LPPe_AssistanceContainerProvide;
+static int ett_lppe_T_dataResult;
+static int ett_lppe_OMA_LPPe_AssistanceContainerData;
+static int ett_lppe_OMA_LPPe_AssistanceContainerProvideError;
+static int ett_lppe_OMA_LPPe_AssistanceContainerRequestList;
+static int ett_lppe_OMA_LPPe_AssistanceContainerRequest;
+static int ett_lppe_OMA_LPPe_AssistanceContainerCheckOrUpdateReq;
+static int ett_lppe_OMA_LPPe_CellLocalIdGERAN;
+static int ett_lppe_OMA_LPPe_CellNonUniqueIDGERAN;
+static int ett_lppe_OMA_LPPe_CivicLocation;
+static int ett_lppe_OMA_LPPe_CivicAddressElementList;
+static int ett_lppe_OMA_LPPe_CivicAddressElement;
+static int ett_lppe_OMA_LPPe_CivicLocation_pidf_lo;
+static int ett_lppe_OMA_LPPe_Duration;
+static int ett_lppe_OMA_LPPe_FixedAccessTypes;
+static int ett_lppe_OMA_LPPe_HighAccuracy3Dposition;
+static int ett_lppe_OMA_LPPe_HighAccuracy3Dvelocity;
+static int ett_lppe_OMA_LPPe_LocationInformationContainerID;
+static int ett_lppe_OMA_LPPe_LocationInformationContainer;
+static int ett_lppe_OMA_LPPe_LocationInformationContainerDataList;
+static int ett_lppe_OMA_LPPe_LocationInformationContainerData;
+static int ett_lppe_OMA_LPPe_LocationInformationContainerRequest;
+static int ett_lppe_OMA_LPPe_LocationInformationContainerRequestList;
+static int ett_lppe_OMA_LPPe_LocationInformationContainerRequestItem;
+static int ett_lppe_OMA_LPPe_MapDataReference;
+static int ett_lppe_OMA_LPPe_Orientation;
+static int ett_lppe_T_eulerAngles;
+static int ett_lppe_OMA_LPPe_ReferencePoint;
+static int ett_lppe_T_referencePointGeographicLocation;
+static int ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointRelationship;
+static int ett_lppe_OMA_LPPe_MapDataInformation;
+static int ett_lppe_OMA_LPPe_MapDataReferenceElement;
+static int ett_lppe_T_mapDataUrl_choice;
+static int ett_lppe_T_mapProvider;
+static int ett_lppe_T_mapAssociation;
+static int ett_lppe_OMA_LPPe_ReferencePointRelationship;
+static int ett_lppe_OMA_LPPe_ReferencePointUniqueID;
+static int ett_lppe_OMA_LPPe_RelativeLocation;
+static int ett_lppe_OMA_LPPe_HorizontalUncertaintyAndConfidence;
+static int ett_lppe_T_uncShape;
+static int ett_lppe_T_ellipse;
+static int ett_lppe_OMA_LPPe_RelativeAltitude;
+static int ett_lppe_OMA_LPPe_GeodeticRelativeAltitude;
+static int ett_lppe_OMA_LPPe_GeodeticUncertaintyAndConfidence;
+static int ett_lppe_OMA_LPPe_CivicRelativeAltitude;
+static int ett_lppe_OMA_LPPe_CivicUncertaintyAndConfidence;
+static int ett_lppe_OMA_LPPe_Session_ID;
+static int ett_lppe_OMA_LPPe_ValidityArea;
+static int ett_lppe_OMA_LPPe_RleList;
+static int ett_lppe_OMA_LPPe_ValidityPeriod;
+static int ett_lppe_OMA_LPPe_VendorOrOperatorAssistanceDataIdentifier;
+static int ett_lppe_OMA_LPPe_VendorOrOperatorID;
+static int ett_lppe_OMA_LPPe_NonStandard_VendorOrOperatorID;
+static int ett_lppe_OMA_LPPe_WirelessAccessTypes;
+static int ett_lppe_OMA_LPPe_WLAN_AP_ID;
+static int ett_lppe_OMA_LPPe_WLAN_AP_Type_List;
+static int ett_lppe_OMA_LPPe_WLANFemtoCoverageArea;
+static int ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_WLANFemtoCoverageAreaElement;
+static int ett_lppe_OMA_LPPe_WLANFemtoCoverageAreaElement;
+static int ett_lppe_T_refPointAndArea;
+static int ett_lppe_OMA_LPPe_CommonIEsRequestCapabilities;
+static int ett_lppe_OMA_LPPe_IP_Address_RequestCapabilities;
+static int ett_lppe_OMA_LPPe_AssistanceContainerSupportReq;
+static int ett_lppe_OMA_LPPe_LocationInformationContainerSupportReq;
+static int ett_lppe_OMA_LPPe_VendorOrOperatorIDList;
+static int ett_lppe_OMA_LPPe_RelativeLocationChange_RequestCapabilities;
+static int ett_lppe_OMA_LPPe_HighAccuracyFormatCapabilitiesReq;
+static int ett_lppe_OMA_LPPe_SegmentedAssistanceData_ReqCapabilities;
+static int ett_lppe_OMA_LPPe_ReferencePointCapabilitiesReq;
+static int ett_lppe_SEQUENCE_SIZE_1_128_OF_OMA_LPPe_VendorOrOperatorID;
+static int ett_lppe_OMA_LPPe_ScheduledLocation_RequestCapabilities;
+static int ett_lppe_OMA_LPPe_AccessCapabilitiesReq;
+static int ett_lppe_OMA_LPPe_SegmentedLocationInformation_ReqCapabilities;
+static int ett_lppe_OMA_LPPe_CommonIEsProvideCapabilities;
+static int ett_lppe_OMA_LPPe_IP_Address_Capabilities;
+static int ett_lppe_T_iP_Address_support;
+static int ett_lppe_OMA_LPPe_AssistanceContainerSupport;
+static int ett_lppe_OMA_LPPe_VendorOrOperatorAssistanceContainerList;
+static int ett_lppe_OMA_LPPe_AssistanceContainerList;
+static int ett_lppe_OMA_LPPe_LocationInformationContainerSupport;
+static int ett_lppe_OMA_LPPe_VendorOrOperatorLocationInformationContainerList;
+static int ett_lppe_OMA_LPPe_LocationInformationContainerList;
+static int ett_lppe_OMA_LPPe_RelativeLocationChange_Capabilities;
+static int ett_lppe_OMA_LPPe_HighAccuracyFormatCapabilities;
+static int ett_lppe_OMA_LPPe_SegmentedAssistanceData_ProvideCapabs;
+static int ett_lppe_OMA_LPPe_ReferencePointCapabilities;
+static int ett_lppe_T_relativeLocationReportingSupport;
+static int ett_lppe_SEQUENCE_SIZE_1_128_OF_OMA_LPPe_ReferencePointProviderSupportElement;
+static int ett_lppe_OMA_LPPe_ReferencePointProviderSupportElement;
+static int ett_lppe_T_mapDataSupport;
+static int ett_lppe_OMA_LPPe_ScheduledLocation_Capabilities;
+static int ett_lppe_OMA_LPPe_AccessCapabilities;
+static int ett_lppe_OMA_LPPe_SegmentedLocationInformation_ProvideCapabs;
+static int ett_lppe_OMA_LPPe_CommonIEsRequestAssistanceData;
+static int ett_lppe_OMA_LPPe_RequestPeriodicADwithUpdate;
+static int ett_lppe_OMA_LPPe_SegmentedADResume;
+static int ett_lppe_OMA_LPPe_ReferencePointAssistanceReq;
+static int ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_ReferencePointAssistanceReqElement;
+static int ett_lppe_OMA_LPPe_ReferencePointAssistanceReqElement;
+static int ett_lppe_OMA_LPPe_CommonIEsProvideAssistanceData;
+static int ett_lppe_OMA_LPPe_ProvidePeriodicADwithUpdate;
+static int ett_lppe_OMA_LPPe_SegmentedADTransfer;
+static int ett_lppe_OMA_LPPe_CommonIEsRequestLocationInformation;
+static int ett_lppe_OMA_LPPe_IP_Address_Request;
+static int ett_lppe_OMA_LPPe_RequestPeriodicLocInfoWithUpdate;
+static int ett_lppe_OMA_LPPe_RelativeLocationChange_Request;
+static int ett_lppe_OMA_LPPe_LocalPositionRequest;
+static int ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointUniqueID;
+static int ett_lppe_OMA_LPPe_ScheduledLocation_Request;
+static int ett_lppe_OMA_LPPe_AccessTypeRequest;
+static int ett_lppe_OMA_LPPe_SegmentedLIResume;
+static int ett_lppe_OMA_LPPe_CivicLocation_Request;
+static int ett_lppe_OMA_LPPe_CommonIEsProvideLocationInformation;
+static int ett_lppe_OMA_LPPe_LocalPosition;
+static int ett_lppe_OMA_LPPe_IP_Address_List;
+static int ett_lppe_OMA_LPPe_IP_Address;
+static int ett_lppe_T_local_IP_Address;
+static int ett_lppe_OMA_LPPe_ProvidePeriodicLocInfowithUpdate;
+static int ett_lppe_OMA_LPPe_RelativeLocationChangeList;
+static int ett_lppe_OMA_LPPe_RelativeLocationChange;
+static int ett_lppe_OMA_LPPe_ScheduledLocation;
+static int ett_lppe_T_actualWindow;
+static int ett_lppe_OMA_LPPe_AccessTypes;
+static int ett_lppe_OMA_LPPe_SegmentedLITransfer;
+static int ett_lppe_OMA_LPPe_TimeStamp;
+static int ett_lppe_OMA_LPPe_LocationSource;
+static int ett_lppe_OMA_LPPe_CommonIEsAbort;
+static int ett_lppe_OMA_LPPe_CommonIEsError;
+static int ett_lppe_OMA_LPPe_AGNSS_ProvideAssistanceData;
+static int ett_lppe_OMA_LPPe_AGNSS_CommonAssistData;
+static int ett_lppe_OMA_LPPe_AGNSS_GenericAssistData;
+static int ett_lppe_OMA_LPPe_AGNSS_GenericAssistDataElement;
+static int ett_lppe_OMA_LPPe_AGNSS_IonosphericModel;
+static int ett_lppe_T_staticModels;
+static int ett_lppe_T_waIono;
+static int ett_lppe_OMA_LPPe_AGNSS_LocalKlobucharModelList;
+static int ett_lppe_OMA_LPPe_AGNSS_LocalKlobucharModelElement;
+static int ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalKlobucharModel;
+static int ett_lppe_OMA_LPPe_AGNSS_LocalKlobucharModel;
+static int ett_lppe_OMA_LPPe_AGNSS_IonoStormIndication;
+static int ett_lppe_OMA_LPPe_AGNSS_StormList;
+static int ett_lppe_OMA_LPPe_AGNSS_StormElement;
+static int ett_lppe_OMA_LPPe_AGNSS_RleListIono;
+static int ett_lppe_OMA_LPPe_AGNSS_RleIonoElement;
+static int ett_lppe_T_ionoIndex;
+static int ett_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersProvide;
+static int ett_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfaceCommon;
+static int ett_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVlist;
+static int ett_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVelement;
+static int ett_lppe_OMA_LPPe_AGNSS_TroposphereModel;
+static int ett_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayList;
+static int ett_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayAreaElement;
+static int ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement;
+static int ett_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement;
+static int ett_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersList;
+static int ett_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersAreaElement;
+static int ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement;
+static int ett_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement;
+static int ett_lppe_OMA_LPPe_AGNSS_MappingFunctionParameters;
+static int ett_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceList;
+static int ett_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceAreaElement;
+static int ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_PressureAssistanceElement;
+static int ett_lppe_OMA_LPPe_AGNSS_PressureAssistanceElement;
+static int ett_lppe_OMA_LPPe_AGNSS_SolarRadiation;
+static int ett_lppe_OMA_LPPe_AGNSS_MechanicsForAllSVs;
+static int ett_lppe_OMA_LPPe_AGNSS_MechanicsElement;
+static int ett_lppe_T_svInfo;
+static int ett_lppe_OMA_LPPe_AGNSS_PCOelement;
+static int ett_lppe_OMA_LPPe_AGNSS_DCBsForAllSVs;
+static int ett_lppe_OMA_LPPe_AGNSS_DCBlistElement;
+static int ett_lppe_T_reference;
+static int ett_lppe_OMA_LPPe_AGNSS_DCBlist;
+static int ett_lppe_OMA_LPPe_AGNSS_DCBelement;
+static int ett_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelList;
+static int ett_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelElement;
+static int ett_lppe_OMA_LPPe_AGNSS_ClockModelDegradationModel;
+static int ett_lppe_OMA_LPPe_AGNSS_OrbitModelDegradationModel;
+static int ett_lppe_OMA_LPPe_AGNSS_CCPassistCommonProvide;
+static int ett_lppe_OMA_LPPe_AGNSS_CCPprovideCommonParameters;
+static int ett_lppe_OMA_LPPe_AGNSS_CCPprovideControlParameters;
+static int ett_lppe_OMA_LPPe_AGNSS_CCPsupportArea;
+static int ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPsignalSupport;
+static int ett_lppe_OMA_LPPe_AGNSS_CCPsignalSupport;
+static int ett_lppe_OMA_LPPe_AGNSS_CCPreferenceStationList;
+static int ett_lppe_OMA_LPPe_AGNSS_CCPreferenceStationElement;
+static int ett_lppe_OMA_LPPe_AGNSS_CCPassistGenericProvide;
+static int ett_lppe_OMA_LPPe_AGNSS_CCPassistGenericProvideElement;
+static int ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPperSignalElement;
+static int ett_lppe_OMA_LPPe_AGNSS_CCPperSignalElement;
+static int ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_CCPperSVelement;
+static int ett_lppe_OMA_LPPe_AGNSS_CCPperSVelement;
+static int ett_lppe_OMA_LPPe_AGNSS_CodePhaseError;
+static int ett_lppe_OMA_LPPe_AGNSS_NavModelList;
+static int ett_lppe_OMA_LPPe_AGNSS_NavModel_CoordinateBased;
+static int ett_lppe_T_fixedInterval;
+static int ett_lppe_T_bases;
+static int ett_lppe_SEQUENCE_SIZE_1_97_OF_OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement;
+static int ett_lppe_OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement;
+static int ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_NavModel_PVTelement;
+static int ett_lppe_OMA_LPPe_AGNSS_NavModel_PVTelement;
+static int ett_lppe_T_rateRecord;
+static int ett_lppe_OMA_LPPe_AGNSS_NavModel_BigNumber;
+static int ett_lppe_OMA_LPPe_AGNSS_NavModel_STDmatrix;
+static int ett_lppe_OMA_LPPe_AGNSS_RequestAssistanceData;
+static int ett_lppe_OMA_LPPe_AGNSS_CommonAssistanceDataReq;
+static int ett_lppe_OMA_LPPe_AGNSS_GenericAssistanceDataReq;
+static int ett_lppe_OMA_LPPe_AGNSS_GenericAssistDataReqElement;
+static int ett_lppe_OMA_LPPe_AGNSS_IonosphericModelReq;
+static int ett_lppe_T_staticModels_01;
+static int ett_lppe_T_ionoreq;
+static int ett_lppe_T_periodicModels;
+static int ett_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersRequest;
+static int ett_lppe_OMA_LPPe_AGNSS_TroposphereModelReq;
+static int ett_lppe_T_troposphereModelReq;
+static int ett_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceReq;
+static int ett_lppe_OMA_LPPe_AGNSS_SolarRadiationReq;
+static int ett_lppe_OMA_LPPe_AGNSS_WaIonoSurfaceRequest;
+static int ett_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelReq;
+static int ett_lppe_OMA_LPPe_AGNSS_DCBreq;
+static int ett_lppe_T_reference_01;
+static int ett_lppe_OMA_LPPe_AGNSS_MechanicsReq;
+static int ett_lppe_OMA_LPPe_AGNSS_CCPrequestControlParameters;
+static int ett_lppe_T_ccpCommonRequest;
+static int ett_lppe_T_refStation;
+static int ett_lppe_T_posBasedReferenceStationRequest;
+static int ett_lppe_OMA_LPPe_AGNSS_ReferenceStationIDlist;
+static int ett_lppe_OMA_LPPe_AGNSS_CCPassistGenericReq;
+static int ett_lppe_OMA_LPPe_AGNSS_NavigationModelReq;
+static int ett_lppe_T_navModelID_PrefList;
+static int ett_lppe_OMA_LPPe_AGNSS_ProvideLocationInformation;
+static int ett_lppe_OMA_LPPe_AGNSS_HAgnssProvide;
+static int ett_lppe_T_controlParameters;
+static int ett_lppe_T_measurements;
+static int ett_lppe_T_localPressure;
+static int ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssMeasurementElement;
+static int ett_lppe_OMA_LPPe_AGNSS_HAgnssMeasurementElement;
+static int ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_HAgnssPerSignalElement;
+static int ett_lppe_OMA_LPPe_HAgnssPerSignalElement;
+static int ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_HAgnssPerSVelement;
+static int ett_lppe_OMA_LPPe_HAgnssPerSVelement;
+static int ett_lppe_OMA_LPPe_AGNSS_IonosphereMeasurements;
+static int ett_lppe_OMA_LPPe_AGNSS_TECPerSV;
+static int ett_lppe_OMA_LPPe_AGNSS_TECPerSVElement;
+static int ett_lppe_OMA_LPPe_AGNSS_TECAtZenith;
+static int ett_lppe_OMA_LPPe_AGNSS_LocalSurfaceMeasurements;
+static int ett_lppe_T_temperatureMeasurement;
+static int ett_lppe_OMA_LPPe_AGNSS_RequestLocationInformation;
+static int ett_lppe_T_ionosphereMeasurementsReq;
+static int ett_lppe_OMA_LPPe_AGNSS_PositioningInstructions;
+static int ett_lppe_OMA_LPPe_AGNSS_LocalSurfaceMeasurementReq;
+static int ett_lppe_OMA_LPPe_AGNSS_HAgnssRequestControlParameters;
+static int ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssSignalReqElement;
+static int ett_lppe_OMA_LPPe_AGNSS_HAgnssSignalReqElement;
+static int ett_lppe_OMA_LPPe_AGNSS_ProvideCapabilities;
+static int ett_lppe_OMA_LPPe_AGNSS_AssistanceDataSupportList;
+static int ett_lppe_OMA_LPPe_AGNSS_EnvironmentObservationSupportList;
+static int ett_lppe_T_ionosphereMeasurementSupport;
+static int ett_lppe_OMA_LPPe_AGNSS_CommonAssistanceDataSupport;
+static int ett_lppe_OMA_LPPe_AGNSS_IonosphericModelSupport;
+static int ett_lppe_T_ionoModel;
+static int ett_lppe_OMA_LPPe_AGNSS_TroposphereModelSupport;
+static int ett_lppe_T_tropoModel;
+static int ett_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceSupport;
+static int ett_lppe_OMA_LPPe_AGNSS_SolarRadiationSupport;
+static int ett_lppe_OMA_LPPe_AGNSS_CCPsupport;
+static int ett_lppe_OMA_LPPe_AGNSS_GenericAssistanceDataSupport;
+static int ett_lppe_OMA_LPPe_AGNSS_GenericAssistDataSupportElement;
+static int ett_lppe_OMA_LPPe_AGNSS_MechanicsSupport;
+static int ett_lppe_OMA_LPPe_AGNSS_DCBsupport;
+static int ett_lppe_OMA_LPPe_AGNSS_NavModelAccuracyModelDegradationSupport;
+static int ett_lppe_OMA_LPPe_AGNSS_NavModelSupport;
+static int ett_lppe_T_navModelSupport;
+static int ett_lppe_OMA_LPPe_AGNSS_HAgnssSupport;
+static int ett_lppe_T_modeSupport;
+static int ett_lppe_T_haGNSSantennaInformationSupport;
+static int ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_HAgnssPerGNSSsupport;
+static int ett_lppe_OMA_LPPe_AGNSS_HAgnssPerGNSSsupport;
+static int ett_lppe_OMA_LPPe_AGNSS_RequestCapabilities;
+static int ett_lppe_OMA_LPPe_AGNSS_Error;
+static int ett_lppe_OMA_LPPe_AGNSS_LocationServerErrorCauses;
+static int ett_lppe_OMA_LPPe_AGNSS_TargetDeviceErrorCauses;
+static int ett_lppe_OMA_LPPe_AGNSS_CCPreferenceStationID;
+static int ett_lppe_OMA_LPPe_AGNSS_AntennaDescription;
+static int ett_lppe_T_antennaDescription;
+static int ett_lppe_OMA_LPPe_AGNSS_Abort;
+static int ett_lppe_T_targetDeviceAbortCauses;
+static int ett_lppe_OMA_LPPe_OTDOA_ProvideAssistanceData;
+static int ett_lppe_OMA_LPPe_OTDOA_ReferenceCellInfo;
+static int ett_lppe_OMA_LPPe_OTDOA_PositionCalculationInfoRef;
+static int ett_lppe_T_cellLocation;
+static int ett_lppe_T_femtoCellInfo;
+static int ett_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoList;
+static int ett_lppe_OMA_LPPe_OTDOA_NeighbourFreqCellInfoList;
+static int ett_lppe_SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB;
+static int ett_lppe_SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB;
+static int ett_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB;
+static int ett_lppe_SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_OTDOA_CellData;
+static int ett_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB;
+static int ett_lppe_OMA_LPPe_OTDOA_CellData;
+static int ett_lppe_T_rtdInfo;
+static int ett_lppe_OMA_LPPe_OTDOA_RTDquality;
+static int ett_lppe_OMA_LPPe_OTDOA_RequestAssistanceData;
+static int ett_lppe_T_lteCell;
+static int ett_lppe_T_requestedCells;
+static int ett_lppe_OMA_LPPe_OTDOA_ProvideLocationInformation;
+static int ett_lppe_OMA_LPPe_OTDOA_LocationInformation;
+static int ett_lppe_OMA_LPPe_OTDOA_RequestLocationInformation;
+static int ett_lppe_OMA_LPPe_OTDOA_ProvideCapabilities;
+static int ett_lppe_T_eNodeB_AD_sup;
+static int ett_lppe_T_home_eNodeB_AD_sup;
+static int ett_lppe_OMA_LPPe_OTDOA_RequestCapabilities;
+static int ett_lppe_OMA_LPPe_OTDOA_Error;
+static int ett_lppe_OMA_LPPe_OTDOA_LocationServerErrorCauses;
+static int ett_lppe_OMA_LPPe_OTDOA_TargetDeviceErrorCauses;
+static int ett_lppe_OMA_LPPe_EOTD_ProvideAssistanceData;
+static int ett_lppe_OMA_LPPe_EOTD_ReferenceBTSForAssistance;
+static int ett_lppe_T_btsPosition;
+static int ett_lppe_OMA_LPPe_EOTD_MsrAssistDataList;
+static int ett_lppe_OMA_LPPe_EOTD_MsrAssistBTS;
+static int ett_lppe_OMA_LPPe_EOTD_SystemInfoAssistDataList;
+static int ett_lppe_OMA_LPPe_EOTD_SystemInfoAssistBTS;
+static int ett_lppe_OMA_LPPe_EOTD_AssistBTSData;
+static int ett_lppe_OMA_LPPe_EOTD_CalcAssistanceBTS;
+static int ett_lppe_OMA_LPPe_EOTD_relativePos;
+static int ett_lppe_OMA_LPPe_EOTD_RequestAssistanceData;
+static int ett_lppe_T_eotdAssistanceReq;
+static int ett_lppe_OMA_LPPe_EOTD_ProvideLocationInformation;
+static int ett_lppe_OMA_LPPe_EOTD_MsrElement;
+static int ett_lppe_SEQUENCE_SIZE_1_15_OF_OMA_LPPe_EOTD_MeasurementWithID;
+static int ett_lppe_OMA_LPPe_EOTD_TOA_MeasurementsOfRef;
+static int ett_lppe_OMA_LPPe_EOTD_MeasurementWithID;
+static int ett_lppe_OMA_LPPe_EOTD_NeighborIdentity;
+static int ett_lppe_OMA_LPPe_EOTD_EOTDQuality;
+static int ett_lppe_OMA_LPPe_EOTD_MultiFrameCarrier;
+static int ett_lppe_OMA_LPPe_EOTD_RequestLocationInformation;
+static int ett_lppe_OMA_LPPe_EOTD_ProvideCapabilities;
+static int ett_lppe_T_eotdSupport;
+static int ett_lppe_OMA_LPPe_EOTD_RequestCapabilities;
+static int ett_lppe_OMA_LPPe_EOTD_Error;
+static int ett_lppe_OMA_LPPe_EOTD_LocationServerErrorCauses;
+static int ett_lppe_OMA_LPPe_EOTD_TargetDeviceErrorCauses;
+static int ett_lppe_OMA_LPPe_EOTD_ExpectedOTD;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_ProvideAssistanceData;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_ReferenceCellInfo;
+static int ett_lppe_T_modeSpecificInfo;
+static int ett_lppe_T_fdd;
+static int ett_lppe_T_tdd;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_RefPosAssist;
+static int ett_lppe_T_cellPosition;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_NeighborCellList;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_NeighborCellInfo;
+static int ett_lppe_T_modeSpecificInfo_01;
+static int ett_lppe_T_fdd_01;
+static int ett_lppe_T_tdd_01;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_SFN_SFN_RelTimeDifference1;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_PositioningAssistance;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_IPDL_Parameters;
+static int ett_lppe_T_modeSpecificInfo_02;
+static int ett_lppe_T_fdd_02;
+static int ett_lppe_T_tdd_02;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_BurstModeParameters;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_RequestAssistanceData;
+static int ett_lppe_T_otdoaUtraAssistanceReq;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_ProvideLocationInformation;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_Measurement;
+static int ett_lppe_T_modeSpecificInfoMeas;
+static int ett_lppe_T_fdd_03;
+static int ett_lppe_T_tdd_03;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_UE_RX_TX_TimeDifferenceType2Info;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_NeighborList;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_Neighbor;
+static int ett_lppe_T_modeSpecificInfo_03;
+static int ett_lppe_T_fdd_04;
+static int ett_lppe_T_tdd_04;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_NeighborQuality;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_Quality;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_TimeStampData;
+static int ett_lppe_T_nonUniqueCellID;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_RequestLocationInformation;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_ProvideCapabilities;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_RequestCapabilities;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_Error;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_LocationServerErrorCauses;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_TargetDeviceErrorCauses;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_PrimaryCPICH_Info;
+static int ett_lppe_OMA_LPPe_OTDOA_UTRA_CellAndChannelIdentity;
+static int ett_lppe_OMA_LPPe_ECID_LTE_ProvideAssistanceData;
+static int ett_lppe_SEQUENCE_SIZE_1_maxLTENetworks_OF_OMA_LPPe_ECID_LTE_NetworkData;
+static int ett_lppe_OMA_LPPe_ECID_LTE_NetworkData;
+static int ett_lppe_T_plmn_Identity;
+static int ett_lppe_T_mcc;
+static int ett_lppe_T_mnc;
+static int ett_lppe_SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_ECID_LTE_eNodeBData;
+static int ett_lppe_SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_ECID_LTE_HeNBData;
+static int ett_lppe_OMA_LPPe_ECID_LTE_eNodeBData;
+static int ett_lppe_SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_ECID_LTE_CellData;
+static int ett_lppe_OMA_LPPe_ECID_LTE_HeNBData;
+static int ett_lppe_OMA_LPPe_ECID_LTE_CellData;
+static int ett_lppe_OMA_LPPe_ECID_LTE_RequestAssistanceData;
+static int ett_lppe_T_eNBrequestedAD;
+static int ett_lppe_T_heNBrequestedAD;
+static int ett_lppe_OMA_LPPe_ECID_LTE_ProvideLocationInformation;
+static int ett_lppe_SEQUENCE_SIZE_1_maxLTEECIDSize_OF_OMA_LPPe_ECID_LTE_LocationInformationList;
+static int ett_lppe_OMA_LPPe_ECID_LTE_LocationInformationList;
+static int ett_lppe_OMA_LPPe_ECID_LTE_LocationInformation;
+static int ett_lppe_OMA_LPPe_ECID_LTE_RequestLocationInformation;
+static int ett_lppe_T_requestedMeasurements;
+static int ett_lppe_OMA_LPPe_ECID_LTE_ProvideCapabilities;
+static int ett_lppe_T_ecid_lte_MeasSupported;
+static int ett_lppe_T_ecid_lte_eNodeB_ADSupported;
+static int ett_lppe_T_ecid_utra_HeNB_ADSupported;
+static int ett_lppe_OMA_LPPe_ECID_LTE_RequestCapabilities;
+static int ett_lppe_OMA_LPPe_ECID_LTE_Error;
+static int ett_lppe_OMA_LPPe_ECID_LTE_LocationServerErrorCauses;
+static int ett_lppe_OMA_LPPe_ECID_LTE_TargetDeviceErrorCauses;
+static int ett_lppe_OMA_LPPe_ECID_GSM_ProvideAssistanceData;
+static int ett_lppe_SEQUENCE_SIZE_1_maxGSMNetworks_OF_OMA_LPPe_ECID_GSM_NetworkData;
+static int ett_lppe_OMA_LPPe_ECID_GSM_NetworkData;
+static int ett_lppe_T_plmn_Identity_01;
+static int ett_lppe_T_mcc_01;
+static int ett_lppe_T_mnc_01;
+static int ett_lppe_SEQUENCE_SIZE_1_maxGSMBaseStations_OF_OMA_LPPe_ECID_GSM_BaseStationData;
+static int ett_lppe_OMA_LPPe_ECID_GSM_BaseStationData;
+static int ett_lppe_SEQUENCE_SIZE_1_maxGSMCells_OF_OMA_LPPe_ECID_GSM_CellData;
+static int ett_lppe_OMA_LPPe_ECID_GSM_CellData;
+static int ett_lppe_OMA_LPPe_ECID_GSM_RequestAssistanceData;
+static int ett_lppe_T_requestedAD;
+static int ett_lppe_OMA_LPPe_ECID_GSM_ProvideLocationInformation;
+static int ett_lppe_SEQUENCE_SIZE_1_maxGSMECIDSize_OF_OMA_LPPe_ECID_GSM_LocationInformationList;
+static int ett_lppe_OMA_LPPe_ECID_GSM_LocationInformationList;
+static int ett_lppe_OMA_LPPe_ECID_GSM_LocationInformation;
+static int ett_lppe_OMA_LPPe_NMR_GERAN;
+static int ett_lppe_OMA_LPPe_NMR_GERAN_item;
+static int ett_lppe_OMA_LPPe_ECID_GSM_RequestLocationInformation;
+static int ett_lppe_T_requestedMeasurements_01;
+static int ett_lppe_OMA_LPPe_ECID_GSM_ProvideCapabilities;
+static int ett_lppe_T_ecid_gsm_MeasSupported;
+static int ett_lppe_T_ecid_gsm_ADSupported;
+static int ett_lppe_OMA_LPPe_ECID_GSM_RequestCapabilities;
+static int ett_lppe_OMA_LPPe_ECID_GSM_Error;
+static int ett_lppe_OMA_LPPe_ECID_GSM_LocationServerErrorCauses;
+static int ett_lppe_OMA_LPPe_ECID_GSM_TargetDeviceErrorCauses;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_ProvideAssistanceData;
+static int ett_lppe_SEQUENCE_SIZE_1_maxUTRANetworks_OF_OMA_LPPe_ECID_UTRA_NetworkData;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_NetworkData;
+static int ett_lppe_T_plmn_Identity_02;
+static int ett_lppe_T_mcc_02;
+static int ett_lppe_T_mnc_02;
+static int ett_lppe_SEQUENCE_SIZE_1_maxUTRAnodeBs_OF_OMA_LPPe_ECID_UTRA_NodeBData;
+static int ett_lppe_SEQUENCE_SIZE_1_maxUTRAHNBs_OF_OMA_LPPe_ECID_UTRA_HNBData;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_NodeBData;
+static int ett_lppe_SEQUENCE_SIZE_1_maxUTRAMacroCells_OF_OMA_LPPe_ECID_UTRA_CellData;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_HNBData;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_CellData;
+static int ett_lppe_T_modeSpecificInfo_04;
+static int ett_lppe_T_fdd_05;
+static int ett_lppe_T_tdd_05;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_RequestAssistanceData;
+static int ett_lppe_T_nBrequestedAD;
+static int ett_lppe_T_hNBrequestedAD;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_ProvideLocationInformation;
+static int ett_lppe_SEQUENCE_SIZE_1_maxECIDUTRASize_OF_OMA_LPPe_ECID_UTRA_LocationInformationList;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_LocationInformationList;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_LocationInformation;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_UTRATimingAdvance;
+static int ett_lppe_OMA_LPPe_UTRA_FrequencyInfo;
+static int ett_lppe_OMA_LPPe_UTRA_ModeSpecificInfo;
+static int ett_lppe_OMA_LPPe_UTRA_FrequencyInfoFDD;
+static int ett_lppe_OMA_LPPe_UTRA_FrequencyInfoTDD;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_MeasuredResultsList;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_MeasuredResults;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_CellMeasuredResultsList;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_CellMeasuredResults;
+static int ett_lppe_T_modeSpecificInfo_05;
+static int ett_lppe_T_fdd_06;
+static int ett_lppe_T_tdd_06;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_RequestLocationInformation;
+static int ett_lppe_T_requestedMeasurements_02;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_ProvideCapabilities;
+static int ett_lppe_T_ecid_utra_MeasSupported;
+static int ett_lppe_T_ecid_utra_nodeB_ADSupported;
+static int ett_lppe_T_ecid_utra_HNB_ADSupported;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_RequestCapabilities;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_Error;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_LocationServerErrorCauses;
+static int ett_lppe_OMA_LPPe_ECID_UTRA_TargetDeviceErrorCauses;
+static int ett_lppe_OMA_LPPe_WLAN_AP_ProvideAssistanceData;
+static int ett_lppe_SEQUENCE_SIZE_1_maxWLANDataSets_OF_OMA_LPPe_WLAN_DataSet;
+static int ett_lppe_OMA_LPPe_WLAN_DataSet;
+static int ett_lppe_T_plmn_Identity_03;
+static int ett_lppe_T_mcc_03;
+static int ett_lppe_T_mnc_03;
+static int ett_lppe_SEQUENCE_SIZE_1_maxWLANAPs_OF_OMA_LPPe_WLAN_AP_Data;
+static int ett_lppe_Supported_Channels_11a;
+static int ett_lppe_Supported_Channels_11bg;
+static int ett_lppe_OMA_LPPe_WLAN_AP_Data;
+static int ett_lppe_SEQUENCE_SIZE_1_maxWLANTypes_OF_OMA_LPPe_WLAN_AP_Type_Data;
+static int ett_lppe_OMA_LPPe_WLAN_AP_Type_Data;
+static int ett_lppe_OMA_LPPe_WLAN_AP_RequestAssistanceData;
+static int ett_lppe_T_requestedAD_01;
+static int ett_lppe_OMA_LPPe_WLAN_AP_ProvideLocationInformation;
+static int ett_lppe_SEQUENCE_SIZE_1_maxWLANAPSize_OF_OMA_LPPe_WLAN_AP_LocationInformationList;
+static int ett_lppe_OMA_LPPe_WLAN_AP_LocationInformationList;
+static int ett_lppe_OMA_LPPe_WLAN_AP_LocationInformation;
+static int ett_lppe_OMA_LPPe_WLAN_RTD;
+static int ett_lppe_OMA_LPPe_WLAN_ReportedLocation;
+static int ett_lppe_OMA_LPPe_WLAN_LocationDataLCI;
+static int ett_lppe_OMA_LPPe_WLAN_AP_RequestLocationInformation;
+static int ett_lppe_T_requestedMeasurements_03;
+static int ett_lppe_T_additionalRequestedMeasurements;
+static int ett_lppe_OMA_LPPe_WLAN_AP_ProvideCapabilities;
+static int ett_lppe_T_wlan_ecid_MeasSupported;
+static int ett_lppe_T_wlan_ap_ADSupported;
+static int ett_lppe_T_additional_wlan_ecid_MeasSupported;
+static int ett_lppe_OMA_LPPe_WLAN_AP_Capability;
+static int ett_lppe_OMA_LPPe_WLAN_AP_RequestCapabilities;
+static int ett_lppe_OMA_LPPe_WLAN_AP_Error;
+static int ett_lppe_OMA_LPPe_WLAN_AP_LocationServerErrorCauses;
+static int ett_lppe_OMA_LPPe_WLAN_AP_TargetDeviceErrorCauses;
+static int ett_lppe_OMA_LPPe_ECID_WiMax_ProvideLocationInformation;
+static int ett_lppe_SEQUENCE_SIZE_1_maxWiMaxECIDSize_OF_OMA_LPPe_ECID_WiMax_LocationInformationList;
+static int ett_lppe_OMA_LPPe_ECID_WiMax_LocationInformationList;
+static int ett_lppe_OMA_LPPe_ECID_WiMax_LocationInformation;
+static int ett_lppe_OMA_LPPe_ECID_WiMax_WimaxBsID;
+static int ett_lppe_OMA_LPPe_ECID_WiMax_WimaxRTD;
+static int ett_lppe_OMA_LPPe_ECID_WiMax_WimaxNMRList;
+static int ett_lppe_OMA_LPPe_ECID_WiMax_WimaxNMR;
+static int ett_lppe_OMA_LPPe_ECID_WiMax_RequestLocationInformation;
+static int ett_lppe_T_requestedMeasurements_04;
+static int ett_lppe_OMA_LPPe_ECID_WiMax_ProvideCapabilities;
+static int ett_lppe_T_ecid_wimax_MeasSupported;
+static int ett_lppe_OMA_LPPe_ECID_WiMax_RequestCapabilities;
+static int ett_lppe_OMA_LPPe_ECID_WiMax_Error;
+static int ett_lppe_OMA_LPPe_ECID_WiMax_LocationServerErrorCauses;
+static int ett_lppe_OMA_LPPe_ECID_WiMax_TargetDeviceErrorCauses;
+static int ett_lppe_OMA_LPPe_Sensor_ProvideAssistanceData;
+static int ett_lppe_OMA_LPPe_AtmosphericPressureAD;
+static int ett_lppe_T_period;
+static int ett_lppe_T_area;
+static int ett_lppe_OMA_LPPe_PressureValidityArea;
+static int ett_lppe_OMA_LPPe_Sensor_RequestAssistanceData;
+static int ett_lppe_OMA_LPPe_PressureSensorAD;
+static int ett_lppe_OMA_LPPe_Sensor_ProvideLocationInformation;
+static int ett_lppe_OMA_LPPe_Sensor_MotionStateList;
+static int ett_lppe_OMA_LPPe_Sensor_MotionStateElement;
+static int ett_lppe_T_secondaryMotionState;
+static int ett_lppe_OMA_LPPe_AtmosphericPressure;
+static int ett_lppe_PressureStats;
+static int ett_lppe_CalibrationPoints;
+static int ett_lppe_CalibrationPoints_item;
+static int ett_lppe_OMA_LPPe_PressureMeasurement;
+static int ett_lppe_T_uncertainty;
+static int ett_lppe_OMA_LPPe_Sensor_RequestLocationInformation;
+static int ett_lppe_OMA_LPPe_Sensor_MotionStateRequest;
+static int ett_lppe_OMA_LPPe_AtmosphericPressureRequest;
+static int ett_lppe_OMA_LPPe_Sensor_ProvideCapabilities;
+static int ett_lppe_OMA_LPPe_Sensor_RequestCapabilities;
+static int ett_lppe_OMA_LPPe_Sensor_Error;
+static int ett_lppe_OMA_LPPe_Sensor_TargetError;
+static int ett_lppe_OMA_LPPe_SRN_ProvideAssistanceData;
+static int ett_lppe_T_srnGroup;
+static int ett_lppe_OMA_LPPe_SRN_SRNgroupList;
+static int ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_SRNgroup;
+static int ett_lppe_OMA_LPPe_SRN_SRNgroup;
+static int ett_lppe_SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNinfo;
+static int ett_lppe_OMA_LPPe_SRN_SRNinfo;
+static int ett_lppe_OMA_LPPe_SRN_SRNgroupUpdateResponse;
+static int ett_lppe_OMA_LPPe_SRN_SRNgroupUpdateResponseElement;
+static int ett_lppe_OMA_LPPe_SRN_AntennaPattern;
+static int ett_lppe_OMA_LPPe_SRN_AntennaPatternElement;
+static int ett_lppe_T_identification;
+static int ett_lppe_T_antennaData;
+static int ett_lppe_OMA_LPPe_SRN_AntennaPatternForChannels;
+static int ett_lppe_T_evenGrid;
+static int ett_lppe_SEQUENCE_SIZE_1_maxChannels_OF_OMA_LPPe_SRN_ChannelResponse;
+static int ett_lppe_OMA_LPPe_SRN_ChannelResponse;
+static int ett_lppe_SEQUENCE_SIZE_7_901_OF_OMA_LPPe_SRN_ResponseInElevation;
+static int ett_lppe_OMA_LPPe_SRN_ResponseInElevation;
+static int ett_lppe_SEQUENCE_SIZE_18_3601_OF_OMA_LPPe_SRN_ResponseInAzimuth;
+static int ett_lppe_OMA_LPPe_SRN_ResponseInAzimuth;
+static int ett_lppe_OMA_LPPe_ComplexNumber;
+static int ett_lppe_OMA_LPPe_SRN_RequestAssistanceData;
+static int ett_lppe_T_srnGroup_01;
+static int ett_lppe_OMA_LPPe_SRN_SRNgroupRequest;
+static int ett_lppe_OMA_LPPe_SRN_SRNProvideList;
+static int ett_lppe_SEQUENCE_SIZE_1_256_OF_OMA_LPPe_SRN_SRNgroupUniqueID;
+static int ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_Category;
+static int ett_lppe_OMA_LPPe_SRN_SRNgroupUpdateRequest;
+static int ett_lppe_OMA_LPPe_SRN_SRNgroupUpdateRequestElement;
+static int ett_lppe_SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNid;
+static int ett_lppe_OMA_LPPe_SRN_AntennaPatternRequest;
+static int ett_lppe_OMA_LPPe_SRN_AntennaPatternRequestElement;
+static int ett_lppe_T_antennaPatternID;
+static int ett_lppe_OMA_LPPe_SRN_ProvideLocationInformation;
+static int ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_MeasurementElement;
+static int ett_lppe_OMA_LPPe_SRN_MeasurementElement;
+static int ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_srnMeasurementElement;
+static int ett_lppe_OMA_LPPe_SRN_srnMeasurementElement;
+static int ett_lppe_OMA_LPPe_SRN_RequestLocationInformation;
+static int ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ReqLocInfo_Category;
+static int ett_lppe_OMA_LPPe_SRN_ReqLocInfo_Category;
+static int ett_lppe_OMA_LPPe_SRN_ProvideCapabilities;
+static int ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ProvideCapabilitiesElement;
+static int ett_lppe_OMA_LPPe_SRN_ProvideCapabilitiesElement;
+static int ett_lppe_T_supportedAssistanceData;
+static int ett_lppe_OMA_LPPe_SRN_RequestCapabilities;
+static int ett_lppe_OMA_LPPe_SRN_Error;
+static int ett_lppe_OMA_LPPe_SRN_LocationServerErrorCauses;
+static int ett_lppe_OMA_LPPe_SRN_TargetDeviceErrorCauses;
+static int ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_TargetDeviceError;
+static int ett_lppe_OMA_LPPe_SRN_TargetDeviceError;
+static int ett_lppe_OMA_LPPe_SRN_SRNgroupUniqueID;
+static int ett_lppe_OMA_LPPe_SRN_SRNtype;
+static int ett_lppe_T_srnAntennaInfo;
+static int ett_lppe_OMA_LPPe_SRN_Category;
+static int ett_lppe_T_srnVendorInformation;
+static int ett_lppe_OMA_LPPe_SRN_SRNid;
+static int ett_lppe_T_srn_id;
+static int ett_lppe_T_nfc;
+static int ett_lppe_T_mobileCode;
+static int ett_lppe_OMA_LPPe_SRN_Technologies;
+static int ett_lppe_OMA_LPPe_SRN_MeasurementMask;
+static int ett_lppe_T_srnMeasurements;
 
 /* Include constants */
-
-/*--- Included file: packet-lppe-val.h ---*/
-#line 1 "./asn1/lppe/packet-lppe-val.h"
 #define maxAssistanceContainerList     16
 #define maxLocationInformationContainerDataList 10
 #define maxVendorOrOperatorIDList      32
@@ -2335,29 +2328,23 @@ static gint ett_lppe_T_srnMeasurements = -1;
 #define maxWimaxBSMeas                 32
 #define maxChannels                    512
 
-/*--- End of included file: packet-lppe-val.h ---*/
-#line 45 "./asn1/lppe/packet-lppe-template.c"
 
 
 
-/*--- Included file: packet-lppe-fn.c ---*/
-#line 1 "./asn1/lppe/packet-lppe-fn.c"
-
-
-static int
-dissect_lppe_OMA_LPPe_LPPeCompatibilityLevel(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_LPPeCompatibilityLevel(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 15U, NULL, FALSE);
+                                                            0U, 15U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_255(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_255(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 255U, NULL, FALSE);
+                                                            0U, 255U, NULL, false);
 
   return offset;
 }
@@ -2369,8 +2356,8 @@ static const per_sequence_t OMA_LPPe_LPPeVersion_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_LPPeVersion(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_LPPeVersion(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_LPPeVersion, OMA_LPPe_LPPeVersion_sequence);
 
@@ -2385,10 +2372,10 @@ static const value_string lppe_OMA_LPPe_LPPeMode_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_LPPeMode(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_LPPeMode(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -2398,8 +2385,8 @@ static const per_sequence_t OMA_LPPe_IP_Address_RequestCapabilities_sequence[] =
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_IP_Address_RequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_IP_Address_RequestCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_IP_Address_RequestCapabilities, OMA_LPPe_IP_Address_RequestCapabilities_sequence);
 
@@ -2408,30 +2395,30 @@ dissect_lppe_OMA_LPPe_IP_Address_RequestCapabilities(tvbuff_t *tvb _U_, int offs
 
 
 
-static int
-dissect_lppe_INTEGER_1_1024(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_1024(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 1024U, NULL, FALSE);
+                                                            1U, 1024U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_65535(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_65535(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 65535U, NULL, FALSE);
+                                                            0U, 65535U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_CharArray(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_CharArray(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_restricted_character_string(tvb, offset, actx, tree, hf_index,
-                                                      1, 31, FALSE, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-", 64,
+                                                      1, 31, false, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-", 64,
                                                       NULL);
 
   return offset;
@@ -2444,8 +2431,8 @@ static const per_sequence_t OMA_LPPe_NonStandard_VendorOrOperatorID_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_NonStandard_VendorOrOperatorID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_NonStandard_VendorOrOperatorID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_NonStandard_VendorOrOperatorID, OMA_LPPe_NonStandard_VendorOrOperatorID_sequence);
 
@@ -2465,8 +2452,8 @@ static const per_choice_t OMA_LPPe_VendorOrOperatorID_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_VendorOrOperatorID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_VendorOrOperatorID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_VendorOrOperatorID, OMA_LPPe_VendorOrOperatorID_choice,
                                  NULL);
@@ -2479,11 +2466,11 @@ static const per_sequence_t OMA_LPPe_VendorOrOperatorIDList_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_VendorOrOperatorIDList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_VendorOrOperatorID },
 };
 
-static int
-dissect_lppe_OMA_LPPe_VendorOrOperatorIDList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_VendorOrOperatorIDList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_VendorOrOperatorIDList, OMA_LPPe_VendorOrOperatorIDList_sequence_of,
-                                                  1, maxVendorOrOperatorIDList, FALSE);
+                                                  1, maxVendorOrOperatorIDList, false);
 
   return offset;
 }
@@ -2494,8 +2481,8 @@ static const per_sequence_t OMA_LPPe_AssistanceContainerSupportReq_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AssistanceContainerSupportReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AssistanceContainerSupportReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AssistanceContainerSupportReq, OMA_LPPe_AssistanceContainerSupportReq_sequence);
 
@@ -2508,8 +2495,8 @@ static const per_sequence_t OMA_LPPe_LocationInformationContainerSupportReq_sequ
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_LocationInformationContainerSupportReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_LocationInformationContainerSupportReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_LocationInformationContainerSupportReq, OMA_LPPe_LocationInformationContainerSupportReq_sequence);
 
@@ -2521,8 +2508,8 @@ static const per_sequence_t OMA_LPPe_RelativeLocationChange_RequestCapabilities_
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_RelativeLocationChange_RequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_RelativeLocationChange_RequestCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_RelativeLocationChange_RequestCapabilities, OMA_LPPe_RelativeLocationChange_RequestCapabilities_sequence);
 
@@ -2534,8 +2521,8 @@ static const per_sequence_t OMA_LPPe_HighAccuracyFormatCapabilitiesReq_sequence[
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_HighAccuracyFormatCapabilitiesReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_HighAccuracyFormatCapabilitiesReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_HighAccuracyFormatCapabilitiesReq, OMA_LPPe_HighAccuracyFormatCapabilitiesReq_sequence);
 
@@ -2547,8 +2534,8 @@ static const per_sequence_t OMA_LPPe_SegmentedAssistanceData_ReqCapabilities_seq
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SegmentedAssistanceData_ReqCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SegmentedAssistanceData_ReqCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SegmentedAssistanceData_ReqCapabilities, OMA_LPPe_SegmentedAssistanceData_ReqCapabilities_sequence);
 
@@ -2560,11 +2547,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_128_OF_OMA_LPPe_VendorOrOperatorID_s
   { &hf_lppe_referencePointProviderSupportListReq_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_VendorOrOperatorID },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_128_OF_OMA_LPPe_VendorOrOperatorID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_128_OF_OMA_LPPe_VendorOrOperatorID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_128_OF_OMA_LPPe_VendorOrOperatorID, SEQUENCE_SIZE_1_128_OF_OMA_LPPe_VendorOrOperatorID_sequence_of,
-                                                  1, 128, FALSE);
+                                                  1, 128, false);
 
   return offset;
 }
@@ -2575,8 +2562,8 @@ static const per_sequence_t OMA_LPPe_ReferencePointCapabilitiesReq_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ReferencePointCapabilitiesReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ReferencePointCapabilitiesReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ReferencePointCapabilitiesReq, OMA_LPPe_ReferencePointCapabilitiesReq_sequence);
 
@@ -2588,8 +2575,8 @@ static const per_sequence_t OMA_LPPe_ScheduledLocation_RequestCapabilities_seque
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ScheduledLocation_RequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ScheduledLocation_RequestCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ScheduledLocation_RequestCapabilities, OMA_LPPe_ScheduledLocation_RequestCapabilities_sequence);
 
@@ -2601,8 +2588,8 @@ static const per_sequence_t OMA_LPPe_AccessCapabilitiesReq_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AccessCapabilitiesReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AccessCapabilitiesReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AccessCapabilitiesReq, OMA_LPPe_AccessCapabilitiesReq_sequence);
 
@@ -2614,8 +2601,8 @@ static const per_sequence_t OMA_LPPe_SegmentedLocationInformation_ReqCapabilitie
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SegmentedLocationInformation_ReqCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SegmentedLocationInformation_ReqCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SegmentedLocationInformation_ReqCapabilities, OMA_LPPe_SegmentedLocationInformation_ReqCapabilities_sequence);
 
@@ -2637,8 +2624,8 @@ static const per_sequence_t OMA_LPPe_CommonIEsRequestCapabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_CommonIEsRequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_CommonIEsRequestCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_CommonIEsRequestCapabilities, OMA_LPPe_CommonIEsRequestCapabilities_sequence);
 
@@ -2647,8 +2634,8 @@ dissect_lppe_OMA_LPPe_CommonIEsRequestCapabilities(tvbuff_t *tvb _U_, int offset
 
 
 
-static int
-dissect_lppe_NULL(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_NULL(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_null(tvb, offset, actx, tree, hf_index);
 
   return offset;
@@ -2662,8 +2649,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_RequestCapabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_RequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_RequestCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_RequestCapabilities, OMA_LPPe_AGNSS_RequestCapabilities_sequence);
 
@@ -2675,8 +2662,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_RequestCapabilities_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_RequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_RequestCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_RequestCapabilities, OMA_LPPe_OTDOA_RequestCapabilities_sequence);
 
@@ -2688,8 +2675,8 @@ static const per_sequence_t OMA_LPPe_EOTD_RequestCapabilities_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_RequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_RequestCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_RequestCapabilities, OMA_LPPe_EOTD_RequestCapabilities_sequence);
 
@@ -2701,8 +2688,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_RequestCapabilities_sequence[] =
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_RequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_RequestCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_RequestCapabilities, OMA_LPPe_OTDOA_UTRA_RequestCapabilities_sequence);
 
@@ -2714,8 +2701,8 @@ static const per_sequence_t OMA_LPPe_ECID_LTE_RequestCapabilities_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_LTE_RequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_LTE_RequestCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_LTE_RequestCapabilities, OMA_LPPe_ECID_LTE_RequestCapabilities_sequence);
 
@@ -2727,8 +2714,8 @@ static const per_sequence_t OMA_LPPe_ECID_GSM_RequestCapabilities_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_GSM_RequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_GSM_RequestCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_GSM_RequestCapabilities, OMA_LPPe_ECID_GSM_RequestCapabilities_sequence);
 
@@ -2740,8 +2727,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_RequestCapabilities_sequence[] = 
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_RequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_RequestCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_RequestCapabilities, OMA_LPPe_ECID_UTRA_RequestCapabilities_sequence);
 
@@ -2753,8 +2740,8 @@ static const per_sequence_t OMA_LPPe_WLAN_AP_RequestCapabilities_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_RequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_RequestCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_AP_RequestCapabilities, OMA_LPPe_WLAN_AP_RequestCapabilities_sequence);
 
@@ -2766,8 +2753,8 @@ static const per_sequence_t OMA_LPPe_ECID_WiMax_RequestCapabilities_sequence[] =
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_WiMax_RequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_WiMax_RequestCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_WiMax_RequestCapabilities, OMA_LPPe_ECID_WiMax_RequestCapabilities_sequence);
 
@@ -2779,8 +2766,8 @@ static const per_sequence_t OMA_LPPe_Sensor_RequestCapabilities_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_Sensor_RequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Sensor_RequestCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_Sensor_RequestCapabilities, OMA_LPPe_Sensor_RequestCapabilities_sequence);
 
@@ -2798,10 +2785,10 @@ static const value_string lppe_T_srnTechnologies_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_srnTechnologies(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_srnTechnologies(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     5, NULL, TRUE, 0, NULL);
+                                     5, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -2812,8 +2799,8 @@ static const per_sequence_t OMA_LPPe_SRN_Technologies_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_Technologies(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_Technologies(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_Technologies, OMA_LPPe_SRN_Technologies_sequence);
 
@@ -2822,10 +2809,10 @@ dissect_lppe_OMA_LPPe_SRN_Technologies(tvbuff_t *tvb _U_, int offset _U_, asn1_c
 
 
 
-static int
-dissect_lppe_OCTET_STRING(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OCTET_STRING(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       NO_BOUND, NO_BOUND, FALSE, NULL);
+                                       NO_BOUND, NO_BOUND, false, NULL);
 
   return offset;
 }
@@ -2837,8 +2824,8 @@ static const per_sequence_t T_srnVendorInformation_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_srnVendorInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_srnVendorInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_srnVendorInformation, T_srnVendorInformation_sequence);
 
@@ -2852,8 +2839,8 @@ static const per_sequence_t OMA_LPPe_SRN_Category_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_Category(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_Category(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_Category, OMA_LPPe_SRN_Category_sequence);
 
@@ -2865,11 +2852,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_Category_sequence
   { &hf_lppe_categoryList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_Category },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_Category(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_Category(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_Category, SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_Category_sequence_of,
-                                                  1, 16, FALSE);
+                                                  1, 16, false);
 
   return offset;
 }
@@ -2880,8 +2867,8 @@ static const per_sequence_t OMA_LPPe_SRN_RequestCapabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_RequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_RequestCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_RequestCapabilities, OMA_LPPe_SRN_RequestCapabilities_sequence);
 
@@ -2905,8 +2892,8 @@ static const per_sequence_t OMA_LPPe_RequestCapabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_RequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_RequestCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_RequestCapabilities, OMA_LPPe_RequestCapabilities_sequence);
 
@@ -2914,17 +2901,17 @@ dissect_lppe_OMA_LPPe_RequestCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn
 }
 
 
-static const int * T_iP_Address_support_bits[] = {
+static int * const T_iP_Address_support_bits[] = {
   &hf_lppe_T_iP_Address_support_iPv4,
   &hf_lppe_T_iP_Address_support_iPv6,
   &hf_lppe_T_iP_Address_support_nat,
   NULL
 };
 
-static int
-dissect_lppe_T_iP_Address_support(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_iP_Address_support(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 8, FALSE, T_iP_Address_support_bits, 3, NULL, NULL);
+                                     1, 8, false, T_iP_Address_support_bits, 3, NULL, NULL);
 
   return offset;
 }
@@ -2935,8 +2922,8 @@ static const per_sequence_t OMA_LPPe_IP_Address_Capabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_IP_Address_Capabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_IP_Address_Capabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_IP_Address_Capabilities, OMA_LPPe_IP_Address_Capabilities_sequence);
 
@@ -2949,8 +2936,8 @@ static const per_sequence_t OMA_LPPe_AssistanceContainerID_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AssistanceContainerID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AssistanceContainerID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AssistanceContainerID, OMA_LPPe_AssistanceContainerID_sequence);
 
@@ -2962,11 +2949,11 @@ static const per_sequence_t OMA_LPPe_AssistanceContainerList_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_AssistanceContainerList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AssistanceContainerID },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AssistanceContainerList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AssistanceContainerList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AssistanceContainerList, OMA_LPPe_AssistanceContainerList_sequence_of,
-                                                  1, maxAssistanceContainerList, FALSE);
+                                                  1, maxAssistanceContainerList, false);
 
   return offset;
 }
@@ -2978,8 +2965,8 @@ static const per_sequence_t OMA_LPPe_VendorOrOperatorAssistanceContainerList_seq
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_VendorOrOperatorAssistanceContainerList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_VendorOrOperatorAssistanceContainerList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_VendorOrOperatorAssistanceContainerList, OMA_LPPe_VendorOrOperatorAssistanceContainerList_sequence);
 
@@ -2991,11 +2978,11 @@ static const per_sequence_t OMA_LPPe_AssistanceContainerSupport_sequence_of[1] =
   { &hf_lppe_OMA_LPPe_AssistanceContainerSupport_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_VendorOrOperatorAssistanceContainerList },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AssistanceContainerSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AssistanceContainerSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AssistanceContainerSupport, OMA_LPPe_AssistanceContainerSupport_sequence_of,
-                                                  1, maxVendorOrOperatorIDList, FALSE);
+                                                  1, maxVendorOrOperatorIDList, false);
 
   return offset;
 }
@@ -3006,8 +2993,8 @@ static const per_sequence_t OMA_LPPe_LocationInformationContainerID_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_LocationInformationContainerID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_LocationInformationContainerID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_LocationInformationContainerID, OMA_LPPe_LocationInformationContainerID_sequence);
 
@@ -3019,11 +3006,11 @@ static const per_sequence_t OMA_LPPe_LocationInformationContainerList_sequence_o
   { &hf_lppe_OMA_LPPe_LocationInformationContainerList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_LocationInformationContainerID },
 };
 
-static int
-dissect_lppe_OMA_LPPe_LocationInformationContainerList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_LocationInformationContainerList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_LocationInformationContainerList, OMA_LPPe_LocationInformationContainerList_sequence_of,
-                                                  1, maxLocationInformationContainerList, FALSE);
+                                                  1, maxLocationInformationContainerList, false);
 
   return offset;
 }
@@ -3035,8 +3022,8 @@ static const per_sequence_t OMA_LPPe_VendorOrOperatorLocationInformationContaine
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_VendorOrOperatorLocationInformationContainerList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_VendorOrOperatorLocationInformationContainerList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_VendorOrOperatorLocationInformationContainerList, OMA_LPPe_VendorOrOperatorLocationInformationContainerList_sequence);
 
@@ -3048,21 +3035,21 @@ static const per_sequence_t OMA_LPPe_LocationInformationContainerSupport_sequenc
   { &hf_lppe_OMA_LPPe_LocationInformationContainerSupport_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_VendorOrOperatorLocationInformationContainerList },
 };
 
-static int
-dissect_lppe_OMA_LPPe_LocationInformationContainerSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_LocationInformationContainerSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_LocationInformationContainerSupport, OMA_LPPe_LocationInformationContainerSupport_sequence_of,
-                                                  1, maxVendorOrOperatorIDList, FALSE);
+                                                  1, maxVendorOrOperatorIDList, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_1_5(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_5(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 5U, NULL, FALSE);
+                                                            1U, 5U, NULL, false);
 
   return offset;
 }
@@ -3073,8 +3060,8 @@ static const per_sequence_t OMA_LPPe_RelativeLocationChange_Capabilities_sequenc
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_RelativeLocationChange_Capabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_RelativeLocationChange_Capabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_RelativeLocationChange_Capabilities, OMA_LPPe_RelativeLocationChange_Capabilities_sequence);
 
@@ -3082,36 +3069,37 @@ dissect_lppe_OMA_LPPe_RelativeLocationChange_Capabilities(tvbuff_t *tvb _U_, int
 }
 
 
-static const int * OMA_LPPe_HighAccuracyFormatCapabilities_bits[] = {
+static int * const OMA_LPPe_HighAccuracyFormatCapabilities_bits[] = {
   &hf_lppe_OMA_LPPe_HighAccuracyFormatCapabilities_hAposition,
   &hf_lppe_OMA_LPPe_HighAccuracyFormatCapabilities_hAvelocity,
+  &hf_lppe_OMA_LPPe_HighAccuracyFormatCapabilities_pidf_lo,
   NULL
 };
 
-static int
-dissect_lppe_OMA_LPPe_HighAccuracyFormatCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_HighAccuracyFormatCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 8, FALSE, OMA_LPPe_HighAccuracyFormatCapabilities_bits, 2, NULL, NULL);
+                                     1, 8, false, OMA_LPPe_HighAccuracyFormatCapabilities_bits, 3, NULL, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_2_4096(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_2_4096(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            2U, 4096U, NULL, FALSE);
+                                                            2U, 4096U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_1_5000(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_5000(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 5000U, NULL, FALSE);
+                                                            1U, 5000U, NULL, false);
 
   return offset;
 }
@@ -3125,8 +3113,8 @@ static const per_sequence_t OMA_LPPe_SegmentedAssistanceData_ProvideCapabs_seque
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SegmentedAssistanceData_ProvideCapabs(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SegmentedAssistanceData_ProvideCapabs(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SegmentedAssistanceData_ProvideCapabs, OMA_LPPe_SegmentedAssistanceData_ProvideCapabs_sequence);
 
@@ -3134,17 +3122,17 @@ dissect_lppe_OMA_LPPe_SegmentedAssistanceData_ProvideCapabs(tvbuff_t *tvb _U_, i
 }
 
 
-static const int * T_relativeLocationReportingSupport_bits[] = {
+static int * const T_relativeLocationReportingSupport_bits[] = {
   &hf_lppe_T_relativeLocationReportingSupport_geo,
   &hf_lppe_T_relativeLocationReportingSupport_civic,
   &hf_lppe_T_relativeLocationReportingSupport_otherProviders,
   NULL
 };
 
-static int
-dissect_lppe_T_relativeLocationReportingSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_relativeLocationReportingSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 8, FALSE, T_relativeLocationReportingSupport_bits, 3, NULL, NULL);
+                                     1, 8, false, T_relativeLocationReportingSupport_bits, 3, NULL, NULL);
 
   return offset;
 }
@@ -3155,8 +3143,8 @@ static const per_sequence_t T_mapDataSupport_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_mapDataSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_mapDataSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_mapDataSupport, T_mapDataSupport_sequence);
 
@@ -3170,8 +3158,8 @@ static const per_sequence_t OMA_LPPe_ReferencePointProviderSupportElement_sequen
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ReferencePointProviderSupportElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ReferencePointProviderSupportElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ReferencePointProviderSupportElement, OMA_LPPe_ReferencePointProviderSupportElement_sequence);
 
@@ -3183,11 +3171,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_128_OF_OMA_LPPe_ReferencePointProvid
   { &hf_lppe_referencePointProviderSupportList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ReferencePointProviderSupportElement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_128_OF_OMA_LPPe_ReferencePointProviderSupportElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_128_OF_OMA_LPPe_ReferencePointProviderSupportElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_128_OF_OMA_LPPe_ReferencePointProviderSupportElement, SEQUENCE_SIZE_1_128_OF_OMA_LPPe_ReferencePointProviderSupportElement_sequence_of,
-                                                  1, 128, FALSE);
+                                                  1, 128, false);
 
   return offset;
 }
@@ -3199,8 +3187,8 @@ static const per_sequence_t OMA_LPPe_ReferencePointCapabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ReferencePointCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ReferencePointCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ReferencePointCapabilities, OMA_LPPe_ReferencePointCapabilities_sequence);
 
@@ -3215,10 +3203,10 @@ static const value_string lppe_T_networkTimeReference_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_networkTimeReference(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_networkTimeReference(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -3231,8 +3219,8 @@ static const per_sequence_t OMA_LPPe_ScheduledLocation_Capabilities_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ScheduledLocation_Capabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ScheduledLocation_Capabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ScheduledLocation_Capabilities, OMA_LPPe_ScheduledLocation_Capabilities_sequence);
 
@@ -3240,7 +3228,7 @@ dissect_lppe_OMA_LPPe_ScheduledLocation_Capabilities(tvbuff_t *tvb _U_, int offs
 }
 
 
-static const int * OMA_LPPe_FixedAccessTypes_bits[] = {
+static int * const OMA_LPPe_FixedAccessTypes_bits[] = {
   &hf_lppe_OMA_LPPe_FixedAccessTypes_cable,
   &hf_lppe_OMA_LPPe_FixedAccessTypes_dsl,
   &hf_lppe_OMA_LPPe_FixedAccessTypes_lan,
@@ -3249,29 +3237,30 @@ static const int * OMA_LPPe_FixedAccessTypes_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_OMA_LPPe_FixedAccessTypes(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_FixedAccessTypes(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, OMA_LPPe_FixedAccessTypes_bits, 5, NULL, NULL);
+                                     1, 16, false, OMA_LPPe_FixedAccessTypes_bits, 5, NULL, NULL);
 
   return offset;
 }
 
 
-static const int * OMA_LPPe_WirelessAccessTypes_bits[] = {
+static int * const OMA_LPPe_WirelessAccessTypes_bits[] = {
   &hf_lppe_OMA_LPPe_WirelessAccessTypes_gsm,
   &hf_lppe_OMA_LPPe_WirelessAccessTypes_utra,
   &hf_lppe_OMA_LPPe_WirelessAccessTypes_lte,
   &hf_lppe_OMA_LPPe_WirelessAccessTypes_wimax,
   &hf_lppe_OMA_LPPe_WirelessAccessTypes_wifi,
   &hf_lppe_OMA_LPPe_WirelessAccessTypes_other,
+  &hf_lppe_OMA_LPPe_WirelessAccessTypes_nr,
   NULL
 };
 
-static int
-dissect_lppe_OMA_LPPe_WirelessAccessTypes(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WirelessAccessTypes(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, OMA_LPPe_WirelessAccessTypes_bits, 6, NULL, NULL);
+                                     1, 16, false, OMA_LPPe_WirelessAccessTypes_bits, 7, NULL, NULL);
 
   return offset;
 }
@@ -3284,8 +3273,8 @@ static const per_sequence_t OMA_LPPe_AccessCapabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AccessCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AccessCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AccessCapabilities, OMA_LPPe_AccessCapabilities_sequence);
 
@@ -3301,8 +3290,8 @@ static const per_sequence_t OMA_LPPe_SegmentedLocationInformation_ProvideCapabs_
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SegmentedLocationInformation_ProvideCapabs(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SegmentedLocationInformation_ProvideCapabs(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SegmentedLocationInformation_ProvideCapabs, OMA_LPPe_SegmentedLocationInformation_ProvideCapabs_sequence);
 
@@ -3324,8 +3313,8 @@ static const per_sequence_t OMA_LPPe_CommonIEsProvideCapabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_CommonIEsProvideCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_CommonIEsProvideCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_CommonIEsProvideCapabilities, OMA_LPPe_CommonIEsProvideCapabilities_sequence);
 
@@ -3333,17 +3322,17 @@ dissect_lppe_OMA_LPPe_CommonIEsProvideCapabilities(tvbuff_t *tvb _U_, int offset
 }
 
 
-static const int * T_ionoModel_bits[] = {
+static int * const T_ionoModel_bits[] = {
   &hf_lppe_T_ionoModel_localKlobuchar,
   &hf_lppe_T_ionoModel_ionoStormWarning,
   &hf_lppe_T_ionoModel_wideAreaIonoSurface,
   NULL
 };
 
-static int
-dissect_lppe_T_ionoModel(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ionoModel(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 8, FALSE, T_ionoModel_bits, 3, NULL, NULL);
+                                     1, 8, false, T_ionoModel_bits, 3, NULL, NULL);
 
   return offset;
 }
@@ -3354,8 +3343,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_IonosphericModelSupport_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_IonosphericModelSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_IonosphericModelSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_IonosphericModelSupport, OMA_LPPe_AGNSS_IonosphericModelSupport_sequence);
 
@@ -3363,24 +3352,24 @@ dissect_lppe_OMA_LPPe_AGNSS_IonosphericModelSupport(tvbuff_t *tvb _U_, int offse
 }
 
 
-static const int * T_tropoModel_bits[] = {
+static int * const T_tropoModel_bits[] = {
   &hf_lppe_T_tropoModel_localTroposphereDelay,
   &hf_lppe_T_tropoModel_surfaceParameters,
   NULL
 };
 
-static int
-dissect_lppe_T_tropoModel(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_tropoModel(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 8, FALSE, T_tropoModel_bits, 2, NULL, NULL);
+                                     1, 8, false, T_tropoModel_bits, 2, NULL, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_BOOLEAN(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BOOLEAN(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_boolean(tvb, offset, actx, tree, hf_index, NULL);
 
   return offset;
@@ -3393,8 +3382,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_TroposphereModelSupport_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_TroposphereModelSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_TroposphereModelSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_TroposphereModelSupport, OMA_LPPe_AGNSS_TroposphereModelSupport_sequence);
 
@@ -3406,8 +3395,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_AltitudeAssistanceSupport_sequence[] 
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceSupport, OMA_LPPe_AGNSS_AltitudeAssistanceSupport_sequence);
 
@@ -3419,8 +3408,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_SolarRadiationSupport_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_SolarRadiationSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_SolarRadiationSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_SolarRadiationSupport, OMA_LPPe_AGNSS_SolarRadiationSupport_sequence);
 
@@ -3434,8 +3423,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_CCPsupport_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CCPsupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CCPsupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_CCPsupport, OMA_LPPe_AGNSS_CCPsupport_sequence);
 
@@ -3452,8 +3441,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_CommonAssistanceDataSupport_sequence[
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CommonAssistanceDataSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CommonAssistanceDataSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_CommonAssistanceDataSupport, OMA_LPPe_AGNSS_CommonAssistanceDataSupport_sequence);
 
@@ -3465,8 +3454,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_MechanicsSupport_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_MechanicsSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_MechanicsSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_MechanicsSupport, OMA_LPPe_AGNSS_MechanicsSupport_sequence);
 
@@ -3478,8 +3467,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_DCBsupport_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_DCBsupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_DCBsupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_DCBsupport, OMA_LPPe_AGNSS_DCBsupport_sequence);
 
@@ -3491,8 +3480,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_NavModelAccuracyModelDegradationSuppo
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_NavModelAccuracyModelDegradationSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_NavModelAccuracyModelDegradationSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_NavModelAccuracyModelDegradationSupport, OMA_LPPe_AGNSS_NavModelAccuracyModelDegradationSupport_sequence);
 
@@ -3501,10 +3490,10 @@ dissect_lppe_OMA_LPPe_AGNSS_NavModelAccuracyModelDegradationSupport(tvbuff_t *tv
 
 
 
-static int
-dissect_lppe_INTEGER_1_8(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_8(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 8U, NULL, FALSE);
+                                                            1U, 8U, NULL, false);
 
   return offset;
 }
@@ -3514,11 +3503,11 @@ static const per_sequence_t T_navModelSupport_sequence_of[1] = {
   { &hf_lppe_navModelSupport_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_INTEGER_1_8 },
 };
 
-static int
-dissect_lppe_T_navModelSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_navModelSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_T_navModelSupport, T_navModelSupport_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
@@ -3529,8 +3518,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_NavModelSupport_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_NavModelSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_NavModelSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_NavModelSupport, OMA_LPPe_AGNSS_NavModelSupport_sequence);
 
@@ -3548,8 +3537,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_GenericAssistDataSupportElement_seque
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_GenericAssistDataSupportElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_GenericAssistDataSupportElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_GenericAssistDataSupportElement, OMA_LPPe_AGNSS_GenericAssistDataSupportElement_sequence);
 
@@ -3561,11 +3550,11 @@ static const per_sequence_t OMA_LPPe_AGNSS_GenericAssistanceDataSupport_sequence
   { &hf_lppe_OMA_LPPe_AGNSS_GenericAssistanceDataSupport_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_GenericAssistDataSupportElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_GenericAssistanceDataSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_GenericAssistanceDataSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_GenericAssistanceDataSupport, OMA_LPPe_AGNSS_GenericAssistanceDataSupport_sequence_of,
-                                                  1, 16, FALSE);
+                                                  1, 16, false);
 
   return offset;
 }
@@ -3577,8 +3566,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_AssistanceDataSupportList_sequence[] 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_AssistanceDataSupportList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_AssistanceDataSupportList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_AssistanceDataSupportList, OMA_LPPe_AGNSS_AssistanceDataSupportList_sequence);
 
@@ -3586,16 +3575,16 @@ dissect_lppe_OMA_LPPe_AGNSS_AssistanceDataSupportList(tvbuff_t *tvb _U_, int off
 }
 
 
-static const int * T_ionosphereMeasurementSupport_bits[] = {
+static int * const T_ionosphereMeasurementSupport_bits[] = {
   &hf_lppe_T_ionosphereMeasurementSupport_tecPerSVsupport,
   &hf_lppe_T_ionosphereMeasurementSupport_zenithTecSupport,
   NULL
 };
 
-static int
-dissect_lppe_T_ionosphereMeasurementSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ionosphereMeasurementSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 8, FALSE, T_ionosphereMeasurementSupport_bits, 2, NULL, NULL);
+                                     1, 8, false, T_ionosphereMeasurementSupport_bits, 2, NULL, NULL);
 
   return offset;
 }
@@ -3608,8 +3597,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_EnvironmentObservationSupportList_seq
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_EnvironmentObservationSupportList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_EnvironmentObservationSupportList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_EnvironmentObservationSupportList, OMA_LPPe_AGNSS_EnvironmentObservationSupportList_sequence);
 
@@ -3617,31 +3606,31 @@ dissect_lppe_OMA_LPPe_AGNSS_EnvironmentObservationSupportList(tvbuff_t *tvb _U_,
 }
 
 
-static const int * T_modeSupport_bits[] = {
+static int * const T_modeSupport_bits[] = {
   &hf_lppe_T_modeSupport_ueBased,
   &hf_lppe_T_modeSupport_ueAssisted,
   NULL
 };
 
-static int
-dissect_lppe_T_modeSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_modeSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     2, 2, FALSE, T_modeSupport_bits, 2, NULL, NULL);
+                                     2, 2, false, T_modeSupport_bits, 2, NULL, NULL);
 
   return offset;
 }
 
 
-static const int * T_haGNSSantennaInformationSupport_bits[] = {
+static int * const T_haGNSSantennaInformationSupport_bits[] = {
   &hf_lppe_T_haGNSSantennaInformationSupport_antennaDescriptionSupported,
   &hf_lppe_T_haGNSSantennaInformationSupport_antennaOrientationSupported,
   NULL
 };
 
-static int
-dissect_lppe_T_haGNSSantennaInformationSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_haGNSSantennaInformationSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     8, 8, FALSE, T_haGNSSantennaInformationSupport_bits, 2, NULL, NULL);
+                                     8, 8, false, T_haGNSSantennaInformationSupport_bits, 2, NULL, NULL);
 
   return offset;
 }
@@ -3653,8 +3642,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_HAgnssPerGNSSsupport_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_HAgnssPerGNSSsupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_HAgnssPerGNSSsupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_HAgnssPerGNSSsupport, OMA_LPPe_AGNSS_HAgnssPerGNSSsupport_sequence);
 
@@ -3666,11 +3655,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_HAgnssPerGNSSsup
   { &hf_lppe_haGNSSperGNSSsupport_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_HAgnssPerGNSSsupport },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_HAgnssPerGNSSsupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_HAgnssPerGNSSsupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_HAgnssPerGNSSsupport, SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_HAgnssPerGNSSsupport_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
@@ -3684,8 +3673,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_HAgnssSupport_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_HAgnssSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_HAgnssSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_HAgnssSupport, OMA_LPPe_AGNSS_HAgnssSupport_sequence);
 
@@ -3700,8 +3689,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_ProvideCapabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_ProvideCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_ProvideCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_ProvideCapabilities, OMA_LPPe_AGNSS_ProvideCapabilities_sequence);
 
@@ -3713,8 +3702,8 @@ static const per_sequence_t T_eNodeB_AD_sup_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_T_eNodeB_AD_sup(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_eNodeB_AD_sup(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_eNodeB_AD_sup, T_eNodeB_AD_sup_sequence);
 
@@ -3726,8 +3715,8 @@ static const per_sequence_t T_home_eNodeB_AD_sup_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_T_home_eNodeB_AD_sup(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_home_eNodeB_AD_sup(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_home_eNodeB_AD_sup, T_home_eNodeB_AD_sup_sequence);
 
@@ -3741,8 +3730,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_ProvideCapabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_ProvideCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_ProvideCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_ProvideCapabilities, OMA_LPPe_OTDOA_ProvideCapabilities_sequence);
 
@@ -3750,16 +3739,16 @@ dissect_lppe_OMA_LPPe_OTDOA_ProvideCapabilities(tvbuff_t *tvb _U_, int offset _U
 }
 
 
-static const int * T_eotdSupport_bits[] = {
+static int * const T_eotdSupport_bits[] = {
   &hf_lppe_T_eotdSupport_ueBased,
   &hf_lppe_T_eotdSupport_ueAssisted,
   NULL
 };
 
-static int
-dissect_lppe_T_eotdSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_eotdSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     NO_BOUND, NO_BOUND, FALSE, T_eotdSupport_bits, 2, NULL, NULL);
+                                     NO_BOUND, NO_BOUND, false, T_eotdSupport_bits, 2, NULL, NULL);
 
   return offset;
 }
@@ -3770,8 +3759,8 @@ static const per_sequence_t OMA_LPPe_EOTD_ProvideCapabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_ProvideCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_ProvideCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_ProvideCapabilities, OMA_LPPe_EOTD_ProvideCapabilities_sequence);
 
@@ -3786,8 +3775,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_ProvideCapabilities_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_ProvideCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_ProvideCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_ProvideCapabilities, OMA_LPPe_OTDOA_UTRA_ProvideCapabilities_sequence);
 
@@ -3795,7 +3784,7 @@ dissect_lppe_OMA_LPPe_OTDOA_UTRA_ProvideCapabilities(tvbuff_t *tvb _U_, int offs
 }
 
 
-static const int * T_ecid_lte_MeasSupported_bits[] = {
+static int * const T_ecid_lte_MeasSupported_bits[] = {
   &hf_lppe_T_ecid_lte_MeasSupported_rsrp,
   &hf_lppe_T_ecid_lte_MeasSupported_rsrq,
   &hf_lppe_T_ecid_lte_MeasSupported_ueRxTx,
@@ -3804,16 +3793,16 @@ static const int * T_ecid_lte_MeasSupported_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_ecid_lte_MeasSupported(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ecid_lte_MeasSupported(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 8, FALSE, T_ecid_lte_MeasSupported_bits, 5, NULL, NULL);
+                                     1, 8, false, T_ecid_lte_MeasSupported_bits, 5, NULL, NULL);
 
   return offset;
 }
 
 
-static const int * T_ecid_lte_eNodeB_ADSupported_bits[] = {
+static int * const T_ecid_lte_eNodeB_ADSupported_bits[] = {
   &hf_lppe_T_ecid_lte_eNodeB_ADSupported_bslist,
   &hf_lppe_T_ecid_lte_eNodeB_ADSupported_bslocation,
   &hf_lppe_T_ecid_lte_eNodeB_ADSupported_transmit_power,
@@ -3826,16 +3815,16 @@ static const int * T_ecid_lte_eNodeB_ADSupported_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_ecid_lte_eNodeB_ADSupported(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ecid_lte_eNodeB_ADSupported(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_ecid_lte_eNodeB_ADSupported_bits, 9, NULL, NULL);
+                                     1, 16, false, T_ecid_lte_eNodeB_ADSupported_bits, 9, NULL, NULL);
 
   return offset;
 }
 
 
-static const int * T_ecid_utra_HeNB_ADSupported_bits[] = {
+static int * const T_ecid_utra_HeNB_ADSupported_bits[] = {
   &hf_lppe_T_ecid_utra_HeNB_ADSupported_bslist,
   &hf_lppe_T_ecid_utra_HeNB_ADSupported_bslocation,
   &hf_lppe_T_ecid_utra_HeNB_ADSupported_locationreliability,
@@ -3847,10 +3836,10 @@ static const int * T_ecid_utra_HeNB_ADSupported_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_ecid_utra_HeNB_ADSupported(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ecid_utra_HeNB_ADSupported(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_ecid_utra_HeNB_ADSupported_bits, 8, NULL, NULL);
+                                     1, 16, false, T_ecid_utra_HeNB_ADSupported_bits, 8, NULL, NULL);
 
   return offset;
 }
@@ -3863,8 +3852,8 @@ static const per_sequence_t OMA_LPPe_ECID_LTE_ProvideCapabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_LTE_ProvideCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_LTE_ProvideCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_LTE_ProvideCapabilities, OMA_LPPe_ECID_LTE_ProvideCapabilities_sequence);
 
@@ -3872,7 +3861,7 @@ dissect_lppe_OMA_LPPe_ECID_LTE_ProvideCapabilities(tvbuff_t *tvb _U_, int offset
 }
 
 
-static const int * T_ecid_gsm_MeasSupported_bits[] = {
+static int * const T_ecid_gsm_MeasSupported_bits[] = {
   &hf_lppe_T_ecid_gsm_MeasSupported_rxLevel,
   &hf_lppe_T_ecid_gsm_MeasSupported_tA,
   &hf_lppe_T_ecid_gsm_MeasSupported_nMR_GERAN,
@@ -3881,16 +3870,16 @@ static const int * T_ecid_gsm_MeasSupported_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_ecid_gsm_MeasSupported(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ecid_gsm_MeasSupported(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 8, FALSE, T_ecid_gsm_MeasSupported_bits, 5, NULL, NULL);
+                                     1, 8, false, T_ecid_gsm_MeasSupported_bits, 5, NULL, NULL);
 
   return offset;
 }
 
 
-static const int * T_ecid_gsm_ADSupported_bits[] = {
+static int * const T_ecid_gsm_ADSupported_bits[] = {
   &hf_lppe_T_ecid_gsm_ADSupported_bslist,
   &hf_lppe_T_ecid_gsm_ADSupported_bslocation,
   &hf_lppe_T_ecid_gsm_ADSupported_transmit_power,
@@ -3902,10 +3891,10 @@ static const int * T_ecid_gsm_ADSupported_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_ecid_gsm_ADSupported(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ecid_gsm_ADSupported(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_ecid_gsm_ADSupported_bits, 8, NULL, NULL);
+                                     1, 16, false, T_ecid_gsm_ADSupported_bits, 8, NULL, NULL);
 
   return offset;
 }
@@ -3917,8 +3906,8 @@ static const per_sequence_t OMA_LPPe_ECID_GSM_ProvideCapabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_GSM_ProvideCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_GSM_ProvideCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_GSM_ProvideCapabilities, OMA_LPPe_ECID_GSM_ProvideCapabilities_sequence);
 
@@ -3926,7 +3915,7 @@ dissect_lppe_OMA_LPPe_ECID_GSM_ProvideCapabilities(tvbuff_t *tvb _U_, int offset
 }
 
 
-static const int * T_ecid_utra_MeasSupported_bits[] = {
+static int * const T_ecid_utra_MeasSupported_bits[] = {
   &hf_lppe_T_ecid_utra_MeasSupported_measuredResultsList,
   &hf_lppe_T_ecid_utra_MeasSupported_tdd_timingAdvance,
   &hf_lppe_T_ecid_utra_MeasSupported_mRL_utra_CarrierRSSI,
@@ -3940,16 +3929,16 @@ static const int * T_ecid_utra_MeasSupported_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_ecid_utra_MeasSupported(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ecid_utra_MeasSupported(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_ecid_utra_MeasSupported_bits, 10, NULL, NULL);
+                                     1, 16, false, T_ecid_utra_MeasSupported_bits, 10, NULL, NULL);
 
   return offset;
 }
 
 
-static const int * T_ecid_utra_nodeB_ADSupported_bits[] = {
+static int * const T_ecid_utra_nodeB_ADSupported_bits[] = {
   &hf_lppe_T_ecid_utra_nodeB_ADSupported_bslist,
   &hf_lppe_T_ecid_utra_nodeB_ADSupported_bslocation,
   &hf_lppe_T_ecid_utra_nodeB_ADSupported_transmit_power,
@@ -3961,16 +3950,16 @@ static const int * T_ecid_utra_nodeB_ADSupported_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_ecid_utra_nodeB_ADSupported(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ecid_utra_nodeB_ADSupported(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_ecid_utra_nodeB_ADSupported_bits, 8, NULL, NULL);
+                                     1, 16, false, T_ecid_utra_nodeB_ADSupported_bits, 8, NULL, NULL);
 
   return offset;
 }
 
 
-static const int * T_ecid_utra_HNB_ADSupported_bits[] = {
+static int * const T_ecid_utra_HNB_ADSupported_bits[] = {
   &hf_lppe_T_ecid_utra_HNB_ADSupported_bslist,
   &hf_lppe_T_ecid_utra_HNB_ADSupported_bslocation,
   &hf_lppe_T_ecid_utra_HNB_ADSupported_locationreliability,
@@ -3981,10 +3970,10 @@ static const int * T_ecid_utra_HNB_ADSupported_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_ecid_utra_HNB_ADSupported(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ecid_utra_HNB_ADSupported(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_ecid_utra_HNB_ADSupported_bits, 7, NULL, NULL);
+                                     1, 16, false, T_ecid_utra_HNB_ADSupported_bits, 7, NULL, NULL);
 
   return offset;
 }
@@ -3997,8 +3986,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_ProvideCapabilities_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_ProvideCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_ProvideCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_ProvideCapabilities, OMA_LPPe_ECID_UTRA_ProvideCapabilities_sequence);
 
@@ -4006,7 +3995,7 @@ dissect_lppe_OMA_LPPe_ECID_UTRA_ProvideCapabilities(tvbuff_t *tvb _U_, int offse
 }
 
 
-static const int * T_wlan_ecid_MeasSupported_bits[] = {
+static int * const T_wlan_ecid_MeasSupported_bits[] = {
   &hf_lppe_T_wlan_ecid_MeasSupported_apSSID,
   &hf_lppe_T_wlan_ecid_MeasSupported_apSN,
   &hf_lppe_T_wlan_ecid_MeasSupported_apDevType,
@@ -4026,16 +4015,16 @@ static const int * T_wlan_ecid_MeasSupported_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_wlan_ecid_MeasSupported(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_wlan_ecid_MeasSupported(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_wlan_ecid_MeasSupported_bits, 16, NULL, NULL);
+                                     1, 16, false, T_wlan_ecid_MeasSupported_bits, 16, NULL, NULL);
 
   return offset;
 }
 
 
-static const int * OMA_LPPe_WLAN_AP_Type_List_bits[] = {
+static int * const OMA_LPPe_WLAN_AP_Type_List_bits[] = {
   &hf_lppe_OMA_LPPe_WLAN_AP_Type_List_ieee802_11a,
   &hf_lppe_OMA_LPPe_WLAN_AP_Type_List_ieee802_11b,
   &hf_lppe_OMA_LPPe_WLAN_AP_Type_List_ieee802_11g,
@@ -4045,20 +4034,20 @@ static const int * OMA_LPPe_WLAN_AP_Type_List_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_Type_List(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_Type_List(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, OMA_LPPe_WLAN_AP_Type_List_bits, 6, NULL, NULL);
+                                     1, 16, false, OMA_LPPe_WLAN_AP_Type_List_bits, 6, NULL, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_BIT_STRING_SIZE_48(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BIT_STRING_SIZE_48(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     48, 48, FALSE, NULL, 0, NULL, NULL);
+                                     48, 48, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
@@ -4069,8 +4058,8 @@ static const per_sequence_t OMA_LPPe_WLAN_AP_ID_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_ID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_AP_ID, OMA_LPPe_WLAN_AP_ID_sequence);
 
@@ -4084,8 +4073,8 @@ static const per_sequence_t OMA_LPPe_WLAN_AP_Capability_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_Capability(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_Capability(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_AP_Capability, OMA_LPPe_WLAN_AP_Capability_sequence);
 
@@ -4093,7 +4082,7 @@ dissect_lppe_OMA_LPPe_WLAN_AP_Capability(tvbuff_t *tvb _U_, int offset _U_, asn1
 }
 
 
-static const int * T_wlan_ap_ADSupported_bits[] = {
+static int * const T_wlan_ap_ADSupported_bits[] = {
   &hf_lppe_T_wlan_ap_ADSupported_aplist,
   &hf_lppe_T_wlan_ap_ADSupported_aplocation,
   &hf_lppe_T_wlan_ap_ADSupported_locationreliability,
@@ -4104,25 +4093,25 @@ static const int * T_wlan_ap_ADSupported_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_wlan_ap_ADSupported(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_wlan_ap_ADSupported(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_wlan_ap_ADSupported_bits, 7, NULL, NULL);
+                                     1, 16, false, T_wlan_ap_ADSupported_bits, 7, NULL, NULL);
 
   return offset;
 }
 
 
-static const int * T_additional_wlan_ecid_MeasSupported_bits[] = {
+static int * const T_additional_wlan_ecid_MeasSupported_bits[] = {
   &hf_lppe_T_additional_wlan_ecid_MeasSupported_oc,
   &hf_lppe_T_additional_wlan_ecid_MeasSupported_ueMacAddr,
   NULL
 };
 
-static int
-dissect_lppe_T_additional_wlan_ecid_MeasSupported(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_additional_wlan_ecid_MeasSupported(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_additional_wlan_ecid_MeasSupported_bits, 2, NULL, NULL);
+                                     1, 16, false, T_additional_wlan_ecid_MeasSupported_bits, 2, NULL, NULL);
 
   return offset;
 }
@@ -4137,8 +4126,8 @@ static const per_sequence_t OMA_LPPe_WLAN_AP_ProvideCapabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_ProvideCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_ProvideCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_AP_ProvideCapabilities, OMA_LPPe_WLAN_AP_ProvideCapabilities_sequence);
 
@@ -4146,7 +4135,7 @@ dissect_lppe_OMA_LPPe_WLAN_AP_ProvideCapabilities(tvbuff_t *tvb _U_, int offset 
 }
 
 
-static const int * T_ecid_wimax_MeasSupported_bits[] = {
+static int * const T_ecid_wimax_MeasSupported_bits[] = {
   &hf_lppe_T_ecid_wimax_MeasSupported_rTD,
   &hf_lppe_T_ecid_wimax_MeasSupported_rTDstd,
   &hf_lppe_T_ecid_wimax_MeasSupported_nMR,
@@ -4163,10 +4152,10 @@ static const int * T_ecid_wimax_MeasSupported_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_ecid_wimax_MeasSupported(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ecid_wimax_MeasSupported(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_ecid_wimax_MeasSupported_bits, 13, NULL, NULL);
+                                     1, 16, false, T_ecid_wimax_MeasSupported_bits, 13, NULL, NULL);
 
   return offset;
 }
@@ -4177,8 +4166,8 @@ static const per_sequence_t OMA_LPPe_ECID_WiMax_ProvideCapabilities_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_WiMax_ProvideCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_WiMax_ProvideCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_WiMax_ProvideCapabilities, OMA_LPPe_ECID_WiMax_ProvideCapabilities_sequence);
 
@@ -4194,8 +4183,8 @@ static const per_sequence_t OMA_LPPe_Sensor_ProvideCapabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_Sensor_ProvideCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Sensor_ProvideCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_Sensor_ProvideCapabilities, OMA_LPPe_Sensor_ProvideCapabilities_sequence);
 
@@ -4203,16 +4192,16 @@ dissect_lppe_OMA_LPPe_Sensor_ProvideCapabilities(tvbuff_t *tvb _U_, int offset _
 }
 
 
-static const int * T_srnMeasurements_bits[] = {
+static int * const T_srnMeasurements_bits[] = {
   &hf_lppe_T_srnMeasurements_rssi,
   &hf_lppe_T_srnMeasurements_rtd,
   NULL
 };
 
-static int
-dissect_lppe_T_srnMeasurements(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_srnMeasurements(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_srnMeasurements_bits, 2, NULL, NULL);
+                                     1, 16, false, T_srnMeasurements_bits, 2, NULL, NULL);
 
   return offset;
 }
@@ -4223,8 +4212,8 @@ static const per_sequence_t OMA_LPPe_SRN_MeasurementMask_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_MeasurementMask(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_MeasurementMask(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_MeasurementMask, OMA_LPPe_SRN_MeasurementMask_sequence);
 
@@ -4232,16 +4221,16 @@ dissect_lppe_OMA_LPPe_SRN_MeasurementMask(tvbuff_t *tvb _U_, int offset _U_, asn
 }
 
 
-static const int * T_supportedAssistanceData_bits[] = {
+static int * const T_supportedAssistanceData_bits[] = {
   &hf_lppe_T_supportedAssistanceData_srnGroup,
   &hf_lppe_T_supportedAssistanceData_antennaPattern,
   NULL
 };
 
-static int
-dissect_lppe_T_supportedAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_supportedAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_supportedAssistanceData_bits, 2, NULL, NULL);
+                                     1, 16, false, T_supportedAssistanceData_bits, 2, NULL, NULL);
 
   return offset;
 }
@@ -4255,8 +4244,8 @@ static const per_sequence_t OMA_LPPe_SRN_ProvideCapabilitiesElement_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_ProvideCapabilitiesElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_ProvideCapabilitiesElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_ProvideCapabilitiesElement, OMA_LPPe_SRN_ProvideCapabilitiesElement_sequence);
 
@@ -4268,11 +4257,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ProvideCapabiliti
   { &hf_lppe_capabilitiesPerSRNCategory_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_ProvideCapabilitiesElement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ProvideCapabilitiesElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ProvideCapabilitiesElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ProvideCapabilitiesElement, SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ProvideCapabilitiesElement_sequence_of,
-                                                  1, 16, FALSE);
+                                                  1, 16, false);
 
   return offset;
 }
@@ -4283,8 +4272,8 @@ static const per_sequence_t OMA_LPPe_SRN_ProvideCapabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_ProvideCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_ProvideCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_ProvideCapabilities, OMA_LPPe_SRN_ProvideCapabilities_sequence);
 
@@ -4308,8 +4297,8 @@ static const per_sequence_t OMA_LPPe_ProvideCapabilities_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ProvideCapabilities(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ProvideCapabilities(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ProvideCapabilities, OMA_LPPe_ProvideCapabilities_sequence);
 
@@ -4323,8 +4312,8 @@ static const per_sequence_t OMA_LPPe_VendorOrOperatorAssistanceDataIdentifier_se
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_VendorOrOperatorAssistanceDataIdentifier(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_VendorOrOperatorAssistanceDataIdentifier(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_VendorOrOperatorAssistanceDataIdentifier, OMA_LPPe_VendorOrOperatorAssistanceDataIdentifier_sequence);
 
@@ -4333,10 +4322,10 @@ dissect_lppe_OMA_LPPe_VendorOrOperatorAssistanceDataIdentifier(tvbuff_t *tvb _U_
 
 
 
-static int
-dissect_lppe_INTEGER_0_4294967295(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_4294967295(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 4294967295U, NULL, FALSE);
+                                                            0U, 4294967295U, NULL, false);
 
   return offset;
 }
@@ -4347,8 +4336,8 @@ static const per_sequence_t OMA_LPPe_AssistanceContainer_DataSerialNumber_sequen
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AssistanceContainer_DataSerialNumber(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AssistanceContainer_DataSerialNumber(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AssistanceContainer_DataSerialNumber, OMA_LPPe_AssistanceContainer_DataSerialNumber_sequence);
 
@@ -4363,10 +4352,10 @@ static const value_string lppe_T_checkLatest_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_checkLatest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_checkLatest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -4378,8 +4367,8 @@ static const per_sequence_t OMA_LPPe_AssistanceContainerCheckOrUpdateReq_sequenc
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AssistanceContainerCheckOrUpdateReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AssistanceContainerCheckOrUpdateReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AssistanceContainerCheckOrUpdateReq, OMA_LPPe_AssistanceContainerCheckOrUpdateReq_sequence);
 
@@ -4388,20 +4377,20 @@ dissect_lppe_OMA_LPPe_AssistanceContainerCheckOrUpdateReq(tvbuff_t *tvb _U_, int
 
 
 
-static int
-dissect_lppe_INTEGER_0_2881(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_2881(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 2881U, NULL, FALSE);
+                                                            0U, 2881U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_1_2881(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_2881(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 2881U, NULL, FALSE);
+                                                            1U, 2881U, NULL, false);
 
   return offset;
 }
@@ -4414,8 +4403,8 @@ static const per_sequence_t OMA_LPPe_ValidityPeriod_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ValidityPeriod(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ValidityPeriod(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ValidityPeriod, OMA_LPPe_ValidityPeriod_sequence);
 
@@ -4432,8 +4421,8 @@ static const per_sequence_t OMA_LPPe_AssistanceContainerRequest_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AssistanceContainerRequest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AssistanceContainerRequest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AssistanceContainerRequest, OMA_LPPe_AssistanceContainerRequest_sequence);
 
@@ -4445,21 +4434,21 @@ static const per_sequence_t OMA_LPPe_AssistanceContainerRequestList_sequence_of[
   { &hf_lppe_OMA_LPPe_AssistanceContainerRequestList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AssistanceContainerRequest },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AssistanceContainerRequestList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AssistanceContainerRequestList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AssistanceContainerRequestList, OMA_LPPe_AssistanceContainerRequestList_sequence_of,
-                                                  1, maxAssistanceContainerList, FALSE);
+                                                  1, maxAssistanceContainerList, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OCTET_STRING_SIZE_4(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OCTET_STRING_SIZE_4(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       4, 4, FALSE, NULL);
+                                       4, 4, false, NULL);
 
   return offset;
 }
@@ -4473,10 +4462,10 @@ static const value_string lppe_TypeOfADRequest_vals[] = {
 };
 
 
-static int
-dissect_lppe_TypeOfADRequest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_TypeOfADRequest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -4488,8 +4477,8 @@ static const per_sequence_t OMA_LPPe_RequestPeriodicADwithUpdate_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_RequestPeriodicADwithUpdate(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_RequestPeriodicADwithUpdate(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_RequestPeriodicADwithUpdate, OMA_LPPe_RequestPeriodicADwithUpdate_sequence);
 
@@ -4504,10 +4493,10 @@ static const value_string lppe_T_segmentedADpreference_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_segmentedADpreference(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_segmentedADpreference(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -4520,8 +4509,8 @@ static const per_sequence_t OMA_LPPe_Session_ID_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_Session_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Session_ID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_Session_ID, OMA_LPPe_Session_ID_sequence);
 
@@ -4530,10 +4519,10 @@ dissect_lppe_OMA_LPPe_Session_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *
 
 
 
-static int
-dissect_lppe_INTEGER_1_4096(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_4096(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 4096U, NULL, FALSE);
+                                                            1U, 4096U, NULL, false);
 
   return offset;
 }
@@ -4545,8 +4534,8 @@ static const per_sequence_t OMA_LPPe_SegmentedADResume_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SegmentedADResume(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SegmentedADResume(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SegmentedADResume, OMA_LPPe_SegmentedADResume_sequence);
 
@@ -4560,8 +4549,8 @@ static const per_sequence_t OMA_LPPe_ReferencePointAssistanceReqElement_sequence
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ReferencePointAssistanceReqElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ReferencePointAssistanceReqElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ReferencePointAssistanceReqElement, OMA_LPPe_ReferencePointAssistanceReqElement_sequence);
 
@@ -4573,11 +4562,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_16_OF_OMA_LPPe_ReferencePointAssista
   { &hf_lppe_referencePointReq_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ReferencePointAssistanceReqElement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_ReferencePointAssistanceReqElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_ReferencePointAssistanceReqElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_ReferencePointAssistanceReqElement, SEQUENCE_SIZE_1_16_OF_OMA_LPPe_ReferencePointAssistanceReqElement_sequence_of,
-                                                  1, 16, FALSE);
+                                                  1, 16, false);
 
   return offset;
 }
@@ -4588,8 +4577,8 @@ static const per_sequence_t OMA_LPPe_ReferencePointAssistanceReq_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ReferencePointAssistanceReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ReferencePointAssistanceReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ReferencePointAssistanceReq, OMA_LPPe_ReferencePointAssistanceReq_sequence);
 
@@ -4607,8 +4596,8 @@ static const per_sequence_t OMA_LPPe_CommonIEsRequestAssistanceData_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_CommonIEsRequestAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_CommonIEsRequestAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_CommonIEsRequestAssistanceData, OMA_LPPe_CommonIEsRequestAssistanceData_sequence);
 
@@ -4616,36 +4605,36 @@ dissect_lppe_OMA_LPPe_CommonIEsRequestAssistanceData(tvbuff_t *tvb _U_, int offs
 }
 
 
-static const int * T_ionoreq_bits[] = {
+static int * const T_ionoreq_bits[] = {
   &hf_lppe_T_ionoreq_klobucharModel,
   &hf_lppe_T_ionoreq_ionoStormWarning,
   NULL
 };
 
-static int
-dissect_lppe_T_ionoreq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ionoreq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 8, FALSE, T_ionoreq_bits, 2, NULL, NULL);
+                                     1, 8, false, T_ionoreq_bits, 2, NULL, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_1_63(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_63(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 63U, NULL, FALSE);
+                                                            1U, 63U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_1_89(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_89(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 89U, NULL, FALSE);
+                                                            1U, 89U, NULL, false);
 
   return offset;
 }
@@ -4657,8 +4646,8 @@ static const per_sequence_t OMA_LPPe_Duration_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_Duration(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Duration(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_Duration, OMA_LPPe_Duration_sequence);
 
@@ -4673,8 +4662,8 @@ static const per_sequence_t T_staticModels_01_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_staticModels_01(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_staticModels_01(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_staticModels_01, T_staticModels_01_sequence);
 
@@ -4683,10 +4672,10 @@ dissect_lppe_T_staticModels_01(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *ac
 
 
 
-static int
-dissect_lppe_INTEGER_1_64(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_64(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 64U, NULL, FALSE);
+                                                            1U, 64U, NULL, false);
 
   return offset;
 }
@@ -4698,8 +4687,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersR
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersRequest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersRequest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersRequest, OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersRequest_sequence);
 
@@ -4712,8 +4701,8 @@ static const per_sequence_t T_periodicModels_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_periodicModels(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_periodicModels(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_periodicModels, T_periodicModels_sequence);
 
@@ -4733,8 +4722,8 @@ static const per_choice_t OMA_LPPe_AGNSS_IonosphericModelReq_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_IonosphericModelReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_IonosphericModelReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_AGNSS_IonosphericModelReq, OMA_LPPe_AGNSS_IonosphericModelReq_choice,
                                  NULL);
@@ -4743,16 +4732,16 @@ dissect_lppe_OMA_LPPe_AGNSS_IonosphericModelReq(tvbuff_t *tvb _U_, int offset _U
 }
 
 
-static const int * T_troposphereModelReq_bits[] = {
+static int * const T_troposphereModelReq_bits[] = {
   &hf_lppe_T_troposphereModelReq_delay,
   &hf_lppe_T_troposphereModelReq_surface,
   NULL
 };
 
-static int
-dissect_lppe_T_troposphereModelReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_troposphereModelReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 8, FALSE, T_troposphereModelReq_bits, 2, NULL, NULL);
+                                     1, 8, false, T_troposphereModelReq_bits, 2, NULL, NULL);
 
   return offset;
 }
@@ -4766,8 +4755,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_TroposphereModelReq_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_TroposphereModelReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_TroposphereModelReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_TroposphereModelReq, OMA_LPPe_AGNSS_TroposphereModelReq_sequence);
 
@@ -4781,8 +4770,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_AltitudeAssistanceReq_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceReq, OMA_LPPe_AGNSS_AltitudeAssistanceReq_sequence);
 
@@ -4794,8 +4783,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_SolarRadiationReq_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_SolarRadiationReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_SolarRadiationReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_SolarRadiationReq, OMA_LPPe_AGNSS_SolarRadiationReq_sequence);
 
@@ -4804,40 +4793,40 @@ dissect_lppe_OMA_LPPe_AGNSS_SolarRadiationReq(tvbuff_t *tvb _U_, int offset _U_,
 
 
 
-static int
-dissect_lppe_INTEGER_M2147483648_2147483647(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M2147483648_2147483647(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            G_MININT32, 2147483647U, NULL, FALSE);
+                                                            INT32_MIN, 2147483647U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_179(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_179(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 179U, NULL, FALSE);
+                                                            0U, 179U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_99(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_99(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 99U, NULL, FALSE);
+                                                            0U, 99U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M64000_1280000(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M64000_1280000(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -64000, 1280000U, NULL, FALSE);
+                                                            -64000, 1280000U, NULL, false);
 
   return offset;
 }
@@ -4858,8 +4847,8 @@ static const per_sequence_t OMA_LPPe_HighAccuracy3Dposition_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_HighAccuracy3Dposition(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_HighAccuracy3Dposition(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_HighAccuracy3Dposition, OMA_LPPe_HighAccuracy3Dposition_sequence);
 
@@ -4876,10 +4865,10 @@ static const value_string lppe_OMA_LPPe_AGNSS_QoR_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_QoR(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_QoR(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     4, NULL, TRUE, 0, NULL);
+                                     4, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -4891,8 +4880,8 @@ static const per_sequence_t T_posBasedReferenceStationRequest_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_posBasedReferenceStationRequest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_posBasedReferenceStationRequest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_posBasedReferenceStationRequest, T_posBasedReferenceStationRequest_sequence);
 
@@ -4905,8 +4894,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_CCPreferenceStationID_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CCPreferenceStationID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CCPreferenceStationID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_CCPreferenceStationID, OMA_LPPe_AGNSS_CCPreferenceStationID_sequence);
 
@@ -4918,11 +4907,11 @@ static const per_sequence_t OMA_LPPe_AGNSS_ReferenceStationIDlist_sequence_of[1]
   { &hf_lppe_OMA_LPPe_AGNSS_ReferenceStationIDlist_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_CCPreferenceStationID },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_ReferenceStationIDlist(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_ReferenceStationIDlist(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_ReferenceStationIDlist, OMA_LPPe_AGNSS_ReferenceStationIDlist_sequence_of,
-                                                  1, maxReferenceStations, FALSE);
+                                                  1, maxReferenceStations, false);
 
   return offset;
 }
@@ -4942,8 +4931,8 @@ static const per_choice_t T_refStation_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_refStation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_refStation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_refStation, T_refStation_choice,
                                  NULL);
@@ -4959,8 +4948,8 @@ static const per_sequence_t T_ccpCommonRequest_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_ccpCommonRequest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ccpCommonRequest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_ccpCommonRequest, T_ccpCommonRequest_sequence);
 
@@ -4975,8 +4964,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_CCPrequestControlParameters_sequence[
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CCPrequestControlParameters(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CCPrequestControlParameters(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_CCPrequestControlParameters, OMA_LPPe_AGNSS_CCPrequestControlParameters_sequence);
 
@@ -4993,8 +4982,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_CommonAssistanceDataReq_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CommonAssistanceDataReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CommonAssistanceDataReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_CommonAssistanceDataReq, OMA_LPPe_AGNSS_CommonAssistanceDataReq_sequence);
 
@@ -5006,8 +4995,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_WaIonoSurfaceRequest_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_WaIonoSurfaceRequest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_WaIonoSurfaceRequest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_WaIonoSurfaceRequest, OMA_LPPe_AGNSS_WaIonoSurfaceRequest_sequence);
 
@@ -5023,8 +5012,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_MechanicsReq_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_MechanicsReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_MechanicsReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_MechanicsReq, OMA_LPPe_AGNSS_MechanicsReq_sequence);
 
@@ -5040,10 +5029,10 @@ static const value_string lppe_T_pd_02_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_pd_02(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_pd_02(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -5055,8 +5044,8 @@ static const per_sequence_t T_reference_01_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_reference_01(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_reference_01(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_reference_01, T_reference_01_sequence);
 
@@ -5069,8 +5058,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_DCBreq_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_DCBreq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_DCBreq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_DCBreq, OMA_LPPe_AGNSS_DCBreq_sequence);
 
@@ -5082,8 +5071,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_NavModelDegradationModelReq_sequence[
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelReq, OMA_LPPe_AGNSS_NavModelDegradationModelReq_sequence);
 
@@ -5096,8 +5085,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_CCPassistGenericReq_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CCPassistGenericReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CCPassistGenericReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_CCPassistGenericReq, OMA_LPPe_AGNSS_CCPassistGenericReq_sequence);
 
@@ -5109,11 +5098,11 @@ static const per_sequence_t T_navModelID_PrefList_sequence_of[1] = {
   { &hf_lppe_navModelID_PrefList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_INTEGER_1_8 },
 };
 
-static int
-dissect_lppe_T_navModelID_PrefList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_navModelID_PrefList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_T_navModelID_PrefList, T_navModelID_PrefList_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
@@ -5124,8 +5113,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_NavigationModelReq_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_NavigationModelReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_NavigationModelReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_NavigationModelReq, OMA_LPPe_AGNSS_NavigationModelReq_sequence);
 
@@ -5144,8 +5133,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_GenericAssistDataReqElement_sequence[
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_GenericAssistDataReqElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_GenericAssistDataReqElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_GenericAssistDataReqElement, OMA_LPPe_AGNSS_GenericAssistDataReqElement_sequence);
 
@@ -5157,11 +5146,11 @@ static const per_sequence_t OMA_LPPe_AGNSS_GenericAssistanceDataReq_sequence_of[
   { &hf_lppe_OMA_LPPe_AGNSS_GenericAssistanceDataReq_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_GenericAssistDataReqElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_GenericAssistanceDataReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_GenericAssistanceDataReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_GenericAssistanceDataReq, OMA_LPPe_AGNSS_GenericAssistanceDataReq_sequence_of,
-                                                  1, 16, FALSE);
+                                                  1, 16, false);
 
   return offset;
 }
@@ -5173,8 +5162,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_RequestAssistanceData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_RequestAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_RequestAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_RequestAssistanceData, OMA_LPPe_AGNSS_RequestAssistanceData_sequence);
 
@@ -5183,10 +5172,10 @@ dissect_lppe_OMA_LPPe_AGNSS_RequestAssistanceData(tvbuff_t *tvb _U_, int offset 
 
 
 
-static int
-dissect_lppe_INTEGER_0_503(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_503(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 503U, NULL, FALSE);
+                                                            0U, 503U, NULL, false);
 
   return offset;
 }
@@ -5200,8 +5189,8 @@ static const per_sequence_t T_lteCell_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_lteCell(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_lteCell(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_lteCell, T_lteCell_sequence);
 
@@ -5209,16 +5198,16 @@ dissect_lppe_T_lteCell(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, 
 }
 
 
-static const int * T_requestedCells_bits[] = {
+static int * const T_requestedCells_bits[] = {
   &hf_lppe_T_requestedCells_eNBs,
   &hf_lppe_T_requestedCells_heNBs,
   NULL
 };
 
-static int
-dissect_lppe_T_requestedCells(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_requestedCells(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 8, FALSE, T_requestedCells_bits, 2, NULL, NULL);
+                                     1, 8, false, T_requestedCells_bits, 2, NULL, NULL);
 
   return offset;
 }
@@ -5230,8 +5219,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_RequestAssistanceData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_RequestAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_RequestAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_RequestAssistanceData, OMA_LPPe_OTDOA_RequestAssistanceData_sequence);
 
@@ -5239,16 +5228,16 @@ dissect_lppe_OMA_LPPe_OTDOA_RequestAssistanceData(tvbuff_t *tvb _U_, int offset 
 }
 
 
-static const int * T_eotdAssistanceReq_bits[] = {
+static int * const T_eotdAssistanceReq_bits[] = {
   &hf_lppe_T_eotdAssistanceReq_ueAssisted,
   &hf_lppe_T_eotdAssistanceReq_ueBased,
   NULL
 };
 
-static int
-dissect_lppe_T_eotdAssistanceReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_eotdAssistanceReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     NO_BOUND, NO_BOUND, FALSE, T_eotdAssistanceReq_bits, 2, NULL, NULL);
+                                     NO_BOUND, NO_BOUND, false, T_eotdAssistanceReq_bits, 2, NULL, NULL);
 
   return offset;
 }
@@ -5259,8 +5248,8 @@ static const per_sequence_t OMA_LPPe_EOTD_RequestAssistanceData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_RequestAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_RequestAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_RequestAssistanceData, OMA_LPPe_EOTD_RequestAssistanceData_sequence);
 
@@ -5268,16 +5257,16 @@ dissect_lppe_OMA_LPPe_EOTD_RequestAssistanceData(tvbuff_t *tvb _U_, int offset _
 }
 
 
-static const int * T_otdoaUtraAssistanceReq_bits[] = {
+static int * const T_otdoaUtraAssistanceReq_bits[] = {
   &hf_lppe_T_otdoaUtraAssistanceReq_ueAssisted,
   &hf_lppe_T_otdoaUtraAssistanceReq_ueBased,
   NULL
 };
 
-static int
-dissect_lppe_T_otdoaUtraAssistanceReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_otdoaUtraAssistanceReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 8, FALSE, T_otdoaUtraAssistanceReq_bits, 2, NULL, NULL);
+                                     1, 8, false, T_otdoaUtraAssistanceReq_bits, 2, NULL, NULL);
 
   return offset;
 }
@@ -5288,8 +5277,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_RequestAssistanceData_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_RequestAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_RequestAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_RequestAssistanceData, OMA_LPPe_OTDOA_UTRA_RequestAssistanceData_sequence);
 
@@ -5297,7 +5286,7 @@ dissect_lppe_OMA_LPPe_OTDOA_UTRA_RequestAssistanceData(tvbuff_t *tvb _U_, int of
 }
 
 
-static const int * T_eNBrequestedAD_bits[] = {
+static int * const T_eNBrequestedAD_bits[] = {
   &hf_lppe_T_eNBrequestedAD_bslist,
   &hf_lppe_T_eNBrequestedAD_bslocation,
   &hf_lppe_T_eNBrequestedAD_transmit_power,
@@ -5310,16 +5299,16 @@ static const int * T_eNBrequestedAD_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_eNBrequestedAD(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_eNBrequestedAD(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_eNBrequestedAD_bits, 9, NULL, NULL);
+                                     1, 16, false, T_eNBrequestedAD_bits, 9, NULL, NULL);
 
   return offset;
 }
 
 
-static const int * T_heNBrequestedAD_bits[] = {
+static int * const T_heNBrequestedAD_bits[] = {
   &hf_lppe_T_heNBrequestedAD_bslist,
   &hf_lppe_T_heNBrequestedAD_bslocation,
   &hf_lppe_T_heNBrequestedAD_locationreliability,
@@ -5331,10 +5320,10 @@ static const int * T_heNBrequestedAD_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_heNBrequestedAD(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_heNBrequestedAD(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_heNBrequestedAD_bits, 8, NULL, NULL);
+                                     1, 16, false, T_heNBrequestedAD_bits, 8, NULL, NULL);
 
   return offset;
 }
@@ -5346,8 +5335,8 @@ static const per_sequence_t OMA_LPPe_ECID_LTE_RequestAssistanceData_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_LTE_RequestAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_LTE_RequestAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_LTE_RequestAssistanceData, OMA_LPPe_ECID_LTE_RequestAssistanceData_sequence);
 
@@ -5355,7 +5344,7 @@ dissect_lppe_OMA_LPPe_ECID_LTE_RequestAssistanceData(tvbuff_t *tvb _U_, int offs
 }
 
 
-static const int * T_requestedAD_bits[] = {
+static int * const T_requestedAD_bits[] = {
   &hf_lppe_T_requestedAD_bslist,
   &hf_lppe_T_requestedAD_bslocation,
   &hf_lppe_T_requestedAD_transmit_power,
@@ -5367,10 +5356,10 @@ static const int * T_requestedAD_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_requestedAD(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_requestedAD(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_requestedAD_bits, 8, NULL, NULL);
+                                     1, 16, false, T_requestedAD_bits, 8, NULL, NULL);
 
   return offset;
 }
@@ -5381,8 +5370,8 @@ static const per_sequence_t OMA_LPPe_ECID_GSM_RequestAssistanceData_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_GSM_RequestAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_GSM_RequestAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_GSM_RequestAssistanceData, OMA_LPPe_ECID_GSM_RequestAssistanceData_sequence);
 
@@ -5390,7 +5379,7 @@ dissect_lppe_OMA_LPPe_ECID_GSM_RequestAssistanceData(tvbuff_t *tvb _U_, int offs
 }
 
 
-static const int * T_nBrequestedAD_bits[] = {
+static int * const T_nBrequestedAD_bits[] = {
   &hf_lppe_T_nBrequestedAD_bslist,
   &hf_lppe_T_nBrequestedAD_bslocation,
   &hf_lppe_T_nBrequestedAD_transmit_power,
@@ -5402,16 +5391,16 @@ static const int * T_nBrequestedAD_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_nBrequestedAD(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_nBrequestedAD(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_nBrequestedAD_bits, 8, NULL, NULL);
+                                     1, 16, false, T_nBrequestedAD_bits, 8, NULL, NULL);
 
   return offset;
 }
 
 
-static const int * T_hNBrequestedAD_bits[] = {
+static int * const T_hNBrequestedAD_bits[] = {
   &hf_lppe_T_hNBrequestedAD_bslist,
   &hf_lppe_T_hNBrequestedAD_bslocation,
   &hf_lppe_T_hNBrequestedAD_locationreliability,
@@ -5422,10 +5411,10 @@ static const int * T_hNBrequestedAD_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_hNBrequestedAD(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_hNBrequestedAD(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_hNBrequestedAD_bits, 7, NULL, NULL);
+                                     1, 16, false, T_hNBrequestedAD_bits, 7, NULL, NULL);
 
   return offset;
 }
@@ -5437,8 +5426,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_RequestAssistanceData_sequence[] 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_RequestAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_RequestAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_RequestAssistanceData, OMA_LPPe_ECID_UTRA_RequestAssistanceData_sequence);
 
@@ -5446,7 +5435,7 @@ dissect_lppe_OMA_LPPe_ECID_UTRA_RequestAssistanceData(tvbuff_t *tvb _U_, int off
 }
 
 
-static const int * T_requestedAD_01_bits[] = {
+static int * const T_requestedAD_01_bits[] = {
   &hf_lppe_T_requestedAD_01_aplist,
   &hf_lppe_T_requestedAD_01_aplocation,
   &hf_lppe_T_requestedAD_01_locationreliability,
@@ -5457,10 +5446,10 @@ static const int * T_requestedAD_01_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_requestedAD_01(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_requestedAD_01(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_requestedAD_01_bits, 7, NULL, NULL);
+                                     1, 16, false, T_requestedAD_01_bits, 7, NULL, NULL);
 
   return offset;
 }
@@ -5472,8 +5461,8 @@ static const per_sequence_t OMA_LPPe_WLAN_AP_RequestAssistanceData_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_RequestAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_RequestAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_AP_RequestAssistanceData, OMA_LPPe_WLAN_AP_RequestAssistanceData_sequence);
 
@@ -5485,8 +5474,8 @@ static const per_sequence_t OMA_LPPe_PressureSensorAD_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_PressureSensorAD(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_PressureSensorAD(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_PressureSensorAD, OMA_LPPe_PressureSensorAD_sequence);
 
@@ -5499,8 +5488,8 @@ static const per_sequence_t OMA_LPPe_Sensor_RequestAssistanceData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_Sensor_RequestAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Sensor_RequestAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_Sensor_RequestAssistanceData, OMA_LPPe_Sensor_RequestAssistanceData_sequence);
 
@@ -5515,8 +5504,8 @@ static const per_sequence_t OMA_LPPe_SRN_SRNgroupUniqueID_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_SRNgroupUniqueID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_SRNgroupUniqueID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_SRNgroupUniqueID, OMA_LPPe_SRN_SRNgroupUniqueID_sequence);
 
@@ -5528,11 +5517,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_256_OF_OMA_LPPe_SRN_SRNgroupUniqueID
   { &hf_lppe_groupList_item_01, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_SRNgroupUniqueID },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_256_OF_OMA_LPPe_SRN_SRNgroupUniqueID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_256_OF_OMA_LPPe_SRN_SRNgroupUniqueID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_256_OF_OMA_LPPe_SRN_SRNgroupUniqueID, SEQUENCE_SIZE_1_256_OF_OMA_LPPe_SRN_SRNgroupUniqueID_sequence_of,
-                                                  1, 256, FALSE);
+                                                  1, 256, false);
 
   return offset;
 }
@@ -5544,8 +5533,8 @@ static const per_sequence_t OMA_LPPe_SRN_SRNProvideList_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_SRNProvideList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_SRNProvideList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_SRNProvideList, OMA_LPPe_SRN_SRNProvideList_sequence);
 
@@ -5559,8 +5548,8 @@ static const per_sequence_t OMA_LPPe_SRN_SRNgroupRequest_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_SRNgroupRequest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_SRNgroupRequest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_SRNgroupRequest, OMA_LPPe_SRN_SRNgroupRequest_sequence);
 
@@ -5569,10 +5558,10 @@ dissect_lppe_OMA_LPPe_SRN_SRNgroupRequest(tvbuff_t *tvb _U_, int offset _U_, asn
 
 
 
-static int
-dissect_lppe_BIT_STRING_SIZE_8(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BIT_STRING_SIZE_8(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     8, 8, FALSE, NULL, 0, NULL, NULL);
+                                     8, 8, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
@@ -5584,8 +5573,8 @@ static const per_sequence_t T_nfc_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_nfc(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_nfc(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_nfc, T_nfc_sequence);
 
@@ -5594,30 +5583,30 @@ dissect_lppe_T_nfc(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, prot
 
 
 
-static int
-dissect_lppe_BIT_STRING_SIZE_12(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BIT_STRING_SIZE_12(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     12, 12, FALSE, NULL, 0, NULL, NULL);
+                                     12, 12, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OCTET_STRING_SIZE_1_16(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OCTET_STRING_SIZE_1_16(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       1, 16, FALSE, NULL);
+                                       1, 16, false, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OCTET_STRING_SIZE_1_18(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OCTET_STRING_SIZE_1_18(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       1, 18, FALSE, NULL);
+                                       1, 18, false, NULL);
 
   return offset;
 }
@@ -5630,8 +5619,8 @@ static const per_sequence_t T_mobileCode_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_mobileCode(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_mobileCode(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_mobileCode, T_mobileCode_sequence);
 
@@ -5655,8 +5644,8 @@ static const per_choice_t T_srn_id_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_srn_id(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_srn_id(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_srn_id, T_srn_id_choice,
                                  NULL);
@@ -5670,8 +5659,8 @@ static const per_sequence_t OMA_LPPe_SRN_SRNid_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_SRNid(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_SRNid(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_SRNid, OMA_LPPe_SRN_SRNid_sequence);
 
@@ -5683,11 +5672,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNid_sequence_
   { &hf_lppe_inTheGroup_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_SRNid },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNid(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNid(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNid, SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNid_sequence_of,
-                                                  1, 1024, FALSE);
+                                                  1, 1024, false);
 
   return offset;
 }
@@ -5700,8 +5689,8 @@ static const per_sequence_t OMA_LPPe_SRN_SRNgroupUpdateRequestElement_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_SRNgroupUpdateRequestElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_SRNgroupUpdateRequestElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_SRNgroupUpdateRequestElement, OMA_LPPe_SRN_SRNgroupUpdateRequestElement_sequence);
 
@@ -5713,11 +5702,11 @@ static const per_sequence_t OMA_LPPe_SRN_SRNgroupUpdateRequest_sequence_of[1] = 
   { &hf_lppe_OMA_LPPe_SRN_SRNgroupUpdateRequest_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_SRNgroupUpdateRequestElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_SRNgroupUpdateRequest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_SRNgroupUpdateRequest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_SRN_SRNgroupUpdateRequest, OMA_LPPe_SRN_SRNgroupUpdateRequest_sequence_of,
-                                                  1, 64, FALSE);
+                                                  1, 64, false);
 
   return offset;
 }
@@ -5735,8 +5724,8 @@ static const per_choice_t T_srnGroup_01_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_srnGroup_01(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_srnGroup_01(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_srnGroup_01, T_srnGroup_01_choice,
                                  NULL);
@@ -5751,8 +5740,8 @@ static const per_sequence_t T_antennaPatternID_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_antennaPatternID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_antennaPatternID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_antennaPatternID, T_antennaPatternID_sequence);
 
@@ -5765,8 +5754,8 @@ static const per_sequence_t OMA_LPPe_SRN_AntennaPatternRequestElement_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_AntennaPatternRequestElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_AntennaPatternRequestElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_AntennaPatternRequestElement, OMA_LPPe_SRN_AntennaPatternRequestElement_sequence);
 
@@ -5778,11 +5767,11 @@ static const per_sequence_t OMA_LPPe_SRN_AntennaPatternRequest_sequence_of[1] = 
   { &hf_lppe_OMA_LPPe_SRN_AntennaPatternRequest_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_AntennaPatternRequestElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_AntennaPatternRequest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_AntennaPatternRequest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_SRN_AntennaPatternRequest, OMA_LPPe_SRN_AntennaPatternRequest_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
@@ -5794,8 +5783,8 @@ static const per_sequence_t OMA_LPPe_SRN_RequestAssistanceData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_RequestAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_RequestAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_RequestAssistanceData, OMA_LPPe_SRN_RequestAssistanceData_sequence);
 
@@ -5818,8 +5807,8 @@ static const per_sequence_t OMA_LPPe_RequestAssistanceData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_RequestAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_RequestAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_RequestAssistanceData, OMA_LPPe_RequestAssistanceData_sequence);
 
@@ -5841,60 +5830,60 @@ static const value_string lppe_T_checkOrUpdateOrError_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_checkOrUpdateOrError(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_checkOrUpdateOrError(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     9, NULL, TRUE, 0, NULL);
+                                     9, NULL, true, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_5000(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_5000(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 5000U, NULL, FALSE);
+                                                            0U, 5000U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_1_255(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_255(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 255U, NULL, FALSE);
+                                                            1U, 255U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_2_9180(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_2_9180(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            2U, 9180U, NULL, FALSE);
+                                                            2U, 9180U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_4589(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_4589(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 4589U, NULL, FALSE);
+                                                            0U, 4589U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_9179(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_9179(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 9179U, NULL, FALSE);
+                                                            0U, 9179U, NULL, false);
 
   return offset;
 }
@@ -5904,11 +5893,11 @@ static const per_sequence_t OMA_LPPe_RleList_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_RleList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_INTEGER_0_255 },
 };
 
-static int
-dissect_lppe_OMA_LPPe_RleList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_RleList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_RleList, OMA_LPPe_RleList_sequence_of,
-                                                  1, 65535, FALSE);
+                                                  1, 65535, false);
 
   return offset;
 }
@@ -5923,8 +5912,8 @@ static const per_sequence_t OMA_LPPe_ValidityArea_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ValidityArea(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ValidityArea(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ValidityArea, OMA_LPPe_ValidityArea_sequence);
 
@@ -5940,8 +5929,8 @@ static const per_sequence_t OMA_LPPe_AssistanceContainerData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AssistanceContainerData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AssistanceContainerData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AssistanceContainerData, OMA_LPPe_AssistanceContainerData_sequence);
 
@@ -5961,8 +5950,8 @@ static const per_choice_t T_dataResult_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_dataResult(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_dataResult(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_dataResult, T_dataResult_choice,
                                  NULL);
@@ -5981,10 +5970,10 @@ static const value_string lppe_T_serverError_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_serverError(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_serverError(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     5, NULL, TRUE, 0, NULL);
+                                     5, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -5995,8 +5984,8 @@ static const per_sequence_t OMA_LPPe_AssistanceContainerProvideError_sequence[] 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AssistanceContainerProvideError(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AssistanceContainerProvideError(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AssistanceContainerProvideError, OMA_LPPe_AssistanceContainerProvideError_sequence);
 
@@ -6012,8 +6001,8 @@ static const per_sequence_t OMA_LPPe_AssistanceContainerProvide_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AssistanceContainerProvide(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AssistanceContainerProvide(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AssistanceContainerProvide, OMA_LPPe_AssistanceContainerProvide_sequence);
 
@@ -6025,11 +6014,11 @@ static const per_sequence_t OMA_LPPe_AssistanceContainerProvideList_sequence_of[
   { &hf_lppe_OMA_LPPe_AssistanceContainerProvideList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AssistanceContainerProvide },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AssistanceContainerProvideList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AssistanceContainerProvideList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AssistanceContainerProvideList, OMA_LPPe_AssistanceContainerProvideList_sequence_of,
-                                                  1, maxAssistanceContainerList, FALSE);
+                                                  1, maxAssistanceContainerList, false);
 
   return offset;
 }
@@ -6044,10 +6033,10 @@ static const value_string lppe_OMA_LPPe_TypeOfADProvide_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_TypeOfADProvide(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_TypeOfADProvide(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     4, NULL, TRUE, 0, NULL);
+                                     4, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -6059,8 +6048,8 @@ static const per_sequence_t OMA_LPPe_ProvidePeriodicADwithUpdate_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ProvidePeriodicADwithUpdate(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ProvidePeriodicADwithUpdate(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ProvidePeriodicADwithUpdate, OMA_LPPe_ProvidePeriodicADwithUpdate_sequence);
 
@@ -6074,8 +6063,8 @@ static const per_sequence_t OMA_LPPe_SegmentedADTransfer_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SegmentedADTransfer(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SegmentedADTransfer(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SegmentedADTransfer, OMA_LPPe_SegmentedADTransfer_sequence);
 
@@ -6090,8 +6079,8 @@ static const per_sequence_t OMA_LPPe_ReferencePointUniqueID_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ReferencePointUniqueID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ReferencePointUniqueID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ReferencePointUniqueID, OMA_LPPe_ReferencePointUniqueID_sequence);
 
@@ -6113,8 +6102,8 @@ static const per_choice_t T_referencePointGeographicLocation_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_referencePointGeographicLocation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_referencePointGeographicLocation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_referencePointGeographicLocation, T_referencePointGeographicLocation_choice,
                                  NULL);
@@ -6124,30 +6113,30 @@ dissect_lppe_T_referencePointGeographicLocation(tvbuff_t *tvb _U_, int offset _U
 
 
 
-static int
-dissect_lppe_OCTET_STRING_SIZE_2(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OCTET_STRING_SIZE_2(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       2, 2, FALSE, NULL);
+                                       2, 2, false, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_511(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_511(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 511U, NULL, FALSE);
+                                                            0U, 511U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OCTET_STRING_SIZE_1_256(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OCTET_STRING_SIZE_1_256(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       1, 256, FALSE, NULL);
+                                       1, 256, false, NULL);
 
   return offset;
 }
@@ -6159,8 +6148,8 @@ static const per_sequence_t OMA_LPPe_CivicAddressElement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_CivicAddressElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_CivicAddressElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_CivicAddressElement, OMA_LPPe_CivicAddressElement_sequence);
 
@@ -6172,11 +6161,11 @@ static const per_sequence_t OMA_LPPe_CivicAddressElementList_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_CivicAddressElementList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_CivicAddressElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_CivicAddressElementList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_CivicAddressElementList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_CivicAddressElementList, OMA_LPPe_CivicAddressElementList_sequence_of,
-                                                  1, 128, FALSE);
+                                                  1, 128, false);
 
   return offset;
 }
@@ -6188,8 +6177,8 @@ static const per_sequence_t OMA_LPPe_CivicLocation_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_CivicLocation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_CivicLocation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_CivicLocation, OMA_LPPe_CivicLocation_sequence);
 
@@ -6198,10 +6187,10 @@ dissect_lppe_OMA_LPPe_CivicLocation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_
 
 
 
-static int
-dissect_lppe_INTEGER_M20_235(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M20_235(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -20, 235U, NULL, FALSE);
+                                                            -20, 235U, NULL, false);
 
   return offset;
 }
@@ -6215,10 +6204,10 @@ static const value_string lppe_T_units_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_units(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_units(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -6233,40 +6222,40 @@ static const value_string lppe_T_arc_second_units_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_arc_second_units(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_arc_second_units(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     4, NULL, TRUE, 0, NULL);
+                                     4, NULL, true, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M524288_524287(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M524288_524287(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -524288, 524287U, NULL, FALSE);
+                                                            -524288, 524287U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M32768_32767(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M32768_32767(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -32768, 32767U, NULL, FALSE);
+                                                            -32768, 32767U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_127(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_127(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 127U, NULL, FALSE);
+                                                            0U, 127U, NULL, false);
 
   return offset;
 }
@@ -6278,8 +6267,8 @@ static const per_sequence_t OMA_LPPe_GeodeticUncertaintyAndConfidence_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_GeodeticUncertaintyAndConfidence(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_GeodeticUncertaintyAndConfidence(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_GeodeticUncertaintyAndConfidence, OMA_LPPe_GeodeticUncertaintyAndConfidence_sequence);
 
@@ -6293,8 +6282,8 @@ static const per_sequence_t OMA_LPPe_GeodeticRelativeAltitude_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_GeodeticRelativeAltitude(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_GeodeticRelativeAltitude(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_GeodeticRelativeAltitude, OMA_LPPe_GeodeticRelativeAltitude_sequence);
 
@@ -6303,10 +6292,10 @@ dissect_lppe_OMA_LPPe_GeodeticRelativeAltitude(tvbuff_t *tvb _U_, int offset _U_
 
 
 
-static int
-dissect_lppe_INTEGER_M255_256(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M255_256(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -255, 256U, NULL, FALSE);
+                                                            -255, 256U, NULL, false);
 
   return offset;
 }
@@ -6318,8 +6307,8 @@ static const per_sequence_t OMA_LPPe_CivicUncertaintyAndConfidence_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_CivicUncertaintyAndConfidence(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_CivicUncertaintyAndConfidence(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_CivicUncertaintyAndConfidence, OMA_LPPe_CivicUncertaintyAndConfidence_sequence);
 
@@ -6333,8 +6322,8 @@ static const per_sequence_t OMA_LPPe_CivicRelativeAltitude_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_CivicRelativeAltitude(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_CivicRelativeAltitude(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_CivicRelativeAltitude, OMA_LPPe_CivicRelativeAltitude_sequence);
 
@@ -6348,8 +6337,8 @@ static const per_sequence_t OMA_LPPe_RelativeAltitude_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_RelativeAltitude(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_RelativeAltitude(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_RelativeAltitude, OMA_LPPe_RelativeAltitude_sequence);
 
@@ -6364,8 +6353,8 @@ static const per_sequence_t T_ellipse_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_ellipse(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ellipse(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_ellipse, T_ellipse_sequence);
 
@@ -6385,8 +6374,8 @@ static const per_choice_t T_uncShape_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_uncShape(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_uncShape(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_uncShape, T_uncShape_choice,
                                  NULL);
@@ -6401,8 +6390,8 @@ static const per_sequence_t OMA_LPPe_HorizontalUncertaintyAndConfidence_sequence
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_HorizontalUncertaintyAndConfidence(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_HorizontalUncertaintyAndConfidence(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_HorizontalUncertaintyAndConfidence, OMA_LPPe_HorizontalUncertaintyAndConfidence_sequence);
 
@@ -6420,8 +6409,8 @@ static const per_sequence_t OMA_LPPe_RelativeLocation_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_RelativeLocation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_RelativeLocation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_RelativeLocation, OMA_LPPe_RelativeLocation_sequence);
 
@@ -6435,8 +6424,8 @@ static const per_sequence_t OMA_LPPe_ReferencePointRelationship_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ReferencePointRelationship(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ReferencePointRelationship(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ReferencePointRelationship, OMA_LPPe_ReferencePointRelationship_sequence);
 
@@ -6448,35 +6437,33 @@ static const per_sequence_t SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointRelation
   { &hf_lppe_relatedReferencePoints_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ReferencePointRelationship },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointRelationship(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointRelationship(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointRelationship, SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointRelationship_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_Uri(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 25 "./asn1/lppe/lppe.cnf"
+static unsigned
+dissect_lppe_OMA_LPPe_Uri(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_restricted_character_string(tvb, offset, actx, tree, hf_index,
-                                                      NO_BOUND, NO_BOUND, FALSE, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/?#[]@!$&'()*+,;=-._~%", 85,
+                                                      NO_BOUND, NO_BOUND, false, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/?#[]@!$&'()*+,;=-._~%", 85,
                                                       NULL);
 
 
-
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OCTET_STRING_SIZE_1_64(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OCTET_STRING_SIZE_1_64(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       1, 64, FALSE, NULL);
+                                       1, 64, false, NULL);
 
   return offset;
 }
@@ -6489,8 +6476,8 @@ static const per_sequence_t OMA_LPPe_MapDataReference_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_MapDataReference(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_MapDataReference(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_MapDataReference, OMA_LPPe_MapDataReference_sequence);
 
@@ -6498,22 +6485,22 @@ dissect_lppe_OMA_LPPe_MapDataReference(tvbuff_t *tvb _U_, int offset _U_, asn1_c
 }
 
 
-static const value_string lppe_T_mapDataUrl_vals[] = {
+static const value_string lppe_T_mapDataUrl_choice_vals[] = {
   {   0, "mapDataUrl" },
   {   1, "mapDataRef" },
   { 0, NULL }
 };
 
-static const per_choice_t T_mapDataUrl_choice[] = {
-  {   0, &hf_lppe_mapDataUrl_01  , ASN1_NO_EXTENSIONS     , dissect_lppe_OMA_LPPe_Uri },
+static const per_choice_t T_mapDataUrl_choice_choice[] = {
+  {   0, &hf_lppe_mapDataUrl     , ASN1_NO_EXTENSIONS     , dissect_lppe_OMA_LPPe_Uri },
   {   1, &hf_lppe_mapDataRef     , ASN1_NO_EXTENSIONS     , dissect_lppe_OMA_LPPe_MapDataReference },
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_mapDataUrl(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_mapDataUrl_choice(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
-                                 ett_lppe_T_mapDataUrl, T_mapDataUrl_choice,
+                                 ett_lppe_T_mapDataUrl_choice, T_mapDataUrl_choice_choice,
                                  NULL);
 
   return offset;
@@ -6532,8 +6519,8 @@ static const per_choice_t T_mapProvider_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_mapProvider(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_mapProvider(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_mapProvider, T_mapProvider_choice,
                                  NULL);
@@ -6543,10 +6530,11 @@ dissect_lppe_T_mapProvider(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _
 
 
 
-static int
-dissect_lppe_VisibleString_SIZE_1_64(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_VisibleString_SIZE_1_64(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_VisibleString(tvb, offset, actx, tree, hf_index,
-                                          1, 64, FALSE);
+                                          1, 64, false,
+                                          NULL);
 
   return offset;
 }
@@ -6568,8 +6556,8 @@ static const per_choice_t T_mapAssociation_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_mapAssociation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_mapAssociation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_mapAssociation, T_mapAssociation_choice,
                                  NULL);
@@ -6579,25 +6567,25 @@ dissect_lppe_T_mapAssociation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *act
 
 
 
-static int
-dissect_lppe_INTEGER_0_359(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_359(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 359U, NULL, FALSE);
+                                                            0U, 359U, NULL, false);
 
   return offset;
 }
 
 
 static const per_sequence_t OMA_LPPe_MapDataReferenceElement_sequence[] = {
-  { &hf_lppe_mapDataUrl     , ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lppe_T_mapDataUrl },
+  { &hf_lppe_mapDataUrl_choice, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lppe_T_mapDataUrl_choice },
   { &hf_lppe_mapProvider    , ASN1_EXTENSION_ROOT    , ASN1_OPTIONAL    , dissect_lppe_T_mapProvider },
   { &hf_lppe_mapAssociation , ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lppe_T_mapAssociation },
   { &hf_lppe_mapHorizontalOrientation, ASN1_EXTENSION_ROOT    , ASN1_OPTIONAL    , dissect_lppe_INTEGER_0_359 },
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_MapDataReferenceElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_MapDataReferenceElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_MapDataReferenceElement, OMA_LPPe_MapDataReferenceElement_sequence);
 
@@ -6609,11 +6597,11 @@ static const per_sequence_t OMA_LPPe_MapDataInformation_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_MapDataInformation_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_MapDataReferenceElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_MapDataInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_MapDataInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_MapDataInformation, OMA_LPPe_MapDataInformation_sequence_of,
-                                                  1, 16, FALSE);
+                                                  1, 16, false);
 
   return offset;
 }
@@ -6629,8 +6617,8 @@ static const per_sequence_t OMA_LPPe_ReferencePoint_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ReferencePoint(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ReferencePoint(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ReferencePoint, OMA_LPPe_ReferencePoint_sequence);
 
@@ -6646,8 +6634,8 @@ static const per_sequence_t OMA_LPPe_CommonIEsProvideAssistanceData_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_CommonIEsProvideAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_CommonIEsProvideAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_CommonIEsProvideAssistanceData, OMA_LPPe_CommonIEsProvideAssistanceData_sequence);
 
@@ -6656,10 +6644,10 @@ dissect_lppe_OMA_LPPe_CommonIEsProvideAssistanceData(tvbuff_t *tvb _U_, int offs
 
 
 
-static int
-dissect_lppe_INTEGER_M128_127(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M128_127(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -128, 127U, NULL, FALSE);
+                                                            -128, 127U, NULL, false);
 
   return offset;
 }
@@ -6678,8 +6666,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_LocalKlobucharModel_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_LocalKlobucharModel(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_LocalKlobucharModel(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_LocalKlobucharModel, OMA_LPPe_AGNSS_LocalKlobucharModel_sequence);
 
@@ -6691,11 +6679,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalKlobucharMo
   { &hf_lppe_klobucharModel_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_LocalKlobucharModel },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalKlobucharModel(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalKlobucharModel(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalKlobucharModel, SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalKlobucharModel_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
@@ -6707,8 +6695,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_LocalKlobucharModelElement_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_LocalKlobucharModelElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_LocalKlobucharModelElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_LocalKlobucharModelElement, OMA_LPPe_AGNSS_LocalKlobucharModelElement_sequence);
 
@@ -6720,11 +6708,11 @@ static const per_sequence_t OMA_LPPe_AGNSS_LocalKlobucharModelList_sequence_of[1
   { &hf_lppe_OMA_LPPe_AGNSS_LocalKlobucharModelList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_LocalKlobucharModelElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_LocalKlobucharModelList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_LocalKlobucharModelList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_LocalKlobucharModelList, OMA_LPPe_AGNSS_LocalKlobucharModelList_sequence_of,
-                                                  1, 16, FALSE);
+                                                  1, 16, false);
 
   return offset;
 }
@@ -6742,10 +6730,10 @@ static const value_string lppe_OMA_LPPe_AGNSS_NoaaScales_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_NoaaScales(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_NoaaScales(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     7, NULL, TRUE, 0, NULL);
+                                     7, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -6761,8 +6749,8 @@ static const per_choice_t T_ionoIndex_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_ionoIndex(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ionoIndex(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_ionoIndex, T_ionoIndex_choice,
                                  NULL);
@@ -6777,8 +6765,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_RleIonoElement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_RleIonoElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_RleIonoElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_RleIonoElement, OMA_LPPe_AGNSS_RleIonoElement_sequence);
 
@@ -6790,11 +6778,11 @@ static const per_sequence_t OMA_LPPe_AGNSS_RleListIono_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_AGNSS_RleListIono_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_RleIonoElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_RleListIono(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_RleListIono(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_RleListIono, OMA_LPPe_AGNSS_RleListIono_sequence_of,
-                                                  1, 65535, FALSE);
+                                                  1, 65535, false);
 
   return offset;
 }
@@ -6806,8 +6794,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_StormElement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_StormElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_StormElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_StormElement, OMA_LPPe_AGNSS_StormElement_sequence);
 
@@ -6819,11 +6807,11 @@ static const per_sequence_t OMA_LPPe_AGNSS_StormList_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_AGNSS_StormList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_StormElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_StormList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_StormList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_StormList, OMA_LPPe_AGNSS_StormList_sequence_of,
-                                                  1, 16, FALSE);
+                                                  1, 16, false);
 
   return offset;
 }
@@ -6835,8 +6823,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_IonoStormIndication_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_IonoStormIndication(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_IonoStormIndication(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_IonoStormIndication, OMA_LPPe_AGNSS_IonoStormIndication_sequence);
 
@@ -6850,8 +6838,8 @@ static const per_sequence_t T_staticModels_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_staticModels(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_staticModels(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_staticModels, T_staticModels_sequence);
 
@@ -6867,8 +6855,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersP
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersProvide(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersProvide(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersProvide, OMA_LPPe_AGNSS_WideAreaIonoSurfaceControlParametersProvide_sequence);
 
@@ -6881,8 +6869,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_WideAreaIonoSurfaceCommon_sequence[] 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfaceCommon(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfaceCommon(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfaceCommon, OMA_LPPe_AGNSS_WideAreaIonoSurfaceCommon_sequence);
 
@@ -6902,8 +6890,8 @@ static const per_choice_t T_waIono_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_waIono(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_waIono(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_waIono, T_waIono_choice,
                                  NULL);
@@ -6924,8 +6912,8 @@ static const per_choice_t OMA_LPPe_AGNSS_IonosphericModel_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_IonosphericModel(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_IonosphericModel(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_AGNSS_IonosphericModel, OMA_LPPe_AGNSS_IonosphericModel_choice,
                                  NULL);
@@ -6935,40 +6923,40 @@ dissect_lppe_OMA_LPPe_AGNSS_IonosphericModel(tvbuff_t *tvb _U_, int offset _U_, 
 
 
 
-static int
-dissect_lppe_INTEGER_M1000_8192(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M1000_8192(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -1000, 8192U, NULL, FALSE);
+                                                            -1000, 8192U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_4095(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_4095(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 4095U, NULL, FALSE);
+                                                            0U, 4095U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M8192_8191(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M8192_8191(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -8192, 8191U, NULL, FALSE);
+                                                            -8192, 8191U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_16383(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_16383(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 16383U, NULL, FALSE);
+                                                            0U, 16383U, NULL, false);
 
   return offset;
 }
@@ -6984,8 +6972,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_MappingFunctionParameters_sequence[] 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_MappingFunctionParameters(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_MappingFunctionParameters(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_MappingFunctionParameters, OMA_LPPe_AGNSS_MappingFunctionParameters_sequence);
 
@@ -7005,8 +6993,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement_sequ
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement, OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement_sequence);
 
@@ -7018,11 +7006,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalTroposphere
   { &hf_lppe_delayList_item , ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement, SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalTroposphereDelayTimeElement_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
@@ -7036,8 +7024,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_LocalTroposphereDelayAreaElement_sequ
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayAreaElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayAreaElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayAreaElement, OMA_LPPe_AGNSS_LocalTroposphereDelayAreaElement_sequence);
 
@@ -7049,51 +7037,51 @@ static const per_sequence_t OMA_LPPe_AGNSS_LocalTroposphereDelayList_sequence_of
   { &hf_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayAreaElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_LocalTroposphereDelayList, OMA_LPPe_AGNSS_LocalTroposphereDelayList_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M1024_1023(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M1024_1023(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -1024, 1023U, NULL, FALSE);
+                                                            -1024, 1023U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M64_63(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M64_63(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -64, 63U, NULL, FALSE);
+                                                            -64, 63U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M16_16(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M16_16(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -16, 16U, NULL, FALSE);
+                                                            -16, 16U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M8_7(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M8_7(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -8, 7U, NULL, FALSE);
+                                                            -8, 7U, NULL, false);
 
   return offset;
 }
@@ -7113,8 +7101,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement_seq
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement, OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement_sequence);
 
@@ -7126,11 +7114,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalSurfacePara
   { &hf_lppe_parameterList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement, SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_LocalSurfaceParametersTimeElement_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
@@ -7144,8 +7132,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_LocalSurfaceParametersAreaElement_seq
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersAreaElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersAreaElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersAreaElement, OMA_LPPe_AGNSS_LocalSurfaceParametersAreaElement_sequence);
 
@@ -7157,11 +7145,11 @@ static const per_sequence_t OMA_LPPe_AGNSS_LocalSurfaceParametersList_sequence_o
   { &hf_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersAreaElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_LocalSurfaceParametersList, OMA_LPPe_AGNSS_LocalSurfaceParametersList_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
@@ -7173,8 +7161,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_TroposphereModel_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_TroposphereModel(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_TroposphereModel(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_TroposphereModel, OMA_LPPe_AGNSS_TroposphereModel_sequence);
 
@@ -7191,8 +7179,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_PressureAssistanceElement_sequence[] 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_PressureAssistanceElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_PressureAssistanceElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_PressureAssistanceElement, OMA_LPPe_AGNSS_PressureAssistanceElement_sequence);
 
@@ -7204,11 +7192,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_PressureAssista
   { &hf_lppe_pressureAssistanceList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_PressureAssistanceElement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_PressureAssistanceElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_PressureAssistanceElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_PressureAssistanceElement, SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_PressureAssistanceElement_sequence_of,
-                                                  1, 16, FALSE);
+                                                  1, 16, false);
 
   return offset;
 }
@@ -7222,8 +7210,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_AltitudeAssistanceAreaElement_sequenc
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceAreaElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceAreaElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceAreaElement, OMA_LPPe_AGNSS_AltitudeAssistanceAreaElement_sequence);
 
@@ -7235,21 +7223,21 @@ static const per_sequence_t OMA_LPPe_AGNSS_AltitudeAssistanceList_sequence_of[1]
   { &hf_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceAreaElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_AltitudeAssistanceList, OMA_LPPe_AGNSS_AltitudeAssistanceList_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_1000_2000(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1000_2000(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1000U, 2000U, NULL, FALSE);
+                                                            1000U, 2000U, NULL, false);
 
   return offset;
 }
@@ -7260,8 +7248,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_SolarRadiation_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_SolarRadiation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_SolarRadiation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_SolarRadiation, OMA_LPPe_AGNSS_SolarRadiation_sequence);
 
@@ -7274,8 +7262,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_CCPprovideCommonParameters_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CCPprovideCommonParameters(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CCPprovideCommonParameters(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_CCPprovideCommonParameters, OMA_LPPe_AGNSS_CCPprovideCommonParameters_sequence);
 
@@ -7289,8 +7277,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_CCPsignalSupport_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CCPsignalSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CCPsignalSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_CCPsignalSupport, OMA_LPPe_AGNSS_CCPsignalSupport_sequence);
 
@@ -7302,11 +7290,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPsignalSupport
   { &hf_lppe_signalSupport_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_CCPsignalSupport },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPsignalSupport(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPsignalSupport(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPsignalSupport, SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPsignalSupport_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
@@ -7318,8 +7306,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_CCPsupportArea_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CCPsupportArea(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CCPsupportArea(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_CCPsupportArea, OMA_LPPe_AGNSS_CCPsupportArea_sequence);
 
@@ -7339,8 +7327,8 @@ static const per_choice_t T_antennaDescription_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_antennaDescription(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_antennaDescription(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_antennaDescription, T_antennaDescription_choice,
                                  NULL);
@@ -7356,8 +7344,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_AntennaDescription_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_AntennaDescription(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_AntennaDescription(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_AntennaDescription, OMA_LPPe_AGNSS_AntennaDescription_sequence);
 
@@ -7372,8 +7360,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_CCPreferenceStationElement_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CCPreferenceStationElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CCPreferenceStationElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_CCPreferenceStationElement, OMA_LPPe_AGNSS_CCPreferenceStationElement_sequence);
 
@@ -7385,11 +7373,11 @@ static const per_sequence_t OMA_LPPe_AGNSS_CCPreferenceStationList_sequence_of[1
   { &hf_lppe_OMA_LPPe_AGNSS_CCPreferenceStationList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_CCPreferenceStationElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CCPreferenceStationList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CCPreferenceStationList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_CCPreferenceStationList, OMA_LPPe_AGNSS_CCPreferenceStationList_sequence_of,
-                                                  0, maxReferenceStations, FALSE);
+                                                  0, maxReferenceStations, false);
 
   return offset;
 }
@@ -7404,8 +7392,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_CCPprovideControlParameters_sequence[
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CCPprovideControlParameters(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CCPprovideControlParameters(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_CCPprovideControlParameters, OMA_LPPe_AGNSS_CCPprovideControlParameters_sequence);
 
@@ -7425,8 +7413,8 @@ static const per_choice_t OMA_LPPe_AGNSS_CCPassistCommonProvide_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CCPassistCommonProvide(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CCPassistCommonProvide(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_AGNSS_CCPassistCommonProvide, OMA_LPPe_AGNSS_CCPassistCommonProvide_choice,
                                  NULL);
@@ -7444,8 +7432,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_CommonAssistData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CommonAssistData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CommonAssistData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_CommonAssistData, OMA_LPPe_AGNSS_CommonAssistData_sequence);
 
@@ -7454,20 +7442,20 @@ dissect_lppe_OMA_LPPe_AGNSS_CommonAssistData(tvbuff_t *tvb _U_, int offset _U_, 
 
 
 
-static int
-dissect_lppe_INTEGER_0_8191(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_8191(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 8191U, NULL, FALSE);
+                                                            0U, 8191U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M4096_4095(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M4096_4095(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -4096, 4095U, NULL, FALSE);
+                                                            -4096, 4095U, NULL, false);
 
   return offset;
 }
@@ -7484,8 +7472,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVelement_seque
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVelement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVelement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVelement, OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVelement_sequence);
 
@@ -7497,41 +7485,41 @@ static const per_sequence_t OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVlist_sequence
   { &hf_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVlist_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVelement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVlist(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVlist(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVlist, OMA_LPPe_AGNSS_WideAreaIonoSurfacePerSVlist_sequence_of,
-                                                  1, 64, FALSE);
+                                                  1, 64, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_1_4095(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_4095(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 4095U, NULL, FALSE);
+                                                            1U, 4095U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_1_511(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_511(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 511U, NULL, FALSE);
+                                                            1U, 511U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M30000_30000(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M30000_30000(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -30000, 30000U, NULL, FALSE);
+                                                            -30000, 30000U, NULL, false);
 
   return offset;
 }
@@ -7544,8 +7532,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_PCOelement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_PCOelement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_PCOelement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_PCOelement, OMA_LPPe_AGNSS_PCOelement_sequence);
 
@@ -7567,20 +7555,20 @@ static const value_string lppe_OMA_LPPe_AGNSS_SVtype_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_SVtype(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_SVtype(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     9, NULL, TRUE, 0, NULL);
+                                     9, NULL, true, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_1000(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_1000(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 1000U, NULL, FALSE);
+                                                            0U, 1000U, NULL, false);
 
   return offset;
 }
@@ -7592,8 +7580,8 @@ static const per_sequence_t T_svInfo_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_svInfo(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_svInfo(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_svInfo, T_svInfo_sequence);
 
@@ -7610,8 +7598,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_MechanicsElement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_MechanicsElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_MechanicsElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_MechanicsElement, OMA_LPPe_AGNSS_MechanicsElement_sequence);
 
@@ -7623,11 +7611,11 @@ static const per_sequence_t OMA_LPPe_AGNSS_MechanicsForAllSVs_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_AGNSS_MechanicsForAllSVs_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_MechanicsElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_MechanicsForAllSVs(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_MechanicsForAllSVs(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_MechanicsForAllSVs, OMA_LPPe_AGNSS_MechanicsForAllSVs_sequence_of,
-                                                  1, 64, FALSE);
+                                                  1, 64, false);
 
   return offset;
 }
@@ -7641,10 +7629,10 @@ static const value_string lppe_T_pd_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_pd(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_pd(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -7656,8 +7644,8 @@ static const per_sequence_t T_reference_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_reference(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_reference(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_reference, T_reference_sequence);
 
@@ -7673,10 +7661,10 @@ static const value_string lppe_T_pd_01_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_pd_01(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_pd_01(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -7689,8 +7677,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_DCBelement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_DCBelement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_DCBelement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_DCBelement, OMA_LPPe_AGNSS_DCBelement_sequence);
 
@@ -7702,11 +7690,11 @@ static const per_sequence_t OMA_LPPe_AGNSS_DCBlist_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_AGNSS_DCBlist_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_DCBelement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_DCBlist(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_DCBlist(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_DCBlist, OMA_LPPe_AGNSS_DCBlist_sequence_of,
-                                                  1, 16, FALSE);
+                                                  1, 16, false);
 
   return offset;
 }
@@ -7719,8 +7707,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_DCBlistElement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_DCBlistElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_DCBlistElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_DCBlistElement, OMA_LPPe_AGNSS_DCBlistElement_sequence);
 
@@ -7732,31 +7720,31 @@ static const per_sequence_t OMA_LPPe_AGNSS_DCBsForAllSVs_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_AGNSS_DCBsForAllSVs_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_DCBlistElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_DCBsForAllSVs(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_DCBsForAllSVs(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_DCBsForAllSVs, OMA_LPPe_AGNSS_DCBsForAllSVs_sequence_of,
-                                                  1, 64, FALSE);
+                                                  1, 64, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_31(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_31(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 31U, NULL, FALSE);
+                                                            0U, 31U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_7(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_7(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 7U, NULL, FALSE);
+                                                            0U, 7U, NULL, false);
 
   return offset;
 }
@@ -7768,8 +7756,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_ClockModelDegradationModel_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_ClockModelDegradationModel(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_ClockModelDegradationModel(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_ClockModelDegradationModel, OMA_LPPe_AGNSS_ClockModelDegradationModel_sequence);
 
@@ -7783,8 +7771,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_OrbitModelDegradationModel_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_OrbitModelDegradationModel(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_OrbitModelDegradationModel(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_OrbitModelDegradationModel, OMA_LPPe_AGNSS_OrbitModelDegradationModel_sequence);
 
@@ -7799,8 +7787,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_NavModelDegradationModelElement_seque
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelElement, OMA_LPPe_AGNSS_NavModelDegradationModelElement_sequence);
 
@@ -7812,31 +7800,31 @@ static const per_sequence_t OMA_LPPe_AGNSS_NavModelDegradationModelList_sequence
   { &hf_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_NavModelDegradationModelList, OMA_LPPe_AGNSS_NavModelDegradationModelList_sequence_of,
-                                                  1, 64, FALSE);
+                                                  1, 64, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_14989622(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_14989622(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 14989622U, NULL, FALSE);
+                                                            0U, 14989622U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_63(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_63(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 63U, NULL, FALSE);
+                                                            0U, 63U, NULL, false);
 
   return offset;
 }
@@ -7854,8 +7842,8 @@ static const per_choice_t OMA_LPPe_AGNSS_CodePhaseError_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CodePhaseError(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CodePhaseError(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_AGNSS_CodePhaseError, OMA_LPPe_AGNSS_CodePhaseError_choice,
                                  NULL);
@@ -7875,8 +7863,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_CCPperSVelement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CCPperSVelement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CCPperSVelement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_CCPperSVelement, OMA_LPPe_AGNSS_CCPperSVelement_sequence);
 
@@ -7888,11 +7876,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_CCPperSVelement
   { &hf_lppe_ccpPerSVlist_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_CCPperSVelement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_CCPperSVelement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_CCPperSVelement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_CCPperSVelement, SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_CCPperSVelement_sequence_of,
-                                                  1, 64, FALSE);
+                                                  1, 64, false);
 
   return offset;
 }
@@ -7904,8 +7892,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_CCPperSignalElement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CCPperSignalElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CCPperSignalElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_CCPperSignalElement, OMA_LPPe_AGNSS_CCPperSignalElement_sequence);
 
@@ -7917,11 +7905,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPperSignalElem
   { &hf_lppe_ccpPerSignalList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_CCPperSignalElement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPperSignalElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPperSignalElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPperSignalElement, SEQUENCE_SIZE_1_8_OF_OMA_LPPe_AGNSS_CCPperSignalElement_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
@@ -7933,8 +7921,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_CCPassistGenericProvideElement_sequen
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CCPassistGenericProvideElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CCPassistGenericProvideElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_CCPassistGenericProvideElement, OMA_LPPe_AGNSS_CCPassistGenericProvideElement_sequence);
 
@@ -7946,21 +7934,21 @@ static const per_sequence_t OMA_LPPe_AGNSS_CCPassistGenericProvide_sequence_of[1
   { &hf_lppe_OMA_LPPe_AGNSS_CCPassistGenericProvide_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_CCPassistGenericProvideElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_CCPassistGenericProvide(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_CCPassistGenericProvide(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_CCPassistGenericProvide, OMA_LPPe_AGNSS_CCPassistGenericProvide_sequence_of,
-                                                  1, maxReferenceStations, FALSE);
+                                                  1, maxReferenceStations, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_1_30(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_30(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 30U, NULL, FALSE);
+                                                            1U, 30U, NULL, false);
 
   return offset;
 }
@@ -7972,8 +7960,8 @@ static const per_sequence_t T_fixedInterval_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_fixedInterval(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_fixedInterval(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_fixedInterval, T_fixedInterval_sequence);
 
@@ -7982,30 +7970,30 @@ dissect_lppe_T_fixedInterval(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx
 
 
 
-static int
-dissect_lppe_INTEGER_M100000000_100000000(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M100000000_100000000(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -100000000, 100000000U, NULL, FALSE);
+                                                            -100000000, 100000000U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M1000000000_1000000000(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M1000000000_1000000000(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -1000000000, 1000000000U, NULL, FALSE);
+                                                            -1000000000, 1000000000U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_1_100(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_100(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 100U, NULL, FALSE);
+                                                            1U, 100U, NULL, false);
 
   return offset;
 }
@@ -8017,8 +8005,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_NavModel_BigNumber_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_NavModel_BigNumber(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_NavModel_BigNumber(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_NavModel_BigNumber, OMA_LPPe_AGNSS_NavModel_BigNumber_sequence);
 
@@ -8032,8 +8020,8 @@ static const per_sequence_t T_bases_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_bases(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_bases(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_bases, T_bases_sequence);
 
@@ -8048,30 +8036,30 @@ static const value_string lppe_T_referencedTo_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_referencedTo(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_referencedTo(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_1000000(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_1000000(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 1000000U, NULL, FALSE);
+                                                            0U, 1000000U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_10000000(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_10000000(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 10000000U, NULL, FALSE);
+                                                            0U, 10000000U, NULL, false);
 
   return offset;
 }
@@ -8091,8 +8079,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_NavModel_STDmatrix_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_NavModel_STDmatrix(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_NavModel_STDmatrix(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_NavModel_STDmatrix, OMA_LPPe_AGNSS_NavModel_STDmatrix_sequence);
 
@@ -8109,8 +8097,8 @@ static const per_sequence_t T_rateRecord_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_rateRecord(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_rateRecord(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_rateRecord, T_rateRecord_sequence);
 
@@ -8129,8 +8117,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_NavModel_PVTelement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_NavModel_PVTelement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_NavModel_PVTelement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_NavModel_PVTelement, OMA_LPPe_AGNSS_NavModel_PVTelement_sequence);
 
@@ -8142,11 +8130,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_NavModel_PVTele
   { &hf_lppe_svIdList_item  , ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_NavModel_PVTelement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_NavModel_PVTelement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_NavModel_PVTelement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_NavModel_PVTelement, SEQUENCE_SIZE_1_64_OF_OMA_LPPe_AGNSS_NavModel_PVTelement_sequence_of,
-                                                  1, 64, FALSE);
+                                                  1, 64, false);
 
   return offset;
 }
@@ -8158,8 +8146,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement_seque
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement, OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement_sequence);
 
@@ -8171,11 +8159,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_97_OF_OMA_LPPe_AGNSS_NavModel_Coordi
   { &hf_lppe_pointList_item , ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_97_OF_OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_97_OF_OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_97_OF_OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement, SEQUENCE_SIZE_1_97_OF_OMA_LPPe_AGNSS_NavModel_CoordinateBasedElement_sequence_of,
-                                                  1, 97, FALSE);
+                                                  1, 97, false);
 
   return offset;
 }
@@ -8189,8 +8177,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_NavModel_CoordinateBased_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_NavModel_CoordinateBased(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_NavModel_CoordinateBased(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_NavModel_CoordinateBased, OMA_LPPe_AGNSS_NavModel_CoordinateBased_sequence);
 
@@ -8203,8 +8191,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_NavModelList_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_NavModelList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_NavModelList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_NavModelList, OMA_LPPe_AGNSS_NavModelList_sequence);
 
@@ -8223,8 +8211,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_GenericAssistDataElement_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_GenericAssistDataElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_GenericAssistDataElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_GenericAssistDataElement, OMA_LPPe_AGNSS_GenericAssistDataElement_sequence);
 
@@ -8236,11 +8224,11 @@ static const per_sequence_t OMA_LPPe_AGNSS_GenericAssistData_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_AGNSS_GenericAssistData_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_GenericAssistDataElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_GenericAssistData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_GenericAssistData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_GenericAssistData, OMA_LPPe_AGNSS_GenericAssistData_sequence_of,
-                                                  1, 16, FALSE);
+                                                  1, 16, false);
 
   return offset;
 }
@@ -8255,10 +8243,10 @@ static const value_string lppe_T_waIonoErrorCauses_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_waIonoErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_waIonoErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     4, NULL, TRUE, 0, NULL);
+                                     4, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -8278,10 +8266,10 @@ static const value_string lppe_T_ccpErrorCauses_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_ccpErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ccpErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     9, NULL, TRUE, 0, NULL);
+                                     9, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -8293,8 +8281,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_LocationServerErrorCauses_sequence[] 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_LocationServerErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_LocationServerErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_LocationServerErrorCauses, OMA_LPPe_AGNSS_LocationServerErrorCauses_sequence);
 
@@ -8309,10 +8297,10 @@ static const value_string lppe_T_highAccuracyErrorCauses_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_highAccuracyErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_highAccuracyErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -8326,10 +8314,10 @@ static const value_string lppe_T_ionosphereMeasurementErrorCauses_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_ionosphereMeasurementErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ionosphereMeasurementErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -8343,10 +8331,10 @@ static const value_string lppe_T_environmentObservationErrorCauses_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_environmentObservationErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_environmentObservationErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -8365,10 +8353,10 @@ static const value_string lppe_T_haGNSSerrorCauses_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_haGNSSerrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_haGNSSerrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     8, NULL, TRUE, 0, NULL);
+                                     8, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -8382,8 +8370,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_TargetDeviceErrorCauses_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_TargetDeviceErrorCauses, OMA_LPPe_AGNSS_TargetDeviceErrorCauses_sequence);
 
@@ -8403,8 +8391,8 @@ static const per_choice_t OMA_LPPe_AGNSS_Error_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_Error(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_Error(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_AGNSS_Error, OMA_LPPe_AGNSS_Error_choice,
                                  NULL);
@@ -8420,8 +8408,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_ProvideAssistanceData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_ProvideAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_ProvideAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_ProvideAssistanceData, OMA_LPPe_AGNSS_ProvideAssistanceData_sequence);
 
@@ -8430,10 +8418,10 @@ dissect_lppe_OMA_LPPe_AGNSS_ProvideAssistanceData(tvbuff_t *tvb _U_, int offset 
 
 
 
-static int
-dissect_lppe_BIT_STRING_SIZE_10(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BIT_STRING_SIZE_10(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     10, 10, FALSE, NULL, 0, NULL, NULL);
+                                     10, 10, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
@@ -8448,10 +8436,10 @@ static const value_string lppe_T_resolution_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_resolution(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_resolution(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     4, NULL, TRUE, 0, NULL);
+                                     4, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -8463,8 +8451,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_RTDquality_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_RTDquality(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_RTDquality(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_RTDquality, OMA_LPPe_OTDOA_RTDquality_sequence);
 
@@ -8478,8 +8466,8 @@ static const per_sequence_t T_cellLocation_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_cellLocation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cellLocation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_cellLocation, T_cellLocation_sequence);
 
@@ -8492,8 +8480,8 @@ static const per_sequence_t T_femtoCellInfo_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_femtoCellInfo(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_femtoCellInfo(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_femtoCellInfo, T_femtoCellInfo_sequence);
 
@@ -8509,8 +8497,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_PositionCalculationInfoRef_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_PositionCalculationInfoRef(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_PositionCalculationInfoRef(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_PositionCalculationInfoRef, OMA_LPPe_OTDOA_PositionCalculationInfoRef_sequence);
 
@@ -8524,8 +8512,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_ReferenceCellInfo_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_ReferenceCellInfo(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_ReferenceCellInfo(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_ReferenceCellInfo, OMA_LPPe_OTDOA_ReferenceCellInfo_sequence);
 
@@ -8534,30 +8522,30 @@ dissect_lppe_OMA_LPPe_OTDOA_ReferenceCellInfo(tvbuff_t *tvb _U_, int offset _U_,
 
 
 
-static int
-dissect_lppe_INTEGER_0_10229(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_10229(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 10229U, NULL, FALSE);
+                                                            0U, 10229U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_99999(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_99999(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 99999U, NULL, FALSE);
+                                                            0U, 99999U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M100_100(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M100_100(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -100, 100U, NULL, FALSE);
+                                                            -100, 100U, NULL, false);
 
   return offset;
 }
@@ -8571,8 +8559,8 @@ static const per_sequence_t T_rtdInfo_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_rtdInfo(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_rtdInfo(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_rtdInfo, T_rtdInfo_sequence);
 
@@ -8586,8 +8574,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_CellData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_CellData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_CellData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_CellData, OMA_LPPe_OTDOA_CellData_sequence);
 
@@ -8599,11 +8587,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_OTDOA_C
   { &hf_lppe_otdoa_eNB_CellDataList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_OTDOA_CellData },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_OTDOA_CellData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_OTDOA_CellData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_OTDOA_CellData, SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_OTDOA_CellData_sequence_of,
-                                                  1, maxLTEMacroCells, FALSE);
+                                                  1, maxLTEMacroCells, false);
 
   return offset;
 }
@@ -8615,8 +8603,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB_sequence
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB, OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB_sequence);
 
@@ -8628,11 +8616,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_OTDOA_Neighbo
   { &hf_lppe_neighbourCellInfoList_eNB_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB, SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_OTDOA_NeighbourCellInfoElement_eNB_sequence_of,
-                                                  1, maxLTEeNBs, FALSE);
+                                                  1, maxLTEeNBs, false);
 
   return offset;
 }
@@ -8645,8 +8633,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB_sequenc
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB, OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB_sequence);
 
@@ -8658,11 +8646,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_OTDOA_Neighb
   { &hf_lppe_neighbourCellInfoList_HeNB_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB, SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_OTDOA_NeighbourCellInfoElement_HeNB_sequence_of,
-                                                  1, maxLTEHeNBs, FALSE);
+                                                  1, maxLTEHeNBs, false);
 
   return offset;
 }
@@ -8674,8 +8662,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_NeighbourFreqCellInfoList_sequence[] 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_NeighbourFreqCellInfoList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_NeighbourFreqCellInfoList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_NeighbourFreqCellInfoList, OMA_LPPe_OTDOA_NeighbourFreqCellInfoList_sequence);
 
@@ -8687,11 +8675,11 @@ static const per_sequence_t OMA_LPPe_OTDOA_NeighbourCellInfoList_sequence_of[1] 
   { &hf_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_OTDOA_NeighbourFreqCellInfoList },
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_OTDOA_NeighbourCellInfoList, OMA_LPPe_OTDOA_NeighbourCellInfoList_sequence_of,
-                                                  1, maxFreqLayers, FALSE);
+                                                  1, maxFreqLayers, false);
 
   return offset;
 }
@@ -8705,10 +8693,10 @@ static const value_string lppe_T_cause_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_cause(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cause(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -8719,8 +8707,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_LocationServerErrorCauses_sequence[] 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_LocationServerErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_LocationServerErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_LocationServerErrorCauses, OMA_LPPe_OTDOA_LocationServerErrorCauses_sequence);
 
@@ -8736,10 +8724,10 @@ static const value_string lppe_T_cause_01_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_cause_01(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cause_01(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -8750,8 +8738,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_TargetDeviceErrorCauses_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_TargetDeviceErrorCauses, OMA_LPPe_OTDOA_TargetDeviceErrorCauses_sequence);
 
@@ -8771,8 +8759,8 @@ static const per_choice_t OMA_LPPe_OTDOA_Error_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_Error(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_Error(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_OTDOA_Error, OMA_LPPe_OTDOA_Error_choice,
                                  NULL);
@@ -8788,8 +8776,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_ProvideAssistanceData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_ProvideAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_ProvideAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_ProvideAssistanceData, OMA_LPPe_OTDOA_ProvideAssistanceData_sequence);
 
@@ -8798,10 +8786,10 @@ dissect_lppe_OMA_LPPe_OTDOA_ProvideAssistanceData(tvbuff_t *tvb _U_, int offset 
 
 
 
-static int
-dissect_lppe_INTEGER_0_1023(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_1023(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 1023U, NULL, FALSE);
+                                                            0U, 1023U, NULL, false);
 
   return offset;
 }
@@ -8813,8 +8801,8 @@ static const per_sequence_t OMA_LPPe_CellNonUniqueIDGERAN_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_CellNonUniqueIDGERAN(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_CellNonUniqueIDGERAN(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_CellNonUniqueIDGERAN, OMA_LPPe_CellNonUniqueIDGERAN_sequence);
 
@@ -8829,10 +8817,10 @@ static const value_string lppe_OMA_LPPe_EOTD_TimeSlotScheme_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_TimeSlotScheme(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_TimeSlotScheme(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, FALSE, 0, NULL);
+                                     2, NULL, false, 0, NULL);
 
   return offset;
 }
@@ -8850,8 +8838,8 @@ static const per_choice_t T_btsPosition_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_btsPosition(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_btsPosition(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_btsPosition, T_btsPosition_choice,
                                  NULL);
@@ -8867,8 +8855,8 @@ static const per_sequence_t OMA_LPPe_EOTD_ReferenceBTSForAssistance_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_ReferenceBTSForAssistance(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_ReferenceBTSForAssistance(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_ReferenceBTSForAssistance, OMA_LPPe_EOTD_ReferenceBTSForAssistance_sequence);
 
@@ -8877,30 +8865,30 @@ dissect_lppe_OMA_LPPe_EOTD_ReferenceBTSForAssistance(tvbuff_t *tvb _U_, int offs
 
 
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_MultiFrameOffset(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_MultiFrameOffset(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 51U, NULL, FALSE);
+                                                            0U, 51U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_RoughRTD(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_RoughRTD(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 1250U, NULL, FALSE);
+                                                            0U, 1250U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_1250(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_1250(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 1250U, NULL, FALSE);
+                                                            0U, 1250U, NULL, false);
 
   return offset;
 }
@@ -8912,8 +8900,8 @@ static const per_sequence_t OMA_LPPe_EOTD_ExpectedOTD_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_ExpectedOTD(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_ExpectedOTD(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_ExpectedOTD, OMA_LPPe_EOTD_ExpectedOTD_sequence);
 
@@ -8922,30 +8910,30 @@ dissect_lppe_OMA_LPPe_EOTD_ExpectedOTD(tvbuff_t *tvb _U_, int offset _U_, asn1_c
 
 
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_FineRTD(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_FineRTD(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 255U, NULL, FALSE);
+                                                            0U, 255U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_RelDistance(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_RelDistance(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -200000, 200000U, NULL, FALSE);
+                                                            -200000, 200000U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_RelativeAlt(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_RelativeAlt(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -4000, 4000U, NULL, FALSE);
+                                                            -4000, 4000U, NULL, false);
 
   return offset;
 }
@@ -8958,8 +8946,8 @@ static const per_sequence_t OMA_LPPe_EOTD_relativePos_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_relativePos(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_relativePos(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_relativePos, OMA_LPPe_EOTD_relativePos_sequence);
 
@@ -8973,8 +8961,8 @@ static const per_sequence_t OMA_LPPe_EOTD_CalcAssistanceBTS_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_CalcAssistanceBTS(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_CalcAssistanceBTS(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_CalcAssistanceBTS, OMA_LPPe_EOTD_CalcAssistanceBTS_sequence);
 
@@ -8992,8 +8980,8 @@ static const per_sequence_t OMA_LPPe_EOTD_MsrAssistBTS_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_MsrAssistBTS(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_MsrAssistBTS(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_MsrAssistBTS, OMA_LPPe_EOTD_MsrAssistBTS_sequence);
 
@@ -9005,11 +8993,11 @@ static const per_sequence_t OMA_LPPe_EOTD_MsrAssistDataList_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_EOTD_MsrAssistDataList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_EOTD_MsrAssistBTS },
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_MsrAssistDataList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_MsrAssistDataList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_EOTD_MsrAssistDataList, OMA_LPPe_EOTD_MsrAssistDataList_sequence_of,
-                                                  1, 15, FALSE);
+                                                  1, 15, false);
 
   return offset;
 }
@@ -9025,8 +9013,8 @@ static const per_sequence_t OMA_LPPe_EOTD_AssistBTSData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_AssistBTSData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_AssistBTSData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_AssistBTSData, OMA_LPPe_EOTD_AssistBTSData_sequence);
 
@@ -9046,8 +9034,8 @@ static const per_choice_t OMA_LPPe_EOTD_SystemInfoAssistBTS_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_SystemInfoAssistBTS(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_SystemInfoAssistBTS(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_EOTD_SystemInfoAssistBTS, OMA_LPPe_EOTD_SystemInfoAssistBTS_choice,
                                  NULL);
@@ -9060,11 +9048,11 @@ static const per_sequence_t OMA_LPPe_EOTD_SystemInfoAssistDataList_sequence_of[1
   { &hf_lppe_OMA_LPPe_EOTD_SystemInfoAssistDataList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_EOTD_SystemInfoAssistBTS },
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_SystemInfoAssistDataList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_SystemInfoAssistDataList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_EOTD_SystemInfoAssistDataList, OMA_LPPe_EOTD_SystemInfoAssistDataList_sequence_of,
-                                                  1, 32, FALSE);
+                                                  1, 32, false);
 
   return offset;
 }
@@ -9078,10 +9066,10 @@ static const value_string lppe_T_cause_02_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_cause_02(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cause_02(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -9092,8 +9080,8 @@ static const per_sequence_t OMA_LPPe_EOTD_LocationServerErrorCauses_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_LocationServerErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_LocationServerErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_LocationServerErrorCauses, OMA_LPPe_EOTD_LocationServerErrorCauses_sequence);
 
@@ -9113,10 +9101,10 @@ static const value_string lppe_T_cause_03_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_cause_03(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cause_03(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     7, NULL, TRUE, 0, NULL);
+                                     7, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -9127,8 +9115,8 @@ static const per_sequence_t OMA_LPPe_EOTD_TargetDeviceErrorCauses_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_TargetDeviceErrorCauses, OMA_LPPe_EOTD_TargetDeviceErrorCauses_sequence);
 
@@ -9148,8 +9136,8 @@ static const per_choice_t OMA_LPPe_EOTD_Error_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_Error(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_Error(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_EOTD_Error, OMA_LPPe_EOTD_Error_choice,
                                  NULL);
@@ -9166,8 +9154,8 @@ static const per_sequence_t OMA_LPPe_EOTD_ProvideAssistanceData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_ProvideAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_ProvideAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_ProvideAssistanceData, OMA_LPPe_EOTD_ProvideAssistanceData_sequence);
 
@@ -9176,10 +9164,10 @@ dissect_lppe_OMA_LPPe_EOTD_ProvideAssistanceData(tvbuff_t *tvb _U_, int offset _
 
 
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_PrimaryScramblingCode(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_PrimaryScramblingCode(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 511U, NULL, FALSE);
+                                                            0U, 511U, NULL, false);
 
   return offset;
 }
@@ -9190,8 +9178,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_PrimaryCPICH_Info_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_PrimaryCPICH_Info(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_PrimaryCPICH_Info(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_PrimaryCPICH_Info, OMA_LPPe_OTDOA_UTRA_PrimaryCPICH_Info_sequence);
 
@@ -9204,8 +9192,8 @@ static const per_sequence_t T_fdd_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_fdd(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_fdd(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_fdd, T_fdd_sequence);
 
@@ -9220,40 +9208,40 @@ static const value_string lppe_OMA_LPPe_OTDOA_UTRA_BurstType_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_BurstType(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_BurstType(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, FALSE, 0, NULL);
+                                     2, NULL, false, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_MidambleShiftLong(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_MidambleShiftLong(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 15U, NULL, FALSE);
+                                                            0U, 15U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_TimeSlotNumber(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_TimeSlotNumber(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 14U, NULL, FALSE);
+                                                            0U, 14U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_CellParametersID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_CellParametersID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 127U, NULL, FALSE);
+                                                            0U, 127U, NULL, false);
 
   return offset;
 }
@@ -9267,8 +9255,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_CellAndChannelIdentity_sequence[
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_CellAndChannelIdentity(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_CellAndChannelIdentity(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_CellAndChannelIdentity, OMA_LPPe_OTDOA_UTRA_CellAndChannelIdentity_sequence);
 
@@ -9281,8 +9269,8 @@ static const per_sequence_t T_tdd_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_tdd(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_tdd(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_tdd, T_tdd_sequence);
 
@@ -9302,8 +9290,8 @@ static const per_choice_t T_modeSpecificInfo_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_modeSpecificInfo(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_modeSpecificInfo(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_modeSpecificInfo, T_modeSpecificInfo_choice,
                                  NULL);
@@ -9318,8 +9306,8 @@ static const per_sequence_t OMA_LPPe_UTRA_FrequencyInfoFDD_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_UTRA_FrequencyInfoFDD(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_UTRA_FrequencyInfoFDD(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_UTRA_FrequencyInfoFDD, OMA_LPPe_UTRA_FrequencyInfoFDD_sequence);
 
@@ -9332,8 +9320,8 @@ static const per_sequence_t OMA_LPPe_UTRA_FrequencyInfoTDD_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_UTRA_FrequencyInfoTDD(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_UTRA_FrequencyInfoTDD(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_UTRA_FrequencyInfoTDD, OMA_LPPe_UTRA_FrequencyInfoTDD_sequence);
 
@@ -9353,8 +9341,8 @@ static const per_choice_t OMA_LPPe_UTRA_ModeSpecificInfo_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_UTRA_ModeSpecificInfo(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_UTRA_ModeSpecificInfo(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_UTRA_ModeSpecificInfo, OMA_LPPe_UTRA_ModeSpecificInfo_choice,
                                  NULL);
@@ -9368,8 +9356,8 @@ static const per_sequence_t OMA_LPPe_UTRA_FrequencyInfo_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_UTRA_FrequencyInfo(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_UTRA_FrequencyInfo(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_UTRA_FrequencyInfo, OMA_LPPe_UTRA_FrequencyInfo_sequence);
 
@@ -9389,8 +9377,8 @@ static const per_choice_t T_cellPosition_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_cellPosition(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cellPosition(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_cellPosition, T_cellPosition_choice,
                                  NULL);
@@ -9400,20 +9388,20 @@ dissect_lppe_T_cellPosition(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx 
 
 
 
-static int
-dissect_lppe_INTEGER_0_32766(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_32766(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 32766U, NULL, FALSE);
+                                                            0U, 32766U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_70274(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_70274(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 70274U, NULL, FALSE);
+                                                            0U, 70274U, NULL, false);
 
   return offset;
 }
@@ -9426,8 +9414,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_RefPosAssist_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_RefPosAssist(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_RefPosAssist(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_RefPosAssist, OMA_LPPe_OTDOA_UTRA_RefPosAssist_sequence);
 
@@ -9448,10 +9436,10 @@ static const value_string lppe_OMA_LPPe_OTDOA_UTRA_IP_Spacing_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_IP_Spacing(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_IP_Spacing(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     8, NULL, FALSE, 0, NULL);
+                                     8, NULL, false, 0, NULL);
 
   return offset;
 }
@@ -9464,50 +9452,50 @@ static const value_string lppe_OMA_LPPe_OTDOA_UTRA_IP_Length_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_IP_Length(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_IP_Length(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, FALSE, 0, NULL);
+                                     2, NULL, false, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_9(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_9(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 9U, NULL, FALSE);
+                                                            0U, 9U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_15(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_15(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 15U, NULL, FALSE);
+                                                            0U, 15U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_10_25(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_10_25(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            10U, 25U, NULL, FALSE);
+                                                            10U, 25U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_1_16(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_16(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 16U, NULL, FALSE);
+                                                            1U, 16U, NULL, false);
 
   return offset;
 }
@@ -9520,8 +9508,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_BurstModeParameters_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_BurstModeParameters(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_BurstModeParameters(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_BurstModeParameters, OMA_LPPe_OTDOA_UTRA_BurstModeParameters_sequence);
 
@@ -9538,8 +9526,8 @@ static const per_sequence_t T_fdd_02_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_fdd_02(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_fdd_02(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_fdd_02, T_fdd_02_sequence);
 
@@ -9557,28 +9545,28 @@ static const value_string lppe_OMA_LPPe_OTDOA_UTRA_IP_Spacing_TDD_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_IP_Spacing_TDD(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_IP_Spacing_TDD(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     5, NULL, FALSE, 0, NULL);
+                                     5, NULL, false, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_14(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_14(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 14U, NULL, FALSE);
+                                                            0U, 14U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_IP_PCCPCH(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_IP_PCCPCH(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_boolean(tvb, offset, actx, tree, hf_index, NULL);
 
   return offset;
@@ -9594,8 +9582,8 @@ static const per_sequence_t T_tdd_02_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_tdd_02(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_tdd_02(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_tdd_02, T_tdd_02_sequence);
 
@@ -9615,8 +9603,8 @@ static const per_choice_t T_modeSpecificInfo_02_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_modeSpecificInfo_02(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_modeSpecificInfo_02(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_modeSpecificInfo_02, T_modeSpecificInfo_02_choice,
                                  NULL);
@@ -9630,8 +9618,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_IPDL_Parameters_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_IPDL_Parameters(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_IPDL_Parameters(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_IPDL_Parameters, OMA_LPPe_OTDOA_UTRA_IPDL_Parameters_sequence);
 
@@ -9648,8 +9636,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_ReferenceCellInfo_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_ReferenceCellInfo(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_ReferenceCellInfo(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_ReferenceCellInfo, OMA_LPPe_OTDOA_UTRA_ReferenceCellInfo_sequence);
 
@@ -9662,8 +9650,8 @@ static const per_sequence_t T_fdd_01_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_fdd_01(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_fdd_01(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_fdd_01, T_fdd_01_sequence);
 
@@ -9676,8 +9664,8 @@ static const per_sequence_t T_tdd_01_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_tdd_01(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_tdd_01(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_tdd_01, T_tdd_01_sequence);
 
@@ -9697,8 +9685,8 @@ static const per_choice_t T_modeSpecificInfo_01_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_modeSpecificInfo_01(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_modeSpecificInfo_01(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_modeSpecificInfo_01, T_modeSpecificInfo_01_choice,
                                  NULL);
@@ -9708,10 +9696,10 @@ dissect_lppe_T_modeSpecificInfo_01(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t
 
 
 
-static int
-dissect_lppe_INTEGER_0_38399(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_38399(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 38399U, NULL, FALSE);
+                                                            0U, 38399U, NULL, false);
 
   return offset;
 }
@@ -9723,8 +9711,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_SFN_SFN_RelTimeDifference1_seque
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_SFN_SFN_RelTimeDifference1(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_SFN_SFN_RelTimeDifference1(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_SFN_SFN_RelTimeDifference1, OMA_LPPe_OTDOA_UTRA_SFN_SFN_RelTimeDifference1_sequence);
 
@@ -9738,10 +9726,10 @@ static const value_string lppe_OMA_LPPe_OTDOA_UTRA_SFN_OffsetValidity_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_SFN_OffsetValidity(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_SFN_OffsetValidity(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     1, NULL, FALSE, 0, NULL);
+                                     1, NULL, false, 0, NULL);
 
   return offset;
 }
@@ -9781,10 +9769,10 @@ static const value_string lppe_OMA_LPPe_OTDOA_UTRA_SFN_SFN_Drift_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_SFN_SFN_Drift(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_SFN_SFN_Drift(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     29, NULL, TRUE, 0, NULL);
+                                     29, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -9803,40 +9791,40 @@ static const value_string lppe_OMA_LPPe_OTDOA_UTRA_SearchWindowSize_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_SearchWindowSize(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_SearchWindowSize(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     8, NULL, TRUE, 0, NULL);
+                                     8, NULL, true, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M20000_20000(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M20000_20000(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -20000, 20000U, NULL, FALSE);
+                                                            -20000, 20000U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M4000_4000(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M4000_4000(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -4000, 4000U, NULL, FALSE);
+                                                            -4000, 4000U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_fineSFN_SFN(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_fineSFN_SFN(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 15U, NULL, FALSE);
+                                                            0U, 15U, NULL, false);
 
   return offset;
 }
@@ -9852,8 +9840,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_PositioningAssistance_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_PositioningAssistance(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_PositioningAssistance(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_PositioningAssistance, OMA_LPPe_OTDOA_UTRA_PositioningAssistance_sequence);
 
@@ -9873,8 +9861,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_NeighborCellInfo_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_NeighborCellInfo(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_NeighborCellInfo(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_NeighborCellInfo, OMA_LPPe_OTDOA_UTRA_NeighborCellInfo_sequence);
 
@@ -9886,11 +9874,11 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_NeighborCellList_sequence_of[1] 
   { &hf_lppe_OMA_LPPe_OTDOA_UTRA_NeighborCellList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_OTDOA_UTRA_NeighborCellInfo },
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_NeighborCellList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_NeighborCellList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_OTDOA_UTRA_NeighborCellList, OMA_LPPe_OTDOA_UTRA_NeighborCellList_sequence_of,
-                                                  1, utra_maxCellMeas, FALSE);
+                                                  1, utra_maxCellMeas, false);
 
   return offset;
 }
@@ -9904,10 +9892,10 @@ static const value_string lppe_T_cause_04_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_cause_04(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cause_04(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -9918,8 +9906,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_LocationServerErrorCauses_sequen
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_LocationServerErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_LocationServerErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_LocationServerErrorCauses, OMA_LPPe_OTDOA_UTRA_LocationServerErrorCauses_sequence);
 
@@ -9939,10 +9927,10 @@ static const value_string lppe_T_cause_05_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_cause_05(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cause_05(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     7, NULL, TRUE, 0, NULL);
+                                     7, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -9953,8 +9941,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_TargetDeviceErrorCauses_sequence
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_TargetDeviceErrorCauses, OMA_LPPe_OTDOA_UTRA_TargetDeviceErrorCauses_sequence);
 
@@ -9974,8 +9962,8 @@ static const per_choice_t OMA_LPPe_OTDOA_UTRA_Error_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_Error(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_Error(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_OTDOA_UTRA_Error, OMA_LPPe_OTDOA_UTRA_Error_choice,
                                  NULL);
@@ -9991,8 +9979,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_ProvideAssistanceData_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_ProvideAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_ProvideAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_ProvideAssistanceData, OMA_LPPe_OTDOA_UTRA_ProvideAssistanceData_sequence);
 
@@ -10004,11 +9992,11 @@ static const per_sequence_t T_mcc_sequence_of[1] = {
   { &hf_lppe_mcc_item       , ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_INTEGER_0_9 },
 };
 
-static int
-dissect_lppe_T_mcc(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_mcc(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_T_mcc, T_mcc_sequence_of,
-                                                  3, 3, FALSE);
+                                                  3, 3, false);
 
   return offset;
 }
@@ -10018,11 +10006,11 @@ static const per_sequence_t T_mnc_sequence_of[1] = {
   { &hf_lppe_mnc_item       , ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_INTEGER_0_9 },
 };
 
-static int
-dissect_lppe_T_mnc(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_mnc(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_T_mnc, T_mnc_sequence_of,
-                                                  2, 3, FALSE);
+                                                  2, 3, false);
 
   return offset;
 }
@@ -10034,8 +10022,8 @@ static const per_sequence_t T_plmn_Identity_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_plmn_Identity(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_plmn_Identity(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_plmn_Identity, T_plmn_Identity_sequence);
 
@@ -10044,20 +10032,20 @@ dissect_lppe_T_plmn_Identity(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx
 
 
 
-static int
-dissect_lppe_BIT_STRING_SIZE_28(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BIT_STRING_SIZE_28(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     28, 28, FALSE, NULL, 0, NULL, NULL);
+                                     28, 28, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M127_128(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M127_128(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -127, 128U, NULL, FALSE);
+                                                            -127, 128U, NULL, false);
 
   return offset;
 }
@@ -10071,40 +10059,40 @@ static const value_string lppe_T_antennaPortConfig_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_antennaPortConfig(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_antennaPortConfig(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_1_360(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_360(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 360U, NULL, FALSE);
+                                                            1U, 360U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_360(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_360(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 360U, NULL, FALSE);
+                                                            0U, 360U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_100(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_100(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 100U, NULL, FALSE);
+                                                            0U, 100U, NULL, false);
 
   return offset;
 }
@@ -10124,8 +10112,8 @@ static const per_sequence_t OMA_LPPe_ECID_LTE_CellData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_LTE_CellData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_LTE_CellData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_LTE_CellData, OMA_LPPe_ECID_LTE_CellData_sequence);
 
@@ -10137,11 +10125,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_ECID_LT
   { &hf_lppe_ecid_lte_eNodeB_CellData_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_LTE_CellData },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_ECID_LTE_CellData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_ECID_LTE_CellData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_ECID_LTE_CellData, SEQUENCE_SIZE_1_maxLTEMacroCells_OF_OMA_LPPe_ECID_LTE_CellData_sequence_of,
-                                                  1, maxLTEMacroCells, FALSE);
+                                                  1, maxLTEMacroCells, false);
 
   return offset;
 }
@@ -10153,8 +10141,8 @@ static const per_sequence_t OMA_LPPe_ECID_LTE_eNodeBData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_LTE_eNodeBData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_LTE_eNodeBData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_LTE_eNodeBData, OMA_LPPe_ECID_LTE_eNodeBData_sequence);
 
@@ -10166,11 +10154,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_ECID_LTE_eNod
   { &hf_lppe_ecid_lte_eNodeB_list_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_LTE_eNodeBData },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_ECID_LTE_eNodeBData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_ECID_LTE_eNodeBData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_ECID_LTE_eNodeBData, SEQUENCE_SIZE_1_maxLTEeNBs_OF_OMA_LPPe_ECID_LTE_eNodeBData_sequence_of,
-                                                  1, maxLTEeNBs, FALSE);
+                                                  1, maxLTEeNBs, false);
 
   return offset;
 }
@@ -10183,10 +10171,10 @@ static const value_string lppe_T_areaType_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_areaType(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_areaType(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -10199,10 +10187,10 @@ static const value_string lppe_T_referenceLocation_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_referenceLocation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_referenceLocation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -10215,8 +10203,8 @@ static const per_sequence_t T_refPointAndArea_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_refPointAndArea(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_refPointAndArea(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_refPointAndArea, T_refPointAndArea_sequence);
 
@@ -10232,10 +10220,10 @@ static const value_string lppe_T_type_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_type(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_type(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -10248,8 +10236,8 @@ static const per_sequence_t OMA_LPPe_WLANFemtoCoverageAreaElement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLANFemtoCoverageAreaElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLANFemtoCoverageAreaElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLANFemtoCoverageAreaElement, OMA_LPPe_WLANFemtoCoverageAreaElement_sequence);
 
@@ -10261,11 +10249,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_16_OF_OMA_LPPe_WLANFemtoCoverageArea
   { &hf_lppe_componentList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_WLANFemtoCoverageAreaElement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_WLANFemtoCoverageAreaElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_WLANFemtoCoverageAreaElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_WLANFemtoCoverageAreaElement, SEQUENCE_SIZE_1_16_OF_OMA_LPPe_WLANFemtoCoverageAreaElement_sequence_of,
-                                                  1, 16, FALSE);
+                                                  1, 16, false);
 
   return offset;
 }
@@ -10279,8 +10267,8 @@ static const per_sequence_t OMA_LPPe_WLANFemtoCoverageArea_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLANFemtoCoverageArea(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLANFemtoCoverageArea(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLANFemtoCoverageArea, OMA_LPPe_WLANFemtoCoverageArea_sequence);
 
@@ -10296,8 +10284,8 @@ static const per_sequence_t OMA_LPPe_ECID_LTE_HeNBData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_LTE_HeNBData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_LTE_HeNBData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_LTE_HeNBData, OMA_LPPe_ECID_LTE_HeNBData_sequence);
 
@@ -10309,11 +10297,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_ECID_LTE_HeN
   { &hf_lppe_ecid_lte_HeNB_list_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_LTE_HeNBData },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_ECID_LTE_HeNBData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_ECID_LTE_HeNBData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_ECID_LTE_HeNBData, SEQUENCE_SIZE_1_maxLTEHeNBs_OF_OMA_LPPe_ECID_LTE_HeNBData_sequence_of,
-                                                  1, maxLTEHeNBs, FALSE);
+                                                  1, maxLTEHeNBs, false);
 
   return offset;
 }
@@ -10328,8 +10316,8 @@ static const per_sequence_t OMA_LPPe_ECID_LTE_NetworkData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_LTE_NetworkData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_LTE_NetworkData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_LTE_NetworkData, OMA_LPPe_ECID_LTE_NetworkData_sequence);
 
@@ -10341,11 +10329,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxLTENetworks_OF_OMA_LPPe_ECID_LTE_
   { &hf_lppe_ecid_LTE_NetworkData_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_LTE_NetworkData },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxLTENetworks_OF_OMA_LPPe_ECID_LTE_NetworkData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxLTENetworks_OF_OMA_LPPe_ECID_LTE_NetworkData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxLTENetworks_OF_OMA_LPPe_ECID_LTE_NetworkData, SEQUENCE_SIZE_1_maxLTENetworks_OF_OMA_LPPe_ECID_LTE_NetworkData_sequence_of,
-                                                  1, maxLTENetworks, FALSE);
+                                                  1, maxLTENetworks, false);
 
   return offset;
 }
@@ -10359,10 +10347,10 @@ static const value_string lppe_T_cause_06_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_cause_06(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cause_06(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -10390,8 +10378,8 @@ static const per_sequence_t OMA_LPPe_ECID_LTE_LocationServerErrorCauses_sequence
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_LTE_LocationServerErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_LTE_LocationServerErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_LTE_LocationServerErrorCauses, OMA_LPPe_ECID_LTE_LocationServerErrorCauses_sequence);
 
@@ -10407,10 +10395,10 @@ static const value_string lppe_T_cause_07_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_cause_07(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cause_07(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -10426,8 +10414,8 @@ static const per_sequence_t OMA_LPPe_ECID_LTE_TargetDeviceErrorCauses_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_LTE_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_LTE_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_LTE_TargetDeviceErrorCauses, OMA_LPPe_ECID_LTE_TargetDeviceErrorCauses_sequence);
 
@@ -10447,8 +10435,8 @@ static const per_choice_t OMA_LPPe_ECID_LTE_Error_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_LTE_Error(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_LTE_Error(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_ECID_LTE_Error, OMA_LPPe_ECID_LTE_Error_choice,
                                  NULL);
@@ -10463,8 +10451,8 @@ static const per_sequence_t OMA_LPPe_ECID_LTE_ProvideAssistanceData_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_LTE_ProvideAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_LTE_ProvideAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_LTE_ProvideAssistanceData, OMA_LPPe_ECID_LTE_ProvideAssistanceData_sequence);
 
@@ -10476,11 +10464,11 @@ static const per_sequence_t T_mcc_01_sequence_of[1] = {
   { &hf_lppe_mcc_item       , ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_INTEGER_0_9 },
 };
 
-static int
-dissect_lppe_T_mcc_01(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_mcc_01(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_T_mcc_01, T_mcc_01_sequence_of,
-                                                  3, 3, FALSE);
+                                                  3, 3, false);
 
   return offset;
 }
@@ -10490,11 +10478,11 @@ static const per_sequence_t T_mnc_01_sequence_of[1] = {
   { &hf_lppe_mnc_item       , ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_INTEGER_0_9 },
 };
 
-static int
-dissect_lppe_T_mnc_01(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_mnc_01(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_T_mnc_01, T_mnc_01_sequence_of,
-                                                  2, 3, FALSE);
+                                                  2, 3, false);
 
   return offset;
 }
@@ -10506,8 +10494,8 @@ static const per_sequence_t T_plmn_Identity_01_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_plmn_Identity_01(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_plmn_Identity_01(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_plmn_Identity_01, T_plmn_Identity_01_sequence);
 
@@ -10516,10 +10504,10 @@ dissect_lppe_T_plmn_Identity_01(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *a
 
 
 
-static int
-dissect_lppe_BIT_STRING_SIZE_16(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BIT_STRING_SIZE_16(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     16, 16, FALSE, NULL, 0, NULL, NULL);
+                                     16, 16, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
@@ -10531,8 +10519,8 @@ static const per_sequence_t OMA_LPPe_CellLocalIdGERAN_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_CellLocalIdGERAN(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_CellLocalIdGERAN(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_CellLocalIdGERAN, OMA_LPPe_CellLocalIdGERAN_sequence);
 
@@ -10551,8 +10539,8 @@ static const per_sequence_t OMA_LPPe_ECID_GSM_CellData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_GSM_CellData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_GSM_CellData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_GSM_CellData, OMA_LPPe_ECID_GSM_CellData_sequence);
 
@@ -10564,11 +10552,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxGSMCells_OF_OMA_LPPe_ECID_GSM_Cel
   { &hf_lppe_ecid_gsm_CellData_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_GSM_CellData },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxGSMCells_OF_OMA_LPPe_ECID_GSM_CellData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxGSMCells_OF_OMA_LPPe_ECID_GSM_CellData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxGSMCells_OF_OMA_LPPe_ECID_GSM_CellData, SEQUENCE_SIZE_1_maxGSMCells_OF_OMA_LPPe_ECID_GSM_CellData_sequence_of,
-                                                  1, maxGSMCells, FALSE);
+                                                  1, maxGSMCells, false);
 
   return offset;
 }
@@ -10580,8 +10568,8 @@ static const per_sequence_t OMA_LPPe_ECID_GSM_BaseStationData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_GSM_BaseStationData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_GSM_BaseStationData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_GSM_BaseStationData, OMA_LPPe_ECID_GSM_BaseStationData_sequence);
 
@@ -10593,11 +10581,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxGSMBaseStations_OF_OMA_LPPe_ECID_
   { &hf_lppe_base_station_list_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_GSM_BaseStationData },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxGSMBaseStations_OF_OMA_LPPe_ECID_GSM_BaseStationData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxGSMBaseStations_OF_OMA_LPPe_ECID_GSM_BaseStationData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxGSMBaseStations_OF_OMA_LPPe_ECID_GSM_BaseStationData, SEQUENCE_SIZE_1_maxGSMBaseStations_OF_OMA_LPPe_ECID_GSM_BaseStationData_sequence_of,
-                                                  1, maxGSMBaseStations, FALSE);
+                                                  1, maxGSMBaseStations, false);
 
   return offset;
 }
@@ -10610,8 +10598,8 @@ static const per_sequence_t OMA_LPPe_ECID_GSM_NetworkData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_GSM_NetworkData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_GSM_NetworkData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_GSM_NetworkData, OMA_LPPe_ECID_GSM_NetworkData_sequence);
 
@@ -10623,11 +10611,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxGSMNetworks_OF_OMA_LPPe_ECID_GSM_
   { &hf_lppe_ecid_gsm_NetworkData_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_GSM_NetworkData },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxGSMNetworks_OF_OMA_LPPe_ECID_GSM_NetworkData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxGSMNetworks_OF_OMA_LPPe_ECID_GSM_NetworkData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxGSMNetworks_OF_OMA_LPPe_ECID_GSM_NetworkData, SEQUENCE_SIZE_1_maxGSMNetworks_OF_OMA_LPPe_ECID_GSM_NetworkData_sequence_of,
-                                                  1, maxGSMNetworks, FALSE);
+                                                  1, maxGSMNetworks, false);
 
   return offset;
 }
@@ -10641,10 +10629,10 @@ static const value_string lppe_T_cause_08_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_cause_08(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cause_08(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -10663,8 +10651,8 @@ static const per_sequence_t OMA_LPPe_ECID_GSM_LocationServerErrorCauses_sequence
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_GSM_LocationServerErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_GSM_LocationServerErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_GSM_LocationServerErrorCauses, OMA_LPPe_ECID_GSM_LocationServerErrorCauses_sequence);
 
@@ -10680,10 +10668,10 @@ static const value_string lppe_T_cause_09_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_cause_09(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cause_09(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -10699,8 +10687,8 @@ static const per_sequence_t OMA_LPPe_ECID_GSM_TargetDeviceErrorCauses_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_GSM_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_GSM_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_GSM_TargetDeviceErrorCauses, OMA_LPPe_ECID_GSM_TargetDeviceErrorCauses_sequence);
 
@@ -10720,8 +10708,8 @@ static const per_choice_t OMA_LPPe_ECID_GSM_Error_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_GSM_Error(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_GSM_Error(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_ECID_GSM_Error, OMA_LPPe_ECID_GSM_Error_choice,
                                  NULL);
@@ -10736,8 +10724,8 @@ static const per_sequence_t OMA_LPPe_ECID_GSM_ProvideAssistanceData_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_GSM_ProvideAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_GSM_ProvideAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_GSM_ProvideAssistanceData, OMA_LPPe_ECID_GSM_ProvideAssistanceData_sequence);
 
@@ -10749,11 +10737,11 @@ static const per_sequence_t T_mcc_02_sequence_of[1] = {
   { &hf_lppe_mcc_item       , ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_INTEGER_0_9 },
 };
 
-static int
-dissect_lppe_T_mcc_02(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_mcc_02(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_T_mcc_02, T_mcc_02_sequence_of,
-                                                  3, 3, FALSE);
+                                                  3, 3, false);
 
   return offset;
 }
@@ -10763,11 +10751,11 @@ static const per_sequence_t T_mnc_02_sequence_of[1] = {
   { &hf_lppe_mnc_item       , ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_INTEGER_0_9 },
 };
 
-static int
-dissect_lppe_T_mnc_02(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_mnc_02(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_T_mnc_02, T_mnc_02_sequence_of,
-                                                  2, 3, FALSE);
+                                                  2, 3, false);
 
   return offset;
 }
@@ -10779,8 +10767,8 @@ static const per_sequence_t T_plmn_Identity_02_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_plmn_Identity_02(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_plmn_Identity_02(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_plmn_Identity_02, T_plmn_Identity_02_sequence);
 
@@ -10789,10 +10777,10 @@ dissect_lppe_T_plmn_Identity_02(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *a
 
 
 
-static int
-dissect_lppe_BIT_STRING_SIZE_32(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BIT_STRING_SIZE_32(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     32, 32, FALSE, NULL, 0, NULL, NULL);
+                                     32, 32, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
@@ -10805,8 +10793,8 @@ static const per_sequence_t T_fdd_05_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_fdd_05(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_fdd_05(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_fdd_05, T_fdd_05_sequence);
 
@@ -10821,8 +10809,8 @@ static const per_sequence_t T_tdd_05_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_tdd_05(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_tdd_05(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_tdd_05, T_tdd_05_sequence);
 
@@ -10842,8 +10830,8 @@ static const per_choice_t T_modeSpecificInfo_04_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_modeSpecificInfo_04(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_modeSpecificInfo_04(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_modeSpecificInfo_04, T_modeSpecificInfo_04_choice,
                                  NULL);
@@ -10862,8 +10850,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_CellData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_CellData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_CellData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_CellData, OMA_LPPe_ECID_UTRA_CellData_sequence);
 
@@ -10875,11 +10863,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxUTRAMacroCells_OF_OMA_LPPe_ECID_U
   { &hf_lppe_ecid_utra_nodeB_CellData_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_UTRA_CellData },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxUTRAMacroCells_OF_OMA_LPPe_ECID_UTRA_CellData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxUTRAMacroCells_OF_OMA_LPPe_ECID_UTRA_CellData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxUTRAMacroCells_OF_OMA_LPPe_ECID_UTRA_CellData, SEQUENCE_SIZE_1_maxUTRAMacroCells_OF_OMA_LPPe_ECID_UTRA_CellData_sequence_of,
-                                                  1, maxUTRAMacroCells, FALSE);
+                                                  1, maxUTRAMacroCells, false);
 
   return offset;
 }
@@ -10891,8 +10879,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_NodeBData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_NodeBData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_NodeBData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_NodeBData, OMA_LPPe_ECID_UTRA_NodeBData_sequence);
 
@@ -10904,11 +10892,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxUTRAnodeBs_OF_OMA_LPPe_ECID_UTRA_
   { &hf_lppe_ecid_utra_nodeB_list_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_UTRA_NodeBData },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxUTRAnodeBs_OF_OMA_LPPe_ECID_UTRA_NodeBData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxUTRAnodeBs_OF_OMA_LPPe_ECID_UTRA_NodeBData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxUTRAnodeBs_OF_OMA_LPPe_ECID_UTRA_NodeBData, SEQUENCE_SIZE_1_maxUTRAnodeBs_OF_OMA_LPPe_ECID_UTRA_NodeBData_sequence_of,
-                                                  1, maxUTRAnodeBs, FALSE);
+                                                  1, maxUTRAnodeBs, false);
 
   return offset;
 }
@@ -10922,8 +10910,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_HNBData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_HNBData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_HNBData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_HNBData, OMA_LPPe_ECID_UTRA_HNBData_sequence);
 
@@ -10935,11 +10923,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxUTRAHNBs_OF_OMA_LPPe_ECID_UTRA_HN
   { &hf_lppe_ecid_utra_HNB_list_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_UTRA_HNBData },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxUTRAHNBs_OF_OMA_LPPe_ECID_UTRA_HNBData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxUTRAHNBs_OF_OMA_LPPe_ECID_UTRA_HNBData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxUTRAHNBs_OF_OMA_LPPe_ECID_UTRA_HNBData, SEQUENCE_SIZE_1_maxUTRAHNBs_OF_OMA_LPPe_ECID_UTRA_HNBData_sequence_of,
-                                                  1, maxUTRAHNBs, FALSE);
+                                                  1, maxUTRAHNBs, false);
 
   return offset;
 }
@@ -10954,8 +10942,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_NetworkData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_NetworkData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_NetworkData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_NetworkData, OMA_LPPe_ECID_UTRA_NetworkData_sequence);
 
@@ -10967,11 +10955,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxUTRANetworks_OF_OMA_LPPe_ECID_UTR
   { &hf_lppe_ecid_UTRA_NetworkData_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_UTRA_NetworkData },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxUTRANetworks_OF_OMA_LPPe_ECID_UTRA_NetworkData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxUTRANetworks_OF_OMA_LPPe_ECID_UTRA_NetworkData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxUTRANetworks_OF_OMA_LPPe_ECID_UTRA_NetworkData, SEQUENCE_SIZE_1_maxUTRANetworks_OF_OMA_LPPe_ECID_UTRA_NetworkData_sequence_of,
-                                                  1, maxUTRANetworks, FALSE);
+                                                  1, maxUTRANetworks, false);
 
   return offset;
 }
@@ -10985,10 +10973,10 @@ static const value_string lppe_T_cause_10_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_cause_10(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cause_10(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -11014,8 +11002,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_LocationServerErrorCauses_sequenc
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_LocationServerErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_LocationServerErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_LocationServerErrorCauses, OMA_LPPe_ECID_UTRA_LocationServerErrorCauses_sequence);
 
@@ -11031,10 +11019,10 @@ static const value_string lppe_T_cause_11_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_cause_11(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cause_11(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -11055,8 +11043,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_TargetDeviceErrorCauses_sequence[
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_TargetDeviceErrorCauses, OMA_LPPe_ECID_UTRA_TargetDeviceErrorCauses_sequence);
 
@@ -11076,8 +11064,8 @@ static const per_choice_t OMA_LPPe_ECID_UTRA_Error_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_Error(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_Error(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_ECID_UTRA_Error, OMA_LPPe_ECID_UTRA_Error_choice,
                                  NULL);
@@ -11092,8 +11080,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_ProvideAssistanceData_sequence[] 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_ProvideAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_ProvideAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_ProvideAssistanceData, OMA_LPPe_ECID_UTRA_ProvideAssistanceData_sequence);
 
@@ -11105,11 +11093,11 @@ static const per_sequence_t T_mcc_03_sequence_of[1] = {
   { &hf_lppe_mcc_item       , ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_INTEGER_0_9 },
 };
 
-static int
-dissect_lppe_T_mcc_03(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_mcc_03(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_T_mcc_03, T_mcc_03_sequence_of,
-                                                  3, 3, FALSE);
+                                                  3, 3, false);
 
   return offset;
 }
@@ -11119,11 +11107,11 @@ static const per_sequence_t T_mnc_03_sequence_of[1] = {
   { &hf_lppe_mnc_item       , ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_INTEGER_0_9 },
 };
 
-static int
-dissect_lppe_T_mnc_03(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_mnc_03(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_T_mnc_03, T_mnc_03_sequence_of,
-                                                  2, 3, FALSE);
+                                                  2, 3, false);
 
   return offset;
 }
@@ -11135,8 +11123,8 @@ static const per_sequence_t T_plmn_Identity_03_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_plmn_Identity_03(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_plmn_Identity_03(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_plmn_Identity_03, T_plmn_Identity_03_sequence);
 
@@ -11164,8 +11152,8 @@ static const per_sequence_t Supported_Channels_11a_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_Supported_Channels_11a(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_Supported_Channels_11a(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_Supported_Channels_11a, Supported_Channels_11a_sequence);
 
@@ -11191,8 +11179,8 @@ static const per_sequence_t Supported_Channels_11bg_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_Supported_Channels_11bg(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_Supported_Channels_11bg(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_Supported_Channels_11bg, Supported_Channels_11bg_sequence);
 
@@ -11211,10 +11199,10 @@ static const value_string lppe_OMA_LPPe_WLAN_AP_Type_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_Type(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_Type(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     4, NULL, TRUE, 2, NULL);
+                                     4, NULL, true, 2, NULL);
 
   return offset;
 }
@@ -11228,8 +11216,8 @@ static const per_sequence_t OMA_LPPe_WLAN_AP_Type_Data_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_Type_Data(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_Type_Data(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_AP_Type_Data, OMA_LPPe_WLAN_AP_Type_Data_sequence);
 
@@ -11241,11 +11229,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxWLANTypes_OF_OMA_LPPe_WLAN_AP_Typ
   { &hf_lppe_wlan_ap_Type_Data_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_WLAN_AP_Type_Data },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxWLANTypes_OF_OMA_LPPe_WLAN_AP_Type_Data(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxWLANTypes_OF_OMA_LPPe_WLAN_AP_Type_Data(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxWLANTypes_OF_OMA_LPPe_WLAN_AP_Type_Data, SEQUENCE_SIZE_1_maxWLANTypes_OF_OMA_LPPe_WLAN_AP_Type_Data_sequence_of,
-                                                  1, maxWLANTypes, FALSE);
+                                                  1, maxWLANTypes, false);
 
   return offset;
 }
@@ -11260,8 +11248,8 @@ static const per_sequence_t OMA_LPPe_WLAN_AP_Data_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_Data(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_Data(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_AP_Data, OMA_LPPe_WLAN_AP_Data_sequence);
 
@@ -11273,11 +11261,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxWLANAPs_OF_OMA_LPPe_WLAN_AP_Data_
   { &hf_lppe_wlan_ap_list_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_WLAN_AP_Data },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxWLANAPs_OF_OMA_LPPe_WLAN_AP_Data(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxWLANAPs_OF_OMA_LPPe_WLAN_AP_Data(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxWLANAPs_OF_OMA_LPPe_WLAN_AP_Data, SEQUENCE_SIZE_1_maxWLANAPs_OF_OMA_LPPe_WLAN_AP_Data_sequence_of,
-                                                  1, maxWLANAPs, FALSE);
+                                                  1, maxWLANAPs, false);
 
   return offset;
 }
@@ -11292,8 +11280,8 @@ static const per_sequence_t OMA_LPPe_WLAN_DataSet_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_DataSet(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_DataSet(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_DataSet, OMA_LPPe_WLAN_DataSet_sequence);
 
@@ -11305,11 +11293,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxWLANDataSets_OF_OMA_LPPe_WLAN_Dat
   { &hf_lppe_wlan_DataSet_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_WLAN_DataSet },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxWLANDataSets_OF_OMA_LPPe_WLAN_DataSet(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxWLANDataSets_OF_OMA_LPPe_WLAN_DataSet(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxWLANDataSets_OF_OMA_LPPe_WLAN_DataSet, SEQUENCE_SIZE_1_maxWLANDataSets_OF_OMA_LPPe_WLAN_DataSet_sequence_of,
-                                                  1, maxWLANDataSets, FALSE);
+                                                  1, maxWLANDataSets, false);
 
   return offset;
 }
@@ -11323,10 +11311,10 @@ static const value_string lppe_T_cause_12_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_cause_12(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cause_12(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -11349,8 +11337,8 @@ static const per_sequence_t OMA_LPPe_WLAN_AP_LocationServerErrorCauses_sequence[
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_LocationServerErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_LocationServerErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_AP_LocationServerErrorCauses, OMA_LPPe_WLAN_AP_LocationServerErrorCauses_sequence);
 
@@ -11366,10 +11354,10 @@ static const value_string lppe_T_cause_13_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_cause_13(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cause_13(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -11398,8 +11386,8 @@ static const per_sequence_t OMA_LPPe_WLAN_AP_TargetDeviceErrorCauses_sequence[] 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_AP_TargetDeviceErrorCauses, OMA_LPPe_WLAN_AP_TargetDeviceErrorCauses_sequence);
 
@@ -11419,8 +11407,8 @@ static const per_choice_t OMA_LPPe_WLAN_AP_Error_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_Error(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_Error(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_WLAN_AP_Error, OMA_LPPe_WLAN_AP_Error_choice,
                                  NULL);
@@ -11435,8 +11423,8 @@ static const per_sequence_t OMA_LPPe_WLAN_AP_ProvideAssistanceData_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_ProvideAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_ProvideAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_AP_ProvideAssistanceData, OMA_LPPe_WLAN_AP_ProvideAssistanceData_sequence);
 
@@ -11445,10 +11433,10 @@ dissect_lppe_OMA_LPPe_WLAN_AP_ProvideAssistanceData(tvbuff_t *tvb _U_, int offse
 
 
 
-static int
-dissect_lppe_INTEGER_M20000_10000(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M20000_10000(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -20000, 10000U, NULL, FALSE);
+                                                            -20000, 10000U, NULL, false);
 
   return offset;
 }
@@ -11460,8 +11448,8 @@ static const per_sequence_t T_period_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_period(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_period(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_period, T_period_sequence);
 
@@ -11470,10 +11458,10 @@ dissect_lppe_T_period(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, p
 
 
 
-static int
-dissect_lppe_INTEGER_1_128(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_128(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 128U, NULL, FALSE);
+                                                            1U, 128U, NULL, false);
 
   return offset;
 }
@@ -11486,8 +11474,8 @@ static const per_sequence_t OMA_LPPe_PressureValidityArea_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_PressureValidityArea(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_PressureValidityArea(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_PressureValidityArea, OMA_LPPe_PressureValidityArea_sequence);
 
@@ -11502,8 +11490,8 @@ static const per_sequence_t T_area_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_area(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_area(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_area, T_area_sequence);
 
@@ -11518,8 +11506,8 @@ static const per_sequence_t OMA_LPPe_AtmosphericPressureAD_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AtmosphericPressureAD(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AtmosphericPressureAD(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AtmosphericPressureAD, OMA_LPPe_AtmosphericPressureAD_sequence);
 
@@ -11532,8 +11520,8 @@ static const per_sequence_t OMA_LPPe_Sensor_ProvideAssistanceData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_Sensor_ProvideAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Sensor_ProvideAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_Sensor_ProvideAssistanceData, OMA_LPPe_Sensor_ProvideAssistanceData_sequence);
 
@@ -11542,10 +11530,10 @@ dissect_lppe_OMA_LPPe_Sensor_ProvideAssistanceData(tvbuff_t *tvb _U_, int offset
 
 
 
-static int
-dissect_lppe_INTEGER_M300_500(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M300_500(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -300, 500U, NULL, FALSE);
+                                                            -300, 500U, NULL, false);
 
   return offset;
 }
@@ -11557,8 +11545,8 @@ static const per_sequence_t T_srnAntennaInfo_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_srnAntennaInfo(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_srnAntennaInfo(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_srnAntennaInfo, T_srnAntennaInfo_sequence);
 
@@ -11573,8 +11561,8 @@ static const per_sequence_t OMA_LPPe_SRN_SRNtype_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_SRNtype(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_SRNtype(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_SRNtype, OMA_LPPe_SRN_SRNtype_sequence);
 
@@ -11583,10 +11571,10 @@ dissect_lppe_OMA_LPPe_SRN_SRNtype(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t 
 
 
 
-static int
-dissect_lppe_INTEGER_0_180(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_180(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 180U, NULL, FALSE);
+                                                            0U, 180U, NULL, false);
 
   return offset;
 }
@@ -11599,8 +11587,8 @@ static const per_sequence_t T_eulerAngles_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_eulerAngles(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_eulerAngles(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_eulerAngles, T_eulerAngles_sequence);
 
@@ -11618,8 +11606,8 @@ static const per_choice_t OMA_LPPe_Orientation_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_Orientation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Orientation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_Orientation, OMA_LPPe_Orientation_choice,
                                  NULL);
@@ -11636,8 +11624,8 @@ static const per_sequence_t OMA_LPPe_SRN_SRNinfo_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_SRNinfo(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_SRNinfo(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_SRNinfo, OMA_LPPe_SRN_SRNinfo_sequence);
 
@@ -11649,11 +11637,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNinfo_sequenc
   { &hf_lppe_srnsInGroupList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_SRNinfo },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNinfo(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNinfo(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNinfo, SEQUENCE_SIZE_1_1024_OF_OMA_LPPe_SRN_SRNinfo_sequence_of,
-                                                  1, 1024, FALSE);
+                                                  1, 1024, false);
 
   return offset;
 }
@@ -11668,8 +11656,8 @@ static const per_sequence_t OMA_LPPe_SRN_SRNgroup_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_SRNgroup(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_SRNgroup(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_SRNgroup, OMA_LPPe_SRN_SRNgroup_sequence);
 
@@ -11681,11 +11669,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_SRNgroup_sequence
   { &hf_lppe_groupList_item , ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_SRNgroup },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_SRNgroup(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_SRNgroup(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_SRNgroup, SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_SRNgroup_sequence_of,
-                                                  1, 64, FALSE);
+                                                  1, 64, false);
 
   return offset;
 }
@@ -11698,8 +11686,8 @@ static const per_sequence_t OMA_LPPe_SRN_SRNgroupList_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_SRNgroupList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_SRNgroupList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_SRNgroupList, OMA_LPPe_SRN_SRNgroupList_sequence);
 
@@ -11715,10 +11703,10 @@ static const value_string lppe_T_targetDataValidity_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_targetDataValidity(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_targetDataValidity(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -11731,8 +11719,8 @@ static const per_sequence_t OMA_LPPe_SRN_SRNgroupUpdateResponseElement_sequence[
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_SRNgroupUpdateResponseElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_SRNgroupUpdateResponseElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_SRNgroupUpdateResponseElement, OMA_LPPe_SRN_SRNgroupUpdateResponseElement_sequence);
 
@@ -11744,11 +11732,11 @@ static const per_sequence_t OMA_LPPe_SRN_SRNgroupUpdateResponse_sequence_of[1] =
   { &hf_lppe_OMA_LPPe_SRN_SRNgroupUpdateResponse_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_SRNgroupUpdateResponseElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_SRNgroupUpdateResponse(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_SRNgroupUpdateResponse(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_SRN_SRNgroupUpdateResponse, OMA_LPPe_SRN_SRNgroupUpdateResponse_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
@@ -11766,8 +11754,8 @@ static const per_choice_t T_srnGroup_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_srnGroup(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_srnGroup(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_srnGroup, T_srnGroup_choice,
                                  NULL);
@@ -11782,8 +11770,8 @@ static const per_sequence_t T_identification_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_identification(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_identification(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_identification, T_identification_sequence);
 
@@ -11792,20 +11780,20 @@ dissect_lppe_T_identification(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *act
 
 
 
-static int
-dissect_lppe_INTEGER_1_200(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_200(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 200U, NULL, FALSE);
+                                                            1U, 200U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_1_150(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_150(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 150U, NULL, FALSE);
+                                                            1U, 150U, NULL, false);
 
   return offset;
 }
@@ -11817,8 +11805,8 @@ static const per_sequence_t T_evenGrid_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_evenGrid(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_evenGrid(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_evenGrid, T_evenGrid_sequence);
 
@@ -11827,40 +11815,40 @@ dissect_lppe_T_evenGrid(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_,
 
 
 
-static int
-dissect_lppe_INTEGER_1_maxChannels(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_maxChannels(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, maxChannels, NULL, FALSE);
+                                                            1U, maxChannels, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_900(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_900(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 900U, NULL, FALSE);
+                                                            0U, 900U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_3599(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_3599(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 3599U, NULL, FALSE);
+                                                            0U, 3599U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M1800_1799(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M1800_1799(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -1800, 1799U, NULL, FALSE);
+                                                            -1800, 1799U, NULL, false);
 
   return offset;
 }
@@ -11872,8 +11860,8 @@ static const per_sequence_t OMA_LPPe_ComplexNumber_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ComplexNumber(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ComplexNumber(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ComplexNumber, OMA_LPPe_ComplexNumber_sequence);
 
@@ -11887,8 +11875,8 @@ static const per_sequence_t OMA_LPPe_SRN_ResponseInAzimuth_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_ResponseInAzimuth(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_ResponseInAzimuth(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_ResponseInAzimuth, OMA_LPPe_SRN_ResponseInAzimuth_sequence);
 
@@ -11900,11 +11888,11 @@ static const per_sequence_t SEQUENCE_SIZE_18_3601_OF_OMA_LPPe_SRN_ResponseInAzim
   { &hf_lppe_responseInAzimuth_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_ResponseInAzimuth },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_18_3601_OF_OMA_LPPe_SRN_ResponseInAzimuth(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_18_3601_OF_OMA_LPPe_SRN_ResponseInAzimuth(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_18_3601_OF_OMA_LPPe_SRN_ResponseInAzimuth, SEQUENCE_SIZE_18_3601_OF_OMA_LPPe_SRN_ResponseInAzimuth_sequence_of,
-                                                  18, 3601, FALSE);
+                                                  18, 3601, false);
 
   return offset;
 }
@@ -11916,8 +11904,8 @@ static const per_sequence_t OMA_LPPe_SRN_ResponseInElevation_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_ResponseInElevation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_ResponseInElevation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_ResponseInElevation, OMA_LPPe_SRN_ResponseInElevation_sequence);
 
@@ -11929,11 +11917,11 @@ static const per_sequence_t SEQUENCE_SIZE_7_901_OF_OMA_LPPe_SRN_ResponseInElevat
   { &hf_lppe_responseInElevation_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_ResponseInElevation },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_7_901_OF_OMA_LPPe_SRN_ResponseInElevation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_7_901_OF_OMA_LPPe_SRN_ResponseInElevation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_7_901_OF_OMA_LPPe_SRN_ResponseInElevation, SEQUENCE_SIZE_7_901_OF_OMA_LPPe_SRN_ResponseInElevation_sequence_of,
-                                                  7, 901, FALSE);
+                                                  7, 901, false);
 
   return offset;
 }
@@ -11945,8 +11933,8 @@ static const per_sequence_t OMA_LPPe_SRN_ChannelResponse_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_ChannelResponse(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_ChannelResponse(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_ChannelResponse, OMA_LPPe_SRN_ChannelResponse_sequence);
 
@@ -11958,11 +11946,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxChannels_OF_OMA_LPPe_SRN_ChannelR
   { &hf_lppe_patternList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_ChannelResponse },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxChannels_OF_OMA_LPPe_SRN_ChannelResponse(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxChannels_OF_OMA_LPPe_SRN_ChannelResponse(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxChannels_OF_OMA_LPPe_SRN_ChannelResponse, SEQUENCE_SIZE_1_maxChannels_OF_OMA_LPPe_SRN_ChannelResponse_sequence_of,
-                                                  1, maxChannels, FALSE);
+                                                  1, maxChannels, false);
 
   return offset;
 }
@@ -11974,8 +11962,8 @@ static const per_sequence_t OMA_LPPe_SRN_AntennaPatternForChannels_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_AntennaPatternForChannels(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_AntennaPatternForChannels(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_AntennaPatternForChannels, OMA_LPPe_SRN_AntennaPatternForChannels_sequence);
 
@@ -11995,8 +11983,8 @@ static const per_choice_t T_antennaData_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_antennaData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_antennaData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_antennaData, T_antennaData_choice,
                                  NULL);
@@ -12011,8 +11999,8 @@ static const per_sequence_t OMA_LPPe_SRN_AntennaPatternElement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_AntennaPatternElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_AntennaPatternElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_AntennaPatternElement, OMA_LPPe_SRN_AntennaPatternElement_sequence);
 
@@ -12024,11 +12012,11 @@ static const per_sequence_t OMA_LPPe_SRN_AntennaPattern_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_SRN_AntennaPattern_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_AntennaPatternElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_AntennaPattern(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_AntennaPattern(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_SRN_AntennaPattern, OMA_LPPe_SRN_AntennaPattern_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
@@ -12043,10 +12031,10 @@ static const value_string lppe_T_groupErrors_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_groupErrors(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_groupErrors(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     4, NULL, TRUE, 0, NULL);
+                                     4, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -12065,10 +12053,10 @@ static const value_string lppe_T_groupUpdateErrors_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_groupUpdateErrors(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_groupUpdateErrors(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     8, NULL, TRUE, 0, NULL);
+                                     8, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -12082,10 +12070,10 @@ static const value_string lppe_T_srnAntennaErrors_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_srnAntennaErrors(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_srnAntennaErrors(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -12098,8 +12086,8 @@ static const per_sequence_t OMA_LPPe_SRN_LocationServerErrorCauses_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_LocationServerErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_LocationServerErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_LocationServerErrorCauses, OMA_LPPe_SRN_LocationServerErrorCauses_sequence);
 
@@ -12116,10 +12104,10 @@ static const value_string lppe_T_srnErrors_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_srnErrors(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_srnErrors(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     4, NULL, TRUE, 0, NULL);
+                                     4, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -12135,8 +12123,8 @@ static const per_sequence_t OMA_LPPe_SRN_TargetDeviceError_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_TargetDeviceError(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_TargetDeviceError(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_TargetDeviceError, OMA_LPPe_SRN_TargetDeviceError_sequence);
 
@@ -12148,11 +12136,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_TargetDeviceError
   { &hf_lppe_srnErrorsPerCategory_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_TargetDeviceError },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_TargetDeviceError(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_TargetDeviceError(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_TargetDeviceError, SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_TargetDeviceError_sequence_of,
-                                                  1, 16, FALSE);
+                                                  1, 16, false);
 
   return offset;
 }
@@ -12163,8 +12151,8 @@ static const per_sequence_t OMA_LPPe_SRN_TargetDeviceErrorCauses_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_TargetDeviceErrorCauses, OMA_LPPe_SRN_TargetDeviceErrorCauses_sequence);
 
@@ -12184,8 +12172,8 @@ static const per_choice_t OMA_LPPe_SRN_Error_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_Error(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_Error(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_SRN_Error, OMA_LPPe_SRN_Error_choice,
                                  NULL);
@@ -12201,8 +12189,8 @@ static const per_sequence_t OMA_LPPe_SRN_ProvideAssistanceData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_ProvideAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_ProvideAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_ProvideAssistanceData, OMA_LPPe_SRN_ProvideAssistanceData_sequence);
 
@@ -12225,8 +12213,8 @@ static const per_sequence_t OMA_LPPe_ProvideAssistanceData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ProvideAssistanceData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ProvideAssistanceData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ProvideAssistanceData, OMA_LPPe_ProvideAssistanceData_sequence);
 
@@ -12238,8 +12226,8 @@ static const per_sequence_t OMA_LPPe_IP_Address_Request_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_IP_Address_Request(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_IP_Address_Request(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_IP_Address_Request, OMA_LPPe_IP_Address_Request_sequence);
 
@@ -12253,8 +12241,8 @@ static const per_sequence_t OMA_LPPe_LocationInformationContainerRequestItem_seq
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_LocationInformationContainerRequestItem(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_LocationInformationContainerRequestItem(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_LocationInformationContainerRequestItem, OMA_LPPe_LocationInformationContainerRequestItem_sequence);
 
@@ -12266,11 +12254,11 @@ static const per_sequence_t OMA_LPPe_LocationInformationContainerRequestList_seq
   { &hf_lppe_OMA_LPPe_LocationInformationContainerRequestList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_LocationInformationContainerRequestItem },
 };
 
-static int
-dissect_lppe_OMA_LPPe_LocationInformationContainerRequestList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_LocationInformationContainerRequestList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_LocationInformationContainerRequestList, OMA_LPPe_LocationInformationContainerRequestList_sequence_of,
-                                                  1, maxLocationInformationContainerDataList, FALSE);
+                                                  1, maxLocationInformationContainerDataList, false);
 
   return offset;
 }
@@ -12282,8 +12270,8 @@ static const per_sequence_t OMA_LPPe_LocationInformationContainerRequest_sequenc
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_LocationInformationContainerRequest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_LocationInformationContainerRequest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_LocationInformationContainerRequest, OMA_LPPe_LocationInformationContainerRequest_sequence);
 
@@ -12299,10 +12287,10 @@ static const value_string lppe_OMA_LPPe_TypeOfLocInfoRequest_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_TypeOfLocInfoRequest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_TypeOfLocInfoRequest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -12314,8 +12302,8 @@ static const per_sequence_t OMA_LPPe_RequestPeriodicLocInfoWithUpdate_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_RequestPeriodicLocInfoWithUpdate(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_RequestPeriodicLocInfoWithUpdate(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_RequestPeriodicLocInfoWithUpdate, OMA_LPPe_RequestPeriodicLocInfoWithUpdate_sequence);
 
@@ -12328,8 +12316,8 @@ static const per_sequence_t OMA_LPPe_RelativeLocationChange_Request_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_RelativeLocationChange_Request(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_RelativeLocationChange_Request(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_RelativeLocationChange_Request, OMA_LPPe_RelativeLocationChange_Request_sequence);
 
@@ -12345,10 +12333,10 @@ static const value_string lppe_T_typeOfRequest_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_typeOfRequest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_typeOfRequest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -12358,11 +12346,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointUniqueID
   { &hf_lppe_referencePointReq_item_01, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ReferencePointUniqueID },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointUniqueID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointUniqueID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointUniqueID, SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointUniqueID_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
@@ -12374,8 +12362,8 @@ static const per_sequence_t OMA_LPPe_LocalPositionRequest_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_LocalPositionRequest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_LocalPositionRequest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_LocalPositionRequest, OMA_LPPe_LocalPositionRequest_sequence);
 
@@ -12391,8 +12379,8 @@ static const per_sequence_t OMA_LPPe_ScheduledLocation_Request_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ScheduledLocation_Request(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ScheduledLocation_Request(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ScheduledLocation_Request, OMA_LPPe_ScheduledLocation_Request_sequence);
 
@@ -12404,8 +12392,8 @@ static const per_sequence_t OMA_LPPe_AccessTypeRequest_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AccessTypeRequest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AccessTypeRequest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AccessTypeRequest, OMA_LPPe_AccessTypeRequest_sequence);
 
@@ -12420,20 +12408,20 @@ static const value_string lppe_T_segmentedLIpreference_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_segmentedLIpreference(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_segmentedLIpreference(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_1_256(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_1_256(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 256U, NULL, FALSE);
+                                                            1U, 256U, NULL, false);
 
   return offset;
 }
@@ -12445,10 +12433,39 @@ static const per_sequence_t OMA_LPPe_SegmentedLIResume_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SegmentedLIResume(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SegmentedLIResume(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SegmentedLIResume, OMA_LPPe_SegmentedLIResume_sequence);
+
+  return offset;
+}
+
+
+static const value_string lppe_T_format_vals[] = {
+  {   0, "pidf-lo" },
+  { 0, NULL }
+};
+
+
+static unsigned
+dissect_lppe_T_format(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
+                                     1, NULL, true, 0, NULL);
+
+  return offset;
+}
+
+
+static const per_sequence_t OMA_LPPe_CivicLocation_Request_sequence[] = {
+  { &hf_lppe_format         , ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lppe_T_format },
+  { NULL, 0, 0, NULL }
+};
+
+static unsigned
+dissect_lppe_OMA_LPPe_CivicLocation_Request(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
+                                   ett_lppe_OMA_LPPe_CivicLocation_Request, OMA_LPPe_CivicLocation_Request_sequence);
 
   return offset;
 }
@@ -12464,11 +12481,12 @@ static const per_sequence_t OMA_LPPe_CommonIEsRequestLocationInformation_sequenc
   { &hf_lppe_accessTypeRequest, ASN1_EXTENSION_ROOT    , ASN1_OPTIONAL    , dissect_lppe_OMA_LPPe_AccessTypeRequest },
   { &hf_lppe_segmentedLIpreference, ASN1_EXTENSION_ROOT    , ASN1_OPTIONAL    , dissect_lppe_T_segmentedLIpreference },
   { &hf_lppe_segmentedLIResume, ASN1_EXTENSION_ROOT    , ASN1_OPTIONAL    , dissect_lppe_OMA_LPPe_SegmentedLIResume },
+  { &hf_lppe_civicLocation_Request, ASN1_NOT_EXTENSION_ROOT, ASN1_OPTIONAL    , dissect_lppe_OMA_LPPe_CivicLocation_Request },
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_CommonIEsRequestLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_CommonIEsRequestLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_CommonIEsRequestLocationInformation, OMA_LPPe_CommonIEsRequestLocationInformation_sequence);
 
@@ -12483,10 +12501,10 @@ static const value_string lppe_T_antennaInformationReq_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_antennaInformationReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_antennaInformationReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -12498,8 +12516,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_HAgnssSignalReqElement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_HAgnssSignalReqElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_HAgnssSignalReqElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_HAgnssSignalReqElement, OMA_LPPe_AGNSS_HAgnssSignalReqElement_sequence);
 
@@ -12511,11 +12529,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssSignalReq
   { &hf_lppe_signalReqList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_HAgnssSignalReqElement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssSignalReqElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssSignalReqElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssSignalReqElement, SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssSignalReqElement_sequence_of,
-                                                  1, 16, FALSE);
+                                                  1, 16, false);
 
   return offset;
 }
@@ -12530,8 +12548,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_HAgnssRequestControlParameters_sequen
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_HAgnssRequestControlParameters(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_HAgnssRequestControlParameters(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_HAgnssRequestControlParameters, OMA_LPPe_AGNSS_HAgnssRequestControlParameters_sequence);
 
@@ -12546,8 +12564,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_PositioningInstructions_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_PositioningInstructions(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_PositioningInstructions(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_PositioningInstructions, OMA_LPPe_AGNSS_PositioningInstructions_sequence);
 
@@ -12555,16 +12573,16 @@ dissect_lppe_OMA_LPPe_AGNSS_PositioningInstructions(tvbuff_t *tvb _U_, int offse
 }
 
 
-static const int * T_ionosphereMeasurementsReq_bits[] = {
+static int * const T_ionosphereMeasurementsReq_bits[] = {
   &hf_lppe_T_ionosphereMeasurementsReq_tecPerSV,
   &hf_lppe_T_ionosphereMeasurementsReq_zenithTEC,
   NULL
 };
 
-static int
-dissect_lppe_T_ionosphereMeasurementsReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ionosphereMeasurementsReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 8, FALSE, T_ionosphereMeasurementsReq_bits, 2, NULL, NULL);
+                                     1, 8, false, T_ionosphereMeasurementsReq_bits, 2, NULL, NULL);
 
   return offset;
 }
@@ -12574,8 +12592,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_LocalSurfaceMeasurementReq_sequence[]
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_LocalSurfaceMeasurementReq(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_LocalSurfaceMeasurementReq(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_LocalSurfaceMeasurementReq, OMA_LPPe_AGNSS_LocalSurfaceMeasurementReq_sequence);
 
@@ -12590,8 +12608,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_RequestLocationInformation_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_RequestLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_RequestLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_RequestLocationInformation, OMA_LPPe_AGNSS_RequestLocationInformation_sequence);
 
@@ -12604,8 +12622,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_RequestLocationInformation_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_RequestLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_RequestLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_RequestLocationInformation, OMA_LPPe_OTDOA_RequestLocationInformation_sequence);
 
@@ -12617,8 +12635,8 @@ static const per_sequence_t OMA_LPPe_EOTD_RequestLocationInformation_sequence[] 
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_RequestLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_RequestLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_RequestLocationInformation, OMA_LPPe_EOTD_RequestLocationInformation_sequence);
 
@@ -12630,8 +12648,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_RequestLocationInformation_seque
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_RequestLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_RequestLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_RequestLocationInformation, OMA_LPPe_OTDOA_UTRA_RequestLocationInformation_sequence);
 
@@ -12639,7 +12657,7 @@ dissect_lppe_OMA_LPPe_OTDOA_UTRA_RequestLocationInformation(tvbuff_t *tvb _U_, i
 }
 
 
-static const int * T_requestedMeasurements_bits[] = {
+static int * const T_requestedMeasurements_bits[] = {
   &hf_lppe_T_requestedMeasurements_rsrp,
   &hf_lppe_T_requestedMeasurements_rsrq,
   &hf_lppe_T_requestedMeasurements_ueRxTx,
@@ -12648,10 +12666,10 @@ static const int * T_requestedMeasurements_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_requestedMeasurements(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_requestedMeasurements(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 8, FALSE, T_requestedMeasurements_bits, 5, NULL, NULL);
+                                     1, 8, false, T_requestedMeasurements_bits, 5, NULL, NULL);
 
   return offset;
 }
@@ -12662,8 +12680,8 @@ static const per_sequence_t OMA_LPPe_ECID_LTE_RequestLocationInformation_sequenc
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_LTE_RequestLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_LTE_RequestLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_LTE_RequestLocationInformation, OMA_LPPe_ECID_LTE_RequestLocationInformation_sequence);
 
@@ -12671,7 +12689,7 @@ dissect_lppe_OMA_LPPe_ECID_LTE_RequestLocationInformation(tvbuff_t *tvb _U_, int
 }
 
 
-static const int * T_requestedMeasurements_01_bits[] = {
+static int * const T_requestedMeasurements_01_bits[] = {
   &hf_lppe_T_requestedMeasurements_01_rxLevel,
   &hf_lppe_T_requestedMeasurements_01_tA,
   &hf_lppe_T_requestedMeasurements_01_nMR_GERAN,
@@ -12680,10 +12698,10 @@ static const int * T_requestedMeasurements_01_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_requestedMeasurements_01(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_requestedMeasurements_01(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 8, FALSE, T_requestedMeasurements_01_bits, 5, NULL, NULL);
+                                     1, 8, false, T_requestedMeasurements_01_bits, 5, NULL, NULL);
 
   return offset;
 }
@@ -12694,8 +12712,8 @@ static const per_sequence_t OMA_LPPe_ECID_GSM_RequestLocationInformation_sequenc
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_GSM_RequestLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_GSM_RequestLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_GSM_RequestLocationInformation, OMA_LPPe_ECID_GSM_RequestLocationInformation_sequence);
 
@@ -12703,7 +12721,7 @@ dissect_lppe_OMA_LPPe_ECID_GSM_RequestLocationInformation(tvbuff_t *tvb _U_, int
 }
 
 
-static const int * T_requestedMeasurements_02_bits[] = {
+static int * const T_requestedMeasurements_02_bits[] = {
   &hf_lppe_T_requestedMeasurements_02_measuredResultsList,
   &hf_lppe_T_requestedMeasurements_02_tdd_timingAdvance,
   &hf_lppe_T_requestedMeasurements_02_mRL_utra_CarrierRSSI,
@@ -12717,10 +12735,10 @@ static const int * T_requestedMeasurements_02_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_requestedMeasurements_02(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_requestedMeasurements_02(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_requestedMeasurements_02_bits, 10, NULL, NULL);
+                                     1, 16, false, T_requestedMeasurements_02_bits, 10, NULL, NULL);
 
   return offset;
 }
@@ -12731,8 +12749,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_RequestLocationInformation_sequen
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_RequestLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_RequestLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_RequestLocationInformation, OMA_LPPe_ECID_UTRA_RequestLocationInformation_sequence);
 
@@ -12740,7 +12758,7 @@ dissect_lppe_OMA_LPPe_ECID_UTRA_RequestLocationInformation(tvbuff_t *tvb _U_, in
 }
 
 
-static const int * T_requestedMeasurements_03_bits[] = {
+static int * const T_requestedMeasurements_03_bits[] = {
   &hf_lppe_T_requestedMeasurements_03_apSSID,
   &hf_lppe_T_requestedMeasurements_03_apSN,
   &hf_lppe_T_requestedMeasurements_03_apDevType,
@@ -12760,25 +12778,25 @@ static const int * T_requestedMeasurements_03_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_requestedMeasurements_03(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_requestedMeasurements_03(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_requestedMeasurements_03_bits, 16, NULL, NULL);
+                                     1, 16, false, T_requestedMeasurements_03_bits, 16, NULL, NULL);
 
   return offset;
 }
 
 
-static const int * T_additionalRequestedMeasurements_bits[] = {
+static int * const T_additionalRequestedMeasurements_bits[] = {
   &hf_lppe_T_additionalRequestedMeasurements_oc,
   &hf_lppe_T_additionalRequestedMeasurements_ueMacAddr,
   NULL
 };
 
-static int
-dissect_lppe_T_additionalRequestedMeasurements(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_additionalRequestedMeasurements(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_additionalRequestedMeasurements_bits, 2, NULL, NULL);
+                                     1, 16, false, T_additionalRequestedMeasurements_bits, 2, NULL, NULL);
 
   return offset;
 }
@@ -12790,8 +12808,8 @@ static const per_sequence_t OMA_LPPe_WLAN_AP_RequestLocationInformation_sequence
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_RequestLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_RequestLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_AP_RequestLocationInformation, OMA_LPPe_WLAN_AP_RequestLocationInformation_sequence);
 
@@ -12799,7 +12817,7 @@ dissect_lppe_OMA_LPPe_WLAN_AP_RequestLocationInformation(tvbuff_t *tvb _U_, int 
 }
 
 
-static const int * T_requestedMeasurements_04_bits[] = {
+static int * const T_requestedMeasurements_04_bits[] = {
   &hf_lppe_T_requestedMeasurements_04_rTD,
   &hf_lppe_T_requestedMeasurements_04_rTDstd,
   &hf_lppe_T_requestedMeasurements_04_nMR,
@@ -12816,10 +12834,10 @@ static const int * T_requestedMeasurements_04_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_requestedMeasurements_04(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_requestedMeasurements_04(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_requestedMeasurements_04_bits, 13, NULL, NULL);
+                                     1, 16, false, T_requestedMeasurements_04_bits, 13, NULL, NULL);
 
   return offset;
 }
@@ -12830,8 +12848,8 @@ static const per_sequence_t OMA_LPPe_ECID_WiMax_RequestLocationInformation_seque
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_WiMax_RequestLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_WiMax_RequestLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_WiMax_RequestLocationInformation, OMA_LPPe_ECID_WiMax_RequestLocationInformation_sequence);
 
@@ -12844,8 +12862,8 @@ static const per_sequence_t OMA_LPPe_Sensor_MotionStateRequest_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_Sensor_MotionStateRequest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Sensor_MotionStateRequest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_Sensor_MotionStateRequest, OMA_LPPe_Sensor_MotionStateRequest_sequence);
 
@@ -12857,8 +12875,8 @@ static const per_sequence_t OMA_LPPe_AtmosphericPressureRequest_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AtmosphericPressureRequest(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AtmosphericPressureRequest(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AtmosphericPressureRequest, OMA_LPPe_AtmosphericPressureRequest_sequence);
 
@@ -12872,8 +12890,8 @@ static const per_sequence_t OMA_LPPe_Sensor_RequestLocationInformation_sequence[
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_Sensor_RequestLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Sensor_RequestLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_Sensor_RequestLocationInformation, OMA_LPPe_Sensor_RequestLocationInformation_sequence);
 
@@ -12889,10 +12907,10 @@ static const value_string lppe_T_multipleMeasurements_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_multipleMeasurements(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_multipleMeasurements(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -12906,8 +12924,8 @@ static const per_sequence_t OMA_LPPe_SRN_ReqLocInfo_Category_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_ReqLocInfo_Category(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_ReqLocInfo_Category(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_ReqLocInfo_Category, OMA_LPPe_SRN_ReqLocInfo_Category_sequence);
 
@@ -12919,11 +12937,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ReqLocInfo_Catego
   { &hf_lppe_requestInfo_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_ReqLocInfo_Category },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ReqLocInfo_Category(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ReqLocInfo_Category(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ReqLocInfo_Category, SEQUENCE_SIZE_1_16_OF_OMA_LPPe_SRN_ReqLocInfo_Category_sequence_of,
-                                                  1, 16, FALSE);
+                                                  1, 16, false);
 
   return offset;
 }
@@ -12934,8 +12952,8 @@ static const per_sequence_t OMA_LPPe_SRN_RequestLocationInformation_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_RequestLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_RequestLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_RequestLocationInformation, OMA_LPPe_SRN_RequestLocationInformation_sequence);
 
@@ -12959,8 +12977,8 @@ static const per_sequence_t OMA_LPPe_RequestLocationInformation_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_RequestLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_RequestLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_RequestLocationInformation, OMA_LPPe_RequestLocationInformation_sequence);
 
@@ -12974,8 +12992,8 @@ static const per_sequence_t OMA_LPPe_LocalPosition_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_LocalPosition(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_LocalPosition(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_LocalPosition, OMA_LPPe_LocalPosition_sequence);
 
@@ -13001,8 +13019,8 @@ static const per_sequence_t OMA_LPPe_HighAccuracy3Dvelocity_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_HighAccuracy3Dvelocity(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_HighAccuracy3Dvelocity(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_HighAccuracy3Dvelocity, OMA_LPPe_HighAccuracy3Dvelocity_sequence);
 
@@ -13011,10 +13029,10 @@ dissect_lppe_OMA_LPPe_HighAccuracy3Dvelocity(tvbuff_t *tvb _U_, int offset _U_, 
 
 
 
-static int
-dissect_lppe_BIT_STRING_SIZE_128(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BIT_STRING_SIZE_128(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     128, 128, FALSE, NULL, 0, NULL, NULL);
+                                     128, 128, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
@@ -13032,8 +13050,8 @@ static const per_choice_t T_local_IP_Address_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_local_IP_Address(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_local_IP_Address(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_local_IP_Address, T_local_IP_Address_choice,
                                  NULL);
@@ -13052,14 +13070,15 @@ static const value_string lppe_OMA_LPPe_Bearer_vals[] = {
   {   6, "dsl" },
   {   7, "pktcable" },
   {   8, "other" },
+  {   9, "nr" },
   { 0, NULL }
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_Bearer(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Bearer(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     9, NULL, TRUE, 0, NULL);
+                                     9, NULL, true, 1, NULL);
 
   return offset;
 }
@@ -13072,8 +13091,8 @@ static const per_sequence_t OMA_LPPe_IP_Address_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_IP_Address(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_IP_Address(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_IP_Address, OMA_LPPe_IP_Address_sequence);
 
@@ -13085,11 +13104,11 @@ static const per_sequence_t OMA_LPPe_IP_Address_List_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_IP_Address_List_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_IP_Address },
 };
 
-static int
-dissect_lppe_OMA_LPPe_IP_Address_List(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_IP_Address_List(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_IP_Address_List, OMA_LPPe_IP_Address_List_sequence_of,
-                                                  1, maxIPAddress, FALSE);
+                                                  1, maxIPAddress, false);
 
   return offset;
 }
@@ -13101,8 +13120,8 @@ static const per_sequence_t OMA_LPPe_LocationInformationContainerData_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_LocationInformationContainerData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_LocationInformationContainerData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_LocationInformationContainerData, OMA_LPPe_LocationInformationContainerData_sequence);
 
@@ -13114,11 +13133,11 @@ static const per_sequence_t OMA_LPPe_LocationInformationContainerDataList_sequen
   { &hf_lppe_OMA_LPPe_LocationInformationContainerDataList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_LocationInformationContainerData },
 };
 
-static int
-dissect_lppe_OMA_LPPe_LocationInformationContainerDataList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_LocationInformationContainerDataList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_LocationInformationContainerDataList, OMA_LPPe_LocationInformationContainerDataList_sequence_of,
-                                                  1, maxLocationInformationContainerDataList, FALSE);
+                                                  1, maxLocationInformationContainerDataList, false);
 
   return offset;
 }
@@ -13130,8 +13149,8 @@ static const per_sequence_t OMA_LPPe_LocationInformationContainer_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_LocationInformationContainer(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_LocationInformationContainer(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_LocationInformationContainer, OMA_LPPe_LocationInformationContainer_sequence);
 
@@ -13148,10 +13167,10 @@ static const value_string lppe_OMA_LPPe_TypeOfLocInfoProvide_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_TypeOfLocInfoProvide(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_TypeOfLocInfoProvide(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     4, NULL, TRUE, 0, NULL);
+                                     4, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -13163,8 +13182,8 @@ static const per_sequence_t OMA_LPPe_ProvidePeriodicLocInfowithUpdate_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ProvidePeriodicLocInfowithUpdate(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ProvidePeriodicLocInfowithUpdate(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ProvidePeriodicLocInfowithUpdate, OMA_LPPe_ProvidePeriodicLocInfowithUpdate_sequence);
 
@@ -13179,8 +13198,8 @@ static const per_sequence_t OMA_LPPe_RelativeLocationChange_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_RelativeLocationChange(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_RelativeLocationChange(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_RelativeLocationChange, OMA_LPPe_RelativeLocationChange_sequence);
 
@@ -13192,11 +13211,11 @@ static const per_sequence_t OMA_LPPe_RelativeLocationChangeList_sequence_of[1] =
   { &hf_lppe_OMA_LPPe_RelativeLocationChangeList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_RelativeLocationChange },
 };
 
-static int
-dissect_lppe_OMA_LPPe_RelativeLocationChangeList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_RelativeLocationChangeList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_RelativeLocationChangeList, OMA_LPPe_RelativeLocationChangeList_sequence_of,
-                                                  1, maxRelativeLocation, FALSE);
+                                                  1, maxRelativeLocation, false);
 
   return offset;
 }
@@ -13213,30 +13232,30 @@ static const value_string lppe_T_disposition_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_disposition(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_disposition(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     6, NULL, TRUE, 0, NULL);
+                                     6, NULL, true, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M512_511(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M512_511(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -512, 511U, NULL, FALSE);
+                                                            -512, 511U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_2047(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_2047(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 2047U, NULL, FALSE);
+                                                            0U, 2047U, NULL, false);
 
   return offset;
 }
@@ -13248,8 +13267,8 @@ static const per_sequence_t T_actualWindow_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_actualWindow(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_actualWindow(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_actualWindow, T_actualWindow_sequence);
 
@@ -13263,8 +13282,8 @@ static const per_sequence_t OMA_LPPe_ScheduledLocation_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ScheduledLocation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ScheduledLocation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ScheduledLocation, OMA_LPPe_ScheduledLocation_sequence);
 
@@ -13279,8 +13298,8 @@ static const per_sequence_t OMA_LPPe_AccessTypes_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AccessTypes(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AccessTypes(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AccessTypes, OMA_LPPe_AccessTypes_sequence);
 
@@ -13294,8 +13313,8 @@ static const per_sequence_t OMA_LPPe_SegmentedLITransfer_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SegmentedLITransfer(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SegmentedLITransfer(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SegmentedLITransfer, OMA_LPPe_SegmentedLITransfer_sequence);
 
@@ -13304,10 +13323,10 @@ dissect_lppe_OMA_LPPe_SegmentedLITransfer(tvbuff_t *tvb _U_, int offset _U_, asn
 
 
 
-static int
-dissect_lppe_INTEGER_0_1024(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_1024(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 1024U, NULL, FALSE);
+                                                            0U, 1024U, NULL, false);
 
   return offset;
 }
@@ -13327,8 +13346,8 @@ static const per_choice_t OMA_LPPe_TimeStamp_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_TimeStamp(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_TimeStamp(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_TimeStamp, OMA_LPPe_TimeStamp_choice,
                                  NULL);
@@ -13348,13 +13367,50 @@ static const per_sequence_t OMA_LPPe_LocationSource_sequence[] = {
   { &hf_lppe_wlanAP         , ASN1_EXTENSION_ROOT    , ASN1_OPTIONAL    , dissect_lppe_NULL },
   { &hf_lppe_srn            , ASN1_EXTENSION_ROOT    , ASN1_OPTIONAL    , dissect_lppe_NULL },
   { &hf_lppe_sensors        , ASN1_EXTENSION_ROOT    , ASN1_OPTIONAL    , dissect_lppe_NULL },
+  { &hf_lppe_nr_dl_tdoa     , ASN1_NOT_EXTENSION_ROOT, ASN1_OPTIONAL    , dissect_lppe_NULL },
+  { &hf_lppe_nr_dl_aod      , ASN1_NOT_EXTENSION_ROOT, ASN1_OPTIONAL    , dissect_lppe_NULL },
+  { &hf_lppe_ecidNR         , ASN1_NOT_EXTENSION_ROOT, ASN1_OPTIONAL    , dissect_lppe_NULL },
+  { &hf_lppe_bt             , ASN1_NOT_EXTENSION_ROOT, ASN1_OPTIONAL    , dissect_lppe_NULL },
+  { &hf_lppe_mbs            , ASN1_NOT_EXTENSION_ROOT, ASN1_OPTIONAL    , dissect_lppe_NULL },
+  { &hf_lppe_baro_sensor    , ASN1_NOT_EXTENSION_ROOT, ASN1_OPTIONAL    , dissect_lppe_NULL },
+  { &hf_lppe_motion_sensor  , ASN1_NOT_EXTENSION_ROOT, ASN1_OPTIONAL    , dissect_lppe_NULL },
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_LocationSource(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_LocationSource(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_LocationSource, OMA_LPPe_LocationSource_sequence);
+
+  return offset;
+}
+
+
+
+static unsigned
+dissect_lppe_T_civicLocation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  tvbuff_t *xml_tvb = NULL;
+  offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
+                                       NO_BOUND, NO_BOUND, false, &xml_tvb);
+
+  if (xml_tvb && xml_handle) {
+    proto_tree *xml_tree = proto_item_add_subtree(actx->created_item, ett_lppe_civicLocation);
+    call_dissector(xml_handle, xml_tvb, actx->pinfo, xml_tree);
+  }
+
+  return offset;
+}
+
+
+static const per_sequence_t OMA_LPPe_CivicLocation_pidf_lo_sequence[] = {
+  { &hf_lppe_civicLocation  , ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lppe_T_civicLocation },
+  { NULL, 0, 0, NULL }
+};
+
+static unsigned
+dissect_lppe_OMA_LPPe_CivicLocation_pidf_lo(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
+                                   ett_lppe_OMA_LPPe_CivicLocation_pidf_lo, OMA_LPPe_CivicLocation_pidf_lo_sequence);
 
   return offset;
 }
@@ -13373,11 +13429,12 @@ static const per_sequence_t OMA_LPPe_CommonIEsProvideLocationInformation_sequenc
   { &hf_lppe_segmentedLITransfer, ASN1_EXTENSION_ROOT    , ASN1_OPTIONAL    , dissect_lppe_OMA_LPPe_SegmentedLITransfer },
   { &hf_lppe_locationInformationTimeStamp, ASN1_EXTENSION_ROOT    , ASN1_OPTIONAL    , dissect_lppe_OMA_LPPe_TimeStamp },
   { &hf_lppe_locationSource , ASN1_NOT_EXTENSION_ROOT, ASN1_OPTIONAL    , dissect_lppe_OMA_LPPe_LocationSource },
+  { &hf_lppe_civicLocation_pidf_lo, ASN1_NOT_EXTENSION_ROOT, ASN1_OPTIONAL    , dissect_lppe_OMA_LPPe_CivicLocation_pidf_lo },
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_CommonIEsProvideLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_CommonIEsProvideLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_CommonIEsProvideLocationInformation, OMA_LPPe_CommonIEsProvideLocationInformation_sequence);
 
@@ -13392,8 +13449,8 @@ static const per_sequence_t T_controlParameters_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_controlParameters(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_controlParameters(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_controlParameters, T_controlParameters_sequence);
 
@@ -13407,8 +13464,8 @@ static const per_sequence_t T_localPressure_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_localPressure(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_localPressure(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_localPressure, T_localPressure_sequence);
 
@@ -13425,20 +13482,20 @@ static const value_string lppe_T_multipathDetection_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_multipathDetection(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_multipathDetection(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     4, NULL, TRUE, 0, NULL);
+                                     4, NULL, true, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_536870911(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_536870911(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 536870911U, NULL, FALSE);
+                                                            0U, 536870911U, NULL, false);
 
   return offset;
 }
@@ -13457,8 +13514,8 @@ static const per_sequence_t OMA_LPPe_HAgnssPerSVelement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_HAgnssPerSVelement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_HAgnssPerSVelement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_HAgnssPerSVelement, OMA_LPPe_HAgnssPerSVelement_sequence);
 
@@ -13470,11 +13527,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_64_OF_OMA_LPPe_HAgnssPerSVelement_se
   { &hf_lppe_haGNSSperSVlist_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_HAgnssPerSVelement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_HAgnssPerSVelement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_HAgnssPerSVelement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_HAgnssPerSVelement, SEQUENCE_SIZE_1_64_OF_OMA_LPPe_HAgnssPerSVelement_sequence_of,
-                                                  1, 64, FALSE);
+                                                  1, 64, false);
 
   return offset;
 }
@@ -13486,8 +13543,8 @@ static const per_sequence_t OMA_LPPe_HAgnssPerSignalElement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_HAgnssPerSignalElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_HAgnssPerSignalElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_HAgnssPerSignalElement, OMA_LPPe_HAgnssPerSignalElement_sequence);
 
@@ -13499,11 +13556,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_8_OF_OMA_LPPe_HAgnssPerSignalElement
   { &hf_lppe_haGNSSperSignalList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_HAgnssPerSignalElement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_HAgnssPerSignalElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_HAgnssPerSignalElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_HAgnssPerSignalElement, SEQUENCE_SIZE_1_8_OF_OMA_LPPe_HAgnssPerSignalElement_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
@@ -13515,8 +13572,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_HAgnssMeasurementElement_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_HAgnssMeasurementElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_HAgnssMeasurementElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_HAgnssMeasurementElement, OMA_LPPe_AGNSS_HAgnssMeasurementElement_sequence);
 
@@ -13528,11 +13585,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssMeasureme
   { &hf_lppe_signalMeasurements_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_HAgnssMeasurementElement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssMeasurementElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssMeasurementElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssMeasurementElement, SEQUENCE_SIZE_1_16_OF_OMA_LPPe_AGNSS_HAgnssMeasurementElement_sequence_of,
-                                                  1, 16, FALSE);
+                                                  1, 16, false);
 
   return offset;
 }
@@ -13547,8 +13604,8 @@ static const per_sequence_t T_measurements_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_measurements(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_measurements(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_measurements, T_measurements_sequence);
 
@@ -13568,8 +13625,8 @@ static const per_choice_t OMA_LPPe_AGNSS_HAgnssProvide_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_HAgnssProvide(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_HAgnssProvide(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_AGNSS_HAgnssProvide, OMA_LPPe_AGNSS_HAgnssProvide_choice,
                                  NULL);
@@ -13579,10 +13636,10 @@ dissect_lppe_OMA_LPPe_AGNSS_HAgnssProvide(tvbuff_t *tvb _U_, int offset _U_, asn
 
 
 
-static int
-dissect_lppe_INTEGER_0_90(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_90(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 90U, NULL, FALSE);
+                                                            0U, 90U, NULL, false);
 
   return offset;
 }
@@ -13596,8 +13653,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_TECPerSVElement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_TECPerSVElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_TECPerSVElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_TECPerSVElement, OMA_LPPe_AGNSS_TECPerSVElement_sequence);
 
@@ -13609,11 +13666,11 @@ static const per_sequence_t OMA_LPPe_AGNSS_TECPerSV_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_AGNSS_TECPerSV_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_AGNSS_TECPerSVElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_TECPerSV(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_TECPerSV(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_AGNSS_TECPerSV, OMA_LPPe_AGNSS_TECPerSV_sequence_of,
-                                                  1, 64, FALSE);
+                                                  1, 64, false);
 
   return offset;
 }
@@ -13625,8 +13682,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_TECAtZenith_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_TECAtZenith(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_TECAtZenith(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_TECAtZenith, OMA_LPPe_AGNSS_TECAtZenith_sequence);
 
@@ -13642,8 +13699,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_IonosphereMeasurements_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_IonosphereMeasurements(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_IonosphereMeasurements(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_IonosphereMeasurements, OMA_LPPe_AGNSS_IonosphereMeasurements_sequence);
 
@@ -13657,8 +13714,8 @@ static const per_sequence_t T_temperatureMeasurement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_temperatureMeasurement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_temperatureMeasurement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_temperatureMeasurement, T_temperatureMeasurement_sequence);
 
@@ -13675,8 +13732,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_LocalSurfaceMeasurements_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_LocalSurfaceMeasurements(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_LocalSurfaceMeasurements(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_LocalSurfaceMeasurements, OMA_LPPe_AGNSS_LocalSurfaceMeasurements_sequence);
 
@@ -13693,8 +13750,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_ProvideLocationInformation_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_ProvideLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_ProvideLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_ProvideLocationInformation, OMA_LPPe_AGNSS_ProvideLocationInformation_sequence);
 
@@ -13709,8 +13766,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_LocationInformation_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_LocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_LocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_LocationInformation, OMA_LPPe_OTDOA_LocationInformation_sequence);
 
@@ -13724,8 +13781,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_ProvideLocationInformation_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_ProvideLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_ProvideLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_ProvideLocationInformation, OMA_LPPe_OTDOA_ProvideLocationInformation_sequence);
 
@@ -13734,40 +13791,40 @@ dissect_lppe_OMA_LPPe_OTDOA_ProvideLocationInformation(tvbuff_t *tvb _U_, int of
 
 
 
-static int
-dissect_lppe_INTEGER_0_42431(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_42431(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 42431U, NULL, FALSE);
+                                                            0U, 42431U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_ModuloTimeSlot(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_ModuloTimeSlot(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 3U, NULL, FALSE);
+                                                            0U, 3U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_BIT_STRING_SIZE_5(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BIT_STRING_SIZE_5(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     5, 5, FALSE, NULL, 0, NULL, NULL);
+                                     5, 5, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_BIT_STRING_SIZE_3(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BIT_STRING_SIZE_3(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     3, 3, FALSE, NULL, 0, NULL, NULL);
+                                     3, 3, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
@@ -13779,8 +13836,8 @@ static const per_sequence_t OMA_LPPe_EOTD_TOA_MeasurementsOfRef_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_TOA_MeasurementsOfRef(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_TOA_MeasurementsOfRef(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_TOA_MeasurementsOfRef, OMA_LPPe_EOTD_TOA_MeasurementsOfRef_sequence);
 
@@ -13789,40 +13846,40 @@ dissect_lppe_OMA_LPPe_EOTD_TOA_MeasurementsOfRef(tvbuff_t *tvb _U_, int offset _
 
 
 
-static int
-dissect_lppe_BIT_STRING_SIZE_2(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BIT_STRING_SIZE_2(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     2, 2, FALSE, NULL, 0, NULL, NULL);
+                                     2, 2, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_960(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_960(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 960U, NULL, FALSE);
+                                                            0U, 960U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_CellID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_CellID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 65535U, NULL, FALSE);
+                                                            0U, 65535U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_BCCHCarrier(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_BCCHCarrier(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 1023U, NULL, FALSE);
+                                                            0U, 1023U, NULL, false);
 
   return offset;
 }
@@ -13834,8 +13891,8 @@ static const per_sequence_t OMA_LPPe_EOTD_MultiFrameCarrier_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_MultiFrameCarrier(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_MultiFrameCarrier(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_MultiFrameCarrier, OMA_LPPe_EOTD_MultiFrameCarrier_sequence);
 
@@ -13844,20 +13901,20 @@ dissect_lppe_OMA_LPPe_EOTD_MultiFrameCarrier(tvbuff_t *tvb _U_, int offset _U_, 
 
 
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_RequestIndex(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_RequestIndex(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 16U, NULL, FALSE);
+                                                            1U, 16U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_SystemInfoIndex(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_SystemInfoIndex(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            1U, 32U, NULL, FALSE);
+                                                            1U, 32U, NULL, false);
 
   return offset;
 }
@@ -13883,8 +13940,8 @@ static const per_choice_t OMA_LPPe_EOTD_NeighborIdentity_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_NeighborIdentity(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_NeighborIdentity(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_EOTD_NeighborIdentity, OMA_LPPe_EOTD_NeighborIdentity_choice,
                                  NULL);
@@ -13899,8 +13956,8 @@ static const per_sequence_t OMA_LPPe_EOTD_EOTDQuality_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_EOTDQuality(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_EOTDQuality(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_EOTDQuality, OMA_LPPe_EOTD_EOTDQuality_sequence);
 
@@ -13909,10 +13966,10 @@ dissect_lppe_OMA_LPPe_EOTD_EOTDQuality(tvbuff_t *tvb _U_, int offset _U_, asn1_c
 
 
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_OTDValue(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_OTDValue(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 39999U, NULL, FALSE);
+                                                            0U, 39999U, NULL, false);
 
   return offset;
 }
@@ -13926,8 +13983,8 @@ static const per_sequence_t OMA_LPPe_EOTD_MeasurementWithID_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_MeasurementWithID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_MeasurementWithID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_MeasurementWithID, OMA_LPPe_EOTD_MeasurementWithID_sequence);
 
@@ -13939,11 +13996,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_15_OF_OMA_LPPe_EOTD_MeasurementWithI
   { &hf_lppe_otd_FirstSetMsrs_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_EOTD_MeasurementWithID },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_15_OF_OMA_LPPe_EOTD_MeasurementWithID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_15_OF_OMA_LPPe_EOTD_MeasurementWithID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_15_OF_OMA_LPPe_EOTD_MeasurementWithID, SEQUENCE_SIZE_1_15_OF_OMA_LPPe_EOTD_MeasurementWithID_sequence_of,
-                                                  1, 15, FALSE);
+                                                  1, 15, false);
 
   return offset;
 }
@@ -13959,8 +14016,8 @@ static const per_sequence_t OMA_LPPe_EOTD_MsrElement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_MsrElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_MsrElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_MsrElement, OMA_LPPe_EOTD_MsrElement_sequence);
 
@@ -13974,8 +14031,8 @@ static const per_sequence_t OMA_LPPe_EOTD_ProvideLocationInformation_sequence[] 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_EOTD_ProvideLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_EOTD_ProvideLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_EOTD_ProvideLocationInformation, OMA_LPPe_EOTD_ProvideLocationInformation_sequence);
 
@@ -13984,10 +14041,10 @@ dissect_lppe_OMA_LPPe_EOTD_ProvideLocationInformation(tvbuff_t *tvb _U_, int off
 
 
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_TimeDifferenceType2(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_TimeDifferenceType2(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 8191U, NULL, FALSE);
+                                                            0U, 8191U, NULL, false);
 
   return offset;
 }
@@ -14000,8 +14057,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_Quality_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_Quality(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_Quality(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_Quality, OMA_LPPe_OTDOA_UTRA_Quality_sequence);
 
@@ -14014,8 +14071,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_NeighborQuality_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_NeighborQuality(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_NeighborQuality(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_NeighborQuality, OMA_LPPe_OTDOA_UTRA_NeighborQuality_sequence);
 
@@ -14029,8 +14086,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_UE_RX_TX_TimeDifferenceType2Info
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_UE_RX_TX_TimeDifferenceType2Info(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_UE_RX_TX_TimeDifferenceType2Info(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_UE_RX_TX_TimeDifferenceType2Info, OMA_LPPe_OTDOA_UTRA_UE_RX_TX_TimeDifferenceType2Info_sequence);
 
@@ -14044,8 +14101,8 @@ static const per_sequence_t T_fdd_03_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_fdd_03(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_fdd_03(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_fdd_03, T_fdd_03_sequence);
 
@@ -14058,8 +14115,8 @@ static const per_sequence_t T_tdd_03_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_tdd_03(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_tdd_03(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_tdd_03, T_tdd_03_sequence);
 
@@ -14079,8 +14136,8 @@ static const per_choice_t T_modeSpecificInfoMeas_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_modeSpecificInfoMeas(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_modeSpecificInfoMeas(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_modeSpecificInfoMeas, T_modeSpecificInfoMeas_choice,
                                  NULL);
@@ -14095,8 +14152,8 @@ static const per_sequence_t T_fdd_04_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_fdd_04(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_fdd_04(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_fdd_04, T_fdd_04_sequence);
 
@@ -14110,8 +14167,8 @@ static const per_sequence_t T_tdd_04_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_tdd_04(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_tdd_04(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_tdd_04, T_tdd_04_sequence);
 
@@ -14131,8 +14188,8 @@ static const per_choice_t T_modeSpecificInfo_03_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_modeSpecificInfo_03(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_modeSpecificInfo_03(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_modeSpecificInfo_03, T_modeSpecificInfo_03_choice,
                                  NULL);
@@ -14142,10 +14199,10 @@ dissect_lppe_T_modeSpecificInfo_03(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t
 
 
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_SFN_SFN_ObsTimeDifference2(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_SFN_SFN_ObsTimeDifference2(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 65535U, NULL, FALSE);
+                                                            0U, 65535U, NULL, false);
 
   return offset;
 }
@@ -14158,8 +14215,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_Neighbor_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_Neighbor(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_Neighbor(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_Neighbor, OMA_LPPe_OTDOA_UTRA_Neighbor_sequence);
 
@@ -14171,11 +14228,11 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_NeighborList_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_OTDOA_UTRA_NeighborList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_OTDOA_UTRA_Neighbor },
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_NeighborList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_NeighborList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_OTDOA_UTRA_NeighborList, OMA_LPPe_OTDOA_UTRA_NeighborList_sequence_of,
-                                                  1, utra_maxCellMeas, FALSE);
+                                                  1, utra_maxCellMeas, false);
 
   return offset;
 }
@@ -14188,8 +14245,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_Measurement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_Measurement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_Measurement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_Measurement, OMA_LPPe_OTDOA_UTRA_Measurement_sequence);
 
@@ -14209,8 +14266,8 @@ static const per_choice_t T_nonUniqueCellID_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_nonUniqueCellID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_nonUniqueCellID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_nonUniqueCellID, T_nonUniqueCellID_choice,
                                  NULL);
@@ -14227,8 +14284,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_TimeStampData_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_TimeStampData(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_TimeStampData(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_TimeStampData, OMA_LPPe_OTDOA_UTRA_TimeStampData_sequence);
 
@@ -14243,8 +14300,8 @@ static const per_sequence_t OMA_LPPe_OTDOA_UTRA_ProvideLocationInformation_seque
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_OTDOA_UTRA_ProvideLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_OTDOA_UTRA_ProvideLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_OTDOA_UTRA_ProvideLocationInformation, OMA_LPPe_OTDOA_UTRA_ProvideLocationInformation_sequence);
 
@@ -14257,8 +14314,8 @@ static const per_sequence_t OMA_LPPe_ECID_LTE_LocationInformation_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_LTE_LocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_LTE_LocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_LTE_LocationInformation, OMA_LPPe_ECID_LTE_LocationInformation_sequence);
 
@@ -14273,8 +14330,8 @@ static const per_sequence_t OMA_LPPe_ECID_LTE_LocationInformationList_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_LTE_LocationInformationList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_LTE_LocationInformationList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_LTE_LocationInformationList, OMA_LPPe_ECID_LTE_LocationInformationList_sequence);
 
@@ -14286,11 +14343,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxLTEECIDSize_OF_OMA_LPPe_ECID_LTE_
   { &hf_lppe_ecid_LTE_CombinedLocationInformation_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_LTE_LocationInformationList },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxLTEECIDSize_OF_OMA_LPPe_ECID_LTE_LocationInformationList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxLTEECIDSize_OF_OMA_LPPe_ECID_LTE_LocationInformationList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxLTEECIDSize_OF_OMA_LPPe_ECID_LTE_LocationInformationList, SEQUENCE_SIZE_1_maxLTEECIDSize_OF_OMA_LPPe_ECID_LTE_LocationInformationList_sequence_of,
-                                                  1, maxLTEECIDSize, FALSE);
+                                                  1, maxLTEECIDSize, false);
 
   return offset;
 }
@@ -14302,8 +14359,8 @@ static const per_sequence_t OMA_LPPe_ECID_LTE_ProvideLocationInformation_sequenc
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_LTE_ProvideLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_LTE_ProvideLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_LTE_ProvideLocationInformation, OMA_LPPe_ECID_LTE_ProvideLocationInformation_sequence);
 
@@ -14318,8 +14375,8 @@ static const per_sequence_t OMA_LPPe_NMR_GERAN_item_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_NMR_GERAN_item(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_NMR_GERAN_item(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_NMR_GERAN_item, OMA_LPPe_NMR_GERAN_item_sequence);
 
@@ -14331,11 +14388,11 @@ static const per_sequence_t OMA_LPPe_NMR_GERAN_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_NMR_GERAN_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_NMR_GERAN_item },
 };
 
-static int
-dissect_lppe_OMA_LPPe_NMR_GERAN(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_NMR_GERAN(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_NMR_GERAN, OMA_LPPe_NMR_GERAN_sequence_of,
-                                                  1, 15, FALSE);
+                                                  1, 15, false);
 
   return offset;
 }
@@ -14349,8 +14406,8 @@ static const per_sequence_t OMA_LPPe_ECID_GSM_LocationInformation_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_GSM_LocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_GSM_LocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_GSM_LocationInformation, OMA_LPPe_ECID_GSM_LocationInformation_sequence);
 
@@ -14365,8 +14422,8 @@ static const per_sequence_t OMA_LPPe_ECID_GSM_LocationInformationList_sequence[]
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_GSM_LocationInformationList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_GSM_LocationInformationList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_GSM_LocationInformationList, OMA_LPPe_ECID_GSM_LocationInformationList_sequence);
 
@@ -14378,11 +14435,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxGSMECIDSize_OF_OMA_LPPe_ECID_GSM_
   { &hf_lppe_ecid_GSM_CombinedLocationInformation_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_GSM_LocationInformationList },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxGSMECIDSize_OF_OMA_LPPe_ECID_GSM_LocationInformationList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxGSMECIDSize_OF_OMA_LPPe_ECID_GSM_LocationInformationList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxGSMECIDSize_OF_OMA_LPPe_ECID_GSM_LocationInformationList, SEQUENCE_SIZE_1_maxGSMECIDSize_OF_OMA_LPPe_ECID_GSM_LocationInformationList_sequence_of,
-                                                  1, maxGSMECIDSize, FALSE);
+                                                  1, maxGSMECIDSize, false);
 
   return offset;
 }
@@ -14394,8 +14451,8 @@ static const per_sequence_t OMA_LPPe_ECID_GSM_ProvideLocationInformation_sequenc
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_GSM_ProvideLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_GSM_ProvideLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_GSM_ProvideLocationInformation, OMA_LPPe_ECID_GSM_ProvideLocationInformation_sequence);
 
@@ -14404,40 +14461,40 @@ dissect_lppe_OMA_LPPe_ECID_GSM_ProvideLocationInformation(tvbuff_t *tvb _U_, int
 
 
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_CarrierRSSI(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_CarrierRSSI(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 127U, NULL, FALSE);
+                                                            0U, 127U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_CPICH_Ec_N0(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_CPICH_Ec_N0(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 63U, NULL, FALSE);
+                                                            0U, 63U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_CPICH_RSCP(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_CPICH_RSCP(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 127U, NULL, FALSE);
+                                                            0U, 127U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_Pathloss(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_Pathloss(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            46U, 173U, NULL, FALSE);
+                                                            46U, 173U, NULL, false);
 
   return offset;
 }
@@ -14451,8 +14508,8 @@ static const per_sequence_t T_fdd_06_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_fdd_06(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_fdd_06(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_fdd_06, T_fdd_06_sequence);
 
@@ -14461,10 +14518,10 @@ dissect_lppe_T_fdd_06(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, p
 
 
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_PrimaryCCPCH_RSCP(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_PrimaryCCPCH_RSCP(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 127U, NULL, FALSE);
+                                                            0U, 127U, NULL, false);
 
   return offset;
 }
@@ -14477,8 +14534,8 @@ static const per_sequence_t T_tdd_06_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_tdd_06(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_tdd_06(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_tdd_06, T_tdd_06_sequence);
 
@@ -14498,8 +14555,8 @@ static const per_choice_t T_modeSpecificInfo_05_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_T_modeSpecificInfo_05(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_modeSpecificInfo_05(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_T_modeSpecificInfo_05, T_modeSpecificInfo_05_choice,
                                  NULL);
@@ -14514,8 +14571,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_CellMeasuredResults_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_CellMeasuredResults(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_CellMeasuredResults(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_CellMeasuredResults, OMA_LPPe_ECID_UTRA_CellMeasuredResults_sequence);
 
@@ -14527,11 +14584,11 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_CellMeasuredResultsList_sequence_
   { &hf_lppe_OMA_LPPe_ECID_UTRA_CellMeasuredResultsList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_UTRA_CellMeasuredResults },
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_CellMeasuredResultsList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_CellMeasuredResultsList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_ECID_UTRA_CellMeasuredResultsList, OMA_LPPe_ECID_UTRA_CellMeasuredResultsList_sequence_of,
-                                                  1, utra_maxCellMeas, FALSE);
+                                                  1, utra_maxCellMeas, false);
 
   return offset;
 }
@@ -14544,8 +14601,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_MeasuredResults_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_MeasuredResults(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_MeasuredResults(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_MeasuredResults, OMA_LPPe_ECID_UTRA_MeasuredResults_sequence);
 
@@ -14557,11 +14614,11 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_MeasuredResultsList_sequence_of[1
   { &hf_lppe_OMA_LPPe_ECID_UTRA_MeasuredResultsList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_UTRA_MeasuredResults },
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_MeasuredResultsList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_MeasuredResultsList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_ECID_UTRA_MeasuredResultsList, OMA_LPPe_ECID_UTRA_MeasuredResultsList_sequence_of,
-                                                  1, maxFreq, FALSE);
+                                                  1, maxFreq, false);
 
   return offset;
 }
@@ -14575,10 +14632,10 @@ static const value_string lppe_OMA_LPPe_ECID_UTRA_TAResolution_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_TAResolution(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_TAResolution(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -14592,10 +14649,10 @@ static const value_string lppe_OMA_LPPe_ECID_UTRA_ChipRate_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_ChipRate(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_ChipRate(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -14608,8 +14665,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_UTRATimingAdvance_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_UTRATimingAdvance(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_UTRATimingAdvance(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_UTRATimingAdvance, OMA_LPPe_ECID_UTRA_UTRATimingAdvance_sequence);
 
@@ -14627,8 +14684,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_LocationInformation_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_LocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_LocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_LocationInformation, OMA_LPPe_ECID_UTRA_LocationInformation_sequence);
 
@@ -14643,8 +14700,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_LocationInformationList_sequence[
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_LocationInformationList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_LocationInformationList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_LocationInformationList, OMA_LPPe_ECID_UTRA_LocationInformationList_sequence);
 
@@ -14656,11 +14713,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxECIDUTRASize_OF_OMA_LPPe_ECID_UTR
   { &hf_lppe_ecid_UTRA_CombinedLocationInformation_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_UTRA_LocationInformationList },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxECIDUTRASize_OF_OMA_LPPe_ECID_UTRA_LocationInformationList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxECIDUTRASize_OF_OMA_LPPe_ECID_UTRA_LocationInformationList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxECIDUTRASize_OF_OMA_LPPe_ECID_UTRA_LocationInformationList, SEQUENCE_SIZE_1_maxECIDUTRASize_OF_OMA_LPPe_ECID_UTRA_LocationInformationList_sequence_of,
-                                                  1, maxECIDUTRASize, FALSE);
+                                                  1, maxECIDUTRASize, false);
 
   return offset;
 }
@@ -14672,8 +14729,8 @@ static const per_sequence_t OMA_LPPe_ECID_UTRA_ProvideLocationInformation_sequen
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_UTRA_ProvideLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_UTRA_ProvideLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_UTRA_ProvideLocationInformation, OMA_LPPe_ECID_UTRA_ProvideLocationInformation_sequence);
 
@@ -14682,10 +14739,10 @@ dissect_lppe_OMA_LPPe_ECID_UTRA_ProvideLocationInformation(tvbuff_t *tvb _U_, in
 
 
 
-static int
-dissect_lppe_OCTET_STRING_SIZE_1_32(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OCTET_STRING_SIZE_1_32(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       1, 32, FALSE, NULL);
+                                       1, 32, false, NULL);
 
   return offset;
 }
@@ -14706,30 +14763,30 @@ static const value_string lppe_OMA_LPPe_WLAN_AP_PHY_Type_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_PHY_Type(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_PHY_Type(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     10, NULL, TRUE, 0, NULL);
+                                     10, NULL, true, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_256(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_256(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 256U, NULL, FALSE);
+                                                            0U, 256U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_0_16777215(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_16777215(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 16777215U, NULL, FALSE);
+                                                            0U, 16777215U, NULL, false);
 
   return offset;
 }
@@ -14745,10 +14802,10 @@ static const value_string lppe_OMA_LPPe_WLAN_RTDUnits_vals[] = {
 };
 
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_RTDUnits(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_RTDUnits(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     5, NULL, TRUE, 0, NULL);
+                                     5, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -14761,8 +14818,8 @@ static const per_sequence_t OMA_LPPe_WLAN_RTD_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_RTD(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_RTD(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_RTD, OMA_LPPe_WLAN_RTD_sequence);
 
@@ -14771,40 +14828,40 @@ dissect_lppe_OMA_LPPe_WLAN_RTD(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *ac
 
 
 
-static int
-dissect_lppe_BIT_STRING_SIZE_6(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BIT_STRING_SIZE_6(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     6, 6, FALSE, NULL, 0, NULL, NULL);
+                                     6, 6, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_BIT_STRING_SIZE_34(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BIT_STRING_SIZE_34(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     34, 34, FALSE, NULL, 0, NULL, NULL);
+                                     34, 34, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_BIT_STRING_SIZE_4(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BIT_STRING_SIZE_4(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     4, 4, FALSE, NULL, 0, NULL, NULL);
+                                     4, 4, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_BIT_STRING_SIZE_30(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BIT_STRING_SIZE_30(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     30, 30, FALSE, NULL, 0, NULL, NULL);
+                                     30, 30, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
@@ -14812,18 +14869,18 @@ dissect_lppe_BIT_STRING_SIZE_30(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *a
 
 static const per_sequence_t OMA_LPPe_WLAN_LocationDataLCI_sequence[] = {
   { &hf_lppe_latitudeResolution, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lppe_BIT_STRING_SIZE_6 },
-  { &hf_lppe_latitude_01    , ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lppe_BIT_STRING_SIZE_34 },
+  { &hf_lppe_oma_LPPe_WLAN_LocationDataLCI_latitude, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lppe_BIT_STRING_SIZE_34 },
   { &hf_lppe_longitudeResolution, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lppe_BIT_STRING_SIZE_6 },
-  { &hf_lppe_longitude_01   , ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lppe_BIT_STRING_SIZE_34 },
+  { &hf_lppe_oma_LPPe_WLAN_LocationDataLCI_longitude, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lppe_BIT_STRING_SIZE_34 },
   { &hf_lppe_altitudeType   , ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lppe_BIT_STRING_SIZE_4 },
   { &hf_lppe_altitudeResolution, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lppe_BIT_STRING_SIZE_6 },
-  { &hf_lppe_altitude_01    , ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lppe_BIT_STRING_SIZE_30 },
+  { &hf_lppe_oma_LPPe_WLAN_LocationDataLCI_altitude, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lppe_BIT_STRING_SIZE_30 },
   { &hf_lppe_datum          , ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lppe_BIT_STRING_SIZE_8 },
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_LocationDataLCI(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_LocationDataLCI(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_LocationDataLCI, OMA_LPPe_WLAN_LocationDataLCI_sequence);
 
@@ -14836,8 +14893,8 @@ static const per_sequence_t OMA_LPPe_WLAN_ReportedLocation_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_ReportedLocation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_ReportedLocation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_ReportedLocation, OMA_LPPe_WLAN_ReportedLocation_sequence);
 
@@ -14846,10 +14903,10 @@ dissect_lppe_OMA_LPPe_WLAN_ReportedLocation(tvbuff_t *tvb _U_, int offset _U_, a
 
 
 
-static int
-dissect_lppe_INTEGER_0_1(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_1(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 1U, NULL, FALSE);
+                                                            0U, 1U, NULL, false);
 
   return offset;
 }
@@ -14880,8 +14937,8 @@ static const per_sequence_t OMA_LPPe_WLAN_AP_LocationInformation_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_LocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_LocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_AP_LocationInformation, OMA_LPPe_WLAN_AP_LocationInformation_sequence);
 
@@ -14896,8 +14953,8 @@ static const per_sequence_t OMA_LPPe_WLAN_AP_LocationInformationList_sequence[] 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_LocationInformationList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_LocationInformationList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_AP_LocationInformationList, OMA_LPPe_WLAN_AP_LocationInformationList_sequence);
 
@@ -14909,11 +14966,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxWLANAPSize_OF_OMA_LPPe_WLAN_AP_Lo
   { &hf_lppe_wlan_AP_CombinedLocationInformation_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_WLAN_AP_LocationInformationList },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxWLANAPSize_OF_OMA_LPPe_WLAN_AP_LocationInformationList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxWLANAPSize_OF_OMA_LPPe_WLAN_AP_LocationInformationList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxWLANAPSize_OF_OMA_LPPe_WLAN_AP_LocationInformationList, SEQUENCE_SIZE_1_maxWLANAPSize_OF_OMA_LPPe_WLAN_AP_LocationInformationList_sequence_of,
-                                                  1, maxWLANAPSize, FALSE);
+                                                  1, maxWLANAPSize, false);
 
   return offset;
 }
@@ -14925,8 +14982,8 @@ static const per_sequence_t OMA_LPPe_WLAN_AP_ProvideLocationInformation_sequence
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_WLAN_AP_ProvideLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_WLAN_AP_ProvideLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_WLAN_AP_ProvideLocationInformation, OMA_LPPe_WLAN_AP_ProvideLocationInformation_sequence);
 
@@ -14935,10 +14992,10 @@ dissect_lppe_OMA_LPPe_WLAN_AP_ProvideLocationInformation(tvbuff_t *tvb _U_, int 
 
 
 
-static int
-dissect_lppe_BIT_STRING_SIZE_24(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_BIT_STRING_SIZE_24(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     24, 24, FALSE, NULL, 0, NULL, NULL);
+                                     24, 24, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
@@ -14950,8 +15007,8 @@ static const per_sequence_t OMA_LPPe_ECID_WiMax_WimaxBsID_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_WiMax_WimaxBsID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_WiMax_WimaxBsID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_WiMax_WimaxBsID, OMA_LPPe_ECID_WiMax_WimaxBsID_sequence);
 
@@ -14965,8 +15022,8 @@ static const per_sequence_t OMA_LPPe_ECID_WiMax_WimaxRTD_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_WiMax_WimaxRTD(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_WiMax_WimaxRTD(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_WiMax_WimaxRTD, OMA_LPPe_ECID_WiMax_WimaxRTD_sequence);
 
@@ -14987,8 +15044,8 @@ static const per_sequence_t OMA_LPPe_ECID_WiMax_WimaxNMR_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_WiMax_WimaxNMR(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_WiMax_WimaxNMR(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_WiMax_WimaxNMR, OMA_LPPe_ECID_WiMax_WimaxNMR_sequence);
 
@@ -15000,11 +15057,11 @@ static const per_sequence_t OMA_LPPe_ECID_WiMax_WimaxNMRList_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_ECID_WiMax_WimaxNMRList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_WiMax_WimaxNMR },
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_WiMax_WimaxNMRList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_WiMax_WimaxNMRList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_ECID_WiMax_WimaxNMRList, OMA_LPPe_ECID_WiMax_WimaxNMRList_sequence_of,
-                                                  1, maxWimaxBSMeas, FALSE);
+                                                  1, maxWimaxBSMeas, false);
 
   return offset;
 }
@@ -15017,8 +15074,8 @@ static const per_sequence_t OMA_LPPe_ECID_WiMax_LocationInformation_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_WiMax_LocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_WiMax_LocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_WiMax_LocationInformation, OMA_LPPe_ECID_WiMax_LocationInformation_sequence);
 
@@ -15033,8 +15090,8 @@ static const per_sequence_t OMA_LPPe_ECID_WiMax_LocationInformationList_sequence
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_WiMax_LocationInformationList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_WiMax_LocationInformationList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_WiMax_LocationInformationList, OMA_LPPe_ECID_WiMax_LocationInformationList_sequence);
 
@@ -15046,11 +15103,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_maxWiMaxECIDSize_OF_OMA_LPPe_ECID_Wi
   { &hf_lppe_ecid_wimax_CombinedLocationInformation_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_ECID_WiMax_LocationInformationList },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_maxWiMaxECIDSize_OF_OMA_LPPe_ECID_WiMax_LocationInformationList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_maxWiMaxECIDSize_OF_OMA_LPPe_ECID_WiMax_LocationInformationList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_maxWiMaxECIDSize_OF_OMA_LPPe_ECID_WiMax_LocationInformationList, SEQUENCE_SIZE_1_maxWiMaxECIDSize_OF_OMA_LPPe_ECID_WiMax_LocationInformationList_sequence_of,
-                                                  1, maxWiMaxECIDSize, FALSE);
+                                                  1, maxWiMaxECIDSize, false);
 
   return offset;
 }
@@ -15062,10 +15119,10 @@ static const value_string lppe_T_cause_14_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_cause_14(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cause_14(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     1, NULL, TRUE, 0, NULL);
+                                     1, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -15076,8 +15133,8 @@ static const per_sequence_t OMA_LPPe_ECID_WiMax_LocationServerErrorCauses_sequen
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_WiMax_LocationServerErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_WiMax_LocationServerErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_WiMax_LocationServerErrorCauses, OMA_LPPe_ECID_WiMax_LocationServerErrorCauses_sequence);
 
@@ -15093,10 +15150,10 @@ static const value_string lppe_T_cause_15_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_cause_15(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_cause_15(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -15120,8 +15177,8 @@ static const per_sequence_t OMA_LPPe_ECID_WiMax_TargetDeviceErrorCauses_sequence
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_WiMax_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_WiMax_TargetDeviceErrorCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_WiMax_TargetDeviceErrorCauses, OMA_LPPe_ECID_WiMax_TargetDeviceErrorCauses_sequence);
 
@@ -15141,8 +15198,8 @@ static const per_choice_t OMA_LPPe_ECID_WiMax_Error_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_WiMax_Error(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_WiMax_Error(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_ECID_WiMax_Error, OMA_LPPe_ECID_WiMax_Error_choice,
                                  NULL);
@@ -15157,8 +15214,8 @@ static const per_sequence_t OMA_LPPe_ECID_WiMax_ProvideLocationInformation_seque
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ECID_WiMax_ProvideLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ECID_WiMax_ProvideLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ECID_WiMax_ProvideLocationInformation, OMA_LPPe_ECID_WiMax_ProvideLocationInformation_sequence);
 
@@ -15181,16 +15238,16 @@ static const value_string lppe_T_primaryMotionState_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_primaryMotionState(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_primaryMotionState(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     10, NULL, TRUE, 0, NULL);
+                                     10, NULL, true, 0, NULL);
 
   return offset;
 }
 
 
-static const int * T_secondaryMotionState_bits[] = {
+static int * const T_secondaryMotionState_bits[] = {
   &hf_lppe_T_secondaryMotionState_stationary,
   &hf_lppe_T_secondaryMotionState_pedestrian,
   &hf_lppe_T_secondaryMotionState_running,
@@ -15203,10 +15260,10 @@ static const int * T_secondaryMotionState_bits[] = {
   NULL
 };
 
-static int
-dissect_lppe_T_secondaryMotionState(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_secondaryMotionState(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 16, FALSE, T_secondaryMotionState_bits, 9, NULL, NULL);
+                                     1, 16, false, T_secondaryMotionState_bits, 9, NULL, NULL);
 
   return offset;
 }
@@ -15219,8 +15276,8 @@ static const per_sequence_t OMA_LPPe_Sensor_MotionStateElement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_Sensor_MotionStateElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Sensor_MotionStateElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_Sensor_MotionStateElement, OMA_LPPe_Sensor_MotionStateElement_sequence);
 
@@ -15232,11 +15289,11 @@ static const per_sequence_t OMA_LPPe_Sensor_MotionStateList_sequence_of[1] = {
   { &hf_lppe_OMA_LPPe_Sensor_MotionStateList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_Sensor_MotionStateElement },
 };
 
-static int
-dissect_lppe_OMA_LPPe_Sensor_MotionStateList(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Sensor_MotionStateList(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_OMA_LPPe_Sensor_MotionStateList, OMA_LPPe_Sensor_MotionStateList_sequence_of,
-                                                  1, 8, FALSE);
+                                                  1, 8, false);
 
   return offset;
 }
@@ -15249,10 +15306,10 @@ static const value_string lppe_T_motionStateError_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_motionStateError(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_motionStateError(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -15265,10 +15322,10 @@ static const value_string lppe_T_secondaryMotionStateError_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_secondaryMotionStateError(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_secondaryMotionStateError(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -15281,10 +15338,10 @@ static const value_string lppe_T_atmosphericPressureError_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_atmosphericPressureError(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_atmosphericPressureError(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -15297,8 +15354,8 @@ static const per_sequence_t OMA_LPPe_Sensor_TargetError_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_Sensor_TargetError(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Sensor_TargetError(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_Sensor_TargetError, OMA_LPPe_Sensor_TargetError_sequence);
 
@@ -15316,8 +15373,8 @@ static const per_choice_t OMA_LPPe_Sensor_Error_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_Sensor_Error(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Sensor_Error(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_Sensor_Error, OMA_LPPe_Sensor_Error_choice,
                                  NULL);
@@ -15327,20 +15384,20 @@ dissect_lppe_OMA_LPPe_Sensor_Error(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t
 
 
 
-static int
-dissect_lppe_INTEGER_30000_115000(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_30000_115000(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            30000U, 115000U, NULL, FALSE);
+                                                            30000U, 115000U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_M5000_5000(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M5000_5000(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -5000, 5000U, NULL, FALSE);
+                                                            -5000, 5000U, NULL, false);
 
   return offset;
 }
@@ -15352,8 +15409,8 @@ static const per_sequence_t T_uncertainty_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_uncertainty(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_uncertainty(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_uncertainty, T_uncertainty_sequence);
 
@@ -15362,10 +15419,10 @@ dissect_lppe_T_uncertainty(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _
 
 
 
-static int
-dissect_lppe_INTEGER_M100_150(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_M100_150(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -100, 150U, NULL, FALSE);
+                                                            -100, 150U, NULL, false);
 
   return offset;
 }
@@ -15379,8 +15436,8 @@ static const per_sequence_t OMA_LPPe_PressureMeasurement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_PressureMeasurement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_PressureMeasurement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_PressureMeasurement, OMA_LPPe_PressureMeasurement_sequence);
 
@@ -15389,20 +15446,20 @@ dissect_lppe_OMA_LPPe_PressureMeasurement(tvbuff_t *tvb _U_, int offset _U_, asn
 
 
 
-static int
-dissect_lppe_INTEGER_0_2000(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_0_2000(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 2000U, NULL, FALSE);
+                                                            0U, 2000U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lppe_INTEGER_5_40(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_INTEGER_5_40(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            5U, 40U, NULL, FALSE);
+                                                            5U, 40U, NULL, false);
 
   return offset;
 }
@@ -15415,8 +15472,8 @@ static const per_sequence_t PressureStats_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_PressureStats(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_PressureStats(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_PressureStats, PressureStats_sequence);
 
@@ -15425,10 +15482,11 @@ dissect_lppe_PressureStats(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _
 
 
 
-static int
-dissect_lppe_UTCTime(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_UTCTime(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_VisibleString(tvb, offset, actx, tree, hf_index,
-                                        NO_BOUND, NO_BOUND, FALSE);
+                                        NO_BOUND, NO_BOUND, false,
+                                        NULL);
 
   return offset;
 }
@@ -15444,8 +15502,8 @@ static const per_sequence_t CalibrationPoints_item_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_CalibrationPoints_item(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_CalibrationPoints_item(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_CalibrationPoints_item, CalibrationPoints_item_sequence);
 
@@ -15457,11 +15515,11 @@ static const per_sequence_t CalibrationPoints_sequence_of[1] = {
   { &hf_lppe_CalibrationPoints_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_CalibrationPoints_item },
 };
 
-static int
-dissect_lppe_CalibrationPoints(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_CalibrationPoints(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_CalibrationPoints, CalibrationPoints_sequence_of,
-                                                  1, 10, FALSE);
+                                                  1, 10, false);
 
   return offset;
 }
@@ -15474,8 +15532,8 @@ static const per_sequence_t OMA_LPPe_AtmosphericPressure_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AtmosphericPressure(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AtmosphericPressure(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AtmosphericPressure, OMA_LPPe_AtmosphericPressure_sequence);
 
@@ -15490,8 +15548,8 @@ static const per_sequence_t OMA_LPPe_Sensor_ProvideLocationInformation_sequence[
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_Sensor_ProvideLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Sensor_ProvideLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_Sensor_ProvideLocationInformation, OMA_LPPe_Sensor_ProvideLocationInformation_sequence);
 
@@ -15506,8 +15564,8 @@ static const per_sequence_t OMA_LPPe_SRN_srnMeasurementElement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_srnMeasurementElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_srnMeasurementElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_srnMeasurementElement, OMA_LPPe_SRN_srnMeasurementElement_sequence);
 
@@ -15519,11 +15577,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_srnMeasurementEle
   { &hf_lppe_measurementList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_srnMeasurementElement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_srnMeasurementElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_srnMeasurementElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_srnMeasurementElement, SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_srnMeasurementElement_sequence_of,
-                                                  1, 64, FALSE);
+                                                  1, 64, false);
 
   return offset;
 }
@@ -15537,8 +15595,8 @@ static const per_sequence_t OMA_LPPe_SRN_MeasurementElement_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_MeasurementElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_MeasurementElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_MeasurementElement, OMA_LPPe_SRN_MeasurementElement_sequence);
 
@@ -15550,11 +15608,11 @@ static const per_sequence_t SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_MeasurementElemen
   { &hf_lppe_srnMeasurementList_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lppe_OMA_LPPe_SRN_MeasurementElement },
 };
 
-static int
-dissect_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_MeasurementElement(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_MeasurementElement(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lppe_SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_MeasurementElement, SEQUENCE_SIZE_1_64_OF_OMA_LPPe_SRN_MeasurementElement_sequence_of,
-                                                  1, 64, FALSE);
+                                                  1, 64, false);
 
   return offset;
 }
@@ -15566,8 +15624,8 @@ static const per_sequence_t OMA_LPPe_SRN_ProvideLocationInformation_sequence[] =
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_SRN_ProvideLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_SRN_ProvideLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_SRN_ProvideLocationInformation, OMA_LPPe_SRN_ProvideLocationInformation_sequence);
 
@@ -15591,8 +15649,8 @@ static const per_sequence_t OMA_LPPe_ProvideLocationInformation_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_ProvideLocationInformation(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_ProvideLocationInformation(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_ProvideLocationInformation, OMA_LPPe_ProvideLocationInformation_sequence);
 
@@ -15604,8 +15662,8 @@ static const per_sequence_t OMA_LPPe_CommonIEsError_sequence[] = {
   { NULL, ASN1_EXTENSION_ROOT, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_CommonIEsError(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_CommonIEsError(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_CommonIEsError, OMA_LPPe_CommonIEsError_sequence);
 
@@ -15618,8 +15676,8 @@ static const per_sequence_t OMA_LPPe_Error_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_Error(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Error(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_Error, OMA_LPPe_Error_sequence);
 
@@ -15638,10 +15696,10 @@ static const value_string lppe_T_abortCause_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_abortCause(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_abortCause(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     6, NULL, TRUE, 0, NULL);
+                                     6, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -15653,8 +15711,8 @@ static const per_sequence_t OMA_LPPe_CommonIEsAbort_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_CommonIEsAbort(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_CommonIEsAbort(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_CommonIEsAbort, OMA_LPPe_CommonIEsAbort_sequence);
 
@@ -15670,10 +15728,10 @@ static const value_string lppe_T_ccpAbort_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_ccpAbort(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_ccpAbort(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -15687,10 +15745,10 @@ static const value_string lppe_T_waIonoAbort_vals[] = {
 };
 
 
-static int
-dissect_lppe_T_waIonoAbort(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_waIonoAbort(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, TRUE, 0, NULL);
+                                     3, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -15702,8 +15760,8 @@ static const per_sequence_t T_targetDeviceAbortCauses_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_T_targetDeviceAbortCauses(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_T_targetDeviceAbortCauses(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_T_targetDeviceAbortCauses, T_targetDeviceAbortCauses_sequence);
 
@@ -15716,8 +15774,8 @@ static const per_sequence_t OMA_LPPe_AGNSS_Abort_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_AGNSS_Abort(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_AGNSS_Abort(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_AGNSS_Abort, OMA_LPPe_AGNSS_Abort_sequence);
 
@@ -15731,8 +15789,8 @@ static const per_sequence_t OMA_LPPe_Abort_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_Abort(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_Abort(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_Abort, OMA_LPPe_Abort_sequence);
 
@@ -15764,8 +15822,8 @@ static const per_choice_t OMA_LPPe_MessageExtensionBody_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_MessageExtensionBody(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lppe_OMA_LPPe_MessageExtensionBody(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lppe_OMA_LPPe_MessageExtensionBody, OMA_LPPe_MessageExtensionBody_choice,
                                  NULL);
@@ -15782,14 +15840,12 @@ static const per_sequence_t OMA_LPPe_MessageExtension_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lppe_OMA_LPPe_MessageExtension(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 19 "./asn1/lppe/lppe.cnf"
+static unsigned
+dissect_lppe_OMA_LPPe_MessageExtension(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
 
   proto_tree_add_item(tree, proto_lppe, tvb, 0, -1, ENC_NA);
 
   col_append_sep_str(actx->pinfo->cinfo, COL_PROTOCOL, "/", "LPPe");
-
 
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lppe_OMA_LPPe_MessageExtension, OMA_LPPe_MessageExtension_sequence);
@@ -15800,17 +15856,14 @@ dissect_lppe_OMA_LPPe_MessageExtension(tvbuff_t *tvb _U_, int offset _U_, asn1_c
 /*--- PDUs ---*/
 
 static int dissect_OMA_LPPe_MessageExtension_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, FALSE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, false, pinfo);
   offset = dissect_lppe_OMA_LPPe_MessageExtension(tvb, offset, &asn1_ctx, tree, hf_lppe_OMA_LPPe_MessageExtension_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 
-
-/*--- End of included file: packet-lppe-fn.c ---*/
-#line 48 "./asn1/lppe/packet-lppe-template.c"
 
 
 /*--- proto_register_lpp -------------------------------------------*/
@@ -15819,9 +15872,6 @@ void proto_register_lppe(void) {
   /* List of fields */
   static hf_register_info hf[] = {
 
-
-/*--- Included file: packet-lppe-hfarr.c ---*/
-#line 1 "./asn1/lppe/packet-lppe-hfarr.c"
     { &hf_lppe_OMA_LPPe_MessageExtension_PDU,
       { "OMA-LPPe-MessageExtension", "lppe.OMA_LPPe_MessageExtension_element",
         FT_NONE, BASE_NONE, NULL, 0,
@@ -16290,6 +16340,10 @@ void proto_register_lppe(void) {
       { "caValue", "lppe.caValue",
         FT_BYTES, BASE_NONE, NULL, 0,
         "OCTET_STRING_SIZE_1_256", HFILL }},
+    { &hf_lppe_civicLocation,
+      { "civicLocation", "lppe.civicLocation",
+        FT_BYTES, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
     { &hf_lppe_duration,
       { "duration", "lppe.duration",
         FT_UINT32, BASE_DEC, NULL, 0,
@@ -16482,11 +16536,11 @@ void proto_register_lppe(void) {
       { "OMA-LPPe-MapDataReferenceElement", "lppe.OMA_LPPe_MapDataReferenceElement_element",
         FT_NONE, BASE_NONE, NULL, 0,
         NULL, HFILL }},
+    { &hf_lppe_mapDataUrl_choice,
+      { "mapDataUrl", "lppe.mapDataUrl_choice",
+        FT_UINT32, BASE_DEC, VALS(lppe_T_mapDataUrl_choice_vals), 0,
+        "T_mapDataUrl_choice", HFILL }},
     { &hf_lppe_mapDataUrl,
-      { "mapDataUrl", "lppe.mapDataUrl",
-        FT_UINT32, BASE_DEC, VALS(lppe_T_mapDataUrl_vals), 0,
-        NULL, HFILL }},
-    { &hf_lppe_mapDataUrl_01,
       { "mapDataUrl", "lppe.mapDataUrl",
         FT_STRING, BASE_NONE, NULL, 0,
         "OMA_LPPe_Uri", HFILL }},
@@ -17042,6 +17096,10 @@ void proto_register_lppe(void) {
       { "segmentedLIResume", "lppe.segmentedLIResume_element",
         FT_NONE, BASE_NONE, NULL, 0,
         "OMA_LPPe_SegmentedLIResume", HFILL }},
+    { &hf_lppe_civicLocation_Request,
+      { "civicLocation-Request", "lppe.civicLocation_Request_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        "OMA_LPPe_CivicLocation_Request", HFILL }},
     { &hf_lppe_typeOfLocInfoRequest,
       { "typeOfLocInfoRequest", "lppe.typeOfLocInfoRequest",
         FT_UINT32, BASE_DEC, VALS(lppe_OMA_LPPe_TypeOfLocInfoRequest_vals), 0,
@@ -17078,6 +17136,10 @@ void proto_register_lppe(void) {
       { "segmentedLI-session-ID", "lppe.segmentedLI_session_ID",
         FT_UINT32, BASE_DEC, NULL, 0,
         "INTEGER_1_256", HFILL }},
+    { &hf_lppe_format,
+      { "format", "lppe.format",
+        FT_UINT32, BASE_DEC, VALS(lppe_T_format_vals), 0,
+        NULL, HFILL }},
     { &hf_lppe_highAccuracy3Dposition,
       { "highAccuracy3Dposition", "lppe.highAccuracy3Dposition_element",
         FT_NONE, BASE_NONE, NULL, 0,
@@ -17126,6 +17188,10 @@ void proto_register_lppe(void) {
       { "locationSource", "lppe.locationSource_element",
         FT_NONE, BASE_NONE, NULL, 0,
         "OMA_LPPe_LocationSource", HFILL }},
+    { &hf_lppe_civicLocation_pidf_lo,
+      { "civicLocation-pidf-lo", "lppe.civicLocation_pidf_lo_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        "OMA_LPPe_CivicLocation_pidf_lo", HFILL }},
     { &hf_lppe_subjectLocation,
       { "subjectLocation", "lppe.subjectLocation_element",
         FT_NONE, BASE_NONE, NULL, 0,
@@ -17228,6 +17294,34 @@ void proto_register_lppe(void) {
         NULL, HFILL }},
     { &hf_lppe_sensors,
       { "sensors", "lppe.sensors_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_lppe_nr_dl_tdoa,
+      { "nr-dl-tdoa", "lppe.nr_dl_tdoa_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_lppe_nr_dl_aod,
+      { "nr-dl-aod", "lppe.nr_dl_aod_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_lppe_ecidNR,
+      { "ecidNR", "lppe.ecidNR_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_lppe_bt,
+      { "bt", "lppe.bt_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_lppe_mbs,
+      { "mbs", "lppe.mbs_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_lppe_baro_sensor,
+      { "baro-sensor", "lppe.baro_sensor_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_lppe_motion_sensor,
+      { "motion-sensor", "lppe.motion_sensor_element",
         FT_NONE, BASE_NONE, NULL, 0,
         NULL, HFILL }},
     { &hf_lppe_abortCause,
@@ -20266,16 +20360,16 @@ void proto_register_lppe(void) {
       { "latitudeResolution", "lppe.latitudeResolution",
         FT_BYTES, BASE_NONE, NULL, 0,
         "BIT_STRING_SIZE_6", HFILL }},
-    { &hf_lppe_latitude_01,
-      { "latitude", "lppe.latitude",
+    { &hf_lppe_oma_LPPe_WLAN_LocationDataLCI_latitude,
+      { "latitude", "lppe.oMA-LPPe-WLAN-LocationDataLCI.latitude",
         FT_BYTES, BASE_NONE, NULL, 0,
         "BIT_STRING_SIZE_34", HFILL }},
     { &hf_lppe_longitudeResolution,
       { "longitudeResolution", "lppe.longitudeResolution",
         FT_BYTES, BASE_NONE, NULL, 0,
         "BIT_STRING_SIZE_6", HFILL }},
-    { &hf_lppe_longitude_01,
-      { "longitude", "lppe.longitude",
+    { &hf_lppe_oma_LPPe_WLAN_LocationDataLCI_longitude,
+      { "longitude", "lppe.oMA-LPPe-WLAN-LocationDataLCI.longitude",
         FT_BYTES, BASE_NONE, NULL, 0,
         "BIT_STRING_SIZE_34", HFILL }},
     { &hf_lppe_altitudeType,
@@ -20286,8 +20380,8 @@ void proto_register_lppe(void) {
       { "altitudeResolution", "lppe.altitudeResolution",
         FT_BYTES, BASE_NONE, NULL, 0,
         "BIT_STRING_SIZE_6", HFILL }},
-    { &hf_lppe_altitude_01,
-      { "altitude", "lppe.altitude",
+    { &hf_lppe_oma_LPPe_WLAN_LocationDataLCI_altitude,
+      { "altitude", "lppe.oMA-LPPe-WLAN-LocationDataLCI.altitude",
         FT_BYTES, BASE_NONE, NULL, 0,
         "BIT_STRING_SIZE_30", HFILL }},
     { &hf_lppe_datum,
@@ -21250,6 +21344,10 @@ void proto_register_lppe(void) {
       { "other", "lppe.OMA.LPPe.WirelessAccessTypes.other",
         FT_BOOLEAN, 8, NULL, 0x04,
         NULL, HFILL }},
+    { &hf_lppe_OMA_LPPe_WirelessAccessTypes_nr,
+      { "nr", "lppe.OMA.LPPe.WirelessAccessTypes.nr",
+        FT_BOOLEAN, 8, NULL, 0x02,
+        NULL, HFILL }},
     { &hf_lppe_OMA_LPPe_WLAN_AP_Type_List_ieee802_11a,
       { "ieee802-11a", "lppe.OMA.LPPe.WLAN.AP.Type.List.ieee802.11a",
         FT_BOOLEAN, 8, NULL, 0x80,
@@ -21293,6 +21391,10 @@ void proto_register_lppe(void) {
     { &hf_lppe_OMA_LPPe_HighAccuracyFormatCapabilities_hAvelocity,
       { "hAvelocity", "lppe.OMA.LPPe.HighAccuracyFormatCapabilities.hAvelocity",
         FT_BOOLEAN, 8, NULL, 0x40,
+        NULL, HFILL }},
+    { &hf_lppe_OMA_LPPe_HighAccuracyFormatCapabilities_pidf_lo,
+      { "pidf-lo", "lppe.OMA.LPPe.HighAccuracyFormatCapabilities.pidf.lo",
+        FT_BOOLEAN, 8, NULL, 0x20,
         NULL, HFILL }},
     { &hf_lppe_T_relativeLocationReportingSupport_geo,
       { "geo", "lppe.T.relativeLocationReportingSupport.geo",
@@ -22242,17 +22344,12 @@ void proto_register_lppe(void) {
       { "rtd", "lppe.T.srnMeasurements.rtd",
         FT_BOOLEAN, 8, NULL, 0x40,
         NULL, HFILL }},
-
-/*--- End of included file: packet-lppe-hfarr.c ---*/
-#line 57 "./asn1/lppe/packet-lppe-template.c"
   };
 
   /* List of subtrees */
-  static gint *ett[] = {
+  static int *ett[] = {
 	  &ett_lppe,
-
-/*--- Included file: packet-lppe-ettarr.c ---*/
-#line 1 "./asn1/lppe/packet-lppe-ettarr.c"
+      &ett_lppe_civicLocation,
     &ett_lppe_OMA_LPPe_MessageExtension,
     &ett_lppe_OMA_LPPe_LPPeVersion,
     &ett_lppe_OMA_LPPe_MessageExtensionBody,
@@ -22279,6 +22376,7 @@ void proto_register_lppe(void) {
     &ett_lppe_OMA_LPPe_CivicLocation,
     &ett_lppe_OMA_LPPe_CivicAddressElementList,
     &ett_lppe_OMA_LPPe_CivicAddressElement,
+    &ett_lppe_OMA_LPPe_CivicLocation_pidf_lo,
     &ett_lppe_OMA_LPPe_Duration,
     &ett_lppe_OMA_LPPe_FixedAccessTypes,
     &ett_lppe_OMA_LPPe_HighAccuracy3Dposition,
@@ -22298,7 +22396,7 @@ void proto_register_lppe(void) {
     &ett_lppe_SEQUENCE_SIZE_1_8_OF_OMA_LPPe_ReferencePointRelationship,
     &ett_lppe_OMA_LPPe_MapDataInformation,
     &ett_lppe_OMA_LPPe_MapDataReferenceElement,
-    &ett_lppe_T_mapDataUrl,
+    &ett_lppe_T_mapDataUrl_choice,
     &ett_lppe_T_mapProvider,
     &ett_lppe_T_mapAssociation,
     &ett_lppe_OMA_LPPe_ReferencePointRelationship,
@@ -22377,6 +22475,7 @@ void proto_register_lppe(void) {
     &ett_lppe_OMA_LPPe_ScheduledLocation_Request,
     &ett_lppe_OMA_LPPe_AccessTypeRequest,
     &ett_lppe_OMA_LPPe_SegmentedLIResume,
+    &ett_lppe_OMA_LPPe_CivicLocation_Request,
     &ett_lppe_OMA_LPPe_CommonIEsProvideLocationInformation,
     &ett_lppe_OMA_LPPe_LocalPosition,
     &ett_lppe_OMA_LPPe_IP_Address_List,
@@ -22888,14 +22987,11 @@ void proto_register_lppe(void) {
     &ett_lppe_OMA_LPPe_SRN_Technologies,
     &ett_lppe_OMA_LPPe_SRN_MeasurementMask,
     &ett_lppe_T_srnMeasurements,
-
-/*--- End of included file: packet-lppe-ettarr.c ---*/
-#line 63 "./asn1/lppe/packet-lppe-template.c"
   };
 
 
   /* Register protocol */
-  proto_lppe = proto_register_protocol(PNAME, PSNAME, PFNAME);
+  proto_lppe = proto_register_protocol("LTE Positioning Protocol Extensions (LLPe)", "LPPe", "lppe");
   register_dissector("lppe", dissect_OMA_LPPe_MessageExtension_PDU, proto_lppe);
 
   /* Register fields and subtrees */
@@ -22910,7 +23006,7 @@ void proto_register_lppe(void) {
 void
 proto_reg_handoff_lppe(void)
 {
-
+  xml_handle = find_dissector_add_dependency("xml", proto_lppe);
 }
 
 

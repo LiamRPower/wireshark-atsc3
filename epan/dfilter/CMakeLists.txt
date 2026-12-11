@@ -7,50 +7,52 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 
-include_directories(
-	${CMAKE_CURRENT_BINARY_DIR}
-	${CMAKE_CURRENT_SOURCE_DIR}
-	${CMAKE_SOURCE_DIR}/epan
-	${CMAKE_SOURCE_DIR}/tools/lemon
-)
-
 set(DFILTER_PUBLIC_HEADERS
 	dfilter.h
+	dfilter-int.h
+	dfilter-loc.h
+	dfilter-plugin.h
+	dfilter-translator.h
+	dfunctions.h
 	drange.h
+	syntax-tree.h
 )
 
 set(DFILTER_HEADER_FILES
 	${DFILTER_PUBLIC_HEADERS}
-	dfilter-int.h
 	dfilter-macro.h
-	dfilter.h
-	dfunctions.h
+	dfilter-macro-uat.h
 	dfvm.h
-	drange.h
 	gencode.h
 	semcheck.h
+	sttype-field.h
 	sttype-function.h
-	sttype-range.h
+	sttype-number.h
+	sttype-pointer.h
 	sttype-set.h
-	sttype-test.h
-	syntax-tree.h
+	sttype-slice.h
+	sttype-op.h
 )
 
 set(DFILTER_NONGENERATED_FILES
 	dfilter.c
 	dfilter-macro.c
+	dfilter-macro-uat.c
+	dfilter-plugin.c
+	dfilter-translator.c
 	dfunctions.c
 	dfvm.c
 	drange.c
 	gencode.c
 	semcheck.c
+	sttype-field.c
 	sttype-function.c
-	sttype-integer.c
+	sttype-number.c
 	sttype-pointer.c
-	sttype-range.c
 	sttype-set.c
+	sttype-slice.c
 	sttype-string.c
-	sttype-test.c
+	sttype-op.c
 	syntax-tree.c
 )
 source_group(dfilter FILES ${DFILTER_NONGENERATED_FILES})
@@ -83,6 +85,14 @@ add_library(dfilter OBJECT
 	${DFILTER_FILES}
 )
 
+target_include_directories(dfilter
+	PRIVATE
+		${CMAKE_CURRENT_BINARY_DIR}
+		${CMAKE_CURRENT_SOURCE_DIR}
+		${CMAKE_SOURCE_DIR}/epan
+		${CMAKE_SOURCE_DIR}/tools/lemon
+)
+
 set_target_properties(dfilter PROPERTIES
 	FOLDER "Libs/epan/dfilter"
 	COMPILE_DEFINITIONS "WS_BUILD_DLL"
@@ -90,18 +100,16 @@ set_target_properties(dfilter PROPERTIES
 
 install(FILES ${DFILTER_PUBLIC_HEADERS}
 	DESTINATION "${PROJECT_INSTALL_INCLUDEDIR}/epan/dfilter"
+	COMPONENT "Development"
+	EXCLUDE_FROM_ALL
 )
 
 CHECKAPI(
 	NAME
 	  dfilter
 	SWITCHES
-	  -g termoutput -build
 	SOURCES
 	  ${DFILTER_NONGENERATED_FILES}
-# LEX files commented out due to use of malloc, free etc.
-#	  ${LEX_FILES}
-	  ${LEMON_FILES}
 )
 
 #

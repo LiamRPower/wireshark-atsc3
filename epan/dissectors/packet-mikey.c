@@ -28,6 +28,8 @@
 #include <epan/packet.h>
 #include <epan/asn1.h>
 #include <epan/proto_data.h>
+#include <epan/tfs.h>
+#include <wsutil/array.h>
 #include "packet-x509af.h"
 
 void proto_register_mikey(void);
@@ -455,12 +457,25 @@ static value_string_ext err_vals_ext = VALUE_STRING_EXT_INIT(err_vals);
 
 enum genext_t {
 	GEN_EXT_VENDOR_ID = 0,
-	GEN_EXT_SDP_ID
+	GEN_EXT_SDP_ID,
+	GEN_EXT_TESLA_I_KEY,
+	GEN_EXT_KEY_ID,
+	GEN_EXT_CSB_ID,
+	GEN_EXT_OMA_BCAST,
+	GEN_EXT_SAKKE_TO_SELF,
+	GEN_EXT_3GPP_ID
 };
 
+// https://www.iana.org/assignments/mikey-payloads/mikey-payloads.xhtml
 static const value_string genext_type_vals[] = {
-	{ GEN_EXT_VENDOR_ID, "Vendor-ID" },
-	{ GEN_EXT_SDP_ID,    "SDP-IDs" },
+	{ GEN_EXT_VENDOR_ID,     "Vendor-ID" },
+	{ GEN_EXT_SDP_ID,        "SDP-IDs" },
+	{ GEN_EXT_TESLA_I_KEY,   "TESLA I-Key" },
+	{ GEN_EXT_KEY_ID,        "Key ID" },
+	{ GEN_EXT_CSB_ID,        "CSB_ID" },
+	{ GEN_EXT_OMA_BCAST,     "OMA BCAST" },
+	{ GEN_EXT_SAKKE_TO_SELF, "SAKKE-to-self" },
+	{ GEN_EXT_3GPP_ID,       "3GPP key parameters" },
 	{ 0, NULL }
 };
 
@@ -577,7 +592,7 @@ enum {
 };
 
 typedef struct tag_mikey_t {
-	guint8 type;
+	uint8_t type;
 } mikey_t;
 
 typedef int (*mikey_dissector_t)(mikey_t *, tvbuff_t *, packet_info *, proto_tree *);
@@ -591,17 +606,17 @@ static int dissect_payload(int payload, mikey_t *mikey, tvbuff_t *tvb, packet_in
 
 
 /* Initialize the protocol and registered fields */
-static int proto_mikey = -1;
+static int proto_mikey;
 static int hf_mikey[MAX_POS+1];
-static int hf_mikey_sp_param[SP_MAX+1];
+static int hf_mikey_sp_param[SP_MAX];
 static int hf_mikey_pl[PL_MAX];
 
 /* Initialize the subtree pointers */
-static gint ett_mikey = -1;
-static gint ett_mikey_payload = -1;
-static gint ett_mikey_sp_param = -1;
-static gint ett_mikey_hdr_id = -1;
-static gint ett_mikey_enc_data = -1;
+static int ett_mikey;
+static int ett_mikey_payload;
+static int ett_mikey_sp_param;
+static int ett_mikey_hdr_id;
+static int ett_mikey_enc_data;
 
 static dissector_handle_t mikey_handle;
 
@@ -631,11 +646,11 @@ dissect_payload_cs_id_srtp(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo
 	if (tree) {
 		proto_item *id_ti;
 		proto_tree *id_tree;
-		guint8	    no;
-		guint32	    ssrc;
-		guint32	    roc;
+		uint8_t	    no;
+		uint32_t	    ssrc;
+		uint32_t	    roc;
 
-		no   = tvb_get_guint8(tvb, 0);
+		no   = tvb_get_uint8(tvb, 0);
 		ssrc = tvb_get_ntohl(tvb, 1);
 		roc  = tvb_get_ntohl(tvb, 5);
 
@@ -674,14 +689,14 @@ static int
 dissect_payload_hdr(mikey_t *mikey, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
 {
 	int    offset = 0;
-	guint8 cs_id_map_type;
-	guint8 ncs;
+	uint8_t cs_id_map_type;
+	uint8_t ncs;
 	int    i;
 
 	tvb_ensure_bytes_exist(tvb, offset, 10);
-	mikey->type = tvb_get_guint8(tvb, offset+1);
-	ncs = tvb_get_guint8(tvb, offset+8);
-	cs_id_map_type = tvb_get_guint8(tvb, offset+9);
+	mikey->type = tvb_get_uint8(tvb, offset+1);
+	ncs = tvb_get_uint8(tvb, offset+8);
+	cs_id_map_type = tvb_get_uint8(tvb, offset+9);
 
 	if (tree) {
 		proto_item* parent;
@@ -725,15 +740,15 @@ static int
 dissect_payload_kemac(mikey_t *mikey, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
 {
 	int	offset = 0;
-	guint8	encr_alg;
-	guint16	encr_length;
-	guint16	mac_length;
-	guint8	mac_alg;
+	uint8_t	encr_alg;
+	uint16_t	encr_length;
+	uint16_t	mac_length;
+	uint8_t	mac_alg;
 
-	encr_alg    = tvb_get_guint8(tvb, offset+1);
+	encr_alg    = tvb_get_uint8(tvb, offset+1);
 	encr_length = tvb_get_ntohs(tvb, offset+2);
 	tvb_ensure_bytes_exist(tvb, offset+4, encr_length+1);
-	mac_alg     = tvb_get_guint8(tvb, offset+4+encr_length);
+	mac_alg     = tvb_get_uint8(tvb, offset+4+encr_length);
 
 	if (tree) {
 		tvbuff_t *sub_tvb;
@@ -776,9 +791,9 @@ static int
 dissect_payload_pke(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree)
 {
 	int	offset = 0;
-	guint16 length;
+	uint16_t length;
 
-	length = tvb_get_ntohs(tvb, offset+1) &0x3ff;
+	length = tvb_get_ntohs(tvb, offset+1) &0x3fff;
 
 	if (tree) {
 		proto_tree_add_item(tree, hf_mikey[POS_PKE_C], tvb, 1, 2, ENC_BIG_ENDIAN);
@@ -794,11 +809,11 @@ static int
 dissect_payload_dh(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree)
 {
 	int    offset = 0;
-	guint8 dh_group;
+	uint8_t dh_group;
 	int    dh_length;
-	guint8 kv;
+	uint8_t kv;
 
-	dh_group = tvb_get_guint8(tvb, offset+1);
+	dh_group = tvb_get_uint8(tvb, offset+1);
 
 	switch (dh_group) {
 	case DH_OAKLEY_5:
@@ -814,7 +829,7 @@ dissect_payload_dh(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, pr
 		return 0;
 	}
 
-	kv = tvb_get_guint8(tvb, offset+2+dh_length) & 0x0f;
+	kv = tvb_get_uint8(tvb, offset+2+dh_length) & 0x0f;
 
 	if (tree) {
 		proto_tree_add_item(tree, hf_mikey[POS_DH_GROUP], tvb, 1, 1, ENC_BIG_ENDIAN);
@@ -834,9 +849,9 @@ static int
 dissect_payload_sign(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree)
 {
 	int	offset = 0;
-	guint16 length;
+	uint16_t length;
 
-	length = ((tvb_get_guint8(tvb, offset+0) & 0x0f) << 8) + tvb_get_guint8(tvb, offset+1);
+	length = ((tvb_get_uint8(tvb, offset+0) & 0x0f) << 8) + tvb_get_uint8(tvb, offset+1);
 
 	if (tree) {
 		proto_tree_add_item(tree, hf_mikey[POS_SIGN_S_TYPE], tvb, 0, 2, ENC_BIG_ENDIAN);
@@ -850,11 +865,11 @@ dissect_payload_sign(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, 
 static int
 dissect_payload_t(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree)
 {
-	guint8 ts_type;
+	uint8_t ts_type;
 	int    offset = 0;
 	int    len    = 0;
 
-	ts_type = tvb_get_guint8(tvb, offset+1);
+	ts_type = tvb_get_uint8(tvb, offset+1);
 
 	if (tree) {
 		proto_tree *parent;
@@ -884,10 +899,10 @@ static int
 dissect_payload_id(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree)
 {
 	int	offset = 0;
-	guint8	type;
-	guint16	length;
+	uint8_t	type;
+	uint16_t	length;
 
-	type   = tvb_get_guint8(tvb, offset+1);
+	type   = tvb_get_uint8(tvb, offset+1);
 	length = tvb_get_ntohs(tvb,  offset+2);
 	if (tree) {
 		proto_tree_add_item(tree, hf_mikey[POS_ID_TYPE], tvb, 1, 1, ENC_BIG_ENDIAN);
@@ -896,8 +911,8 @@ dissect_payload_id(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, pr
 
 	if (tree) {
 		proto_item* parent;
-		const guint8* pos_id;
-		proto_tree_add_item_ret_string(tree, hf_mikey[POS_ID], tvb, 4, length, ENC_ASCII|ENC_NA, wmem_packet_scope(), &pos_id);
+		const uint8_t* pos_id;
+		proto_tree_add_item_ret_string(tree, hf_mikey[POS_ID], tvb, 4, length, ENC_ASCII|ENC_NA, pinfo->pool, &pos_id);
 
 		parent = proto_tree_get_parent(tree);
 		proto_item_append_text(parent, " %s: %s", val_to_str_const(type, id_type_vals, "Unknown"), pos_id);
@@ -910,10 +925,10 @@ static int
 dissect_payload_idr(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree)
 {
 	int	offset = 0;
-	guint8	type;
-	guint16	length;
+	uint8_t	type;
+	uint16_t	length;
 
-	type = tvb_get_guint8(tvb, offset+2);
+	type = tvb_get_uint8(tvb, offset+2);
 	length = tvb_get_ntohs(tvb, offset+3);
 	if (tree) {
 		proto_tree_add_item(tree, hf_mikey[POS_ID_ROLE], tvb, 1, 1, ENC_BIG_ENDIAN);
@@ -923,8 +938,8 @@ dissect_payload_idr(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, p
 
 	if (tree) {
 		proto_item *parent;
-		const guint8* pos_id;
-		proto_tree_add_item_ret_string(tree, hf_mikey[POS_ID], tvb, 5, length, ENC_ASCII|ENC_NA, wmem_packet_scope(), &pos_id);
+		const uint8_t* pos_id;
+		proto_tree_add_item_ret_string(tree, hf_mikey[POS_ID], tvb, 5, length, ENC_ASCII|ENC_NA, pinfo->pool, &pos_id);
 
 		parent = proto_tree_get_parent(tree);
 		proto_item_append_text(parent, " %s: %s", val_to_str_const(type, id_type_vals, "Unknown"), pos_id);
@@ -937,14 +952,14 @@ static int
 dissect_payload_cert(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
 {
 	int	     offset = 0;
-	guint8	     type;
-	guint16	     length;
+	uint8_t	     type;
+	uint16_t	     length;
 	tvbuff_t    *subtvb;
 	asn1_ctx_t   asn1_ctx;
 
-	asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
+	asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
 
-	type   = tvb_get_guint8(tvb, offset+1);
+	type   = tvb_get_uint8(tvb, offset+1);
 	length = tvb_get_ntohs(tvb, offset+2);
 
 	tvb_ensure_bytes_exist(tvb, offset+4, length);
@@ -953,13 +968,13 @@ dissect_payload_cert(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo, prot
 		proto_item *parent;
 		parent = proto_tree_get_parent(tree);
 		proto_tree_add_item(tree, hf_mikey[POS_CERT_TYPE], tvb, 1, 1, ENC_BIG_ENDIAN);
-		proto_tree_add_item(tree, hf_mikey[POS_CERT_LEN], tvb, 1, 2, ENC_BIG_ENDIAN);
+		proto_tree_add_item(tree, hf_mikey[POS_CERT_LEN], tvb, 2, 2, ENC_BIG_ENDIAN);
 
 		proto_item_append_text(parent, " Type: %s", val_to_str_const(type, cert_type_vals, "Unknown"));
 	}
 
 	subtvb = tvb_new_subset_length(tvb, offset+4, length);
-	dissect_x509af_Certificate(FALSE, subtvb, 0, &asn1_ctx, tree, hf_mikey[POS_CERTIFICATE]);
+	dissect_x509af_Certificate(false, subtvb, 0, &asn1_ctx, tree, hf_mikey[POS_CERTIFICATE]);
 
 	return 4 + length;
 }
@@ -968,10 +983,10 @@ static int
 dissect_payload_v(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree)
 {
 	int	offset = 0;
-	guint16 length;
-	guint8	alg;
+	uint16_t length;
+	uint8_t	alg;
 
-	alg = tvb_get_guint8(tvb, offset+1);
+	alg = tvb_get_uint8(tvb, offset+1);
 
 	proto_tree_add_item(tree, hf_mikey[POS_V_AUTH_ALG], tvb, 1, 1, ENC_BIG_ENDIAN);
 
@@ -995,12 +1010,12 @@ static int
 dissect_payload_sp_param(enum sp_prot_t proto, tvbuff_t *tvb, proto_tree *tree)
 {
 	int    offset = 0;
-	guint8 type;
-	guint8 length;
+	uint8_t type;
+	uint8_t length;
 	int    hfindex;
 
-	type = tvb_get_guint8(tvb, offset+0);
-	length = tvb_get_guint8(tvb, offset+1);
+	type = tvb_get_uint8(tvb, offset+0);
+	length = tvb_get_uint8(tvb, offset+1);
 
 	/* Default */
 	hfindex = hf_mikey[POS_SP_PARAM_F];
@@ -1037,14 +1052,14 @@ static int
 dissect_payload_sp(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree)
 {
 	int	       offset = 0;
-	guint16	       length;
+	uint16_t	       length;
 	int	       sub_pos;
-	guint8	       no;
+	uint8_t	       no;
 	enum sp_prot_t type;
 
 	length = tvb_get_ntohs(tvb, offset+3);
-	no     = tvb_get_guint8(tvb, offset+1);
-	type   = (enum sp_prot_t)tvb_get_guint8(tvb, offset+2);
+	no     = tvb_get_uint8(tvb, offset+1);
+	type   = (enum sp_prot_t)tvb_get_uint8(tvb, offset+2);
 
 	if (tree) {
 		proto_item *parent;
@@ -1083,9 +1098,9 @@ static int
 dissect_payload_rand(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree)
 {
 	int	offset = 0;
-	guint16 length;
+	uint16_t length;
 
-	length = tvb_get_guint8(tvb, offset+1);
+	length = tvb_get_uint8(tvb, offset+1);
 
 	proto_tree_add_item(tree, hf_mikey[POS_RAND_LEN], tvb, 1, 1, ENC_BIG_ENDIAN);
 	proto_tree_add_item(tree, hf_mikey[POS_RAND], tvb, 2, length, ENC_NA);
@@ -1098,8 +1113,8 @@ dissect_payload_err(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, p
 {
 	if (tree) {
 		proto_item *parent;
-		guint8 err_no;
-		err_no = tvb_get_guint8(tvb, 1);
+		uint8_t err_no;
+		err_no = tvb_get_uint8(tvb, 1);
 		proto_tree_add_item(tree, hf_mikey[POS_ERR_NO], tvb, 1, 1, ENC_BIG_ENDIAN);
 		proto_tree_add_item(tree, hf_mikey[POS_ERR_RESERVED], tvb, 2, 2, ENC_NA);
 		parent = proto_tree_get_parent(tree);
@@ -1112,14 +1127,14 @@ dissect_payload_err(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, p
 static int
 dissect_payload_keydata(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree)
 {
-	guint16	offset;
-	guint16	data_len;
-	guint8	key_type;
-	guint8	kv_type;
+	uint16_t	offset;
+	uint16_t	data_len;
+	uint8_t	key_type;
+	uint8_t	kv_type;
 
 	offset = 0;
-	key_type = tvb_get_guint8(tvb, 1) >> 4;
-	kv_type  = tvb_get_guint8(tvb, 1) & 0x0f;
+	key_type = tvb_get_uint8(tvb, 1) >> 4;
+	kv_type  = tvb_get_uint8(tvb, 1) & 0x0f;
 	data_len = tvb_get_ntohs(tvb, 2);
 
 	offset += 4;
@@ -1139,7 +1154,7 @@ dissect_payload_keydata(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U
 
 	/* Dissect SALT key */
 	if ((key_type == KD_TGK_SALT) || (key_type == KD_TEK_SALT)) {
-		guint16	salt_len;
+		uint16_t	salt_len;
 		salt_len = tvb_get_ntohs(tvb, offset);
 		if (salt_len > 0) {
 			proto_tree_add_item(tree, hf_mikey[POS_KEY_SALT_LEN], tvb, offset, 2, ENC_BIG_ENDIAN);
@@ -1150,26 +1165,26 @@ dissect_payload_keydata(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U
 
 	/* Dissect Key Validity */
 	if (kv_type == KV_INTERVAL) {
-		guint16	kv_from_len;
-		guint16	kv_to_len;
+		uint16_t	kv_from_len;
+		uint16_t	kv_to_len;
 
-		kv_from_len = tvb_get_guint8(tvb, offset);
+		kv_from_len = tvb_get_uint8(tvb, offset);
 		proto_tree_add_item(tree, hf_mikey[POS_KEY_KV_FROM_LEN], tvb, offset, 1, ENC_BIG_ENDIAN);
 		if (kv_from_len > 0) {
 			proto_tree_add_item(tree, hf_mikey[POS_KEY_KV_FROM], tvb, offset+1, kv_from_len, ENC_NA);
 		}
 		offset += 1+kv_from_len;
 
-		kv_to_len = tvb_get_guint8(tvb, offset);
+		kv_to_len = tvb_get_uint8(tvb, offset);
 		proto_tree_add_item(tree, hf_mikey[POS_KEY_KV_TO_LEN], tvb, offset, 1, ENC_BIG_ENDIAN);
 		if (kv_to_len > 0) {
 			proto_tree_add_item(tree, hf_mikey[POS_KEY_KV_TO], tvb, offset+1, kv_to_len, ENC_NA);
 		}
 		offset += 1+kv_to_len;
 	} else if (kv_type == KV_SPI) {
-		guint16	kv_spi_len;
+		uint16_t	kv_spi_len;
 
-		kv_spi_len = tvb_get_guint8(tvb, offset);
+		kv_spi_len = tvb_get_uint8(tvb, offset);
 		proto_tree_add_item(tree, hf_mikey[POS_KEY_KV_SPI_LEN], tvb, offset, 1, ENC_BIG_ENDIAN);
 		if (kv_spi_len > 0) {
 			proto_tree_add_item(tree, hf_mikey[POS_KEY_KV_SPI], tvb, offset+1, kv_spi_len, ENC_NA);
@@ -1184,10 +1199,10 @@ static int
 dissect_payload_general_ext(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree)
 {
 	int	offset = 0;
-	guint8	type;
-	guint16	data_len;
+	uint8_t	type;
+	uint16_t	data_len;
 
-	type	 = tvb_get_guint8(tvb, offset+1);
+	type	 = tvb_get_uint8(tvb, offset+1);
 	data_len = tvb_get_ntohs(tvb, offset+2);
 
 	if (tree) {
@@ -1201,7 +1216,7 @@ dissect_payload_general_ext(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinf
 		parent = proto_tree_get_parent(tree);
 		if (type == 1) {
 			/* For SDP-IDs, show a string instead of raw bytes */
-			proto_tree_add_item(tree, hf_mikey[POS_GENERAL_EXT_VALUE], tvb, 4, data_len, ENC_ASCII|ENC_NA);
+			proto_tree_add_item(tree, hf_mikey[POS_GENERAL_EXT_VALUE], tvb, 4, data_len, ENC_ASCII);
 		} else {
 			proto_tree_add_item(tree, hf_mikey[POS_GENERAL_EXT_DATA], tvb, 4, data_len, ENC_NA);
 		}
@@ -1214,7 +1229,7 @@ static int
 dissect_payload_sakke(mikey_t *mikey _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree)
 {
 	int	offset = 0;
-	guint16 data_len;
+	uint16_t data_len;
 
 	data_len = tvb_get_ntohs(tvb, offset+3);
 
@@ -1272,6 +1287,13 @@ dissect_mikey(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U
 	int	    next_payload_offset;
 	int	    payload;
 	mikey_t	   *mikey;
+	tvbuff_t* real_data_tvb;
+	/* Check the version byte at index 0, should be 0x01. Otherwise it is probably base 64 encoded */
+	if (tvb_get_uint8(tvb, 0) == 0x01) {
+		real_data_tvb = tvb;
+	} else {
+		real_data_tvb = base64_tvb_to_new_tvb(tvb, 0, tvb_reported_length(tvb));
+	}
 
 	mikey = (mikey_t *)p_get_proto_data(wmem_file_scope(), pinfo, proto_mikey, 0);
 
@@ -1282,12 +1304,12 @@ dissect_mikey(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U
 	}
 
 
-	tvb_ensure_bytes_exist(tvb, offset, 3);
+	tvb_ensure_bytes_exist(real_data_tvb, offset, 3);
 	next_payload_offset = offset + 2;
 	payload = -1;
 
 	if (tree) {
-		ti = proto_tree_add_item(tree, proto_mikey, tvb, 0, -1, ENC_NA);
+		ti = proto_tree_add_item(tree, proto_mikey, real_data_tvb, 0, -1, ENC_NA);
 		mikey_tree = proto_item_add_subtree(ti, ett_mikey);
 	}
 
@@ -1298,30 +1320,33 @@ dissect_mikey(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U
 		int	    next_payload;
 		tvbuff_t   *subtvb;
 
-		next_payload = tvb_get_guint8(tvb, next_payload_offset);
-		subtvb = tvb_new_subset_remaining(tvb, offset);
+		next_payload = tvb_get_uint8(real_data_tvb, next_payload_offset);
+		subtvb = tvb_new_subset_remaining(real_data_tvb, offset);
 
 		if (mikey_tree) {
 			int hf = payload;
 
 			if (hf >= PL_MAX)
-				return -1;
+				return tvb_captured_length(real_data_tvb);
 
 			if (hf == -1)
 				hf = 0;
+
+			if (hf_mikey_pl[hf] == 0)
+				return tvb_captured_length(real_data_tvb);
 
 			sub_ti = proto_tree_add_item(mikey_tree, hf_mikey_pl[hf], subtvb, 0, -1, ENC_NA);
 
 			mikey_payload_tree = proto_item_add_subtree(sub_ti, ett_mikey_payload);
 			if ((payload != PL_HDR) && (payload != PL_SIGN))
-				add_next_payload(tvb, mikey_payload_tree, next_payload_offset);
+				add_next_payload(real_data_tvb, mikey_payload_tree, next_payload_offset);
 		}
 
 		len = dissect_payload(payload, mikey, subtvb, pinfo, mikey_payload_tree);
 		if (len <= 0) {
 			/* protocol violation or invalid data, stop dissecting
 			 * but accept the data retrieved so far */
-			return tvb_captured_length(tvb);
+			return tvb_captured_length(real_data_tvb);
 		}
 
 		if (sub_ti)
@@ -1813,7 +1838,7 @@ proto_register_mikey(void)
 	};
 
 	/* Setup protocol subtree array */
-	static gint *ett[] = {
+	static int *ett[] = {
 		&ett_mikey,
 		&ett_mikey_payload,
 		&ett_mikey_sp_param,
@@ -1838,6 +1863,7 @@ proto_reg_handoff_mikey(void)
 	dissector_add_string("key_mgmt", "mikey", mikey_handle);
 	dissector_add_uint_with_preference("tcp.port", PORT_MIKEY, mikey_handle);
 	dissector_add_uint_with_preference("udp.port", PORT_MIKEY, mikey_handle);
+	dissector_add_string("media_type", "application/mikey", mikey_handle);
 }
 /*
  * Editor modelines  -  https://www.wireshark.org/tools/modelines.html

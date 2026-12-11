@@ -195,6 +195,9 @@ my $default_ignore_regex = qr!
 \.shelf|_MTN|\.bzr(?:\.backup|tags)?)(?:$|/.*$)
 !x;
 
+# The original Debian version checks Markdown (.md and .markdown) files.
+# If we add those extensions back, we should add Asciidoctor (.adoc) as
+# well, and add SPDX IDs to all of those files.
 my $default_check_regex =
 		qr!
 		\.(                          # search for file suffix
@@ -223,8 +226,7 @@ my $default_check_regex =
 			 |inc
 			 |dtd|xsl
 			 |mod
-			 |m
-			 |md|markdown
+			 |m(m)?
 			 |tex
 			 |mli?
 			 |(c|l)?hs
@@ -691,6 +693,10 @@ sub parselicense {
 			$license = "zlib/libpng $license";
 		}
 
+		if ($licensetext =~ /SPDX-License-Identifier:\s+BSD-3-Clause-UC/i) {
+			$license = 'BSD (4 clause (University of California-Specific))';
+		}
+
 		if ($licensetext =~ /SPDX-License-Identifier:\s+BSD-3-Clause/i) {
 			$license = 'BSD (3 clause)';
 		}
@@ -700,7 +706,7 @@ sub parselicense {
 		}
 
 		if ($licensetext =~ /SPDX-License-Identifier:\s+BSD-1-Clause/i) {
-			$license = 'BSD';
+			$license = 'BSD (1 clause)';
 		}
 
 		if ($licensetext =~ /SPDX-License-Identifier:\s+MIT/i) {
@@ -709,6 +715,10 @@ sub parselicense {
 
 		if ($licensetext =~ /SPDX-License-Identifier:\s+ISC/i) {
 			$license = 'ISC';
+		}
+
+		if ($licensetext =~ /SPDX-License-Identifier:\s+dtoa/i) {
+			$license = 'dtoa';
 		}
 
 		if ($licensetext =~ /(?:is|may be)\s(?:(?:distributed|used).*?terms|being\s+released).*?\b(L?GPL)\b/) {
@@ -734,12 +744,29 @@ sub parselicense {
 			$license = "MIT/X11 (BSD like) $license";
 		}
 
-		if ($licensetext  =~ /Permission to use, copy, modify, and(\/or)? distribute this software for any purpose with or without fee is hereby granted, provided.*copyright notice.*permission notice.*all copies/) {
+		#
+		# If the license has already been identified as an ISC
+		# license, we don't need to add "ISC" to the license
+		# name just because its text starts out like the ISC
+		# license.
+		#
+		# XXX - either 1) this means don't include SPDX *and*
+		# the license text, in which case it should report *that*
+		# as the problem, or 2) this protection should probably
+		# be done for other license types.
+		#
+		if ($license !~ /ISC/ && $licensetext =~ /Permission to use, copy, modify, and(\/or)? distribute this software for any purpose with or without fee is hereby granted, provided.*copyright notice.*permission notice.*all copies/) {
 			$license = "ISC $license";
 		}
 
+                if ($licensetext =~ /Permission to use, copy, modify, and distribute this software for any purpose without fee is hereby granted, provided that this entire notice is included in all copies of any software which is or includes a copy or modification of this software and in all copies of the supporting documentation for such software./) {
+			$license = "dtoa $license";
+                }
+
 		if ($licensetext =~ /THIS SOFTWARE IS PROVIDED .*AS IS AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY/) {
-			if ($licensetext =~ /All advertising materials mentioning features or use of this software must display the following acknowledge?ment.*This product includes software developed by/i) {
+			if ($licensetext =~ /All advertising materials mentioning features or use of this software must display the following acknowledge?ment.*This product includes software developed by the University of California, Berkeley and its contributors/i) {
+					$license = "BSD (4 clause (University of California-Specific)) $license";
+			} elsif ($licensetext =~ /All advertising materials mentioning features or use of this software must display the following acknowledge?ment.*This product includes software developed by/i) {
 					$license = "BSD (4 clause) $license";
 			} elsif ($licensetext =~ /(The name(?:\(s\))? .*? may not|Neither the (names? .*?|authors?) nor the names of( (its|their|other|any))? contributors may) be used to endorse or promote products derived from this software/i) {
 					$license = "BSD (3 clause) $license";

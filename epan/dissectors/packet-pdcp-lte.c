@@ -12,25 +12,29 @@
 
 #include "config.h"
 
-
 #include <epan/packet.h>
 #include <epan/prefs.h>
 #include <epan/expert.h>
 #include <epan/uat.h>
 #include <epan/proto_data.h>
+#include <epan/tfs.h>
 
+#include <wsutil/array.h>
 #include <wsutil/wsgcrypt.h>
+#include <wsutil/report_message.h>
 
-/* Define this symbol if you have a working implementation of SNOW3G f8() and f9() available.
-   Note that the use of this algorithm is restricted, and that an administrative charge
-   may be applicable if you use it (see e.g. http://www.gsma.com/technicalprojects/fraud-security/security-algorithms).
-   A version of Wireshark with this enabled would not be distributable. */
+/* Define these symbols if you have working implementations of SNOW3G/ZUC f8() and f9() available.
+   Note that the use of these algorithms is restricted, so a version of Wireshark with these
+   ciphering algorithms enabled would not be distributable. */
+
 /* #define HAVE_SNOW3G */
+/* #define HAVE_ZUC */
 
+#include "packet-mac-lte.h"
 #include "packet-rlc-lte.h"
 #include "packet-pdcp-lte.h"
 
-void proto_register_pdcp(void);
+void proto_register_pdcp_lte(void);
 void proto_reg_handoff_pdcp_lte(void);
 
 /* Described in:
@@ -53,102 +57,102 @@ void proto_reg_handoff_pdcp_lte(void);
 
 
 /* Initialize the protocol and registered fields. */
-int proto_pdcp_lte = -1;
+static int proto_pdcp_lte;
 
-extern int proto_rlc_lte;
+static int proto_rlc_lte;
 
 /* Configuration (info known outside of PDU) */
-static int hf_pdcp_lte_configuration = -1;
-static int hf_pdcp_lte_direction = -1;
-static int hf_pdcp_lte_ueid = -1;
-static int hf_pdcp_lte_channel_type = -1;
-static int hf_pdcp_lte_channel_id = -1;
+static int hf_pdcp_lte_configuration;
+static int hf_pdcp_lte_direction;
+static int hf_pdcp_lte_ueid;
+static int hf_pdcp_lte_channel_type;
+static int hf_pdcp_lte_channel_id;
 
-static int hf_pdcp_lte_rohc_compression = -1;
-static int hf_pdcp_lte_rohc_mode = -1;
-static int hf_pdcp_lte_rohc_rnd = -1;
-static int hf_pdcp_lte_rohc_udp_checksum_present = -1;
-static int hf_pdcp_lte_rohc_profile = -1;
+static int hf_pdcp_lte_rohc_compression;
+static int hf_pdcp_lte_rohc_mode;
+static int hf_pdcp_lte_rohc_rnd;
+static int hf_pdcp_lte_rohc_udp_checksum_present;
+static int hf_pdcp_lte_rohc_profile;
 
-static int hf_pdcp_lte_no_header_pdu = -1;
-static int hf_pdcp_lte_plane = -1;
-static int hf_pdcp_lte_seqnum_length = -1;
-static int hf_pdcp_lte_cid_inclusion_info = -1;
-static int hf_pdcp_lte_large_cid_present = -1;
+static int hf_pdcp_lte_no_header_pdu;
+static int hf_pdcp_lte_plane;
+static int hf_pdcp_lte_seqnum_length;
+static int hf_pdcp_lte_cid_inclusion_info;
+static int hf_pdcp_lte_large_cid_present;
 
 /* PDCP header fields */
-static int hf_pdcp_lte_control_plane_reserved = -1;
-static int hf_pdcp_lte_seq_num_5 = -1;
-static int hf_pdcp_lte_seq_num_7 = -1;
-static int hf_pdcp_lte_reserved3 = -1;
-static int hf_pdcp_lte_seq_num_12 = -1;
-static int hf_pdcp_lte_seq_num_15 = -1;
-static int hf_pdcp_lte_polling = -1;
-static int hf_pdcp_lte_reserved5 = -1;
-static int hf_pdcp_lte_seq_num_18 = -1;
-static int hf_pdcp_lte_signalling_data = -1;
-static int hf_pdcp_lte_mac = -1;
-static int hf_pdcp_lte_data_control = -1;
-static int hf_pdcp_lte_user_plane_data = -1;
-static int hf_pdcp_lte_control_pdu_type = -1;
-static int hf_pdcp_lte_fms = -1;
-static int hf_pdcp_lte_reserved4 = -1;
-static int hf_pdcp_lte_fms2 = -1;
-static int hf_pdcp_lte_reserved6 = -1;
-static int hf_pdcp_lte_fms3 = -1;
-static int hf_pdcp_lte_bitmap = -1;
-static int hf_pdcp_lte_bitmap_byte = -1;
-static int hf_pdcp_lte_hrw = -1;
-static int hf_pdcp_lte_nmp = -1;
-static int hf_pdcp_lte_reserved7 = -1;
-static int hf_pdcp_lte_hrw2 = -1;
-static int hf_pdcp_lte_nmp2 = -1;
-static int hf_pdcp_lte_hrw3 = -1;
-static int hf_pdcp_lte_reserved8 = -1;
-static int hf_pdcp_lte_nmp3 = -1;
-static int hf_pdcp_lte_lsn = -1;
-static int hf_pdcp_lte_lsn2 = -1;
-static int hf_pdcp_lte_lsn3 = -1;
+static int hf_pdcp_lte_control_plane_reserved;
+static int hf_pdcp_lte_seq_num_5;
+static int hf_pdcp_lte_seq_num_7;
+static int hf_pdcp_lte_reserved3;
+static int hf_pdcp_lte_seq_num_12;
+static int hf_pdcp_lte_seq_num_15;
+static int hf_pdcp_lte_polling;
+static int hf_pdcp_lte_reserved5;
+static int hf_pdcp_lte_seq_num_18;
+static int hf_pdcp_lte_signalling_data;
+static int hf_pdcp_lte_mac;
+static int hf_pdcp_lte_data_control;
+static int hf_pdcp_lte_user_plane_data;
+static int hf_pdcp_lte_control_pdu_type;
+static int hf_pdcp_lte_fms;
+static int hf_pdcp_lte_reserved4;
+static int hf_pdcp_lte_fms2;
+static int hf_pdcp_lte_reserved6;
+static int hf_pdcp_lte_fms3;
+static int hf_pdcp_lte_bitmap;
+static int hf_pdcp_lte_bitmap_byte;
+static int hf_pdcp_lte_hrw;
+static int hf_pdcp_lte_nmp;
+static int hf_pdcp_lte_reserved7;
+static int hf_pdcp_lte_hrw2;
+static int hf_pdcp_lte_nmp2;
+static int hf_pdcp_lte_hrw3;
+static int hf_pdcp_lte_reserved8;
+static int hf_pdcp_lte_nmp3;
+static int hf_pdcp_lte_lsn;
+static int hf_pdcp_lte_lsn2;
+static int hf_pdcp_lte_lsn3;
 
 /* Sequence Analysis */
-static int hf_pdcp_lte_sequence_analysis = -1;
-static int hf_pdcp_lte_sequence_analysis_ok = -1;
-static int hf_pdcp_lte_sequence_analysis_previous_frame = -1;
-static int hf_pdcp_lte_sequence_analysis_next_frame = -1;
-static int hf_pdcp_lte_sequence_analysis_expected_sn = -1;
+static int hf_pdcp_lte_sequence_analysis;
+static int hf_pdcp_lte_sequence_analysis_ok;
+static int hf_pdcp_lte_sequence_analysis_previous_frame;
+static int hf_pdcp_lte_sequence_analysis_next_frame;
+static int hf_pdcp_lte_sequence_analysis_expected_sn;
 
-static int hf_pdcp_lte_sequence_analysis_repeated = -1;
-static int hf_pdcp_lte_sequence_analysis_skipped = -1;
+static int hf_pdcp_lte_sequence_analysis_repeated;
+static int hf_pdcp_lte_sequence_analysis_skipped;
 
 /* Security Settings */
-static int hf_pdcp_lte_security = -1;
-static int hf_pdcp_lte_security_setup_frame = -1;
-static int hf_pdcp_lte_security_integrity_algorithm = -1;
-static int hf_pdcp_lte_security_ciphering_algorithm = -1;
+static int hf_pdcp_lte_security;
+static int hf_pdcp_lte_security_setup_frame;
+static int hf_pdcp_lte_security_integrity_algorithm;
+static int hf_pdcp_lte_security_ciphering_algorithm;
 
-static int hf_pdcp_lte_security_bearer = -1;
-static int hf_pdcp_lte_security_direction = -1;
-static int hf_pdcp_lte_security_count = -1;
-static int hf_pdcp_lte_security_cipher_key = -1;
-static int hf_pdcp_lte_security_integrity_key = -1;
+static int hf_pdcp_lte_security_bearer;
+static int hf_pdcp_lte_security_direction;
+static int hf_pdcp_lte_security_count;
+static int hf_pdcp_lte_security_cipher_key;
+static int hf_pdcp_lte_security_integrity_key;
 
-
+static int hf_pdcp_lte_security_deciphered_data;
 
 /* Protocol subtree. */
-static int ett_pdcp = -1;
-static int ett_pdcp_configuration = -1;
-static int ett_pdcp_packet = -1;
-static int ett_pdcp_lte_sequence_analysis = -1;
-static int ett_pdcp_report_bitmap = -1;
-static int ett_pdcp_security = -1;
+static int ett_pdcp;
+static int ett_pdcp_configuration;
+static int ett_pdcp_packet;
+static int ett_pdcp_lte_sequence_analysis;
+static int ett_pdcp_report_bitmap;
+static int ett_pdcp_security;
 
-static expert_field ei_pdcp_lte_sequence_analysis_wrong_sequence_number = EI_INIT;
-static expert_field ei_pdcp_lte_reserved_bits_not_zero = EI_INIT;
-static expert_field ei_pdcp_lte_sequence_analysis_sn_repeated = EI_INIT;
-static expert_field ei_pdcp_lte_sequence_analysis_sn_missing = EI_INIT;
-static expert_field ei_pdcp_lte_digest_wrong = EI_INIT;
-static expert_field ei_pdcp_lte_unknown_udp_framing_tag = EI_INIT;
-static expert_field ei_pdcp_lte_missing_udp_framing_tag = EI_INIT;
+static expert_field ei_pdcp_lte_sequence_analysis_wrong_sequence_number;
+static expert_field ei_pdcp_lte_reserved_bits_not_zero;
+static expert_field ei_pdcp_lte_sequence_analysis_sn_repeated;
+static expert_field ei_pdcp_lte_sequence_analysis_sn_missing;
+static expert_field ei_pdcp_lte_digest_wrong;
+static expert_field ei_pdcp_lte_unknown_udp_framing_tag;
+static expert_field ei_pdcp_lte_missing_udp_framing_tag;
 
 
 /*-------------------------------------
@@ -157,29 +161,29 @@ static expert_field ei_pdcp_lte_missing_udp_framing_tag = EI_INIT;
  */
 /* UAT entry structure. */
 typedef struct {
-   guint32 ueid;
-   gchar   *rrcCipherKeyString;
-   gchar   *upCipherKeyString;
-   gchar   *rrcIntegrityKeyString;
+   uint32_t ueid;
+   char    *rrcCipherKeyString;
+   char    *upCipherKeyString;
+   char    *rrcIntegrityKeyString;
 
-   guint8   rrcCipherBinaryKey[16];
-   gboolean rrcCipherKeyOK;
-   guint8   upCipherBinaryKey[16];
-   gboolean upCipherKeyOK;
-   guint8   rrcIntegrityBinaryKey[16];
-   gboolean rrcIntegrityKeyOK;
+   uint8_t  rrcCipherBinaryKey[16];
+   bool rrcCipherKeyOK;
+   uint8_t  upCipherBinaryKey[16];
+   bool upCipherKeyOK;
+   uint8_t  rrcIntegrityBinaryKey[16];
+   bool rrcIntegrityKeyOK;
 } uat_ue_keys_record_t;
 
 /* N.B. this is an array/table of the struct above, where ueid is the key */
-static uat_ue_keys_record_t *uat_ue_keys_records = NULL;
+static uat_ue_keys_record_t *uat_ue_keys_records;
 
 /* Entries added by UAT */
-static uat_t * ue_keys_uat = NULL;
-static guint num_ue_keys_uat = 0;
+static uat_t * ue_keys_uat;
+static unsigned num_ue_keys_uat;
 
 /* Convert an ascii hex character into a digit.  Should only be given valid
    hex ascii characters */
-static guchar hex_ascii_to_binary(gchar c)
+static unsigned char hex_ascii_to_binary(char c)
 {
     if ((c >= '0') && (c <= '9')) {
         return c - '0';
@@ -190,8 +194,9 @@ static guchar hex_ascii_to_binary(gchar c)
     else if ((c >= 'A') && (c <= 'F')) {
         return 10 + c - 'A';
     }
-    else
+    else {
         return 0;
+    }
 }
 
 static void* uat_ue_keys_record_copy_cb(void* n, const void* o, size_t siz _U_) {
@@ -206,16 +211,21 @@ static void* uat_ue_keys_record_copy_cb(void* n, const void* o, size_t siz _U_) 
     return new_rec;
 }
 
-/* If raw_string is a valid key, set check_string & return TRUE */
-static gboolean check_valid_key_sring(const char* raw_string, char* checked_string)
+/* If raw_string is a valid key, set check_string & return true.  Can be spaced out with ' ' or '-' */
+static bool check_valid_key_string(const char* raw_string, char* checked_string, char **error)
 {
-    guint n;
-    guint written = 0;
-    guint length = (gint)strlen(raw_string);
+    unsigned n;
+    unsigned written = 0;
+    unsigned length = (int)strlen(raw_string);
 
     /* Can't be valid if not long enough. */
     if (length < 32) {
-        return FALSE;
+        if (length > 0) {
+            *error = ws_strdup_printf("PDCP LTE: Invalid key string (%s) - should include 32 ASCII hex characters (16 bytes) but only %u chars given",
+                                     raw_string, length);
+        }
+
+        return false;
     }
 
     for (n=0; (n < length) && (written < 32); n++) {
@@ -233,47 +243,59 @@ static gboolean check_valid_key_sring(const char* raw_string, char* checked_stri
             checked_string[written++] = c;
         }
         else {
-            return FALSE;
+            *error = ws_strdup_printf("PDCP-LTE: Invalid char '%c' given in key", c);
+            return false;
         }
     }
 
     /* Must have found exactly 32 hex ascii chars for 16-byte key */
-    return (written == 32);
+    if (n<length) {
+        *error = ws_strdup_printf("PDCP-LTE: Key (%s) should contain 32 hex characters (16 bytes) but more detected", raw_string);
+        return false;
+    }
+    if (written != 32) {
+        *error = ws_strdup_printf("PDCP-LTE: Key (%s) should contain 32 hex characters (16 bytes) but %u detected", raw_string, written);
+        return false;
+    }
+    else {
+        return true;
+    }
+
 }
 
 /* Write binary key by converting each nibble from the string version */
-static void update_key_from_string(const char *stringKey, guint8 *binaryKey, gboolean *pKeyOK)
+static void update_key_from_string(const char *stringKey, uint8_t *binaryKey, bool *pKeyOK, char **error)
 {
     int  n;
     char cleanString[32];
 
-    if (!check_valid_key_sring(stringKey, cleanString)) {
-        *pKeyOK = FALSE;
+    if (!check_valid_key_string(stringKey, cleanString, error)) {
+        *pKeyOK = false;
     }
     else {
         for (n=0; n < 32; n += 2) {
             binaryKey[n/2] = (hex_ascii_to_binary(cleanString[n]) << 4) +
                               hex_ascii_to_binary(cleanString[n+1]);
         }
-        *pKeyOK = TRUE;
+        *pKeyOK = true;
     }
 }
 
 /* Update by checking whether the 3 key strings are valid or not, and storing result */
-static gboolean uat_ue_keys_record_update_cb(void* record, char** error _U_) {
+static bool uat_ue_keys_record_update_cb(void* record, char** error) {
     uat_ue_keys_record_t* rec = (uat_ue_keys_record_t *)record;
 
     /* Check and convert RRC key */
-    update_key_from_string(rec->rrcCipherKeyString, rec->rrcCipherBinaryKey, &rec->rrcCipherKeyOK);
+    update_key_from_string(rec->rrcCipherKeyString, rec->rrcCipherBinaryKey, &rec->rrcCipherKeyOK, error);
 
     /* Check and convert User-plane key */
-    update_key_from_string(rec->upCipherKeyString, rec->upCipherBinaryKey, &rec->upCipherKeyOK);
+    update_key_from_string(rec->upCipherKeyString, rec->upCipherBinaryKey, &rec->upCipherKeyOK, error);
 
     /* Check and convert Integrity key */
-    update_key_from_string(rec->rrcIntegrityKeyString, rec->rrcIntegrityBinaryKey, &rec->rrcIntegrityKeyOK);
+    update_key_from_string(rec->rrcIntegrityKeyString, rec->rrcIntegrityBinaryKey, &rec->rrcIntegrityKeyOK, error);
 
-    /* Return TRUE regardless, as user might only specify one, or get it wrong and want to edit it later */
-    return TRUE;
+    /* Return true only if *error has not been set by checking code. */
+    return *error == NULL;
 }
 
 /* Free heap parts of record */
@@ -293,71 +315,130 @@ UAT_CSTRING_CB_DEF(uat_ue_keys_records, rrcIntegrityKeyString,  uat_ue_keys_reco
 
 /* Also supporting a hash table with entries from these functions */
 
-/* Table from ueid -> uat_ue_keys_record_t* */
-static wmem_map_t *pdcp_security_key_hash = NULL;
+/* Table from ueid -> ue_key_entries_t* */
+static wmem_map_t *pdcp_security_key_hash;
+
+typedef enum {
+    rrc_cipher,
+    rrc_integrity,
+    up_cipher,
+} ue_key_type_t;
+
+typedef struct {
+    ue_key_type_t key_type;
+    char          *keyString;
+    uint8_t       binaryKey[16];
+    bool          keyOK;
+    uint32_t      setup_frame;
+} key_entry_t;
+
+/* List of key entries for an individual UE */
+typedef struct {
+    #define MAX_KEY_ENTRIES_PER_UE 32
+    unsigned    num_entries_set;
+    key_entry_t entries[MAX_KEY_ENTRIES_PER_UE];
+} ue_key_entries_t;
 
 
-void set_pdcp_lte_rrc_ciphering_key(guint16 ueid, const char *key)
+
+void set_pdcp_lte_rrc_ciphering_key(uint16_t ueid, const char *key, uint32_t frame_num)
 {
+    char *err = NULL;
+
     /* Get or create struct for this UE */
-    uat_ue_keys_record_t *key_record = (uat_ue_keys_record_t*)wmem_map_lookup(pdcp_security_key_hash,
-                                                                                  GUINT_TO_POINTER((guint)ueid));
-    if (key_record == NULL) {
+    ue_key_entries_t *key_entries = (ue_key_entries_t*)wmem_map_lookup(pdcp_security_key_hash,
+                                                                       GUINT_TO_POINTER((unsigned)ueid));
+    if (key_entries == NULL) {
         /* Create and add to table */
-        key_record = wmem_new0(wmem_file_scope(), uat_ue_keys_record_t);
-        key_record->ueid = ueid;
-        wmem_map_insert(pdcp_security_key_hash, GUINT_TO_POINTER((guint)ueid), key_record);
+        key_entries = wmem_new0(wmem_file_scope(), ue_key_entries_t);
+        wmem_map_insert(pdcp_security_key_hash, GUINT_TO_POINTER((unsigned)ueid), key_entries);
     }
 
-    /* Check and convert RRC key */
-    key_record->rrcCipherKeyString = g_strdup(key);
-    update_key_from_string(key_record->rrcCipherKeyString, key_record->rrcCipherBinaryKey, &key_record->rrcCipherKeyOK);}
-
-void set_pdcp_lte_rrc_integrity_key(guint16 ueid, const char *key)
-{
-    /* Get or create struct for this UE */
-    uat_ue_keys_record_t *key_record = (uat_ue_keys_record_t*)wmem_map_lookup(pdcp_security_key_hash,
-                                                                              GUINT_TO_POINTER((guint)ueid));
-    if (key_record == NULL) {
-        /* Create and add to table */
-        key_record = wmem_new0(wmem_file_scope(), uat_ue_keys_record_t);
-        key_record->ueid = ueid;
-        wmem_map_insert(pdcp_security_key_hash, GUINT_TO_POINTER((guint)ueid), key_record);
+    if (key_entries->num_entries_set == MAX_KEY_ENTRIES_PER_UE) {
+        /* No more room.. */
+        return;
     }
 
-    /* Check and convert RRC integrity key */
-    key_record->rrcIntegrityKeyString = g_strdup(key);
-    update_key_from_string(key_record->rrcIntegrityKeyString, key_record->rrcIntegrityBinaryKey, &key_record->rrcIntegrityKeyOK);
+    key_entry_t *new_key_entry = &key_entries->entries[key_entries->num_entries_set++];
+    new_key_entry->key_type = rrc_cipher;
+    new_key_entry->keyString = g_strdup(key);
+    new_key_entry->setup_frame = frame_num;
+    update_key_from_string(new_key_entry->keyString, new_key_entry->binaryKey, &new_key_entry->keyOK, &err);
+    if (err) {
+        report_failure("%s: (RRC Ciphering Key)", err);
+        g_free(err);
+    }
 }
 
-void set_pdcp_lte_up_ciphering_key(guint16 ueid, const char *key)
+void set_pdcp_lte_rrc_integrity_key(uint16_t ueid, const char *key, uint32_t frame_num)
 {
+    char *err = NULL;
+
     /* Get or create struct for this UE */
-    uat_ue_keys_record_t *key_record = (uat_ue_keys_record_t*)wmem_map_lookup(pdcp_security_key_hash,
-                                                                              GUINT_TO_POINTER((guint)ueid));
-    if (key_record == NULL) {
+    ue_key_entries_t *key_entries = (ue_key_entries_t*)wmem_map_lookup(pdcp_security_key_hash,
+                                                                       GUINT_TO_POINTER((unsigned)ueid));
+    if (key_entries == NULL) {
         /* Create and add to table */
-        key_record = wmem_new0(wmem_file_scope(), uat_ue_keys_record_t);
-        key_record->ueid = ueid;
-        wmem_map_insert(pdcp_security_key_hash, GUINT_TO_POINTER((guint)ueid), key_record);
+        key_entries = wmem_new0(wmem_file_scope(), ue_key_entries_t);
+        wmem_map_insert(pdcp_security_key_hash, GUINT_TO_POINTER((unsigned)ueid), key_entries);
     }
 
-    /* Check and convert UP key */
-    key_record->upCipherKeyString = g_strdup(key);
-    update_key_from_string(key_record->upCipherKeyString, key_record->upCipherBinaryKey, &key_record->upCipherKeyOK);
+    if (key_entries->num_entries_set == MAX_KEY_ENTRIES_PER_UE) {
+        /* No more room.. */
+        return;
+    }
+
+    key_entry_t *new_key_entry = &key_entries->entries[key_entries->num_entries_set++];
+    new_key_entry->key_type = rrc_integrity;
+    new_key_entry->keyString = g_strdup(key);
+    new_key_entry->setup_frame = frame_num;
+    update_key_from_string(new_key_entry->keyString, new_key_entry->binaryKey, &new_key_entry->keyOK, &err);
+    if (err) {
+        report_failure("%s: (RRC Ciphering Key)", err);
+        g_free(err);
+    }
+}
+
+void set_pdcp_lte_up_ciphering_key(uint16_t ueid, const char *key, uint32_t frame_num)
+{
+    char *err = NULL;
+
+    /* Get or create struct for this UE */
+    ue_key_entries_t *key_entries = (ue_key_entries_t*)wmem_map_lookup(pdcp_security_key_hash,
+                                                                       GUINT_TO_POINTER((unsigned)ueid));
+    if (key_entries == NULL) {
+        /* Create and add to table */
+        key_entries = wmem_new0(wmem_file_scope(), ue_key_entries_t);
+        wmem_map_insert(pdcp_security_key_hash, GUINT_TO_POINTER((unsigned)ueid), key_entries);
+    }
+
+    if (key_entries->num_entries_set == MAX_KEY_ENTRIES_PER_UE) {
+        /* No more room.. */
+        return;
+    }
+
+    key_entry_t *new_key_entry = &key_entries->entries[key_entries->num_entries_set++];
+    new_key_entry->key_type = up_cipher;
+    new_key_entry->keyString = g_strdup(key);
+    new_key_entry->setup_frame = frame_num;
+    update_key_from_string(new_key_entry->keyString, new_key_entry->binaryKey, &new_key_entry->keyOK, &err);
+    if (err) {
+        report_failure("%s: (RRC Ciphering Key)", err);
+        g_free(err);
+    }
 }
 
 
-/* Preference settings for deciphering and integrity checking.  Currently all default to off */
-static gboolean global_pdcp_decipher_signalling = TRUE;
-static gboolean global_pdcp_decipher_userplane = FALSE;  /* Can be slow, so default to FALSE */
-static gboolean global_pdcp_check_integrity = TRUE;
-static gboolean global_pdcp_ignore_sec = FALSE;  /* ignore Set Security Algo calls */
+/* Preference settings for deciphering and integrity checking. */
+static bool global_pdcp_decipher_signalling = true;
+static bool global_pdcp_decipher_userplane;  /* Can be slow, so default to false */
+static bool global_pdcp_check_integrity = true;
+static bool global_pdcp_ignore_sec;          /* Ignore Set Security Algo calls */
 
 /* Use these values where we know the keys but may have missed the algorithm,
    e.g. when handing over and RRCReconfigurationRequest goes to target cell only */
-static enum security_ciphering_algorithm_e global_default_ciphering_algorithm = eea0;
-static enum security_integrity_algorithm_e global_default_integrity_algorithm = eia0;
+static enum lte_security_ciphering_algorithm_e global_default_ciphering_algorithm = eea0;
+static enum lte_security_integrity_algorithm_e global_default_integrity_algorithm = eia0;
 
 
 static const value_string direction_vals[] =
@@ -412,11 +493,6 @@ static const value_string rohc_profile_vals[] = {
     { 0,   NULL }
 };
 
-static const true_false_string pdu_type_bit = {
-    "Data PDU",
-    "Control PDU"
-};
-
 static const value_string control_pdu_type_vals[] = {
     { 0,   "PDCP status report" },
     { 1,   "Interspersed ROHC feedback packet" },
@@ -426,18 +502,18 @@ static const value_string control_pdu_type_vals[] = {
 };
 
 static const value_string integrity_algorithm_vals[] = {
-    { 0,   "EIA0 (NULL)" },
-    { 1,   "EIA1 (SNOW3G)" },
-    { 2,   "EIA2 (AES)" },
-    { 3,   "EIA3 (ZUC)" },
+    { eia0,   "EIA0 (NULL)" },
+    { eia1,   "EIA1 (SNOW3G)" },
+    { eia2,   "EIA2 (AES)" },
+    { eia3,   "EIA3 (ZUC)" },
     { 0,   NULL }
 };
 
 static const value_string ciphering_algorithm_vals[] = {
-    { 0,   "EEA0 (NULL)" },
-    { 1,   "EEA1 (SNOW3G)" },
-    { 2,   "EEA2 (AES)" },
-    { 3,   "EEA3 (ZUC)" },
+    { eea0,   "EEA0 (NULL)" },
+    { eea1,   "EEA1 (SNOW3G)" },
+    { eea2,   "EEA2 (AES)" },
+    { eea3,   "EEA3 (ZUC)" },
     { 0,   NULL }
 };
 
@@ -465,16 +541,16 @@ static dissector_handle_t lte_rrc_dl_dcch_nb;
 #define SEQUENCE_ANALYSIS_PDCP_ONLY 2
 
 /* Preference variables */
-static gboolean global_pdcp_dissect_user_plane_as_ip = TRUE;
-static gboolean global_pdcp_dissect_signalling_plane_as_rrc = TRUE;
-static gint     global_pdcp_check_sequence_numbers = TRUE;
-static gboolean global_pdcp_dissect_rohc = FALSE;
+static bool global_pdcp_dissect_user_plane_as_ip = true;
+static bool global_pdcp_dissect_signalling_plane_as_rrc = true;
+static int  global_pdcp_check_sequence_numbers = SEQUENCE_ANALYSIS_RLC_ONLY;
+static bool global_pdcp_dissect_rohc;
 
 /* Which layer info to show in the info column */
 enum layer_to_show {
     ShowRLCLayer, ShowPDCPLayer, ShowTrafficLayer
 };
-static gint     global_pdcp_lte_layer_to_show = (gint)ShowRLCLayer;
+static int      global_pdcp_lte_layer_to_show = (int)ShowRLCLayer;
 
 
 
@@ -486,38 +562,38 @@ typedef struct
 {
     /* Using bit fields to fit into 32 bits, so avoiding the need to allocate
        heap memory for these structs */
-    guint           ueId : 16;
-    guint           plane : 2;
-    guint           channelId : 6;
-    guint           direction : 1;
-    guint           notUsed : 7;
+    unsigned        ueId : 16;
+    unsigned        plane : 2;
+    unsigned        channelId : 6;
+    unsigned        direction : 1;
+    unsigned        notUsed : 7;
 } pdcp_channel_hash_key;
 
 /* Channel state */
 typedef struct
 {
-    guint32  previousSequenceNumber;
-    guint32  previousFrameNum;
-    guint32  hfn;
+    uint32_t previousSequenceNumber;
+    uint32_t previousFrameNum;
+    uint32_t hfn;
 } pdcp_channel_status;
 
 /* The sequence analysis channel hash table.
-   Maps key -> status */
-static wmem_map_t *pdcp_sequence_analysis_channel_hash = NULL;
+   Maps pdcp_channel_hash_key -> *pdcp_channel_status */
+static wmem_map_t *pdcp_sequence_analysis_channel_hash;
 
 
 /* Hash table types & functions for frame reports */
 
 typedef struct {
-    guint32         frameNumber;
-    guint32         SN :       18;
-    guint32         plane :    2;
-    guint32         channelId: 5;
-    guint32         direction: 1;
-    guint32         notUsed :  6;
+    uint32_t        frameNumber;
+    uint32_t        SN :       18;
+    uint32_t        plane :    2;
+    uint32_t        channelId: 5;
+    uint32_t        direction: 1;
+    uint32_t        notUsed :  6;
 } pdcp_result_hash_key;
 
-static gint pdcp_result_hash_equal(gconstpointer v, gconstpointer v2)
+static int pdcp_result_hash_equal(const void *v, const void *v2)
 {
     const pdcp_result_hash_key* val1 = (const pdcp_result_hash_key *)v;
     const pdcp_result_hash_key* val2 = (const pdcp_result_hash_key *)v2;
@@ -527,7 +603,7 @@ static gint pdcp_result_hash_equal(gconstpointer v, gconstpointer v2)
 }
 
 /* Compute a hash value for a given key. */
-static guint pdcp_result_hash_func(gconstpointer v)
+static unsigned pdcp_result_hash_func(const void *v)
 {
     const pdcp_result_hash_key* val1 = (const pdcp_result_hash_key *)v;
 
@@ -539,19 +615,19 @@ static guint pdcp_result_hash_func(gconstpointer v)
 }
 
 /* pdcp_channel_hash_key fits into the pointer, so just copy the value into
-   a guint, cast to a pointer and return that as the key */
-static gpointer get_channel_hash_key(pdcp_channel_hash_key *key)
+   a unsigned, cast to a pointer and return that as the key */
+static void *get_channel_hash_key(pdcp_channel_hash_key *key)
 {
-    guint  asInt = 0;
-    /* TODO: assert that sizeof(pdcp_channel_hash_key) <= sizeof(guint) ? */
+    unsigned  asInt = 0;
+    /* TODO: assert that sizeof(pdcp_channel_hash_key) <= sizeof(unsigned) ? */
     memcpy(&asInt, key, sizeof(pdcp_channel_hash_key));
     return GUINT_TO_POINTER(asInt);
 }
 
 /* Convenience function to get a pointer for the hash_func to work with */
-static gpointer get_report_hash_key(guint32 SN, guint32 frameNumber,
+static void *get_report_hash_key(uint32_t SN, uint32_t frameNumber,
                                     pdcp_lte_info *p_pdcp_lte_info,
-                                    gboolean do_persist)
+                                    bool do_persist)
 {
     static pdcp_result_hash_key  key;
     pdcp_result_hash_key        *p_key;
@@ -568,7 +644,7 @@ static gpointer get_report_hash_key(guint32 SN, guint32 frameNumber,
     /* Fill in details, and return pointer */
     p_key->frameNumber = frameNumber;
     p_key->SN = SN;
-    p_key->plane = (guint8)p_pdcp_lte_info->plane;
+    p_key->plane = (uint8_t)p_pdcp_lte_info->plane;
     p_key->channelId = p_pdcp_lte_info->channelId;
     p_key->direction = p_pdcp_lte_info->direction;
     p_key->notUsed = 0;
@@ -584,47 +660,91 @@ typedef enum
 } sequence_state;
 typedef struct
 {
-    gboolean sequenceExpectedCorrect;
-    guint32  sequenceExpected;
-    guint32  previousFrameNum;
-    guint32  nextFrameNum;
+    bool sequenceExpectedCorrect;
+    uint32_t sequenceExpected;
+    uint32_t previousFrameNum;
+    uint32_t nextFrameNum;
 
-    guint32  firstSN;
-    guint32  lastSN;
-    guint32  hfn;
+    uint32_t firstSN;
+    uint32_t lastSN;
+    uint32_t hfn;
 
     sequence_state state;
 } pdcp_sequence_report_in_frame;
 
 /* The sequence analysis frame report hash table.
    Maps pdcp_result_hash_key* -> pdcp_sequence_report_in_frame* */
-static wmem_map_t *pdcp_lte_sequence_analysis_report_hash = NULL;
+static wmem_map_t *pdcp_lte_sequence_analysis_report_hash;
 
 /* Gather together security settings in order to be able to do deciphering */
 typedef struct pdu_security_settings_t
 {
-    enum security_ciphering_algorithm_e ciphering;
-    enum security_integrity_algorithm_e integrity;
-    guint8* cipherKey;
-    guint8* integrityKey;
-    gboolean cipherKeyValid;
-    gboolean integrityKeyValid;
-    guint32 count;
-    guint8  bearer;
-    guint8  direction;
+    enum lte_security_ciphering_algorithm_e ciphering;
+    enum lte_security_integrity_algorithm_e integrity;
+    uint8_t* cipherKey;
+    uint8_t* integrityKey;
+    bool cipherKeyValid;
+    bool integrityKeyValid;
+    uint32_t count;
+    uint8_t bearer;
+    uint8_t direction;
 } pdu_security_settings_t;
 
 
-static uat_ue_keys_record_t* look_up_keys_record(guint16 ueid)
+static uat_ue_keys_record_t* look_up_keys_record(uint16_t ueid, uint32_t frame_num,
+                                                 uint32_t *config_frame_rrc_cipher,
+                                                 uint32_t *config_frame_rrc_integrity,
+                                                 uint32_t *config_frame_up_cipher)
 {
     unsigned int record_id;
 
-    /* Try hash table first (among entries added by set_pdcp_lte_xxx_key() functions) */
-    uat_ue_keys_record_t* key_record = (uat_ue_keys_record_t*)wmem_map_lookup(pdcp_security_key_hash,
-                                                                              GUINT_TO_POINTER((guint)ueid));
+    /* Try hash table first (among entries added by set_pdcp_nr_xxx_key() functions) */
+    ue_key_entries_t* key_record = (ue_key_entries_t*)wmem_map_lookup(pdcp_security_key_hash,
+                                                                      GUINT_TO_POINTER((unsigned)ueid));
     if (key_record != NULL) {
-        return key_record;
+        /* Will build up and return usual type */
+        uat_ue_keys_record_t *keys = wmem_new0(wmem_file_scope(), uat_ue_keys_record_t);
+
+        /* Fill in details */
+        keys->ueid = ueid;
+        /* Walk entries backwards (want last entry before frame_num) */
+        for (int e=key_record->num_entries_set; e>0; e--) {
+            key_entry_t *entry = &key_record->entries[e-1];
+
+            if (frame_num > entry->setup_frame) {
+                /* This frame is after corresponding setup, so can adopt if don't have one */
+                switch (entry->key_type) {
+                    case rrc_cipher:
+                        if (!keys->rrcCipherKeyOK) {
+                            keys->rrcCipherKeyString = entry->keyString;
+                            memcpy(keys->rrcCipherBinaryKey, entry->binaryKey, 16);
+                            keys->rrcCipherKeyOK = entry->keyOK;
+                            *config_frame_rrc_cipher = entry->setup_frame;
+                        }
+                        break;
+                    case rrc_integrity:
+                        if (!keys->rrcIntegrityKeyOK) {
+                            keys->rrcIntegrityKeyString = entry->keyString;
+                            memcpy(keys->rrcIntegrityBinaryKey, entry->binaryKey, 16);
+                            keys->rrcIntegrityKeyOK = entry->keyOK;
+                            *config_frame_rrc_integrity = entry->setup_frame;
+                        }
+                        break;
+                    case up_cipher:
+                        if (!keys->upCipherKeyOK) {
+                            keys->upCipherKeyString = entry->keyString;
+                            memcpy(keys->upCipherBinaryKey, entry->binaryKey, 16);
+                            keys->upCipherKeyOK = entry->keyOK;
+                            *config_frame_up_cipher = entry->setup_frame;
+                        }
+                        break;
+                }
+            }
+        }
+        /* Return this struct (even if doesn't have all/any keys set..) */
+        return keys;
     }
+
 
     /* Else look up UAT entries. N.B. linear search... */
     for (record_id=0; record_id < num_ue_keys_uat; record_id++) {
@@ -640,7 +760,7 @@ static uat_ue_keys_record_t* look_up_keys_record(guint16 ueid)
 /* Add to the tree values associated with sequence analysis for this frame */
 static void addChannelSequenceInfo(pdcp_sequence_report_in_frame *p,
                                    pdcp_lte_info *p_pdcp_lte_info,
-                                   guint32   sequenceNumber,
+                                   uint32_t  sequenceNumber,
                                    packet_info *pinfo, proto_tree *tree, tvbuff_t *tvb,
                                    proto_tree *security_tree,
                                    pdu_security_settings_t *pdu_security)
@@ -689,7 +809,7 @@ static void addChannelSequenceInfo(pdcp_sequence_report_in_frame *p,
         case SN_OK:
             proto_item_set_hidden(ti_expected_sn);
             ti = proto_tree_add_boolean(seqnum_tree, hf_pdcp_lte_sequence_analysis_ok,
-                                        tvb, 0, 0, TRUE);
+                                        tvb, 0, 0, true);
             proto_item_set_generated(ti);
             proto_item_append_text(seqnum_ti, " - OK");
 
@@ -702,15 +822,17 @@ static void addChannelSequenceInfo(pdcp_sequence_report_in_frame *p,
             /* May also be able to add key inputs to security tree here */
             if ((pdu_security->ciphering != eea0) ||
                 (pdu_security->integrity != eia0)) {
-                guint32              hfn_multiplier;
-                guint32              count;
-                gchar                *cipher_key = NULL;
-                gchar                *integrity_key = NULL;
+
+                uint32_t             hfn_multiplier;
+                uint32_t             count;
+                char                 *cipher_key = NULL;
+                char                 *integrity_key = NULL;
 
                 /* BEARER */
                 ti = proto_tree_add_uint(security_tree, hf_pdcp_lte_security_bearer,
                                          tvb, 0, 0, p_pdcp_lte_info->channelId-1);
                 proto_item_set_generated(ti);
+
                 pdu_security->bearer = p_pdcp_lte_info->channelId-1;
 
                 /* DIRECTION */
@@ -746,20 +868,24 @@ static void addChannelSequenceInfo(pdcp_sequence_report_in_frame *p,
                 pdu_security->count = count;
 
                 /* KEY.  Look this UE up among UEs that have keys configured */
-                keys_record = look_up_keys_record(p_pdcp_lte_info->ueid);
+                uint32_t config_frame_rrc_cipher=0, config_frame_rrc_integrity=0,
+                        config_frame_up_cipher=0;
+                keys_record = look_up_keys_record(p_pdcp_lte_info->ueid, pinfo->num,
+                                                  &config_frame_rrc_cipher, &config_frame_rrc_integrity,
+                                                  &config_frame_up_cipher);
                 if (keys_record != NULL) {
                     if (p_pdcp_lte_info->plane == SIGNALING_PLANE) {
                         /* Get RRC ciphering key */
                         if (keys_record->rrcCipherKeyOK) {
                             cipher_key = keys_record->rrcCipherKeyString;
                             pdu_security->cipherKey = &(keys_record->rrcCipherBinaryKey[0]);
-                            pdu_security->cipherKeyValid = TRUE;
+                            pdu_security->cipherKeyValid = true;
                         }
                         /* Get RRC integrity key */
                         if (keys_record->rrcIntegrityKeyOK) {
                             integrity_key = keys_record->rrcIntegrityKeyString;
                             pdu_security->integrityKey = &(keys_record->rrcIntegrityBinaryKey[0]);
-                            pdu_security->integrityKeyValid = TRUE;
+                            pdu_security->integrityKeyValid = true;
                         }
                     }
                     else {
@@ -767,7 +893,7 @@ static void addChannelSequenceInfo(pdcp_sequence_report_in_frame *p,
                         if (keys_record->upCipherKeyOK) {
                             cipher_key = keys_record->upCipherKeyString;
                             pdu_security->cipherKey = &(keys_record->upCipherBinaryKey[0]);
-                            pdu_security->cipherKeyValid = TRUE;
+                            pdu_security->cipherKeyValid = true;
                         }
                     }
 
@@ -790,10 +916,10 @@ static void addChannelSequenceInfo(pdcp_sequence_report_in_frame *p,
 
         case SN_Missing:
             ti = proto_tree_add_boolean(seqnum_tree, hf_pdcp_lte_sequence_analysis_ok,
-                                        tvb, 0, 0, FALSE);
+                                        tvb, 0, 0, false);
             proto_item_set_generated(ti);
             ti = proto_tree_add_boolean(seqnum_tree, hf_pdcp_lte_sequence_analysis_skipped,
-                                        tvb, 0, 0, TRUE);
+                                        tvb, 0, 0, true);
             proto_item_set_generated(ti);
             if (p->lastSN != p->firstSN) {
                 expert_add_info_format(pinfo, ti, &ei_pdcp_lte_sequence_analysis_sn_missing,
@@ -821,10 +947,10 @@ static void addChannelSequenceInfo(pdcp_sequence_report_in_frame *p,
 
         case SN_Repeated:
             ti = proto_tree_add_boolean(seqnum_tree, hf_pdcp_lte_sequence_analysis_ok,
-                                        tvb, 0, 0, FALSE);
+                                        tvb, 0, 0, false);
             proto_item_set_generated(ti);
             ti = proto_tree_add_boolean(seqnum_tree, hf_pdcp_lte_sequence_analysis_repeated,
-                                        tvb, 0, 0, TRUE);
+                                        tvb, 0, 0, true);
             proto_item_set_generated(ti);
             expert_add_info_format(pinfo, ti, &ei_pdcp_lte_sequence_analysis_sn_repeated,
                                    "PDCP SN (%u) repeated for %s for UE %u (%s-%u)",
@@ -854,7 +980,7 @@ static void addChannelSequenceInfo(pdcp_sequence_report_in_frame *p,
 /* Update the channel status and set report for this frame */
 static void checkChannelSequenceInfo(packet_info *pinfo, tvbuff_t *tvb,
                                      pdcp_lte_info *p_pdcp_lte_info,
-                                     guint32 sequenceNumber,
+                                     uint32_t sequenceNumber,
                                      proto_tree *tree,
                                      proto_tree *security_tree,
                                      pdu_security_settings_t *pdu_security)
@@ -862,17 +988,17 @@ static void checkChannelSequenceInfo(packet_info *pinfo, tvbuff_t *tvb,
     pdcp_channel_hash_key          channel_key;
     pdcp_channel_status           *p_channel_status;
     pdcp_sequence_report_in_frame *p_report_in_frame      = NULL;
-    gboolean                       createdChannel         = FALSE;
-    guint32                        expectedSequenceNumber = 0;
-    guint32                        snLimit                = 0;
+    bool                           createdChannel         = false;
+    uint32_t                       expectedSequenceNumber = 0;
+    uint32_t                       snLimit                = 0;
 
     /* If find stat_report_in_frame already, use that and get out */
-    if (pinfo->fd->visited) {
+    if (PINFO_FD_VISITED(pinfo)) {
         p_report_in_frame =
             (pdcp_sequence_report_in_frame*)wmem_map_lookup(pdcp_lte_sequence_analysis_report_hash,
                                                             get_report_hash_key(sequenceNumber,
                                                                                 pinfo->num,
-                                                                                p_pdcp_lte_info, FALSE));
+                                                                                p_pdcp_lte_info, false));
         if (p_report_in_frame != NULL) {
             addChannelSequenceInfo(p_report_in_frame, p_pdcp_lte_info,
                                    sequenceNumber,
@@ -900,7 +1026,7 @@ static void checkChannelSequenceInfo(packet_info *pinfo, tvbuff_t *tvb,
 
     /* Create table entry if necessary */
     if (p_channel_status == NULL) {
-        createdChannel = TRUE;
+        createdChannel = true;
 
         /* Allocate a new value and duplicate key contents */
         p_channel_status = wmem_new0(wmem_file_scope(), pdcp_channel_status);
@@ -996,7 +1122,7 @@ static void checkChannelSequenceInfo(packet_info *pinfo, tvbuff_t *tvb,
                                                                                 get_report_hash_key((sequenceNumber+262144) % 262144,
                                                                                                     p_report_in_frame->previousFrameNum,
                                                                                                     p_pdcp_lte_info,
-                                                                                                    FALSE));
+                                                                                                    false));
             /* It really shouldn't be NULL... */
             if (p_previous_report != NULL) {
                 /* Point it forward to this one */
@@ -1008,7 +1134,7 @@ static void checkChannelSequenceInfo(packet_info *pinfo, tvbuff_t *tvb,
     /* Associate with this frame number */
     wmem_map_insert(pdcp_lte_sequence_analysis_report_hash,
                     get_report_hash_key(sequenceNumber, pinfo->num,
-                                        p_pdcp_lte_info, TRUE),
+                                        p_pdcp_lte_info, true),
                     p_report_in_frame);
 
     /* Add state report for this frame into tree */
@@ -1020,25 +1146,17 @@ static void checkChannelSequenceInfo(packet_info *pinfo, tvbuff_t *tvb,
 
 /* Hash table for security state for a UE
    Maps UEId -> pdcp_security_info_t*  */
-static gint pdcp_lte_ueid_hash_equal(gconstpointer v, gconstpointer v2)
-{
-    return (v == v2);
-}
-static guint pdcp_lte_ueid_hash_func(gconstpointer v)
-{
-    return GPOINTER_TO_UINT(v);
-}
-static wmem_map_t *pdcp_security_hash = NULL;
+static wmem_map_t *pdcp_security_hash;
 
 /* Result is (ueid, framenum) -> pdcp_security_info_t*  */
 typedef struct  ueid_frame_t {
-    guint32 framenum;
-    guint16 ueid;
+    uint32_t framenum;
+    uint16_t ueid;
 } ueid_frame_t;
 
 /* Convenience function to get a pointer for the hash_func to work with */
-static gpointer get_ueid_frame_hash_key(guint16 ueid, guint32 frameNumber,
-                                        gboolean do_persist)
+static void *get_ueid_frame_hash_key(uint16_t ueid, uint32_t frameNumber,
+                                        bool do_persist)
 {
     static ueid_frame_t  key;
     ueid_frame_t        *p_key;
@@ -1060,19 +1178,19 @@ static gpointer get_ueid_frame_hash_key(guint16 ueid, guint32 frameNumber,
     return p_key;
 }
 
-static gint pdcp_lte_ueid_frame_hash_equal(gconstpointer v, gconstpointer v2)
+static int pdcp_lte_ueid_frame_hash_equal(const void *v, const void *v2)
 {
     const ueid_frame_t *ueid_frame_1 = (const ueid_frame_t *)v;
     const ueid_frame_t *ueid_frame_2 = (const ueid_frame_t *)v2;
     return ((ueid_frame_1->framenum == ueid_frame_2->framenum) &&
             (ueid_frame_1->ueid == ueid_frame_2->ueid));
 }
-static guint pdcp_lte_ueid_frame_hash_func(gconstpointer v)
+static unsigned pdcp_lte_ueid_frame_hash_func(const void *v)
 {
     const ueid_frame_t *ueid_frame = (const ueid_frame_t *)v;
     return ueid_frame->framenum + 100*ueid_frame->ueid;
 }
-static wmem_map_t *pdcp_security_result_hash = NULL;
+static wmem_map_t *pdcp_security_result_hash;
 
 
 
@@ -1080,6 +1198,8 @@ static wmem_map_t *pdcp_security_result_hash = NULL;
 /* Write the given formatted text to:
    - the info column
    - the top-level RLC PDU item */
+static void write_pdu_label_and_info(proto_item *pdu_ti,
+                                     packet_info *pinfo, const char *format, ...) G_GNUC_PRINTF(3, 4);
 static void write_pdu_label_and_info(proto_item *pdu_ti,
                                      packet_info *pinfo, const char *format, ...)
 {
@@ -1089,7 +1209,7 @@ static void write_pdu_label_and_info(proto_item *pdu_ti,
     va_list ap;
 
     va_start(ap, format);
-    g_vsnprintf(info_buffer, MAX_INFO_BUFFER, format, ap);
+    vsnprintf(info_buffer, MAX_INFO_BUFFER, format, ap);
     va_end(ap);
 
     /* Add to indicated places */
@@ -1112,7 +1232,7 @@ static void show_pdcp_config(packet_info *pinfo, tvbuff_t *tvb, proto_tree *tree
     proto_tree *configuration_tree;
     proto_item *configuration_ti = proto_tree_add_item(tree,
                                                        hf_pdcp_lte_configuration,
-                                                       tvb, 0, 0, ENC_ASCII|ENC_NA);
+                                                       tvb, 0, 0, ENC_ASCII);
     configuration_tree = proto_item_add_subtree(configuration_ti, ett_pdcp_configuration);
 
     /* Direction */
@@ -1296,11 +1416,11 @@ static dissector_handle_t lookup_rrc_dissector_handle(struct pdcp_lte_info  *p_p
 }
 
 
-/* Forwad declarations */
+/* Forward declarations */
 static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data);
 
 static void report_heur_error(proto_tree *tree, packet_info *pinfo, expert_field *eiindex,
-                              tvbuff_t *tvb, gint start, gint length)
+                              tvbuff_t *tvb, int start, int length)
 {
     proto_item *ti;
     proto_tree *subtree;
@@ -1313,29 +1433,29 @@ static void report_heur_error(proto_tree *tree, packet_info *pinfo, expert_field
 }
 
 /* Heuristic dissector looks for supported framing protocol (see wiki page)  */
-static gboolean dissect_pdcp_lte_heur(tvbuff_t *tvb, packet_info *pinfo,
+static bool dissect_pdcp_lte_heur(tvbuff_t *tvb, packet_info *pinfo,
                                      proto_tree *tree, void *data _U_)
 {
-    gint                  offset                 = 0;
+    int                   offset                 = 0;
     struct pdcp_lte_info *p_pdcp_lte_info;
     tvbuff_t             *pdcp_tvb;
-    guint8                tag                    = 0;
-    gboolean              seqnumLengthTagPresent = FALSE;
+    uint8_t               tag                    = 0;
+    bool                  seqnumLengthTagPresent = false;
 
     /* Needs to be at least as long as:
        - the signature string
        - fixed header bytes
        - tag for data
        - at least one byte of PDCP PDU payload */
-    if (tvb_captured_length_remaining(tvb, offset) < (gint)(strlen(PDCP_LTE_START_STRING)+3+2)) {
-        return FALSE;
+    if (tvb_captured_length_remaining(tvb, offset) < (int)(strlen(PDCP_LTE_START_STRING)+3+2)) {
+        return false;
     }
 
     /* OK, compare with signature string */
     if (tvb_strneql(tvb, offset, PDCP_LTE_START_STRING, strlen(PDCP_LTE_START_STRING)) != 0) {
-        return FALSE;
+        return false;
     }
-    offset += (gint)strlen(PDCP_LTE_START_STRING);
+    offset += (int)strlen(PDCP_LTE_START_STRING);
 
 
     /* If redissecting, use previous info struct (if available) */
@@ -1345,59 +1465,59 @@ static gboolean dissect_pdcp_lte_heur(tvbuff_t *tvb, packet_info *pinfo,
         p_pdcp_lte_info = wmem_new0(wmem_file_scope(), pdcp_lte_info);
 
         /* Read fixed fields */
-        p_pdcp_lte_info->no_header_pdu = (gboolean)tvb_get_guint8(tvb, offset++);
-        p_pdcp_lte_info->plane = (enum pdcp_plane)tvb_get_guint8(tvb, offset++);
+        p_pdcp_lte_info->no_header_pdu = (bool)tvb_get_uint8(tvb, offset++);
+        p_pdcp_lte_info->plane = (enum pdcp_plane)tvb_get_uint8(tvb, offset++);
         if (p_pdcp_lte_info->plane == SIGNALING_PLANE) {
             p_pdcp_lte_info->seqnum_length = PDCP_SN_LENGTH_5_BITS;
         }
-        p_pdcp_lte_info->rohc.rohc_compression = (gboolean)tvb_get_guint8(tvb, offset++);
+        p_pdcp_lte_info->rohc.rohc_compression = (bool)tvb_get_uint8(tvb, offset++);
 
         /* Read optional fields */
         while (tag != PDCP_LTE_PAYLOAD_TAG) {
             /* Process next tag */
-            tag = tvb_get_guint8(tvb, offset++);
+            tag = tvb_get_uint8(tvb, offset++);
             switch (tag) {
                 case PDCP_LTE_SEQNUM_LENGTH_TAG:
-                    p_pdcp_lte_info->seqnum_length = tvb_get_guint8(tvb, offset);
+                    p_pdcp_lte_info->seqnum_length = tvb_get_uint8(tvb, offset);
                     offset++;
-                    seqnumLengthTagPresent = TRUE;
+                    seqnumLengthTagPresent = true;
                     break;
                 case PDCP_LTE_DIRECTION_TAG:
-                    p_pdcp_lte_info->direction = tvb_get_guint8(tvb, offset);
+                    p_pdcp_lte_info->direction = tvb_get_uint8(tvb, offset);
                     offset++;
                     break;
                 case PDCP_LTE_LOG_CHAN_TYPE_TAG:
-                    p_pdcp_lte_info->channelType = (LogicalChannelType)tvb_get_guint8(tvb, offset);
+                    p_pdcp_lte_info->channelType = (LogicalChannelType)tvb_get_uint8(tvb, offset);
                     offset++;
                     break;
                 case PDCP_LTE_BCCH_TRANSPORT_TYPE_TAG:
-                    p_pdcp_lte_info->BCCHTransport = (BCCHTransportType)tvb_get_guint8(tvb, offset);
+                    p_pdcp_lte_info->BCCHTransport = (BCCHTransportType)tvb_get_uint8(tvb, offset);
                     offset++;
                     break;
                 case PDCP_LTE_ROHC_IP_VERSION_TAG:
                     /* RoHC IP version field is now 1 byte only; let's skip most significant byte
                        to keep backward compatibility with existing UDP framing protocol */
-                    p_pdcp_lte_info->rohc.rohc_ip_version = tvb_get_guint8(tvb, offset+1);
+                    p_pdcp_lte_info->rohc.rohc_ip_version = tvb_get_uint8(tvb, offset+1);
                     offset += 2;
                     break;
                 case PDCP_LTE_ROHC_CID_INC_INFO_TAG:
-                    p_pdcp_lte_info->rohc.cid_inclusion_info = tvb_get_guint8(tvb, offset);
+                    p_pdcp_lte_info->rohc.cid_inclusion_info = tvb_get_uint8(tvb, offset);
                     offset++;
                     break;
                 case PDCP_LTE_ROHC_LARGE_CID_PRES_TAG:
-                    p_pdcp_lte_info->rohc.large_cid_present = tvb_get_guint8(tvb, offset);
+                    p_pdcp_lte_info->rohc.large_cid_present = tvb_get_uint8(tvb, offset);
                     offset++;
                     break;
                 case PDCP_LTE_ROHC_MODE_TAG:
-                    p_pdcp_lte_info->rohc.mode = (enum rohc_mode)tvb_get_guint8(tvb, offset);
+                    p_pdcp_lte_info->rohc.mode = (enum rohc_mode)tvb_get_uint8(tvb, offset);
                     offset++;
                     break;
                 case PDCP_LTE_ROHC_RND_TAG:
-                    p_pdcp_lte_info->rohc.rnd = tvb_get_guint8(tvb, offset);
+                    p_pdcp_lte_info->rohc.rnd = tvb_get_uint8(tvb, offset);
                     offset++;
                     break;
                 case PDCP_LTE_ROHC_UDP_CHECKSUM_PRES_TAG:
-                    p_pdcp_lte_info->rohc.udp_checksum_present = tvb_get_guint8(tvb, offset);
+                    p_pdcp_lte_info->rohc.udp_checksum_present = tvb_get_uint8(tvb, offset);
                     offset++;
                     break;
                 case PDCP_LTE_ROHC_PROFILE_TAG:
@@ -1422,15 +1542,15 @@ static gboolean dissect_pdcp_lte_heur(tvbuff_t *tvb, packet_info *pinfo,
                     /* It must be a recognised tag */
                     report_heur_error(tree, pinfo, &ei_pdcp_lte_unknown_udp_framing_tag, tvb, offset-1, 1);
                     wmem_free(wmem_file_scope(), p_pdcp_lte_info);
-                    return TRUE;
+                    return true;
             }
         }
 
-        if ((p_pdcp_lte_info->plane == USER_PLANE) && (seqnumLengthTagPresent == FALSE)) {
+        if ((p_pdcp_lte_info->plane == USER_PLANE) && (seqnumLengthTagPresent == false)) {
             /* Conditional field is not present */
             report_heur_error(tree, pinfo, &ei_pdcp_lte_missing_udp_framing_tag, tvb, 0, offset);
             wmem_free(wmem_file_scope(), p_pdcp_lte_info);
-            return TRUE;
+            return true;
         }
 
         /* Store info in packet */
@@ -1447,15 +1567,15 @@ static gboolean dissect_pdcp_lte_heur(tvbuff_t *tvb, packet_info *pinfo,
     /* Create tvb that starts at actual PDCP PDU */
     pdcp_tvb = tvb_new_subset_remaining(tvb, offset);
     dissect_pdcp_lte(pdcp_tvb, pinfo, tree, data);
-    return TRUE;
+    return true;
 }
 
 /* Called from control protocol to configure security algorithms for the given UE */
-void set_pdcp_lte_security_algorithms(guint16 ueid, pdcp_security_info_t *security_info)
+void set_pdcp_lte_security_algorithms(uint16_t ueid, pdcp_lte_security_info_t *security_info)
 {
     /* Use for this frame so can check integrity on SecurityCommandRequest frame */
     /* N.B. won't work for internal, non-RRC signalling methods... */
-    pdcp_security_info_t *p_frame_security;
+    pdcp_lte_security_info_t *p_frame_security;
 
     /* Disable this entire sub-routine with the Preference */
     /* Used when the capture is already deciphered */
@@ -1464,16 +1584,16 @@ void set_pdcp_lte_security_algorithms(guint16 ueid, pdcp_security_info_t *securi
     }
 
     /* Create or update current settings, by UEID */
-    pdcp_security_info_t* ue_security =
-        (pdcp_security_info_t*)wmem_map_lookup(pdcp_security_hash,
-                                               GUINT_TO_POINTER((guint)ueid));
+    pdcp_lte_security_info_t* ue_security =
+        (pdcp_lte_security_info_t*)wmem_map_lookup(pdcp_security_hash,
+                                                   GUINT_TO_POINTER((unsigned)ueid));
     if (ue_security == NULL) {
         /* Copy whole security struct */
-        ue_security = wmem_new(wmem_file_scope(), pdcp_security_info_t);
+        ue_security = wmem_new(wmem_file_scope(), pdcp_lte_security_info_t);
         *ue_security = *security_info;
 
         /* And add into security table */
-        wmem_map_insert(pdcp_security_hash, GUINT_TO_POINTER((guint)ueid), ue_security);
+        wmem_map_insert(pdcp_security_hash, GUINT_TO_POINTER((unsigned)ueid), ue_security);
     }
     else {
         /* Just update existing entry already in table */
@@ -1484,25 +1604,25 @@ void set_pdcp_lte_security_algorithms(guint16 ueid, pdcp_security_info_t *securi
         ue_security->configuration_frame = security_info->configuration_frame;
         ue_security->integrity = security_info->integrity;
         ue_security->ciphering = security_info->ciphering;
-        ue_security->seen_next_ul_pdu = FALSE;
+        ue_security->seen_next_ul_pdu = false;
     }
 
     /* Also add an entry for this PDU already to use these settings, as otherwise it won't be present
        when we query it on the first pass. */
-    p_frame_security = wmem_new(wmem_file_scope(), pdcp_security_info_t);
+    p_frame_security = wmem_new(wmem_file_scope(), pdcp_lte_security_info_t);
     *p_frame_security = *ue_security;
     wmem_map_insert(pdcp_security_result_hash,
-                    get_ueid_frame_hash_key(ueid, ue_security->configuration_frame, TRUE),
+                    get_ueid_frame_hash_key(ueid, ue_security->configuration_frame, true),
                     p_frame_security);
 }
 
 /* UE failed to process SecurityModeCommand so go back to previous security settings */
-void set_pdcp_lte_security_algorithms_failed(guint16 ueid)
+void set_pdcp_lte_security_algorithms_failed(uint16_t ueid)
 {
     /* Look up current state by UEID */
-    pdcp_security_info_t* ue_security =
-        (pdcp_security_info_t*)wmem_map_lookup(pdcp_security_hash,
-                                               GUINT_TO_POINTER((guint)ueid));
+    pdcp_lte_security_info_t* ue_security =
+        (pdcp_lte_security_info_t*)wmem_map_lookup(pdcp_security_hash,
+                                                   GUINT_TO_POINTER((unsigned)ueid));
     if (ue_security != NULL) {
         /* TODO: could remove from table if previous_configuration_frame is 0 */
         /* Go back to previous state */
@@ -1512,14 +1632,67 @@ void set_pdcp_lte_security_algorithms_failed(guint16 ueid)
     }
 }
 
+/* Reset UE's bearers */
+void pdcp_lte_reset_ue_bearers(packet_info *pinfo, uint16_t ueid, bool including_drb_am)
+{
+    if (PINFO_FD_VISITED(pinfo)) {
+        return;
+    }
+
+    pdcp_channel_hash_key channel_key;
+    pdcp_channel_status  *p_channel_status;
+
+    channel_key.notUsed = 0;
+    channel_key.ueId = ueid;
+    channel_key.plane = SIGNALING_PLANE;
+
+    /* SRBs (1-2, both directions) */
+    for (uint32_t channelId=1; channelId <= 2; ++channelId) {
+        for (uint32_t direction=0; direction <=1; ++direction) {
+            /* Update key */
+            channel_key.channelId = channelId;
+            channel_key.direction = direction;
+
+            p_channel_status = (pdcp_channel_status*)wmem_map_lookup(pdcp_sequence_analysis_channel_hash,
+                                                                     get_channel_hash_key(&channel_key));
+            if (p_channel_status) {
+                p_channel_status->hfn = 0;
+                p_channel_status->previousFrameNum = 0;
+                p_channel_status->previousSequenceNumber = -1;
+            }
+        }
+    }
+
+    /* DRBs (1-32, both directions) */
+    channel_key.plane = USER_PLANE;
+    for (uint32_t channelId=1; channelId <= 32; ++channelId) {
+        for (uint32_t direction=0; direction <=1; ++direction) {
+            /* Update key */
+            channel_key.channelId = channelId;
+            channel_key.direction = direction;
+
+            p_channel_status = (pdcp_channel_status*)wmem_map_lookup(pdcp_sequence_analysis_channel_hash,
+                                                                     get_channel_hash_key(&channel_key));
+            if (p_channel_status) {
+                if (including_drb_am || get_mac_lte_channel_mode(ueid, channelId) == RLC_UM_MODE) {
+                    p_channel_status->hfn = 0;
+                    p_channel_status->previousFrameNum = 0;
+                    p_channel_status->previousSequenceNumber = -1;
+                }
+            }
+        }
+    }
+}
+
+
 /* Decipher payload if algorithm is supported and plausible inputs are available */
 static tvbuff_t *decipher_payload(tvbuff_t *tvb, packet_info *pinfo, int *offset,
                                   pdu_security_settings_t *pdu_security_settings,
-                                  struct pdcp_lte_info *p_pdcp_info, gboolean will_be_deciphered,
-                                  gboolean *deciphered)
+                                  struct pdcp_lte_info *p_pdcp_info, bool will_be_deciphered,
+                                  bool *deciphered)
 {
-    guint8* decrypted_data = NULL;
-    gint payload_length = 0;
+    uint8_t* decrypted_data = NULL;
+    int payload_length = 0;
     tvbuff_t *decrypted_tvb;
 
     /* Nothing to do if NULL ciphering */
@@ -1538,8 +1711,12 @@ static tvbuff_t *decipher_payload(tvbuff_t *tvb, packet_info *pinfo, int *offset
         return tvb;
 #endif
     }
-    else
-    if (pdu_security_settings->ciphering != eea2) {
+    else if (pdu_security_settings->ciphering == eea3) {
+#ifndef HAVE_ZUC
+        return tvb;
+#endif
+    }
+    else if (pdu_security_settings->ciphering != eea2) {
         /* An algorithm we don't support at all! */
         return tvb;
     }
@@ -1550,8 +1727,8 @@ static tvbuff_t *decipher_payload(tvbuff_t *tvb, packet_info *pinfo, int *offset
         return tvb;
     }
 
-    /* Don't decipher control messages */
-    if ((p_pdcp_info->plane == USER_PLANE) && ((tvb_get_guint8(tvb, 0) & 0x80) == 0x00)) {
+    /* Don't decipher user-plane control messages */
+    if ((p_pdcp_info->plane == USER_PLANE) && ((tvb_get_uint8(tvb, 0) & 0x80) == 0x00)) {
         return tvb;
     }
 
@@ -1570,6 +1747,8 @@ static tvbuff_t *decipher_payload(tvbuff_t *tvb, packet_info *pinfo, int *offset
         unsigned char ctr_block[16];
         gcry_cipher_hd_t cypher_hd;
         int gcrypt_err;
+
+        /* TS 33.401 B.1.3 */
 
         /* Set CTR */
         memset(ctr_block, 0, 16);
@@ -1602,7 +1781,7 @@ static tvbuff_t *decipher_payload(tvbuff_t *tvb, packet_info *pinfo, int *offset
 
         /* Extract the encrypted data into a buffer */
         payload_length = tvb_captured_length_remaining(tvb, *offset);
-        decrypted_data = (guint8 *)tvb_memdup(pinfo->pool, tvb, *offset, payload_length);
+        decrypted_data = (uint8_t *)tvb_memdup(pinfo->pool, tvb, *offset, payload_length);
 
         /* Decrypt the actual data */
         gcrypt_err = gcry_cipher_decrypt(cypher_hd,
@@ -1622,7 +1801,7 @@ static tvbuff_t *decipher_payload(tvbuff_t *tvb, packet_info *pinfo, int *offset
     if (pdu_security_settings->ciphering == eea1) {
         /* Extract the encrypted data into a buffer */
         payload_length = tvb_captured_length_remaining(tvb, *offset);
-        decrypted_data = (guint8 *)tvb_memdup(pinfo->pool, tvb, *offset, payload_length);
+        decrypted_data = (uint8_t *)tvb_memdup(pinfo->pool, tvb, *offset, payload_length);
 
         /* Do the algorithm */
         snow3g_f8(pdu_security_settings->cipherKey,
@@ -1633,26 +1812,43 @@ static tvbuff_t *decipher_payload(tvbuff_t *tvb, packet_info *pinfo, int *offset
     }
 #endif
 
+#ifdef HAVE_ZUC
+    /* ZUC */
+    if (pdu_security_settings->ciphering == eea3) {
+        /* Extract the encrypted data into a buffer */
+        payload_length = tvb_captured_length_remaining(tvb, *offset);
+        decrypted_data = (uint8_t *)tvb_memdup(pinfo->pool, tvb, *offset, payload_length);
+
+        /* Do the algorithm.  Assuming implementation works in-place */
+        zuc_f8(pdu_security_settings->cipherKey,
+               pdu_security_settings->count,
+               pdu_security_settings->bearer,
+               pdu_security_settings->direction,
+               payload_length*8,                   /* Length is in bits */
+               (uint32_t*)decrypted_data, (uint32_t*)decrypted_data);
+    }
+#endif
+
     /* Create tvb for resulting deciphered sdu */
     decrypted_tvb = tvb_new_child_real_data(tvb, decrypted_data, payload_length, payload_length);
     add_new_data_source(pinfo, decrypted_tvb, "Deciphered Payload");
 
     /* Return deciphered data, i.e. beginning of new tvb */
     *offset = 0;
-    *deciphered = TRUE;
+    *deciphered = true;
     return decrypted_tvb;
 }
 
 
 /* Try to calculate digest to compare with that found in frame. */
-static guint32 calculate_digest(pdu_security_settings_t *pdu_security_settings, guint8 header _U_,
-                                tvbuff_t *tvb _U_, gint offset _U_, gboolean *calculated)
+static uint32_t calculate_digest(pdu_security_settings_t *pdu_security_settings, uint8_t header,
+                                tvbuff_t *tvb, packet_info *pinfo, int offset, bool *calculated)
 {
-    *calculated = FALSE;
+    *calculated = false;
 
     if (pdu_security_settings->integrity == eia0) {
         /* Should be zero in this case */
-        *calculated = TRUE;
+        *calculated = true;
         return 0;
     }
 
@@ -1666,14 +1862,30 @@ static guint32 calculate_digest(pdu_security_settings_t *pdu_security_settings, 
         return 0;
     }
 
+    /* XXX - We could calculate the digest if the *reported* length is long
+    * enough for a digest, but the *captured* length is only long enough
+    * for everything except the digest. We would then need to add the
+    * digest with PROTO_CHECKSUM_GENERATED later; as it is, we'll just
+    * throw an exception there later so it's not worth doing yet. */
+    unsigned message_length = tvb_captured_length_remaining(tvb, offset);
+    /* Can't calculate if there's not room for a digest */
+    if (message_length < 4) {
+        return 0;
+    }
+    /* Remove the digest from the length */
+    message_length -= 4;
+
     switch (pdu_security_settings->integrity) {
 
 #ifdef HAVE_SNOW3G
         case eia1:
             {
-                guint8  *mac;
-                gint message_length = tvb_captured_length_remaining(tvb, offset) - 4;
-                guint8 *message_data = (guint8 *)wmem_alloc0(wmem_packet_scope(), message_length+5);
+                /* SNOW3G */
+                uint8_t *mac;
+                uint8_t *message_data = (uint8_t *)wmem_alloc0(pinfo->pool, message_length+5);
+
+                /* TS 33.401 B.2.2 */
+
                 /* Data is header byte */
                 message_data[0] = header;
                 /* Followed by the decrypted message (but not the digest bytes) */
@@ -1687,19 +1899,18 @@ static guint32 calculate_digest(pdu_security_settings_t *pdu_security_settings, 
                                      message_data,
                                      (message_length+1)*8);
 
-                *calculated = TRUE;
+                *calculated = true;
                 return ((mac[0] << 24) | (mac[1] << 16) | (mac[2] << 8) | mac[3]);
             }
 #endif
 
-#if GCRYPT_VERSION_NUMBER >= 0x010600 /* 1.6.0 */
         case eia2:
             {
+                /* AES */
                 gcry_mac_hd_t mac_hd;
                 int gcrypt_err;
-                gint message_length;
-                guint8 *message_data;
-                guint8  mac[4];
+                uint8_t *message_data;
+                uint8_t mac[4];
                 size_t read_digest_length = 4;
 
                 /* Open gcrypt handle */
@@ -1715,9 +1926,10 @@ static guint32 calculate_digest(pdu_security_settings_t *pdu_security_settings, 
                     return 0;
                 }
 
+                /* TS 33.401 B.2.3 */
+
                 /* Extract the encrypted data into a buffer */
-                message_length = tvb_captured_length_remaining(tvb, offset) - 4;
-                message_data = (guint8 *)wmem_alloc0(wmem_packet_scope(), message_length+9);
+                message_data = (uint8_t *)wmem_alloc0(pinfo->pool, message_length+9);
                 message_data[0] = (pdu_security_settings->count & 0xff000000) >> 24;
                 message_data[1] = (pdu_security_settings->count & 0x00ff0000) >> 16;
                 message_data[2] = (pdu_security_settings->count & 0x0000ff00) >> 8;
@@ -1746,19 +1958,40 @@ static guint32 calculate_digest(pdu_security_settings_t *pdu_security_settings, 
                 /* Now close the mac handle */
                 gcry_mac_close(mac_hd);
 
-                *calculated = TRUE;
+                *calculated = true;
                 return ((mac[0] << 24) | (mac[1] << 16) | (mac[2] << 8) | mac[3]);
+            }
+#ifdef HAVE_ZUC
+        case eia3:
+            {
+                /* ZUC */
+                uint32_t mac;
+                uint8_t *message_data = (uint8_t *)wmem_alloc0(pinfo->pool, message_length+5);
+
+                /* Data is header byte */
+                message_data[0] = header;
+                /* Followed by the decrypted message (but not the digest bytes) */
+                tvb_memcpy(tvb, message_data+1, offset, message_length);
+
+                zuc_f9(pdu_security_settings->integrityKey,
+                       pdu_security_settings->count,
+                       pdu_security_settings->direction,
+                       pdu_security_settings->bearer,
+                       (message_length+1)*8,
+                       (uint32_t*)message_data,
+                       &mac);
+
+                *calculated = true;
+                return mac;
             }
 #endif
 
         default:
             /* Can't calculate */
-            *calculated = FALSE;
+            *calculated = false;
             return 0;
     }
 }
-
-
 
 /******************************/
 /* Main dissection function.  */
@@ -1768,19 +2001,19 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
     proto_tree           *pdcp_tree           = NULL;
     proto_item           *root_ti             = NULL;
     proto_item           *ti                  = NULL;
-    gint                  offset              = 0;
+    int                   offset              = 0;
     struct pdcp_lte_info *p_pdcp_info;
     tvbuff_t             *rohc_tvb            = NULL;
-    guint32               reserved_value;
-    guint32               seqnum = 0;
+    uint32_t              reserved_value;
+    uint32_t              seqnum = 0;
 
-    pdcp_security_info_t *current_security = NULL;   /* current security for this UE */
-    pdcp_security_info_t *pdu_security;              /* security in place for this PDU */
+    pdcp_lte_security_info_t *current_security = NULL;   /* current security for this UE */
+    pdcp_lte_security_info_t *pdu_security;              /* security in place for this PDU */
     proto_tree *security_tree = NULL;
     proto_item *security_ti;
     tvbuff_t *payload_tvb;
     pdu_security_settings_t  pdu_security_settings;
-    gboolean payload_deciphered = FALSE;
+    bool payload_deciphered = false;
 
     /* Initialise security settings */
     memset(&pdu_security_settings, 0, sizeof(pdu_security_settings));
@@ -1799,12 +2032,12 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
     if ((global_pdcp_lte_layer_to_show == ShowRLCLayer) &&
         (p_get_proto_data(wmem_file_scope(), pinfo, proto_rlc_lte, 0) != NULL)) {
 
-        col_set_writable(pinfo->cinfo, COL_INFO, FALSE);
+        col_set_writable(pinfo->cinfo, COL_INFO, false);
     }
     else {
         /* TODO: won't help with multiple PDCP-or-traffic PDUs / frame... */
         col_clear(pinfo->cinfo, COL_INFO);
-        col_set_writable(pinfo->cinfo, COL_INFO, TRUE);
+        col_set_writable(pinfo->cinfo, COL_INFO, true);
     }
 
     /* Create pdcp tree. */
@@ -1829,17 +2062,17 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
     /***************************************/
     /* UE security algorithms              */
-    if (!pinfo->fd->visited) {
+    if (!PINFO_FD_VISITED(pinfo)) {
         /* Look up current state by UEID */
-        current_security = (pdcp_security_info_t*)wmem_map_lookup(pdcp_security_hash,
-                                                                  GUINT_TO_POINTER((guint)p_pdcp_info->ueid));
+        current_security = (pdcp_lte_security_info_t*)wmem_map_lookup(pdcp_security_hash,
+                                                                      GUINT_TO_POINTER((unsigned)p_pdcp_info->ueid));
         if (current_security != NULL) {
             /* Store any result for this frame in the result table */
-            pdcp_security_info_t *security_to_store = wmem_new(wmem_file_scope(), pdcp_security_info_t);
+            pdcp_lte_security_info_t *security_to_store = wmem_new(wmem_file_scope(), pdcp_lte_security_info_t);
             /* Take a deep copy of the settings */
             *security_to_store = *current_security;
             wmem_map_insert(pdcp_security_result_hash,
-                            get_ueid_frame_hash_key(p_pdcp_info->ueid, pinfo->num, TRUE),
+                            get_ueid_frame_hash_key(p_pdcp_info->ueid, pinfo->num, true),
                             security_to_store);
         }
         else {
@@ -1847,20 +2080,20 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
             if ((global_default_ciphering_algorithm != eea0) ||
                 (global_default_integrity_algorithm != eia0)) {
                 /* Copy algorithms from preference defaults */
-                pdcp_security_info_t *security_to_store = wmem_new0(wmem_file_scope(), pdcp_security_info_t);
+                pdcp_lte_security_info_t *security_to_store = wmem_new0(wmem_file_scope(), pdcp_lte_security_info_t);
                 security_to_store->ciphering = global_default_ciphering_algorithm;
                 security_to_store->integrity = global_default_integrity_algorithm;
-                security_to_store->seen_next_ul_pdu = TRUE;
+                security_to_store->seen_next_ul_pdu = true;
                 wmem_map_insert(pdcp_security_result_hash,
-                                get_ueid_frame_hash_key(p_pdcp_info->ueid, pinfo->num, TRUE),
+                                get_ueid_frame_hash_key(p_pdcp_info->ueid, pinfo->num, true),
                                 security_to_store);
             }
         }
     }
 
     /* Show security settings for this PDU */
-    pdu_security = (pdcp_security_info_t*)wmem_map_lookup(pdcp_security_result_hash,
-                                                          get_ueid_frame_hash_key(p_pdcp_info->ueid, pinfo->num, FALSE));
+    pdu_security = (pdcp_lte_security_info_t*)wmem_map_lookup(pdcp_security_result_hash,
+                                                              get_ueid_frame_hash_key(p_pdcp_info->ueid, pinfo->num, false));
     if (pdu_security != NULL) {
         /* Create subtree */
         security_ti = proto_tree_add_string_format(pdcp_tree,
@@ -1887,6 +2120,7 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                                  tvb, 0, 0, pdu_security->integrity);
         proto_item_set_generated(ti);
 
+        /* Show algorithms in security root */
         proto_item_append_text(security_ti, " (ciphering=%s, integrity=%s)",
                                val_to_str_const(pdu_security->ciphering, ciphering_algorithm_vals, "Unknown"),
                                val_to_str_const(pdu_security->integrity, integrity_algorithm_vals, "Unknown"));
@@ -1901,15 +2135,15 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
     if (!p_pdcp_info->no_header_pdu) {
 
         seqnum = 0;
-        gboolean seqnum_set = FALSE;
+        bool seqnum_set = false;
 
-        guint8  first_byte = tvb_get_guint8(tvb, offset);
+        uint8_t first_byte = tvb_get_uint8(tvb, offset);
 
         /*****************************/
         /* Signalling plane messages */
         if (p_pdcp_info->plane == SIGNALING_PLANE) {
             /* Verify 3 reserved bits are 0 */
-            guint8 reserved = (first_byte & 0xe0) >> 5;
+            uint8_t reserved = (first_byte & 0xe0) >> 5;
             ti = proto_tree_add_item(pdcp_tree, hf_pdcp_lte_control_plane_reserved,
                                      tvb, offset, 1, ENC_BIG_ENDIAN);
             if (reserved != 0) {
@@ -1919,7 +2153,7 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
             /* 5-bit sequence number */
             proto_tree_add_item_ret_uint(pdcp_tree, hf_pdcp_lte_seq_num_5, tvb, offset, 1, ENC_BIG_ENDIAN, &seqnum);
-            seqnum_set = TRUE;
+            seqnum_set = true;
             write_pdu_label_and_info(root_ti, pinfo, " sn=%-2u ", seqnum);
             offset++;
 
@@ -1932,7 +2166,7 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
             /**********************************/
             /* User-plane messages            */
-            guint8 pdu_type = (first_byte & 0x80) >> 7;
+            uint8_t pdu_type = (first_byte & 0x80) >> 7;
 
             /* Data/Control flag */
             proto_tree_add_item(pdcp_tree, hf_pdcp_lte_data_control, tvb, offset, 1, ENC_BIG_ENDIAN);
@@ -1945,7 +2179,7 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                 switch (p_pdcp_info->seqnum_length) {
                     case PDCP_SN_LENGTH_7_BITS:
                         proto_tree_add_item_ret_uint(pdcp_tree, hf_pdcp_lte_seq_num_7, tvb, offset, 1, ENC_BIG_ENDIAN, &seqnum);
-                        seqnum_set = TRUE;
+                        seqnum_set = true;
                         offset++;
                         break;
                     case PDCP_SN_LENGTH_12_BITS:
@@ -1961,12 +2195,12 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
                         /* 12-bit sequence number */
                         proto_tree_add_item_ret_uint(pdcp_tree, hf_pdcp_lte_seq_num_12, tvb, offset, 2, ENC_BIG_ENDIAN, &seqnum);
-                        seqnum_set = TRUE;
+                        seqnum_set = true;
                         offset += 2;
                         break;
                     case PDCP_SN_LENGTH_15_BITS:
                         proto_tree_add_item_ret_uint(pdcp_tree, hf_pdcp_lte_seq_num_15, tvb, offset, 2, ENC_BIG_ENDIAN, &seqnum);
-                        seqnum_set = TRUE;
+                        seqnum_set = true;
                         offset += 2;
                         break;
                     case PDCP_SN_LENGTH_18_BITS:
@@ -1985,7 +2219,7 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
                         /* 18-bit sequence number */
                         proto_tree_add_item_ret_uint(pdcp_tree, hf_pdcp_lte_seq_num_18, tvb, offset, 3, ENC_BIG_ENDIAN, &seqnum);
-                        seqnum_set = TRUE;
+                        seqnum_set = true;
                         offset += 3;
                         break;
                     default:
@@ -1998,21 +2232,21 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
             else {
                 /*******************************/
                 /* User-plane Control messages */
-                guint32 control_pdu_type;
+                uint32_t control_pdu_type;
                 proto_tree_add_item_ret_uint(pdcp_tree, hf_pdcp_lte_control_pdu_type, tvb,
                                              offset, 1, ENC_BIG_ENDIAN, &control_pdu_type);
 
                 switch (control_pdu_type) {
                     case 0:    /* PDCP status report */
                         {
-                            guint32 fms;
-                            guint32 modulo;
-                            guint   not_received = 0;
-                            guint   sn, i, j, l;
-                            guint32 len, bit_offset;
+                            uint32_t fms;
+                            uint32_t modulo;
+                            unsigned   not_received = 0;
+                            unsigned   sn, i, j, l;
+                            uint32_t len, bit_offset;
                             proto_tree *bitmap_tree;
                             proto_item *bitmap_ti = NULL;
-                            gchar  *buff = NULL;
+                            char   *buff = NULL;
                             #define BUFF_SIZE 57
 
                             if (p_pdcp_info->seqnum_length == PDCP_SN_LENGTH_12_BITS) {
@@ -2066,21 +2300,21 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                                                                 offset, -1, ENC_NA);
                                 bitmap_tree = proto_item_add_subtree(bitmap_ti, ett_pdcp_report_bitmap);
 
-                                buff = (gchar *)wmem_alloc(wmem_packet_scope(), BUFF_SIZE);
+                                buff = (char *)wmem_alloc(pinfo->pool, BUFF_SIZE);
                                 len = tvb_reported_length_remaining(tvb, offset);
                                 bit_offset = offset<<3;
 
                                 /* For each byte... */
                                 for (i=0; i<len; i++) {
-                                    guint8 bits = tvb_get_bits8(tvb, bit_offset, 8);
+                                    uint8_t bits = tvb_get_bits8(tvb, bit_offset, 8);
                                     for (l=0, j=0; l<8; l++) {
                                         if ((bits << l) & 0x80) {
                                             if (bitmap_tree) {
-                                                j += g_snprintf(&buff[j], BUFF_SIZE-j, "%6u,", (unsigned)(sn+(8*i)+l)%modulo);
+                                                j += snprintf(&buff[j], BUFF_SIZE-j, "%6u,", (unsigned)(sn+(8*i)+l)%modulo);
                                             }
                                         } else {
                                             if (bitmap_tree) {
-                                                j += (guint)g_strlcpy(&buff[j], "      ,", BUFF_SIZE-j);
+                                                j += (unsigned)g_strlcpy(&buff[j], "      ,", BUFF_SIZE-j);
                                             }
                                             not_received++;
                                         }
@@ -2107,8 +2341,8 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
                     case 2:     /* LWA status report */
                         {
-                            guint32 fms;
-                            guint32 nmp;
+                            uint32_t fms;
+                            uint32_t nmp;
 
                             if (p_pdcp_info->seqnum_length == PDCP_SN_LENGTH_12_BITS) {
                                 /* First-Missing-Sequence SN */
@@ -2213,7 +2447,7 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
                     case 3:     /* LWA end-marker packet */
                         {
-                            guint32 lsn;
+                            uint32_t lsn;
 
                             if (p_pdcp_info->seqnum_length == PDCP_SN_LENGTH_12_BITS) {
                                 proto_tree_add_item_ret_uint(pdcp_tree, hf_pdcp_lte_lsn, tvb,
@@ -2267,20 +2501,20 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
         /* Do sequence analysis if configured to. */
         if (seqnum_set) {
-            gboolean do_analysis = FALSE;
+            bool do_analysis = false;
 
             switch (global_pdcp_check_sequence_numbers) {
-                case FALSE:
+                case false:
                     break;
                 case SEQUENCE_ANALYSIS_RLC_ONLY:
                     if ((p_get_proto_data(wmem_file_scope(), pinfo, proto_rlc_lte, 0) != NULL) &&
                         !p_pdcp_info->is_retx) {
-                        do_analysis = TRUE;
+                        do_analysis = true;
                     }
                     break;
                 case SEQUENCE_ANALYSIS_PDCP_ONLY:
                     if (p_get_proto_data(wmem_file_scope(), pinfo, proto_rlc_lte, 0) == NULL) {
-                        do_analysis = TRUE;
+                        do_analysis = true;
                     }
                     break;
             }
@@ -2301,41 +2535,46 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
     /* Now deal with the payload                           */
     /*******************************************************/
 
-    /* Check pdu_security_settings - may need to do deciphering before calling
-       further dissectors on payload */
     payload_tvb = decipher_payload(tvb, pinfo, &offset, &pdu_security_settings, p_pdcp_info,
-                                   pdu_security ? pdu_security->seen_next_ul_pdu: FALSE, &payload_deciphered);
+                                   pdu_security ? pdu_security->seen_next_ul_pdu: false, &payload_deciphered);
+
+    /* Add deciphered data as a filterable field */
+    if (payload_deciphered) {
+        proto_tree_add_item(pdcp_tree, hf_pdcp_lte_security_deciphered_data,
+                            payload_tvb, 0, tvb_reported_length(payload_tvb), ENC_NA);
+    }
 
     if (p_pdcp_info->plane == SIGNALING_PLANE) {
-        guint32 data_length;
-        guint32 mac;
+        uint32_t data_length;
+        uint32_t mac;
         proto_item *mac_ti;
-        guint32  calculated_digest = 0;
-        gboolean digest_was_calculated = FALSE;
+        uint32_t calculated_digest = 0;
+        bool digest_was_calculated = false;
 
         /* Compute payload length (no MAC on common control channels) */
         data_length = tvb_reported_length_remaining(payload_tvb, offset) - ((p_pdcp_info->channelType == Channel_DCCH) ? 4 : 0);
 
         /* Try to calculate digest so we can check it */
         if (global_pdcp_check_integrity && (p_pdcp_info->channelType == Channel_DCCH)) {
-            calculated_digest = calculate_digest(&pdu_security_settings, tvb_get_guint8(tvb, 0), payload_tvb,
-                                                 offset, &digest_was_calculated);
+            calculated_digest = calculate_digest(&pdu_security_settings, tvb_get_uint8(tvb, 0), payload_tvb,
+                                                 pinfo, offset, &digest_was_calculated);
         }
 
         /* RRC data is all but last 4 bytes.
            Call lte-rrc dissector (according to direction and channel type) if we have valid data */
         if ((global_pdcp_dissect_signalling_plane_as_rrc) &&
             ((pdu_security == NULL) || (pdu_security->ciphering == eea0) || payload_deciphered || !pdu_security->seen_next_ul_pdu)) {
+
             /* Get appropriate dissector handle */
             dissector_handle_t rrc_handle = lookup_rrc_dissector_handle(p_pdcp_info);
 
             if (rrc_handle != 0) {
                 /* Call RRC dissector if have one */
                 tvbuff_t *rrc_payload_tvb = tvb_new_subset_length(payload_tvb, offset, data_length);
-                gboolean was_writable = col_get_writable(pinfo->cinfo, COL_INFO);
+                bool was_writable = col_get_writable(pinfo->cinfo, COL_INFO);
 
                 /* We always want to see this in the info column */
-                col_set_writable(pinfo->cinfo, COL_INFO, TRUE);
+                col_set_writable(pinfo->cinfo, COL_INFO, true);
 
                 call_dissector_only(rrc_handle, rrc_payload_tvb, pinfo, pdcp_tree, NULL);
 
@@ -2344,16 +2583,16 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
             }
             else {
                  /* Just show data */
-                    proto_tree_add_item(pdcp_tree, hf_pdcp_lte_signalling_data, payload_tvb, offset,
-                                        data_length, ENC_NA);
+                 proto_tree_add_item(pdcp_tree, hf_pdcp_lte_signalling_data, payload_tvb, offset,
+                                     data_length, ENC_NA);
             }
 
-            if (!pinfo->fd->visited &&
+            if (!PINFO_FD_VISITED(pinfo) &&
                 (current_security != NULL) && !current_security->seen_next_ul_pdu &&
                 p_pdcp_info->direction == DIRECTION_UPLINK)
             {
                 /* i.e. we have already seen SecurityModeResponse! */
-                current_security->seen_next_ul_pdu = TRUE;
+                current_security->seen_next_ul_pdu = true;
             }
 
         }
@@ -2367,8 +2606,8 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
         if (p_pdcp_info->channelType == Channel_DCCH) {
             /* Last 4 bytes are MAC */
-            mac = tvb_get_ntohl(payload_tvb, offset);
-            mac_ti = proto_tree_add_item(pdcp_tree, hf_pdcp_lte_mac, payload_tvb, offset, 4, ENC_BIG_ENDIAN);
+            mac_ti = proto_tree_add_item_ret_uint(pdcp_tree, hf_pdcp_lte_mac, payload_tvb, offset, 4,
+                                                  ENC_BIG_ENDIAN, &mac);
             offset += 4;
 
             if (digest_was_calculated) {
@@ -2395,7 +2634,7 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
         /* If not compressed with ROHC, show as user-plane data */
         if (!p_pdcp_info->rohc.rohc_compression) {
-            gint payload_length = tvb_reported_length_remaining(payload_tvb, offset);
+            int payload_length = tvb_reported_length_remaining(payload_tvb, offset);
             if (payload_length > 0) {
                 if (p_pdcp_info->plane == USER_PLANE) {
 
@@ -2408,10 +2647,10 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
                         /* Don't update info column for ROHC unless configured to */
                         if (global_pdcp_lte_layer_to_show != ShowTrafficLayer) {
-                            col_set_writable(pinfo->cinfo, COL_INFO, FALSE);
+                            col_set_writable(pinfo->cinfo, COL_INFO, false);
                         }
 
-                        switch (tvb_get_guint8(ip_payload_tvb, 0) & 0xf0) {
+                        switch (tvb_get_uint8(ip_payload_tvb, 0) & 0xf0) {
                             case 0x40:
                                 call_dissector_only(ip_handle, ip_payload_tvb, pinfo, pdcp_tree, NULL);
                                 break;
@@ -2425,7 +2664,7 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
                         /* Freeze the columns again because we don't want other layers writing to info */
                         if (global_pdcp_lte_layer_to_show == ShowTrafficLayer) {
-                            col_set_writable(pinfo->cinfo, COL_INFO, FALSE);
+                            col_set_writable(pinfo->cinfo, COL_INFO, false);
                         }
 
                     }
@@ -2462,7 +2701,7 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
             /* Only enable writing to column if configured to show ROHC */
             if (global_pdcp_lte_layer_to_show != ShowTrafficLayer) {
-                col_set_writable(pinfo->cinfo, COL_INFO, FALSE);
+                col_set_writable(pinfo->cinfo, COL_INFO, false);
             }
             else {
                 col_clear(pinfo->cinfo, COL_INFO);
@@ -2479,7 +2718,7 @@ static int dissect_pdcp_lte(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 }
 
 
-void proto_register_pdcp(void)
+void proto_register_pdcp_lte(void)
 {
     static hf_register_info hf[] =
     {
@@ -2540,7 +2779,7 @@ void proto_register_pdcp(void)
         },
         { &hf_pdcp_lte_rohc_profile,
             { "ROHC profile",
-              "pdcp-lte.rohc.profile", FT_UINT8, BASE_DEC, VALS(rohc_profile_vals), 0x0,
+              "pdcp-lte.rohc.profile", FT_UINT16, BASE_DEC, VALS(rohc_profile_vals), 0x0,
               "ROHC Mode", HFILL
             }
         },
@@ -2627,7 +2866,7 @@ void proto_register_pdcp(void)
         },
         { &hf_pdcp_lte_seq_num_18,
             { "Seq Num",
-              "pdcp-lte.seq-num", FT_UINT24, BASE_DEC, NULL, 0x3ffff,
+              "pdcp-lte.seq-num", FT_UINT24, BASE_DEC, NULL, 0x03ffff,
               "PDCP Seq num", HFILL
             }
         },
@@ -2645,7 +2884,7 @@ void proto_register_pdcp(void)
         },
         { &hf_pdcp_lte_data_control,
             { "PDU Type",
-              "pdcp-lte.pdu-type", FT_BOOLEAN, 8, TFS(& pdu_type_bit), 0x80,
+              "pdcp-lte.pdu-type", FT_BOOLEAN, 8, TFS(&tfs_data_pdu_control_pdu), 0x80,
               NULL, HFILL
             }
         },
@@ -2675,7 +2914,7 @@ void proto_register_pdcp(void)
         },
         { &hf_pdcp_lte_fms2,
             { "First Missing Sequence Number",
-              "pdcp-lte.fms", FT_UINT16, BASE_DEC, NULL, 0x07fff,
+              "pdcp-lte.fms", FT_UINT16, BASE_DEC, NULL, 0x7fff,
               "First Missing PDCP Sequence Number", HFILL
             }
         },
@@ -2813,9 +3052,10 @@ void proto_register_pdcp(void)
             }
         },
 
+        /* Security fields */
         { &hf_pdcp_lte_security,
             { "Security Config",
-              "pdcp-lte.security-cofig", FT_STRING, BASE_NONE, 0, 0x0,
+              "pdcp-lte.security-config", FT_STRING, BASE_NONE, 0, 0x0,
               NULL, HFILL
             }
         },
@@ -2867,9 +3107,15 @@ void proto_register_pdcp(void)
               NULL, HFILL
             }
         },
+        { &hf_pdcp_lte_security_deciphered_data,
+            { "Deciphered Data",
+              "pdcp-lte.deciphered-data", FT_BYTES, BASE_NONE, NULL, 0x0,
+              NULL, HFILL
+            }
+        }
     };
 
-    static gint *ett[] =
+    static int *ett[] =
     {
         &ett_pdcp,
         &ett_pdcp_configuration,
@@ -2890,7 +3136,7 @@ void proto_register_pdcp(void)
     };
 
     static const enum_val_t sequence_analysis_vals[] = {
-        {"no-analysis", "No-Analysis",      FALSE},
+        {"no-analysis", "No-Analysis",      false},
         {"rlc-only",    "Only-RLC-frames",  SEQUENCE_ANALYSIS_RLC_ONLY},
         {"pdcp-only",   "Only-PDCP-frames", SEQUENCE_ANALYSIS_PDCP_ONLY},
         {NULL, NULL, -1}
@@ -2961,7 +3207,7 @@ void proto_register_pdcp(void)
     prefs_register_enum_preference(pdcp_lte_module, "check_sequence_numbers",
         "Do sequence number analysis",
         "Do sequence number analysis",
-        &global_pdcp_check_sequence_numbers, sequence_analysis_vals, FALSE);
+        &global_pdcp_check_sequence_numbers, sequence_analysis_vals, false);
 
     /* Attempt to dissect ROHC messages */
     prefs_register_bool_preference(pdcp_lte_module, "dissect_rohc",
@@ -2974,12 +3220,12 @@ void proto_register_pdcp(void)
     prefs_register_enum_preference(pdcp_lte_module, "layer_to_show",
         "Which layer info to show in Info column",
         "Can show RLC, PDCP or Traffic layer info in Info column",
-        &global_pdcp_lte_layer_to_show, show_info_col_vals, FALSE);
+        &global_pdcp_lte_layer_to_show, show_info_col_vals, false);
 
     ue_keys_uat = uat_new("PDCP UE security keys",
               sizeof(uat_ue_keys_record_t),    /* record size */
               "pdcp_lte_ue_keys",              /* filename */
-              TRUE,                            /* from_profile */
+              true,                            /* from_profile */
               &uat_ue_keys_records,            /* data_ptr */
               &num_ue_keys_uat,                /* numitems_ptr */
               UAT_AFFECTS_DISSECTION,          /* affects dissection of packets, but not set of named fields */
@@ -3000,12 +3246,12 @@ void proto_register_pdcp(void)
     prefs_register_enum_preference(pdcp_lte_module, "default_ciphering_algorithm",
         "Ciphering algorithm to use if not signalled",
         "If RRC Security Info not seen, e.g. in Handover",
-        (gint*)&global_default_ciphering_algorithm, default_ciphering_algorithm_vals, FALSE);
+        (int*)&global_default_ciphering_algorithm, default_ciphering_algorithm_vals, false);
 
     prefs_register_enum_preference(pdcp_lte_module, "default_integrity_algorithm",
         "Integrity algorithm to use if not signalled",
         "If RRC Security Info not seen, e.g. in Handover",
-        (gint*)&global_default_integrity_algorithm, default_integrity_algorithm_vals, FALSE);
+        (int*)&global_default_integrity_algorithm, default_integrity_algorithm_vals, false);
 
     /* Attempt to decipher RRC messages */
     prefs_register_bool_preference(pdcp_lte_module, "decipher_signalling",
@@ -3032,9 +3278,9 @@ void proto_register_pdcp(void)
 
     pdcp_sequence_analysis_channel_hash = wmem_map_new_autoreset(wmem_epan_scope(), wmem_file_scope(), g_direct_hash, g_direct_equal);
     pdcp_lte_sequence_analysis_report_hash = wmem_map_new_autoreset(wmem_epan_scope(), wmem_file_scope(), pdcp_result_hash_func, pdcp_result_hash_equal);
-    pdcp_security_hash = wmem_map_new_autoreset(wmem_epan_scope(), wmem_file_scope(), pdcp_lte_ueid_hash_func, pdcp_lte_ueid_hash_equal);
+    pdcp_security_hash = wmem_map_new_autoreset(wmem_epan_scope(), wmem_file_scope(), g_direct_hash, g_direct_equal);
     pdcp_security_result_hash = wmem_map_new_autoreset(wmem_epan_scope(), wmem_file_scope(), pdcp_lte_ueid_frame_hash_func, pdcp_lte_ueid_frame_hash_equal);
-    pdcp_security_key_hash = wmem_map_new_autoreset(wmem_epan_scope(), wmem_file_scope(), pdcp_lte_ueid_hash_func, pdcp_lte_ueid_hash_equal);
+    pdcp_security_key_hash = wmem_map_new_autoreset(wmem_epan_scope(), wmem_file_scope(), g_direct_hash, g_direct_equal);
 }
 
 void proto_reg_handoff_pdcp_lte(void)
@@ -3059,6 +3305,8 @@ void proto_reg_handoff_pdcp_lte(void)
     lte_rrc_bcch_dl_sch_nb = find_dissector_add_dependency("lte_rrc.bcch_dl_sch.nb", proto_pdcp_lte);
     lte_rrc_ul_dcch_nb     = find_dissector_add_dependency("lte_rrc.ul_dcch.nb", proto_pdcp_lte);
     lte_rrc_dl_dcch_nb     = find_dissector_add_dependency("lte_rrc.dl_dcch.nb", proto_pdcp_lte);
+
+    proto_rlc_lte = proto_get_id_by_filter_name("rlc-lte");
 }
 
 /*

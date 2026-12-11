@@ -9,11 +9,14 @@
 
 ADD_CUSTOM_CMAKE_INCLUDE()
 
+project(Asn1 NONE)
+
 set(ASN1_SRC_DIRS
 	HI2Operations
 	acp133
 	acse
 	ain
+	akp
 	ansi_map
 	ansi_tcap
 	atn-cm
@@ -27,6 +30,7 @@ set(ASN1_SRC_DIRS
 	cmip
 	cmp
 	cms
+	cosem
 	credssp
 	crmf
 	dap
@@ -34,9 +38,11 @@ set(ASN1_SRC_DIRS
 	dop
 	dsp
 	e1ap
+	e2ap
 	ess
 	f1ap
 	ftam
+	gdt
 	glow
 	goose
 	gprscdr
@@ -60,8 +66,11 @@ set(ASN1_SRC_DIRS
 	isdn-sup
 	its
 	kerberos
+	kpm-v2
 	lcsap
 	ldap
+	lix2
+	llc-v1
 	lnpdqp
 	logotypecertextn
 	lpp
@@ -87,13 +96,13 @@ set(ASN1_SRC_DIRS
 	p7
 	p772
 	pcap
-	pkcs1
 	pkcs10
 	pkcs12
 	pkinit
 	pkix1explicit
 	pkix1implicit
 	pkixac
+	pkixalgs
 	pkixproxy
 	pkixqualified
 	pkixtsp
@@ -102,6 +111,7 @@ set(ASN1_SRC_DIRS
 	q932-ros
 	qsig
 	ranap
+	rc-v3
 	rnsap
 	ros
 	rrc
@@ -111,6 +121,8 @@ set(ASN1_SRC_DIRS
 	s1ap
 	sabp
 	sbc-ap
+	sgp22
+	sgp32
 	smrse
 	snmp
 	spnego

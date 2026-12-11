@@ -21,7 +21,7 @@ endif()
 include(FindWSWinLibs)
 FindWSWinLibs("krb5-.*" "KERBEROS_HINTS")
 
-if(NOT WIN32)
+if(NOT USE_REPOSITORY)
   find_package(PkgConfig)
   pkg_search_module(KERBEROS krb5 mit-krb5 heimdal-krb5)
 endif()
@@ -41,7 +41,13 @@ if(KERBEROS_FOUND)
   # paths for libraries, by searching for the libraries in
   # directories including KERBEROS_LIBRARY_DIRS.
   #
-  set(_kerberos_libraries "${KERBEROS_LIBRARIES}")
+  if(UNIX AND CMAKE_FIND_LIBRARY_SUFFIXES STREQUAL ".a")
+    # Include transitive dependencies for static linking
+    set(_fail_reason " (static library is not available)")
+    set(_kerberos_libraries "${KERBEROS_STATIC_LIBRARIES}")
+  else()
+    set(_kerberos_libraries "${KERBEROS_LIBRARIES}")
+  endif()
   set(KERBEROS_LIBRARIES "")
   foreach(_library ${_kerberos_libraries})
     #
@@ -50,6 +56,19 @@ if(KERBEROS_FOUND)
     #
     find_library(_abspath_${_library} NAMES ${_library}
                  HINTS ${KERBEROS_LIBDIR} ${KERBEROS_LIBRARY_DIRS})
+    if(${_abspath_${_library}} STREQUAL "_abspath_${_library}-NOTFOUND")
+      # We didn't find the library, despite the pkg-config .pc file.
+      # This is probably because we're trying to build statically, and
+      # MIT krb5 doesn't allow building both the static and shared library
+      # at the same time, so most distributions don't have it because it's
+      # more of a pain to package.
+      message(STATUS "Could NOT find ${_library}${_fail_reason}")
+      set(KERBEROS_FOUND "")
+      set(KERBEROS_LIBRARIES "")
+      set(KERBEROS_INCLUDE_DIRS "")
+      set(KERBEROS_DEFINITIONS "")
+      break()
+    endif()
     list(APPEND KERBEROS_LIBRARIES ${_abspath_${_library}})
   endforeach()
 else()
@@ -83,37 +102,30 @@ endif()
 
 # Try to detect the installed Kerberos vendor, assume MIT if it was not Heimdal.
 if(KERBEROS_FOUND)
+  ws_reset_checks_on_change(KERBEROS "${KERBEROS_INCLUDE_DIRS};${KERBEROS_LIBRARIES}"
+    HAVE_HEIMDAL_KERBEROS HAVE_KRB5_PAC_VERIFY HAVE_KRB5_C_FX_CF2_SIMPLE
+    HAVE_DECODE_KRB5_ENC_TKT_PART HAVE_ENCODE_KRB5_ENC_TKT_PART)
   include(CheckSymbolExists)
+  include(CheckFunctionExists)
   set(CMAKE_REQUIRED_INCLUDES ${KERBEROS_INCLUDE_DIRS})
   set(CMAKE_REQUIRED_LIBRARIES ${KERBEROS_LIBRARIES})
+  #see also HAVE_HEIMDAL_KERBEROS in cmakeconfig.h.in
   check_symbol_exists("heimdal_version" "krb5.h" HAVE_HEIMDAL_KERBEROS)
+  # see also HAVE_KRB5_PAC_VERIFY cmakeconfig.h.in
   check_symbol_exists("krb5_pac_verify" "krb5.h" HAVE_KRB5_PAC_VERIFY)
+  # see also HAVE_KRB5_C_FX_CF2_SIMPLE in cmakeconfig.h.in
+  check_symbol_exists("krb5_c_fx_cf2_simple" "krb5.h" HAVE_KRB5_C_FX_CF2_SIMPLE)
+  check_function_exists(decode_krb5_enc_tkt_part HAVE_DECODE_KRB5_ENC_TKT_PART)
+  check_function_exists(encode_krb5_enc_tkt_part HAVE_ENCODE_KRB5_ENC_TKT_PART)
   set(CMAKE_REQUIRED_INCLUDES)
   set(CMAKE_REQUIRED_LIBRARIES)
-  if(NOT HAVE_HEIMDAL_KERBEROS)
+  if(HAVE_HEIMDAL_KERBEROS)
+    message(DEPRECATION "Heimdal Kerberos support is deprecated and will likely be removed in a future release. If you need Kerberos decryption support, use the MIT Kerberos library instead.")
+  else()
     set(HAVE_MIT_KERBEROS 1)
   endif()
 endif()
 
-if(WIN32)
-  if(KERBEROS_FOUND)
-    set(KERBEROS_DLL_DIR "${KERBEROS_HINTS}/bin"
-      CACHE PATH "Path to the Kerberos DLLs"
-    )
-    file(GLOB _kerberos_dlls RELATIVE "${KERBEROS_DLL_DIR}"
-      "${KERBEROS_DLL_DIR}/comerr??.dll"
-      "${KERBEROS_DLL_DIR}/krb5_??.dll"
-      "${KERBEROS_DLL_DIR}/k5sprt??.dll"
-    )
-    set(KERBEROS_DLLS ${_kerberos_dlls}
-      # We're storing filenames only. Should we use STRING instead?
-      CACHE FILEPATH "Kerberos DLL list"
-    )
-    mark_as_advanced(KERBEROS_DLL_DIR KERBEROS_DLLS)
-  else()
-    set(KERBEROS_DLL_DIR)
-    set(KERBEROS_DLLS)
-  endif()
-endif()
+AddWSWinDLLS(KERBEROS KERBEROS_HINTS "comerr??" "krb5_??" "k5sprt??")
 
 mark_as_advanced(KERBEROS_LIBRARIES KERBEROS_INCLUDE_DIRS KERBEROS_DEFINITIONS)

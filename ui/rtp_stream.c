@@ -13,6 +13,7 @@
 
 #include "config.h"
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -24,11 +25,12 @@
 #include <epan/dissectors/packet-rtp.h>
 #include <epan/addr_resolv.h>
 
-#include "ui/alert_box.h"
 #include "ui/simple_dialog.h"
 #include "ui/rtp_stream.h"
 #include "ui/tap-rtp-common.h"
+
 #include <wsutil/file_util.h>
+#include <wsutil/report_message.h>
 
 
 /****************************************************************************/
@@ -44,7 +46,7 @@ show_tap_registration_error(GString *error_string)
 /* scan for RTP streams */
 void rtpstream_scan(rtpstream_tapinfo_t *tapinfo, capture_file *cap_file, const char *fstring)
 {
-    gboolean was_registered;
+    bool was_registered;
 
     if (!tapinfo || !cap_file) {
         return;
@@ -65,12 +67,12 @@ void rtpstream_scan(rtpstream_tapinfo_t *tapinfo, capture_file *cap_file, const 
 
 /****************************************************************************/
 /* save rtp dump of stream_fwd */
-gboolean rtpstream_save(rtpstream_tapinfo_t *tapinfo, capture_file *cap_file, rtpstream_info_t* stream, const gchar *filename)
+bool rtpstream_save(rtpstream_tapinfo_t *tapinfo, capture_file *cap_file, rtpstream_info_t* stream, const char *filename)
 {
-    gboolean was_registered;
+    bool was_registered;
 
     if (!tapinfo) {
-        return FALSE;
+        return false;
     }
 
     was_registered = tapinfo->is_registered;
@@ -78,15 +80,15 @@ gboolean rtpstream_save(rtpstream_tapinfo_t *tapinfo, capture_file *cap_file, rt
     /* open file for saving */
     tapinfo->save_file = ws_fopen(filename, "wb");
     if (tapinfo->save_file==NULL) {
-        open_failure_alert_box(filename, errno, TRUE);
-        return FALSE;
+        report_open_failure(filename, errno, true);
+        return false;
     }
 
     rtp_write_header(stream, tapinfo->save_file);
     if (ferror(tapinfo->save_file)) {
-        write_failure_alert_box(filename, errno);
+        report_write_failure(filename, errno);
         fclose(tapinfo->save_file);
-        return FALSE;
+        return false;
     }
 
     if (!tapinfo->is_registered)
@@ -101,23 +103,23 @@ gboolean rtpstream_save(rtpstream_tapinfo_t *tapinfo, capture_file *cap_file, rt
         remove_tap_listener_rtpstream(tapinfo);
 
     if (ferror(tapinfo->save_file)) {
-        write_failure_alert_box(filename, errno);
+        report_write_failure(filename, errno);
         fclose(tapinfo->save_file);
-        return FALSE;
+        return false;
     }
 
     if (fclose(tapinfo->save_file) == EOF) {
-        write_failure_alert_box(filename, errno);
-        return FALSE;
+        report_write_failure(filename, errno);
+        return false;
     }
-    return TRUE;
+    return true;
 }
 
 /****************************************************************************/
 /* mark packets in stream_fwd or stream_rev */
 void rtpstream_mark(rtpstream_tapinfo_t *tapinfo, capture_file *cap_file, rtpstream_info_t* stream_fwd, rtpstream_info_t* stream_rev)
 {
-    gboolean was_registered;
+    bool was_registered;
 
     if (!tapinfo) {
         return;
@@ -138,16 +140,10 @@ void rtpstream_mark(rtpstream_tapinfo_t *tapinfo, capture_file *cap_file, rtpstr
         remove_tap_listener_rtpstream(tapinfo);
 }
 
-
-/*
- * Editor modelines  -  https://www.wireshark.org/tools/modelines.html
- *
- * Local variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * vi: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */
+void rtpstream_set_apply_display_filter(rtpstream_tapinfo_t *tapinfo, bool apply)
+{
+    if (tapinfo->apply_display_filter != apply) {
+        set_tap_flags(tapinfo, apply ? TL_LIMIT_TO_DISPLAY_FILTER : 0);
+        tapinfo->apply_display_filter = apply;
+    }
+}

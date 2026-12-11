@@ -6,6 +6,7 @@ OER
 #.END
 
 #.MODULE
+Ieee1609Dot2BaseTypes   ieee1609dot2
 #.MODULE_IMPORT
 
 #.EXPORTS ONLY_VALS WS_DLL
@@ -18,24 +19,33 @@ Psid
 
 #.PDU
 Ieee1609Dot2Data
-
+SecuredCrl
 #.NO_EMIT
+
+#.NO_EMIT ONLY_VALS
+NinetyDegreeInt
+OneEightyDegreeInt
 
 #.OMIT_ASSIGNMENT
 # Get rid of unused code warnings
 TestCertificate
 Countersignature
 ExplicitCertificate
-HashedId10
 ImplicitCertificate
 KnownLatitude
 KnownLongitude
-LaId
-LinkageSeed
 SequenceOfPsid
 Uint3
 UnknownLatitude
 UnknownLongitude
+OperatingOrganizationId
+Ieee1609HeaderInfoExtensionId
+Ieee1609ContributedHeaderInfoExtension
+Aes128CcmCiphertext
+CrlPsid
+ExpansionAlgorithmIdentifier
+Extension
+CountryOnly
 
 #.TYPE_RENAME
 
@@ -48,6 +58,8 @@ EccP384CurvePoint/compressed-y-1     eccp384cpCompressed-y-1
 
 EcdsaP384Signature/rSig              ecdsap384RSig
 EcdsaP384Signature/sSig              ecdsap384SSig
+
+EcsigP256Signature/rSig              ecsigp256RSig
 
 PsidSsp/psid                         psPsid
 HeaderInfo/psid                      hiPsid
@@ -66,19 +78,36 @@ EncryptedDataEncryptionKey/eciesNistP256 edeEciesNistP256
 
 EncryptedDataEncryptionKey/eciesBrainpoolP256r1 edekEciesBrainpoolP256r1
 
+ToBeSignedCertificate/id             certificateId
+
+HashBasedRevocationInfo/id           hashedId
+
+#.TYPE_ATTR
+NinetyDegreeInt     DISPLAY=BASE_CUSTOM STRINGS=CF_FUNC(ieee1609dot2_NinetyDegreeInt_fmt)
+OneEightyDegreeInt  DISPLAY=BASE_CUSTOM STRINGS=CF_FUNC(ieee1609dot2_OneEightyDegreeInt_fmt)
+Time32              DISPLAY=BASE_CUSTOM STRINGS=CF_FUNC(ieee1609dot2_Time32_fmt)
+Time64              DISPLAY=BASE_CUSTOM STRINGS=CF_FUNC(ieee1609dot2_Time64_fmt)
+
+#.FIELD_ATTR
+SspRange/opaque                      ABBREV=srRange.opaque
+
 #.FN_HDR Ieee1609Dot2Data
-  actx->private_data = (void*)wmem_new0(wmem_packet_scope(), ieee1609_private_data_t);
+  actx->private_data = (void*)wmem_new0(actx->pinfo->pool, ieee1609_private_data_t);
+#.END
+
+#.FN_HDR SecuredCrl
+  actx->private_data = (void*)wmem_new0(actx->pinfo->pool, ieee1609_private_data_t);
 #.END
 
 #.FN_BODY Ieee1609Dot2Content/unsecuredData
   ieee1609_private_data_t *my_private_data = (ieee1609_private_data_t*)actx->private_data;
 
   offset = dissect_oer_octet_string(tvb, offset, actx, tree, hf_index,
-                                       NO_BOUND, NO_BOUND, FALSE, &my_private_data->unsecured_data);
+                                       NO_BOUND, NO_BOUND, false, &my_private_data->unsecured_data);
 
   if (my_private_data->unsecured_data) {
     // psid may also be provided in HeaderInfo
-    guint32 psid = GPOINTER_TO_UINT(p_get_proto_data(wmem_file_scope(), actx->pinfo, proto_ieee1609dot2, 0));
+    uint32_t psid = GPOINTER_TO_UINT(p_get_proto_data(wmem_file_scope(), actx->pinfo, proto_ieee1609dot2, 0));
     if (psid) {
       /* Call next dissector here */
       dissector_try_uint(unsecured_data_subdissector_table, psid, my_private_data->unsecured_data, actx->pinfo, tree);
@@ -90,35 +119,43 @@ EncryptedDataEncryptionKey/eciesBrainpoolP256r1 edekEciesBrainpoolP256r1
 #.END
 
 #.FN_BODY HeaderInfo/psid
-  guint64 psid;
+  uint64_t psid;
   ieee1609_private_data_t *my_private_data = (ieee1609_private_data_t*)actx->private_data;
 
   offset = dissect_oer_constrained_integer_64b_no_ub(tvb, offset, actx, tree, hf_index,
-                                                            0U, NO_BOUND, &psid, FALSE);
+                                                            0U, NO_BOUND, &psid, false);
   if ((my_private_data != NULL) && (my_private_data->unsecured_data != NULL)) {
-    /* Call next dissector here */
-    ieee1609dot2_set_next_default_psid(actx->pinfo, (guint32)psid);
-    dissector_try_uint(unsecured_data_subdissector_table, (guint32) psid, my_private_data->unsecured_data, actx->pinfo, tree);
+    /* Call next dissector here; a psid that does not fit in 32 bits
+       has no dissector */
+    if (psid <= UINT32_MAX) {
+      dissector_try_uint(unsecured_data_subdissector_table, (uint32_t) psid, my_private_data->unsecured_data, actx->pinfo, tree);
+    }
     my_private_data->unsecured_data = NULL;
   }
 
 #.END
 
 #.FN_BODY PsidSsp/psid
+  uint64_t psid;
+  ieee1609_private_data_t *my_private_data = (ieee1609_private_data_t*)actx->private_data;
+
   offset = dissect_oer_constrained_integer_64b_no_ub(tvb, offset, actx, tree, hf_index,
-                                               0U, NO_BOUND, &((ieee1609_private_data_t*)actx->private_data)->psidssp, FALSE);
+                                               0U, NO_BOUND, &psid, false);
+  if (my_private_data != NULL) {
+    my_private_data->psidssp = psid;
+  }
 
 #.FN_BODY ServiceSpecificPermissions/opaque
   tvbuff_t *ssp;
   ieee1609_private_data_t *my_private_data = (ieee1609_private_data_t*)actx->private_data;
 
   offset = dissect_oer_octet_string(tvb, offset, actx, tree, hf_index,
-                                       0, NO_BOUND, FALSE, &ssp);
-  if (ssp) {
+                                       0, NO_BOUND, false, &ssp);
+  if (ssp && my_private_data != NULL && my_private_data->psidssp <= UINT32_MAX) {
     // Create subtree
     proto_tree *subtree = proto_item_add_subtree(actx->created_item, ett_ieee1609dot2_ssp);
     /* Call next dissector here */
-    dissector_try_uint(ssp_subdissector_table, (guint32) my_private_data->psidssp, ssp, actx->pinfo, subtree);
+    dissector_try_uint(ssp_subdissector_table, (uint32_t) my_private_data->psidssp, ssp, actx->pinfo, subtree);
   }
 #.END
 
@@ -166,9 +203,10 @@ psid-peer-to-peer-distribution-of-security-management-information   Psid
 psid-traffic-light-manoeuver-service                                Psid
 psid-road-and-lane-topology-service                                 Psid
 psid-infrastructure-to-vehicle-information-service                  Psid
-psid-traffic-light-control-service                                  Psid
+psid-traffic-light-control-requests-service                         Psid
 psid-geonetworking-management-communications                        Psid
 psid-certificate-revocation-list-application                        Psid
+psid-collective-perception-service                                  Psid
 psid-vehicle-initiated-distress-notivication                        Psid
 psid-fast-service-advertisement-protocol                            Psid
 psid-its-station-internal-management-communications-protocol        Psid

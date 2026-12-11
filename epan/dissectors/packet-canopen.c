@@ -18,62 +18,64 @@
 void proto_register_canopen(void);
 void proto_reg_handoff_canopen(void);
 
+static dissector_handle_t canopen_handle;
+
 /* Initialize the protocol and registered fields */
-static int proto_canopen = -1;
-static int hf_canopen_cob_id = -1;
-static int hf_canopen_function_code = -1;
-static int hf_canopen_node_id = -1;
-static int hf_canopen_pdo_data = -1;
-static int hf_canopen_pdo_data_string = -1;
-static int hf_canopen_sdo_cmd = -1;
-static int hf_canopen_sdo_cmd_ccs = -1;
-static int hf_canopen_sdo_cmd_scs = -1;
-static int hf_canopen_sdo_cmd_ccs5_subcommand = -1;
-static int hf_canopen_sdo_cmd_scs5_subcommand = -1;
-static int hf_canopen_sdo_cmd_ccs6_subcommand = -1;
-static int hf_canopen_sdo_cmd_scs6_subcommand = -1;
-static int hf_canopen_sdo_cmd_block_crc_support = -1;
-static int hf_canopen_sdo_cmd_block_s = -1;
-static int hf_canopen_sdo_cmd_block_n = -1;
-static int hf_canopen_sdo_cmd_block_blksize = -1;
-static int hf_canopen_sdo_cmd_block_pst = -1;
-static int hf_canopen_sdo_cmd_block_ackseq = -1;
-static int hf_canopen_sdo_cmd_toggle = -1;
-static int hf_canopen_sdo_cmd_updown_n = -1;
-static int hf_canopen_sdo_cmd_updown_c = -1;
-static int hf_canopen_sdo_cmd_init_n = -1;
-static int hf_canopen_sdo_cmd_init_e = -1;
-static int hf_canopen_sdo_cmd_init_s = -1;
-static int hf_canopen_sdo_main_idx = -1;
-static int hf_canopen_sdo_sub_idx = -1;
-static int hf_canopen_sdo_data = -1;
-static int hf_canopen_sdo_abort_code = -1;
-static int hf_canopen_reserved = -1;
-static int hf_canopen_em_err_code = -1;
-static int hf_canopen_em_err_reg = -1;
-static int hf_canopen_em_err_reg_ge = -1;
-static int hf_canopen_em_err_reg_cu = -1;
-static int hf_canopen_em_err_reg_vo = -1;
-static int hf_canopen_em_err_reg_te = -1;
-static int hf_canopen_em_err_reg_co = -1;
-static int hf_canopen_em_err_reg_de = -1;
-static int hf_canopen_em_err_reg_re = -1;
-static int hf_canopen_em_err_reg_ma = -1;
-static int hf_canopen_em_err_field = -1;
-static int hf_canopen_nmt_ctrl_cs = -1;
-static int hf_canopen_nmt_ctrl_node_id = -1;
-static int hf_canopen_nmt_guard_state = -1;
-static int hf_canopen_nmt_guard_toggle = -1;
-static int hf_canopen_sync_counter = -1;
-static int hf_canopen_lss_cs = -1;
-static int hf_canopen_lss_addr_vendor = -1;
-static int hf_canopen_lss_addr_product = -1;
-static int hf_canopen_lss_addr_revision = -1;
-static int hf_canopen_lss_addr_revision_low = -1;
-static int hf_canopen_lss_addr_revision_high = -1;
-static int hf_canopen_lss_addr_serial = -1;
-static int hf_canopen_lss_addr_serial_low = -1;
-static int hf_canopen_lss_addr_serial_high = -1;
+static int proto_canopen;
+static int hf_canopen_cob_id;
+static int hf_canopen_function_code;
+static int hf_canopen_node_id;
+static int hf_canopen_pdo_data;
+static int hf_canopen_pdo_data_string;
+static int hf_canopen_sdo_cmd;
+static int hf_canopen_sdo_cmd_ccs;
+static int hf_canopen_sdo_cmd_scs;
+static int hf_canopen_sdo_cmd_ccs5_subcommand;
+static int hf_canopen_sdo_cmd_scs5_subcommand;
+static int hf_canopen_sdo_cmd_ccs6_subcommand;
+static int hf_canopen_sdo_cmd_scs6_subcommand;
+static int hf_canopen_sdo_cmd_block_crc_support;
+static int hf_canopen_sdo_cmd_block_s;
+static int hf_canopen_sdo_cmd_block_n;
+static int hf_canopen_sdo_cmd_block_blksize;
+static int hf_canopen_sdo_cmd_block_pst;
+static int hf_canopen_sdo_cmd_block_ackseq;
+static int hf_canopen_sdo_cmd_toggle;
+static int hf_canopen_sdo_cmd_updown_n;
+static int hf_canopen_sdo_cmd_updown_c;
+static int hf_canopen_sdo_cmd_init_n;
+static int hf_canopen_sdo_cmd_init_e;
+static int hf_canopen_sdo_cmd_init_s;
+static int hf_canopen_sdo_main_idx;
+static int hf_canopen_sdo_sub_idx;
+static int hf_canopen_sdo_data;
+static int hf_canopen_sdo_abort_code;
+static int hf_canopen_reserved;
+static int hf_canopen_em_err_code;
+static int hf_canopen_em_err_reg;
+static int hf_canopen_em_err_reg_ge;
+static int hf_canopen_em_err_reg_cu;
+static int hf_canopen_em_err_reg_vo;
+static int hf_canopen_em_err_reg_te;
+static int hf_canopen_em_err_reg_co;
+static int hf_canopen_em_err_reg_de;
+static int hf_canopen_em_err_reg_re;
+static int hf_canopen_em_err_reg_ma;
+static int hf_canopen_em_err_field;
+static int hf_canopen_nmt_ctrl_cs;
+static int hf_canopen_nmt_ctrl_node_id;
+static int hf_canopen_nmt_guard_state;
+static int hf_canopen_nmt_guard_toggle;
+static int hf_canopen_sync_counter;
+static int hf_canopen_lss_cs;
+static int hf_canopen_lss_addr_vendor;
+static int hf_canopen_lss_addr_product;
+static int hf_canopen_lss_addr_revision;
+static int hf_canopen_lss_addr_revision_low;
+static int hf_canopen_lss_addr_revision_high;
+static int hf_canopen_lss_addr_serial;
+static int hf_canopen_lss_addr_serial_low;
+static int hf_canopen_lss_addr_serial_high;
 static int* hf_canopen_lss_addr_ident[] = {
         &hf_canopen_lss_addr_vendor,
         &hf_canopen_lss_addr_product,
@@ -88,26 +90,26 @@ static int* hf_canopen_lss_addr_inquire[] = {
         &hf_canopen_lss_addr_revision,
         &hf_canopen_lss_addr_serial
 };
-static int hf_canopen_lss_fastscan_id = -1;
-static int hf_canopen_lss_fastscan_check = -1;
-static int hf_canopen_lss_fastscan_sub = -1;
-static int hf_canopen_lss_fastscan_next = -1;
-static int hf_canopen_lss_switch_mode = -1;
-static int hf_canopen_lss_nid = -1;
-static int hf_canopen_lss_conf_id_err_code = -1;
-static int hf_canopen_lss_conf_bt_err_code = -1;
-static int hf_canopen_lss_store_conf_err_code = -1;
-static int hf_canopen_lss_spec_err = -1;
-static int hf_canopen_lss_bt_tbl_selector = -1;
-static int hf_canopen_lss_bt_tbl_index = -1;
-static int hf_canopen_lss_abt_delay = -1;
-static int hf_canopen_time_stamp = -1;
-static int hf_canopen_time_stamp_ms = -1;
-static int hf_canopen_time_stamp_days = -1;
+static int hf_canopen_lss_fastscan_id;
+static int hf_canopen_lss_fastscan_check;
+static int hf_canopen_lss_fastscan_sub;
+static int hf_canopen_lss_fastscan_next;
+static int hf_canopen_lss_switch_mode;
+static int hf_canopen_lss_nid;
+static int hf_canopen_lss_conf_id_err_code;
+static int hf_canopen_lss_conf_bt_err_code;
+static int hf_canopen_lss_store_conf_err_code;
+static int hf_canopen_lss_spec_err;
+static int hf_canopen_lss_bt_tbl_selector;
+static int hf_canopen_lss_bt_tbl_index;
+static int hf_canopen_lss_abt_delay;
+static int hf_canopen_time_stamp;
+static int hf_canopen_time_stamp_ms;
+static int hf_canopen_time_stamp_days;
 
 
   /* Download segment request (ccs=0) decode mask */
-static const int *sdo_cmd_fields_ccs0[] = {
+static int * const sdo_cmd_fields_ccs0[] = {
   &hf_canopen_sdo_cmd_ccs,
   &hf_canopen_sdo_cmd_toggle,
   &hf_canopen_sdo_cmd_updown_n,
@@ -115,7 +117,7 @@ static const int *sdo_cmd_fields_ccs0[] = {
   NULL
 };
 /* Initiate download request (ccs=1) decode mask */
-static const int *sdo_cmd_fields_ccs1[] = {
+static int * const sdo_cmd_fields_ccs1[] = {
   &hf_canopen_sdo_cmd_ccs,
   &hf_canopen_sdo_cmd_init_n,
   &hf_canopen_sdo_cmd_init_e,
@@ -123,37 +125,37 @@ static const int *sdo_cmd_fields_ccs1[] = {
   NULL
 };
 /* Initiate upload request (ccs=2) decode mask */
-static const int *sdo_cmd_fields_ccs2[] = {
+static int * const sdo_cmd_fields_ccs2[] = {
   &hf_canopen_sdo_cmd_ccs,
   NULL
 };
 /* Download segment request (ccs=3) decode mask */
-static const int *sdo_cmd_fields_ccs3[] = {
+static int * const sdo_cmd_fields_ccs3[] = {
   &hf_canopen_sdo_cmd_ccs,
   &hf_canopen_sdo_cmd_toggle,
   NULL
 };
 /*  */
-static const int *sdo_cmd_fields_ccs4[] = {
+static int * const sdo_cmd_fields_ccs4[] = {
   &hf_canopen_sdo_cmd_ccs,
   NULL
 };
 /* Block upload (ccs=5,cs=0) decode mask */
-static const int *sdo_cmd_fields_ccs5_subcommand0[] = {
+static int * const sdo_cmd_fields_ccs5_subcommand0[] = {
   &hf_canopen_sdo_cmd_ccs,
   &hf_canopen_sdo_cmd_block_crc_support,
   &hf_canopen_sdo_cmd_ccs5_subcommand,
   NULL
 };
 /* Block upload (ccs=5,cs=1,2,3) decode mask */
-static const int *sdo_cmd_fields_ccs5_subcommand1[] = {
+static int * const sdo_cmd_fields_ccs5_subcommand1[] = {
   &hf_canopen_sdo_cmd_ccs,
   &hf_canopen_sdo_cmd_ccs5_subcommand,
   NULL
 };
 
 /* Block download (ccs=6,cs=0) decode mask */
-static const int *sdo_cmd_fields_ccs6_subcommand0[] = {
+static int * const sdo_cmd_fields_ccs6_subcommand0[] = {
   &hf_canopen_sdo_cmd_ccs,
   &hf_canopen_sdo_cmd_block_crc_support,
   &hf_canopen_sdo_cmd_block_s,
@@ -161,14 +163,14 @@ static const int *sdo_cmd_fields_ccs6_subcommand0[] = {
   NULL
 };
 /* Block download (ccs=6,cs=1) decode mask */
-static const int *sdo_cmd_fields_ccs6_subcommand1[] = {
+static int * const sdo_cmd_fields_ccs6_subcommand1[] = {
   &hf_canopen_sdo_cmd_ccs,
   &hf_canopen_sdo_cmd_block_n,
   &hf_canopen_sdo_cmd_ccs6_subcommand,
   NULL
 };
 
-static const int **_sdo_cmd_fields_ccs[] = {
+static int * const *_sdo_cmd_fields_ccs[] = {
   sdo_cmd_fields_ccs0,
   sdo_cmd_fields_ccs1,
   sdo_cmd_fields_ccs2,
@@ -176,20 +178,20 @@ static const int **_sdo_cmd_fields_ccs[] = {
   sdo_cmd_fields_ccs4,
 };
 
-static const int **_sdo_cmd_fields_ccs5[] = {
+static int * const *_sdo_cmd_fields_ccs5[] = {
   sdo_cmd_fields_ccs5_subcommand0,
   sdo_cmd_fields_ccs5_subcommand1,
   sdo_cmd_fields_ccs5_subcommand1,
   sdo_cmd_fields_ccs5_subcommand1
 };
 
-static const int **_sdo_cmd_fields_ccs6[] = {
+static int * const *_sdo_cmd_fields_ccs6[] = {
   sdo_cmd_fields_ccs6_subcommand0,
   sdo_cmd_fields_ccs6_subcommand1
 };
 
 /* Emergency error register decode mask */
-static const int *em_err_reg_fields[] = {
+static int * const em_err_reg_fields[] = {
   &hf_canopen_em_err_reg_ge,
   &hf_canopen_em_err_reg_cu,
   &hf_canopen_em_err_reg_vo,
@@ -202,7 +204,7 @@ static const int *em_err_reg_fields[] = {
 };
 
 /* (scs=0) decode mask */
-static const int *sdo_cmd_fields_scs0[] = {
+static int * const sdo_cmd_fields_scs0[] = {
   &hf_canopen_sdo_cmd_scs,
   &hf_canopen_sdo_cmd_toggle,
   &hf_canopen_sdo_cmd_updown_n,
@@ -210,13 +212,13 @@ static const int *sdo_cmd_fields_scs0[] = {
   NULL
 };
 /* (scs=1) decode mask */
-static const int *sdo_cmd_fields_scs1[] = {
+static int * const sdo_cmd_fields_scs1[] = {
   &hf_canopen_sdo_cmd_scs,
   &hf_canopen_sdo_cmd_toggle,
   NULL
 };
 /* (scs=2) decode mask */
-static const int *sdo_cmd_fields_scs2[] = {
+static int * const sdo_cmd_fields_scs2[] = {
   &hf_canopen_sdo_cmd_scs,
   &hf_canopen_sdo_cmd_init_n,
   &hf_canopen_sdo_cmd_init_e,
@@ -224,31 +226,31 @@ static const int *sdo_cmd_fields_scs2[] = {
   NULL
 };
 /* (scs=3) decode mask */
-static const int *sdo_cmd_fields_scs3[] = {
+static int * const sdo_cmd_fields_scs3[] = {
   &hf_canopen_sdo_cmd_scs,
   NULL
 };
 /* (scs=4) decode mask */
-static const int *sdo_cmd_fields_scs4[] = {
+static int * const sdo_cmd_fields_scs4[] = {
   &hf_canopen_sdo_cmd_scs,
   NULL
 };
 /* (scs=5,ss=0) decode mask */
-static const int *sdo_cmd_fields_scs5_subcommand0[] = {
+static int * const sdo_cmd_fields_scs5_subcommand0[] = {
   &hf_canopen_sdo_cmd_scs,
   &hf_canopen_sdo_cmd_block_crc_support,
   &hf_canopen_sdo_cmd_scs5_subcommand,
   NULL
 };
 /* (scs=5,ss=1,2) decode mask */
-static const int *sdo_cmd_fields_scs5_subcommand1[] = {
+static int * const sdo_cmd_fields_scs5_subcommand1[] = {
   &hf_canopen_sdo_cmd_scs,
   &hf_canopen_sdo_cmd_scs5_subcommand,
   NULL
 };
 
 /* (scs=6,ss=0) decode mask */
-static const int *sdo_cmd_fields_scs6_subcommand0[] = {
+static int * const sdo_cmd_fields_scs6_subcommand0[] = {
   &hf_canopen_sdo_cmd_scs,
   &hf_canopen_sdo_cmd_block_crc_support,
   &hf_canopen_sdo_cmd_block_s,
@@ -256,7 +258,7 @@ static const int *sdo_cmd_fields_scs6_subcommand0[] = {
   NULL
 };
 /* (scs=6,ss=1) decode mask */
-static const int *sdo_cmd_fields_scs6_subcommand1[] = {
+static int * const sdo_cmd_fields_scs6_subcommand1[] = {
   &hf_canopen_sdo_cmd_scs,
   &hf_canopen_sdo_cmd_block_n,
   &hf_canopen_sdo_cmd_scs6_subcommand,
@@ -264,7 +266,7 @@ static const int *sdo_cmd_fields_scs6_subcommand1[] = {
 };
 
 
-static const int **_sdo_cmd_fields_scs[] = {
+static int * const *_sdo_cmd_fields_scs[] = {
   sdo_cmd_fields_scs0,
   sdo_cmd_fields_scs1,
   sdo_cmd_fields_scs2,
@@ -272,23 +274,23 @@ static const int **_sdo_cmd_fields_scs[] = {
   sdo_cmd_fields_scs4
 };
 
-static const int **_sdo_cmd_fields_scs5[] = {
+static int * const *_sdo_cmd_fields_scs5[] = {
   sdo_cmd_fields_scs5_subcommand0,
   sdo_cmd_fields_scs5_subcommand1,
   sdo_cmd_fields_scs5_subcommand1,
 };
 
-static const int **_sdo_cmd_fields_scs6[] = {
+static int * const *_sdo_cmd_fields_scs6[] = {
   sdo_cmd_fields_scs6_subcommand0,
   sdo_cmd_fields_scs6_subcommand1
 };
 
 /* Initialize the subtree pointers */
-static gint ett_canopen = -1;
-static gint ett_canopen_cob = -1;
-static gint ett_canopen_type = -1;
-static gint ett_canopen_sdo_cmd = -1;
-static gint ett_canopen_em_er = -1;
+static int ett_canopen;
+static int ett_canopen_cob;
+static int ett_canopen_type;
+static int ett_canopen_sdo_cmd;
+static int ett_canopen_em_er;
 
 /* broadcast messages */
 #define FC_NMT                  0x0
@@ -716,13 +718,12 @@ static const value_string lss_inquire_id[] = {
     { 0, NULL}
 };
 
-static guint
-canopen_detect_msg_type(guint function_code, guint node_id)
+static unsigned
+canopen_detect_msg_type(unsigned function_code, unsigned node_id)
 {
     switch (function_code) {
         case FC_NMT:
             return MT_NMT_CTRL;
-            break;
         case FC_SYNC:
             if (node_id == 0) {
                 return MT_SYNC;
@@ -732,40 +733,28 @@ canopen_detect_msg_type(guint function_code, guint node_id)
             break;
         case FC_TIME_STAMP:
             return MT_TIME_STAMP;
-            break;
         case FC_PDO1_TX:
             return MT_PDO;
-            break;
         case FC_PDO1_RX:
             return MT_PDO;
-            break;
         case FC_PDO2_TX:
             return MT_PDO;
-            break;
         case FC_PDO2_RX:
             return MT_PDO;
-            break;
         case FC_PDO3_TX:
             return MT_PDO;
-            break;
         case FC_PDO3_RX:
             return MT_PDO;
-            break;
         case FC_PDO4_TX:
             return MT_PDO;
-            break;
         case FC_PDO4_RX:
             return MT_PDO;
-            break;
         case FC_DEFAULT_SDO_TX:
             return MT_SDO;
-            break;
         case FC_DEFAULT_SDO_RX:
             return MT_SDO;
-            break;
         case FC_NMT_ERR_CONTROL:
             return MT_NMT_ERR_CTRL;
-            break;
         case LSS_MASTER_CAN_ID >> 7:
             if (node_id == (LSS_MASTER_CAN_ID & 0x7F)) {
                 return MT_LSS_MASTER;
@@ -773,16 +762,14 @@ canopen_detect_msg_type(guint function_code, guint node_id)
                 return MT_LSS_SLAVE;
             }
             return MT_UNKNOWN;
-            break;
         default:
             return MT_UNKNOWN;
-            break;
     }
 }
 
 
-static inline const int **
-sdo_cmd_fields_scs(guint cs, guint subcommand)
+static inline int * const *
+sdo_cmd_fields_scs(unsigned cs, unsigned subcommand)
 {
     if (cs < array_length(_sdo_cmd_fields_scs))
         return _sdo_cmd_fields_scs[cs];
@@ -793,8 +780,8 @@ sdo_cmd_fields_scs(guint cs, guint subcommand)
     return NULL;
 }
 
-static inline const int **
-sdo_cmd_fields_ccs(guint cs, guint subcommand)
+static inline int * const *
+sdo_cmd_fields_ccs(unsigned cs, unsigned subcommand)
 {
     if (cs < array_length(_sdo_cmd_fields_ccs))
         return _sdo_cmd_fields_ccs[cs];
@@ -806,23 +793,23 @@ sdo_cmd_fields_ccs(guint cs, guint subcommand)
 }
 
 static void
-dissect_sdo(tvbuff_t *tvb, packet_info *pinfo, proto_tree *canopen_type_tree, guint function_code)
+dissect_sdo(tvbuff_t *tvb, packet_info *pinfo, proto_tree *canopen_type_tree, unsigned function_code)
 {
-    int offset = 0;
+    unsigned offset = 0;
     /*number of data bytes*/
-    guint8 sdo_data = 0;
+    uint8_t sdo_data = 0;
     /*Field existence*/
-    guint8 sdo_mux = 0, sdo_pst = 0;
+    uint8_t sdo_mux = 0, sdo_pst = 0;
     /*sdo values used to choose dissector*/
-    guint8 sdo_cs = 0, sdo_subcommand = 0;
-    const gint **sdo_cmd_fields;
+    uint8_t sdo_cs = 0, sdo_subcommand = 0;
+    int * const *sdo_cmd_fields;
 
     /* get SDO command specifier */
     sdo_cs = tvb_get_bits8(tvb, 0, 3);
 
     if (function_code == FC_DEFAULT_SDO_RX) {
         col_append_fstr(pinfo->cinfo, COL_INFO,
-                ": %s", val_to_str(sdo_cs, sdo_ccs,
+                ": %s", val_to_str(pinfo->pool, sdo_cs, sdo_ccs,
                     "Unknown (0x%x)"));
 
         switch (sdo_cs) {
@@ -887,7 +874,7 @@ dissect_sdo(tvbuff_t *tvb, packet_info *pinfo, proto_tree *canopen_type_tree, gu
 
     } else {
         col_append_fstr(pinfo->cinfo, COL_INFO,
-                ": %s", val_to_str(sdo_cs, sdo_scs,
+                ": %s", val_to_str(pinfo->pool, sdo_cs, sdo_scs,
                     "Unknown (0x%x)"));
 
         switch (sdo_cs) {
@@ -1019,20 +1006,18 @@ dissect_sdo(tvbuff_t *tvb, packet_info *pinfo, proto_tree *canopen_type_tree, gu
 }
 
 static void
-dissect_lss(tvbuff_t *tvb, packet_info *pinfo, proto_tree *canopen_type_tree, guint msg_type_id)
+dissect_lss(tvbuff_t *tvb, packet_info *pinfo, proto_tree *canopen_type_tree, unsigned msg_type_id)
 {
-    int offset = 0;
+    unsigned offset = 0;
     int reserved = 0;
-    guint8 lss_cs;
-    guint8 lss_bc_mask;
-    guint16 lss_abt_delay;
-
-    proto_tree_add_item(canopen_type_tree,
-            hf_canopen_lss_cs, tvb, offset, 1, ENC_LITTLE_ENDIAN);
+    uint8_t lss_cs;
+    uint8_t lss_bc_mask;
+    uint16_t lss_abt_delay;
 
     /* LSS command specifier */
-    lss_cs = tvb_get_guint8(tvb, offset);
-    col_append_fstr(pinfo->cinfo, COL_INFO, ": %s", val_to_str(lss_cs, lss_cs_code, "Unknown (0x%x)"));
+    proto_tree_add_item_ret_uint8(canopen_type_tree,
+            hf_canopen_lss_cs, tvb, offset, 1, ENC_LITTLE_ENDIAN, &lss_cs);
+    col_append_fstr(pinfo->cinfo, COL_INFO, ": %s", val_to_str(pinfo->pool, lss_cs, lss_cs_code, "Unknown (0x%x)"));
     offset++;
 
     if (msg_type_id == MT_LSS_MASTER) {
@@ -1041,7 +1026,7 @@ dissect_lss(tvbuff_t *tvb, packet_info *pinfo, proto_tree *canopen_type_tree, gu
         switch (lss_cs) {
             case LSS_CS_SWITCH_GLOBAL:
                 col_append_fstr(pinfo->cinfo, COL_INFO,
-                        ": %s", val_to_str(tvb_get_guint8(tvb, offset), lss_switch_mode, "Unknown (0x%x)"));
+                        ": %s", val_to_str(pinfo->pool, tvb_get_uint8(tvb, offset), lss_switch_mode, "Unknown (0x%x)"));
 
                 proto_tree_add_item(canopen_type_tree,
                         hf_canopen_lss_switch_mode, tvb, offset, 1, ENC_LITTLE_ENDIAN);
@@ -1073,7 +1058,7 @@ dissect_lss(tvbuff_t *tvb, packet_info *pinfo, proto_tree *canopen_type_tree, gu
                 reserved = 3;
                 break;
             case LSS_CS_CONF_NODE_ID:
-                col_append_fstr(pinfo->cinfo, COL_INFO, ": 0x%02x", tvb_get_guint8(tvb, offset));
+                col_append_fstr(pinfo->cinfo, COL_INFO, ": 0x%02x", tvb_get_uint8(tvb, offset));
 
                 proto_tree_add_item(canopen_type_tree,
                         hf_canopen_lss_nid, tvb, offset, 1, ENC_LITTLE_ENDIAN);
@@ -1087,7 +1072,7 @@ dissect_lss(tvbuff_t *tvb, packet_info *pinfo, proto_tree *canopen_type_tree, gu
 
                 /* XXX Note that current dissector only works for table selector 0x00 (CiA 301 Table 1) */
                 col_append_fstr(pinfo->cinfo, COL_INFO,
-                        ": %s", val_to_str(tvb_get_guint8(tvb, offset), bit_timing_tbl, "Unknown (0x%x)"));
+                        ": %s", val_to_str(pinfo->pool, tvb_get_uint8(tvb, offset), bit_timing_tbl, "Unknown (0x%x)"));
                 proto_tree_add_item(canopen_type_tree,
                         hf_canopen_lss_bt_tbl_index, tvb, offset, 1, ENC_LITTLE_ENDIAN);
                 offset++;
@@ -1121,7 +1106,7 @@ dissect_lss(tvbuff_t *tvb, packet_info *pinfo, proto_tree *canopen_type_tree, gu
             case LSS_CS_IDENT_REMOTE_SERIAL_LOW:
             case LSS_CS_IDENT_REMOTE_SERIAL_HIGH:
                 col_append_fstr(pinfo->cinfo, COL_INFO, ", %s 0x%08x",
-                        val_to_str(lss_cs, lss_id_remote_slave, "(Unknown)"), tvb_get_letohl(tvb, offset));
+                        val_to_str_const(lss_cs, lss_id_remote_slave, "(Unknown)"), tvb_get_letohl(tvb, offset));
 
                 proto_tree_add_item(canopen_type_tree,
                         *hf_canopen_lss_addr_ident[lss_cs - LSS_CS_IDENT_REMOTE_VENDOR], tvb, offset, 4, ENC_LITTLE_ENDIAN);
@@ -1135,7 +1120,7 @@ dissect_lss(tvbuff_t *tvb, packet_info *pinfo, proto_tree *canopen_type_tree, gu
                 proto_tree_add_item(canopen_type_tree,
                         hf_canopen_lss_fastscan_id, tvb, offset, 4, ENC_LITTLE_ENDIAN);
                 offset += 4;
-                lss_bc_mask = tvb_get_guint8(tvb, offset);
+                lss_bc_mask = tvb_get_uint8(tvb, offset);
                 if (lss_bc_mask == 0x80) {
                     proto_tree_add_uint_format_value(canopen_type_tree,
                             hf_canopen_lss_fastscan_check, tvb, offset, 1, lss_bc_mask,
@@ -1203,7 +1188,7 @@ dissect_lss(tvbuff_t *tvb, packet_info *pinfo, proto_tree *canopen_type_tree, gu
             case LSS_CS_INQ_REV_NUMBER:
             case LSS_CS_INQ_SERIAL_NUMBER:
                 col_append_fstr(pinfo->cinfo, COL_INFO,
-                        ", %s 0x%08x", val_to_str(lss_cs, lss_inquire_id, "(Unknown)"), tvb_get_letohl(tvb, offset));
+                        ", %s 0x%08x", val_to_str_const(lss_cs, lss_inquire_id, "(Unknown)"), tvb_get_letohl(tvb, offset));
 
                 proto_tree_add_item(canopen_type_tree,
                         *hf_canopen_lss_addr_inquire[lss_cs - LSS_CS_INQ_VENDOR_ID], tvb, offset, 4, ENC_LITTLE_ENDIAN);
@@ -1212,7 +1197,7 @@ dissect_lss(tvbuff_t *tvb, packet_info *pinfo, proto_tree *canopen_type_tree, gu
                 break;
             case LSS_CS_INQ_NODE_ID:
                 col_append_fstr(pinfo->cinfo, COL_INFO,
-                        ", %s 0x%08x", val_to_str(lss_cs, lss_inquire_id, "(Unknown)"), tvb_get_letohl(tvb, offset));
+                        ", %s 0x%08x", val_to_str_const(lss_cs, lss_inquire_id, "(Unknown)"), tvb_get_letohl(tvb, offset));
 
                 proto_tree_add_item(canopen_type_tree,
                         hf_canopen_lss_nid, tvb, offset, 1, ENC_LITTLE_ENDIAN);
@@ -1242,17 +1227,17 @@ dissect_lss(tvbuff_t *tvb, packet_info *pinfo, proto_tree *canopen_type_tree, gu
 static int
 dissect_canopen(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
 {
-    guint        function_code;
-    guint        node_id;
-    guint32      time_stamp_msec;
-    guint32      time_stamp_days;
+    unsigned     function_code;
+    unsigned     node_id;
+    uint32_t     time_stamp_msec;
+    uint32_t     time_stamp_days;
     struct can_info can_info;
-    guint        msg_type_id;
+    unsigned     msg_type_id;
     nstime_t     time_stamp;
-    gint         can_data_len = tvb_reported_length(tvb);
-    const gchar *function_code_str;
-    int offset = 0;
-    guint8 nmt_node_id;
+    int          can_data_len = tvb_reported_length(tvb);
+    const char *function_code_str;
+    unsigned offset = 0;
+    uint8_t nmt_node_id;
 
     proto_item *ti, *cob_ti;
     proto_tree *canopen_tree;
@@ -1286,12 +1271,12 @@ dissect_canopen(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
 
         if (node_id == 0 ) {
             /* broadcast */
-            function_code_str = val_to_str(function_code, CAN_open_bcast_msg_type_vals, "Unknown (%u)");
-            col_add_fstr(pinfo->cinfo, COL_INFO, "%s", function_code_str);
+            function_code_str = val_to_str(pinfo->pool, function_code, CAN_open_bcast_msg_type_vals, "Unknown (%u)");
+            col_add_str(pinfo->cinfo, COL_INFO, function_code_str);
         } else {
             /* point-to-point */
-            function_code_str = val_to_str(function_code, CAN_open_p2p_msg_type_vals, "Unknown (%u)");
-            col_add_fstr(pinfo->cinfo, COL_INFO, "%s", function_code_str);
+            function_code_str = val_to_str(pinfo->pool, function_code, CAN_open_p2p_msg_type_vals, "Unknown (%u)");
+            col_add_str(pinfo->cinfo, COL_INFO, function_code_str);
         }
     }
 
@@ -1318,15 +1303,15 @@ dissect_canopen(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
     switch(msg_type_id)
     {
     case MT_NMT_CTRL:
-        col_append_fstr(pinfo->cinfo, COL_INFO, ": %s", val_to_str(tvb_get_guint8(tvb, offset), nmt_ctrl_cs, "Unknown (0x%x)"));
+        col_append_fstr(pinfo->cinfo, COL_INFO, ": %s", val_to_str(pinfo->pool, tvb_get_uint8(tvb, offset), nmt_ctrl_cs, "Unknown (0x%x)"));
 
         proto_tree_add_item(canopen_type_tree,
             hf_canopen_nmt_ctrl_cs, tvb, offset, 1, ENC_LITTLE_ENDIAN);
         offset++;
 
-        nmt_node_id = tvb_get_guint8(tvb, offset);
+        nmt_node_id = tvb_get_uint8(tvb, offset);
         if (nmt_node_id == 0x00) {
-            col_append_fstr(pinfo->cinfo, COL_INFO, " [All]");
+            col_append_str(pinfo->cinfo, COL_INFO, " [All]");
         } else {
             col_append_fstr(pinfo->cinfo, COL_INFO, " [0x%x]", nmt_node_id);
         }
@@ -1336,7 +1321,7 @@ dissect_canopen(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
         break;
     case MT_NMT_ERR_CTRL:
         if (tvb_reported_length(tvb) > 0) {
-            col_append_fstr(pinfo->cinfo, COL_INFO, ": %s", val_to_str(tvb_get_bits8(tvb, 1, 7), nmt_guard_state, "(Unknown)"));
+            col_append_fstr(pinfo->cinfo, COL_INFO, ": %s", val_to_str_const(tvb_get_bits8(tvb, 1, 7), nmt_guard_state, "(Unknown)"));
 
             proto_tree_add_item(canopen_type_tree,
                 hf_canopen_nmt_guard_toggle, tvb, offset, 1, ENC_LITTLE_ENDIAN);
@@ -1349,7 +1334,7 @@ dissect_canopen(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
     case MT_SYNC:
         /* Show optional counter parameter if present */
         if (tvb_reported_length(tvb) > 0) {
-            col_append_fstr(pinfo->cinfo, COL_INFO, " [%d]", tvb_get_guint8(tvb, offset));
+            col_append_fstr(pinfo->cinfo, COL_INFO, " [%d]", tvb_get_uint8(tvb, offset));
 
             proto_tree_add_item(canopen_type_tree,
                 hf_canopen_sync_counter, tvb, offset, 1, ENC_LITTLE_ENDIAN);
@@ -1426,7 +1411,7 @@ proto_register_canopen(void)
         },
         { &hf_canopen_function_code,
           { "Function code", "canopen.function_code",
-            FT_UINT32, BASE_HEX, NULL, 0x780,
+            FT_UINT32, BASE_HEX, NULL, 0x00000780,
             NULL, HFILL }
         },
         { &hf_canopen_node_id,
@@ -1513,7 +1498,7 @@ proto_register_canopen(void)
         { &hf_canopen_sdo_cmd_toggle,
           { "Toggle bit", "canopen.sdo.toggle",
             FT_UINT8, BASE_DEC, NULL, 0x10,
-            "toggle", HFILL }},
+            NULL, HFILL }},
         { &hf_canopen_sdo_cmd_updown_n,
           { "Non-data bytes", "canopen.sdo.n",
             FT_UINT8, BASE_DEC, NULL, 0x0E,
@@ -1616,7 +1601,7 @@ proto_register_canopen(void)
         },
         { &hf_canopen_nmt_ctrl_cs,
           { "Command specifier", "canopen.nmt_ctrl.cd",
-            FT_UINT8, BASE_HEX, VALS(nmt_ctrl_cs), 0xFF,
+            FT_UINT8, BASE_HEX, VALS(nmt_ctrl_cs), 0x0,
             NULL, HFILL }
         },
         { &hf_canopen_nmt_ctrl_node_id,
@@ -1770,7 +1755,7 @@ proto_register_canopen(void)
         },
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_canopen,
         &ett_canopen_cob,
         &ett_canopen_type,
@@ -1778,20 +1763,17 @@ proto_register_canopen(void)
         &ett_canopen_em_er
     };
 
-    proto_canopen = proto_register_protocol("CANopen",
-                                            "CANOPEN",
-                                            "canopen");
+    proto_canopen = proto_register_protocol("CANopen", "CANOPEN", "canopen");
 
     proto_register_field_array(proto_canopen, hf, array_length(hf));
     proto_register_subtree_array(ett, array_length(ett));
+
+    canopen_handle = register_dissector("canopen",  dissect_canopen, proto_canopen );
 }
 
 void
 proto_reg_handoff_canopen(void)
 {
-   dissector_handle_t canopen_handle;
-
-   canopen_handle = create_dissector_handle( dissect_canopen, proto_canopen );
    dissector_add_for_decode_as("can.subdissector", canopen_handle );
 }
 

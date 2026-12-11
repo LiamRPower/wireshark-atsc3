@@ -25,7 +25,7 @@ EditorFileDialog::EditorFileDialog(const QModelIndex& index, enum FileMode mode,
     , caption_(caption)
     , directory_(directory)
     , filter_(filter)
-    , options_(0)
+    , options_(QFileDialog::Options())
 {
     if (mode_ == Directory)
         options_ = QFileDialog::ShowDirsOnly;
@@ -107,16 +107,3 @@ void EditorFileDialog::applyFilename()
         emit acceptEdit(index_);
     }
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

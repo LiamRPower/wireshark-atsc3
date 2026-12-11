@@ -9,15 +9,22 @@
 
 #include "uat_dialog.h"
 #include <ui_uat_dialog.h>
-#include "wireshark_application.h"
+#include "main_application.h"
 
 #include "epan/strutil.h"
 #include "epan/uat-int.h"
 #include "ui/help_url.h"
 #include <wsutil/report_message.h>
+#include <app/application_flavor.h>
 
 #include <ui/qt/widgets/copy_from_profile_button.h>
+#include <ui/qt/widgets/list_edit_buttons.h>
+#include <ui/qt/utils/hide_overridden_rows.h>
+#include <ui/qt/widgets/include_parent_check_box.h>
+#include <ui/qt/utils/inherit_selection.h>
 #include <ui/qt/utils/qt_ui_utils.h>
+#include <ui/qt/utils/theme_manager.h>
+#include <ui/qt/utils/themes/themed_icon.h>
 
 #include <QDesktopServices>
 #include <QPushButton>
@@ -32,28 +39,33 @@ UatDialog::UatDialog(QWidget *parent, epan_uat *uat) :
     ui(new Ui::UatDialog),
     uat_model_(NULL),
     uat_delegate_(NULL),
-    uat_(uat)
+    uat_(uat),
+    copy_button_(NULL),
+    include_parent_check_box_(NULL)
 {
     ui->setupUi(this);
+    commit_editor_on_click(ui->buttonBox);
+
+    ListEditButtons::ToolTips tool_tips;
+    tool_tips.add = tr("Create a new entry.");
+    tool_tips.remove = tr("Remove the selected entries.");
+    tool_tips.copy = tr("Copy the selected entries.");
+    tool_tips.moveUp = tr("Move the selected entries up.");
+    tool_tips.moveDown = tr("Move the selected entries down.");
+    tool_tips.clear = tr("Clear all entries.");
+    ui->editButtons->setToolTips(tool_tips);
+    connect(ui->editButtons, &ListEditButtons::newClicked, this, &UatDialog::newClicked);
+    connect(ui->editButtons, &ListEditButtons::deleteClicked, this, &UatDialog::deleteClicked);
+    connect(ui->editButtons, &ListEditButtons::copyClicked, this, &UatDialog::copyClicked);
+    connect(ui->editButtons, &ListEditButtons::moveUpClicked, ui->uatTreeView, &RowMoveTreeView::moveSelectedRowsUp);
+    connect(ui->editButtons, &ListEditButtons::moveDownClicked, ui->uatTreeView, &RowMoveTreeView::moveSelectedRowsDown);
+    connect(ui->editButtons, &ListEditButtons::clearClicked, this, &UatDialog::clearClicked);
     if (uat) loadGeometry(0, 0, uat->name);
 
     ok_button_ = ui->buttonBox->button(QDialogButtonBox::Ok);
     help_button_ = ui->buttonBox->button(QDialogButtonBox::Help);
 
-    ui->newToolButton->setStockIcon("list-add");
-    ui->deleteToolButton->setStockIcon("list-remove");
-    ui->copyToolButton->setStockIcon("list-copy");
-    ui->moveUpToolButton->setStockIcon("list-move-up");
-    ui->moveDownToolButton->setStockIcon("list-move-down");
-    ui->clearToolButton->setStockIcon("list-clear");
-
-#ifdef Q_OS_MAC
-    ui->newToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-    ui->deleteToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-    ui->copyToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-    ui->moveUpToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-    ui->moveDownToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-    ui->clearToolButton->setAttribute(Qt::WA_MacSmallSize, true);
+#ifdef Q_OS_MACOS
     ui->pathLabel->setAttribute(Qt::WA_MacSmallSize, true);
 #endif
 
@@ -64,15 +76,11 @@ UatDialog::UatDialog(QWidget *parent, epan_uat *uat) :
     // very long filenames in the TLS RSA keys dialog, it also results in a
     // vertical scrollbar. Maybe remove this since the editor is not limited to
     // the column width (and overlays other fields if more width is needed)?
-    ui->uatTreeView->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    ui->uatTreeView->header()->setSectionResizeMode(QHeaderView::Interactive);
 
     // start editing as soon as the field is selected or when typing starts
     ui->uatTreeView->setEditTriggers(ui->uatTreeView->editTriggers() |
             QAbstractItemView::CurrentChanged | QAbstractItemView::AnyKeyPressed);
-
-    // Need to add uat_move or uat_insert to the UAT API.
-    ui->uatTreeView->setDragEnabled(false);
-    qDebug() << "FIX Add drag reordering to UAT dialog";
 
     // Do NOT start editing the first column for the first item
     ui->uatTreeView->setCurrentIndex(QModelIndex());
@@ -101,28 +109,40 @@ void UatDialog::setUat(epan_uat *uat)
         }
 
         if (uat->from_profile) {
-            CopyFromProfileButton * copy_button = new CopyFromProfileButton(this, uat->filename);
-            ui->buttonBox->addButton(copy_button, QDialogButtonBox::ActionRole);
-            connect(copy_button, &CopyFromProfileButton::copyProfile, this, &UatDialog::copyFromProfile);
-        }
+            copy_button_ = new CopyFromProfileButton(this, uat->filename);
+            ui->buttonBox->addButton(copy_button_, QDialogButtonBox::ActionRole);
+            connect(copy_button_, &CopyFromProfileButton::copyProfile, this, &UatDialog::copyFromProfile);
 
-        QString abs_path = gchar_free_to_qstring(uat_get_actual_filename(uat_, FALSE));
-        ui->pathLabel->setText(abs_path);
-        ui->pathLabel->setUrl(QUrl::fromLocalFile(abs_path).toString());
-        ui->pathLabel->setToolTip(tr("Open ") + uat->filename);
-        ui->pathLabel->setEnabled(true);
+            // Whether the parent profiles are included, next to the button clearing them
+            include_parent_check_box_ = IncludeParentCheckBox::addNextTo(this, ui->horizontalLayout, ui->editButtons, uat->filename);
+            include_parent_check_box_->syncIncludeParent(uat_get_include_parent(uat_));
+            connect(include_parent_check_box_, &IncludeParentCheckBox::includeParentChanged, this, &UatDialog::includeParentChanged);
+        }
 
         uat_model_ = new UatModel(NULL, uat);
         uat_delegate_ = new UatDelegate;
         ui->uatTreeView->setModel(uat_model_);
         ui->uatTreeView->setItemDelegate(uat_delegate_);
-        ui->clearToolButton->setEnabled(uat_model_->rowCount() != 0);
+
+        if (include_parent_check_box_) {
+            // Not used records can be hidden, which is not stored
+            connect(addHideNotUsedCheckBox(this, ui->horizontalLayout, include_parent_check_box_, ui->uatTreeView, uat_model_, uat->enabled_field),
+                    &QCheckBox::toggled, this, &UatDialog::updateWidgets);
+        }
+        resizeColumns();
+        updatePathLabel();
+        followInheritedProfiles(uat_model_, this, &UatDialog::updatePathLabel);
+        updateWidgets();
 
         connect(uat_model_, SIGNAL(dataChanged(QModelIndex,QModelIndex)),
                 this, SLOT(modelDataChanged(QModelIndex)));
         connect(uat_model_, SIGNAL(rowsRemoved(QModelIndex, int, int)),
                 this, SLOT(modelRowsRemoved()));
         connect(uat_model_, SIGNAL(modelReset()), this, SLOT(modelRowsReset()));
+        connect(uat_model_, &UatModel::rowsMoved, this, &UatDialog::updateWidgets);
+
+        connect(ui->uatTreeView->selectionModel(), &QItemSelectionModel::selectionChanged,
+                this, &UatDialog::uatTreeViewSelectionChanged);
 
         ok_button_->setEnabled(!uat_model_->hasErrors());
 
@@ -137,15 +157,64 @@ void UatDialog::setUat(epan_uat *uat)
     setWindowTitle(title);
 }
 
+void UatDialog::updatePathLabel()
+{
+    if (include_parent_check_box_) {
+        // As in the other dialogs, a missing own file is not shown
+        include_parent_check_box_->updatePathLabel(ui->pathLabel, inheritedProfiles(uat_model_));
+        return;
+    }
+
+    QString abs_path = gchar_free_to_qstring(uat_get_actual_filename(uat_, false, application_configuration_environment_prefix()));
+    QString own_text = abs_path.length() > 0 ? abs_path : QString(uat_->filename);
+
+    ui->pathLabel->setText(own_text);
+    ui->pathLabel->setUrl(abs_path.length() > 0 ? QUrl::fromLocalFile(abs_path).toString() : QString());
+    ui->pathLabel->setToolTip(abs_path.length() > 0 ? tr("Open ") + uat_->filename : QString());
+    ui->pathLabel->setEnabled(true);
+}
+
+void UatDialog::updateWidgets()
+{
+    if (!uat_model_)
+        return;
+
+    QModelIndexList selectedRows = ui->uatTreeView->selectionModel() ?
+                ui->uatTreeView->selectionModel()->selectedRows() : QModelIndexList();
+    InheritSelection sel = inheritSelection(uat_model_, selectedRows, ui->uatTreeView);
+
+    // Inherited entries can be copied into the own entries, but not changed
+    ui->editButtons->setSelection(sel);
+}
+
+void UatDialog::includeParentChanged(bool include_parent)
+{
+    if (!uat_model_)
+        return;
+
+    QString error;
+    if (!uat_model_->setIncludeParent(include_parent, error)) {
+        report_failure("%s", qPrintable(error));
+    }
+    resizeColumns();
+    updatePathLabel();
+    updateWidgets();
+    ok_button_->setEnabled(!uat_model_->hasErrors());
+}
+
 void UatDialog::copyFromProfile(QString filename)
 {
-    gchar *err = NULL;
-    if (uat_load(uat_, filename.toUtf8().constData(), &err)) {
-        uat_->changed = TRUE;
+    char *err = NULL;
+    if (uat_load(uat_, filename.toUtf8().constData(), application_configuration_environment_prefix(), &err)) {
+        uat_->changed = true;
         uat_model_->reloadUat();
+        uat_model_->markOwnChanged();
     } else {
         report_failure("Error while loading %s: %s", uat_->name, err);
         g_free(err);
+        // Some errors are non-fatal (a record was added but failed
+        // validation), so the model must follow the records.
+        uat_model_->reloadUat();
     }
 }
 
@@ -154,6 +223,7 @@ void UatDialog::modelDataChanged(const QModelIndex &topLeft)
 {
     checkForErrorHint(topLeft, QModelIndex());
     ok_button_->setEnabled(!uat_model_->hasErrors());
+    resizeColumns();
 }
 
 // Invoked after a row has been removed from the model.
@@ -163,13 +233,7 @@ void UatDialog::modelRowsRemoved()
 
     // Because currentItemChanged() is called before the row is removed from the model
     // we also need to check for button enabling here.
-    if (current.isValid()) {
-        ui->moveUpToolButton->setEnabled(current.row() != 0);
-        ui->moveDownToolButton->setEnabled(current.row() != (uat_model_->rowCount() - 1));
-    } else {
-        ui->moveUpToolButton->setEnabled(false);
-        ui->moveDownToolButton->setEnabled(false);
-    }
+    updateWidgets();
 
     checkForErrorHint(current, QModelIndex());
     ok_button_->setEnabled(!uat_model_->hasErrors());
@@ -177,31 +241,19 @@ void UatDialog::modelRowsRemoved()
 
 void UatDialog::modelRowsReset()
 {
-    ui->deleteToolButton->setEnabled(false);
-    ui->clearToolButton->setEnabled(uat_model_->rowCount() != 0);
-    ui->copyToolButton->setEnabled(false);
-    ui->moveUpToolButton->setEnabled(false);
-    ui->moveDownToolButton->setEnabled(false);
+    updateWidgets();
 }
 
+void UatDialog::uatTreeViewSelectionChanged(const QItemSelection&, const QItemSelection&)
+{
+    updateWidgets();
+}
 
 // Invoked when a different field is selected. Note: when selecting a different
 // field after editing, this event is triggered after modelDataChanged.
 void UatDialog::on_uatTreeView_currentItemChanged(const QModelIndex &current, const QModelIndex &previous)
 {
-    if (current.isValid()) {
-        ui->deleteToolButton->setEnabled(true);
-        ui->clearToolButton->setEnabled(true);
-        ui->copyToolButton->setEnabled(true);
-        ui->moveUpToolButton->setEnabled(current.row() != 0);
-        ui->moveDownToolButton->setEnabled(current.row() != (uat_model_->rowCount() - 1));
-    } else {
-        ui->deleteToolButton->setEnabled(false);
-        ui->clearToolButton->setEnabled(false);
-        ui->copyToolButton->setEnabled(false);
-        ui->moveUpToolButton->setEnabled(false);
-        ui->moveDownToolButton->setEnabled(false);
-    }
+    updateWidgets();
 
     checkForErrorHint(current, previous);
 }
@@ -237,6 +289,7 @@ void UatDialog::checkForErrorHint(const QModelIndex &current, const QModelIndex 
     }
 
     ui->hintLabel->clear();
+    ThemeManager::setNoticeState(ui->hintLabel, QString());
 }
 
 bool UatDialog::trySetErrorHintFromField(const QModelIndex &index)
@@ -245,6 +298,7 @@ bool UatDialog::trySetErrorHintFromField(const QModelIndex &index)
     if (!data.isNull()) {
         // use HTML instead of PlainText because that handles wordwrap properly
         ui->hintLabel->setText("<small><i>" + html_escape(data.toString()) + "</i></small>");
+        ThemeManager::setNoticeState(ui->hintLabel, "error");
         return true;
     }
     return false;
@@ -254,78 +308,84 @@ void UatDialog::addRecord(bool copy_from_current)
 {
     if (!uat_) return;
 
-    const QModelIndex &current = ui->uatTreeView->currentIndex();
+    QModelIndex current = ui->uatTreeView->currentIndex();
     if (copy_from_current && !current.isValid()) return;
 
-    // should not fail, but you never know.
-    if (!uat_model_->insertRows(uat_model_->rowCount(), 1)) {
-        qDebug() << "Failed to add a new record";
-        return;
+    QModelIndex new_index;
+    // New records go below the current record, before the inherited records
+    int row = uat_model_->ownRowCount();
+    if (current.isValid()) {
+        row = qMin(current.row() + 1, row);
     }
-    const QModelIndex &new_index = uat_model_->index(uat_model_->rowCount() - 1, 0);
     if (copy_from_current) {
-        uat_model_->copyRow(new_index.row(), current.row());
+        new_index = uat_model_->copyRow(current, row);
+    }  else {
+        // should not fail, but you never know.
+        if (!uat_model_->insertRows(row, 1)) {
+            qDebug() << "Failed to add a new record";
+            return;
+        }
+
+        new_index = uat_model_->index(row, 0);
     }
+
     // due to an EditTrigger, this will also start editing.
     ui->uatTreeView->setCurrentIndex(new_index);
     // trigger updating error messages and the OK button state.
     modelDataChanged(new_index);
 }
 
-void UatDialog::on_newToolButton_clicked()
+void UatDialog::newClicked()
 {
     addRecord();
 }
 
-void UatDialog::on_deleteToolButton_clicked()
+void UatDialog::deleteClicked()
 {
-    const QModelIndex &current = ui->uatTreeView->currentIndex();
-    if (uat_model_ && current.isValid()) {
-        if (!uat_model_->removeRows(current.row(), 1)) {
-            qDebug() << "Failed to remove row";
+    if (uat_model_ == nullptr) {
+        return;
+    }
+
+    for (int row : rowsLastFirst(ui->uatTreeView->selectionModel()->selectedRows())) {
+        if (!uat_model_->removeRows(row, 1)) {
+            qDebug() << "Failed to remove row" << row;
         }
     }
 }
 
-void UatDialog::on_copyToolButton_clicked()
+void UatDialog::copyClicked()
 {
-    addRecord(true);
-}
-
-void UatDialog::on_moveUpToolButton_clicked()
-{
-    const QModelIndex &current = ui->uatTreeView->currentIndex();
-    int current_row = current.row();
-    if (uat_model_ && current.isValid() && current_row > 0) {
-        if (!uat_model_->moveRow(current_row, current_row - 1)) {
-            qDebug() << "Failed to move row up";
-            return;
-        }
-        current_row--;
-        ui->moveUpToolButton->setEnabled(current_row > 0);
-        ui->moveDownToolButton->setEnabled(current_row < (uat_model_->rowCount() - 1));
+    if (uat_model_ == nullptr) {
+        return;
     }
-}
 
-void UatDialog::on_moveDownToolButton_clicked()
-{
-    const QModelIndex &current = ui->uatTreeView->currentIndex();
-    int current_row = current.row();
-    if (uat_model_ && current.isValid() && current_row < (uat_model_->rowCount() - 1)) {
-        if (!uat_model_->moveRow(current_row, current_row + 1)) {
-            qDebug() << "Failed to move row down";
-            return;
+    QModelIndexList selectedRows = ui->uatTreeView->selectionModel()->selectedRows();
+    if (selectedRows.size() > 0) {
+        std::sort(selectedRows.begin(), selectedRows.end());
+        // A copy goes below its row, before the inherited rows
+        const QList<QPersistentModelIndex> rows(selectedRows.begin(), selectedRows.end());
+
+        QModelIndex copyIdx;
+
+        for (const QPersistentModelIndex &idx : rows) {
+            copyIdx = uat_model_->copyRow(idx, idx.row() + 1);
+            if (!copyIdx.isValid())
+            {
+                qDebug() << "Failed to copy row" << idx.row();
+            }
+            // trigger updating error messages and the OK button state.
+            modelDataChanged(copyIdx);
         }
-        current_row++;
-        ui->moveUpToolButton->setEnabled(current_row > 0);
-        ui->moveDownToolButton->setEnabled(current_row < (uat_model_->rowCount() - 1));
+        // due to an EditTrigger, this will also start editing.
+        ui->uatTreeView->setCurrentIndex(copyIdx);
     }
+
 }
 
-void UatDialog::on_clearToolButton_clicked()
+void UatDialog::clearClicked()
 {
     if (uat_model_) {
-        uat_model_->clearAll();
+        removeVisibleOwnRows(ui->uatTreeView, uat_model_);
     }
 }
 
@@ -334,12 +394,12 @@ void UatDialog::applyChanges()
     if (!uat_) return;
 
     if (uat_->flags & UAT_AFFECTS_FIELDS) {
-        /* Recreate list with new fields and redissect packets */
-        wsApp->queueAppSignal(WiresharkApplication::FieldsChanged);
+        /* Recreate list with new fields */
+        mainApp->queueAppSignal(MainApplication::FieldsChanged);
     }
     if (uat_->flags & UAT_AFFECTS_DISSECTION) {
-        /* Just redissect packets if we have any */
-        wsApp->queueAppSignal(WiresharkApplication::PacketDissectionChanged);
+        /* Redissect packets if we have any */
+        mainApp->queueAppSignal(MainApplication::PacketDissectionChanged);
     }
 }
 
@@ -349,10 +409,17 @@ void UatDialog::acceptChanges()
     if (!uat_model_) return;
 
     QString error;
-    if (uat_model_->applyChanges(error)) {
-        if (!error.isEmpty()) {
-            report_failure("%s", qPrintable(error));
+    bool applied = uat_model_->applyChanges(error);
+    if (!error.isEmpty()) {
+        report_failure("%s", qPrintable(error));
+    } else {
+        // The include parent setting is only kept with the records saved for it
+        QString include_parent_error;
+        if (include_parent_check_box_ && !include_parent_check_box_->saveIncludeParent(include_parent_error)) {
+            report_failure("%s", qPrintable(include_parent_error));
         }
+    }
+    if (applied) {
         applyChanges();
     }
 }
@@ -388,18 +455,17 @@ void UatDialog::on_buttonBox_helpRequested()
     help_page.append(".html");
     url = gchar_free_to_qstring(user_guide_url(help_page.toUtf8().constData()));
     if (!url.isNull()) {
-        QDesktopServices::openUrl(QUrl(url));
+        QDesktopServices::openUrl(QUrl(QDir::fromNativeSeparators(url)));
     }
 }
 
-/* * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */
+void UatDialog::resizeColumns()
+{
+    // Without records only the headers would set the widths
+    if (uat_model_->rowCount() == 0)
+        return;
+
+    for (int i = 0; i < uat_model_->columnCount(); i++) {
+        ui->uatTreeView->resizeColumnToContents(i);
+    }
+}

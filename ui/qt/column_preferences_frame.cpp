@@ -9,9 +9,6 @@
 
 #include "config.h"
 
-#include <glib.h>
-
-#include <epan/column-info.h>
 #include <epan/column.h>
 #include <epan/prefs.h>
 #include <epan/proto.h>
@@ -19,12 +16,13 @@
 #include <ui/preference_utils.h>
 
 #include <ui/qt/utils/qt_ui_utils.h>
+#include <ui/qt/utils/themes/themed_icon.h>
 #include "column_preferences_frame.h"
 #include <ui_column_preferences_frame.h>
 #include <ui/qt/widgets/syntax_line_edit.h>
 #include <ui/qt/widgets/field_filter_edit.h>
 #include <ui/qt/models/column_list_model.h>
-#include "wireshark_application.h"
+#include "main_application.h"
 
 #include <QComboBox>
 #include <QTreeWidgetItemIterator>
@@ -32,12 +30,16 @@
 #include <QKeyEvent>
 #include <QMenu>
 #include <QAction>
+#include <QPushButton>
 
 ColumnPreferencesFrame::ColumnPreferencesFrame(QWidget *parent) :
     QFrame(parent),
     ui(new Ui::ColumnPreferencesFrame)
 {
     ui->setupUi(this);
+
+    ui->restoreButtonBox->button(QDialogButtonBox::RestoreDefaults)->setToolTip(tr("Replace the columns with the default columns. Applied with OK or Apply; Cancel keeps the current columns."));
+    connect(ui->restoreButtonBox, &QDialogButtonBox::clicked, this, &ColumnPreferencesFrame::restoreDefaultsClicked);
 
     model_ = new ColumnListModel();
     proxyModel_ = new ColumnProxyModel();
@@ -57,8 +59,8 @@ ColumnPreferencesFrame::ColumnPreferencesFrame(QWidget *parent) :
     ui->columnTreeView->setDragDropMode(QAbstractItemView::InternalMove);
     ui->columnTreeView->setContextMenuPolicy(Qt::CustomContextMenu);
 
-    ui->newToolButton->setStockIcon("list-add");
-    ui->deleteToolButton->setStockIcon("list-remove");
+    ui->newToolButton->setIcon(ThemedIcon("list-add"));
+    ui->deleteToolButton->setIcon(ThemedIcon("list-remove"));
 
     ui->columnTreeView->setModel(proxyModel_);
     delegate_ = new ColumnTypeDelegate();
@@ -68,9 +70,13 @@ ColumnPreferencesFrame::ColumnPreferencesFrame(QWidget *parent) :
     ui->columnTreeView->resizeColumnToContents(ColumnListModel::COL_DISPLAYED);
     ui->columnTreeView->resizeColumnToContents(ColumnListModel::COL_TITLE);
     ui->columnTreeView->resizeColumnToContents(ColumnListModel::COL_TYPE);
+    ui->columnTreeView->resizeColumnToContents(ColumnListModel::COL_OCCURRENCE);
+    ui->columnTreeView->resizeColumnToContents(ColumnListModel::COL_DISPLAY);
 
     connect(ui->columnTreeView->selectionModel(), &QItemSelectionModel::selectionChanged,
         this, &ColumnPreferencesFrame::selectionChanged);
+
+    set_section_title_font(ui->columnsGroupBox);
 }
 
 ColumnPreferencesFrame::~ColumnPreferencesFrame()
@@ -84,7 +90,7 @@ ColumnPreferencesFrame::~ColumnPreferencesFrame()
 void ColumnPreferencesFrame::unstash()
 {
     model_->saveColumns();
-    wsApp->emitAppSignal(WiresharkApplication::ColumnsChanged);
+    mainApp->emitAppSignal(MainApplication::ColumnsChanged);
 }
 
 void ColumnPreferencesFrame::on_newToolButton_clicked()
@@ -115,25 +121,18 @@ void ColumnPreferencesFrame::on_chkShowDisplayedOnly_stateChanged(int /*state*/)
 void ColumnPreferencesFrame::on_columnTreeView_customContextMenuRequested(const QPoint &pos)
 {
     QMenu * contextMenu = new QMenu(this);
+    contextMenu->setAttribute(Qt::WA_DeleteOnClose);
     QAction * action = contextMenu->addAction(tr("Reset all changes"));
     connect(action, &QAction::triggered, this, &ColumnPreferencesFrame::resetAction);
-    contextMenu->exec(mapToGlobal(pos));
+    contextMenu->popup(mapToGlobal(pos));
 }
 
 void ColumnPreferencesFrame::resetAction(bool /*checked*/)
 {
-    model_->reset();
+    model_->reload();
 }
 
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */
+void ColumnPreferencesFrame::restoreDefaultsClicked()
+{
+    model_->resetToDefaults();
+}

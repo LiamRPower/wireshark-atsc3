@@ -16,45 +16,8 @@ set(DISSECTOR_SRC
 	packet-wimaxasncp.c
 )
 
-set(PLUGIN_FILES
-	plugin.c
-	${DISSECTOR_SRC}
-)
-
-add_lex_files(LEX_FILES PLUGIN_FILES
-	wimaxasncp_dict.l
-)
-
-set_source_files_properties(
-	${PLUGIN_FILES}
-	PROPERTIES
-	COMPILE_FLAGS "${WERROR_COMMON_FLAGS}"
-)
-
-include_directories(${CMAKE_CURRENT_SOURCE_DIR})
-
-register_plugin_files(plugin.c
-	plugin
-	${DISSECTOR_SRC}
-)
-
-add_plugin_library(wimaxasncp epan)
-
-target_link_libraries(wimaxasncp epan)
-
-install_plugin(wimaxasncp epan)
-
-file(GLOB DISSECTOR_HEADERS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "*.h")
-CHECKAPI(
-	NAME
-	  wimaxasncp
-	SWITCHES
-	  -g abort -g termoutput -build
-	SOURCES
-	  ${DISSECTOR_SRC}
-	  ${DISSECTOR_HEADERS}
-# LEX files commented out due to use of malloc, free etc.
-#	  ${LEX_FILES}
+add_wireshark_epan_plugin_library(wimaxasncp
+	PLUGIN_LIBS LibXml2::LibXml2
 )
 
 #

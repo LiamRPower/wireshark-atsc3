@@ -83,8 +83,14 @@ echo "($HOWMANY)"
 echo "Running $RANDPKT with args: $RANDPKT_ARGS"
 echo ""
 
-trap "MAX_PASSES=1; echo 'Caught signal'" HUP INT TERM
+# Clean up on <ctrl>C, etc
+trap_all() {
+    printf '\n\nCaught signal. Exiting.\n'
+    rm -f "$TMP_DIR/$TMP_FILE" "$TMP_DIR/$ERR_FILE"
+    exit 0
+}
 
+trap trap_all HUP INT TERM ABRT
 
 # Iterate over our capture files.
 PASS=0
@@ -156,7 +162,7 @@ while [ $PASS -lt "$MAX_PASSES" ] || [ "$MAX_PASSES" -lt 1 ] ; do
         grep -i "dissector bug" "$TMP_DIR/$ERR_FILE" \
             > /dev/null 2>&1 && DISSECTOR_BUG=1
 
-        if [ $RETVAL -ne 0 ] || [ $DISSECTOR_BUG -ne 0 ] || [ $VG_ERR_CNT -ne 0 ] ; then
+        if [ "$RETVAL" -ne 0 ] || [ $DISSECTOR_BUG -ne 0 ] || [ "$VG_ERR_CNT" -ne 0 ] ; then
             ws_exit_error
         fi
         echo " OK"

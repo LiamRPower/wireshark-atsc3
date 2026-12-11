@@ -16,44 +16,9 @@ set(CODEC_SRC
 	G729decode.c
 )
 
-set(PLUGIN_FILES
-	plugin.c
-	${CODEC_SRC}
-)
-
-set_source_files_properties(
-	${PLUGIN_FILES}
-	PROPERTIES
-	COMPILE_FLAGS "${WERROR_COMMON_FLAGS}"
-)
-
-include_directories(
-	${CMAKE_SOURCE_DIR}/codecs
-	${CMAKE_CURRENT_SOURCE_DIR}
-)
-
-register_plugin_files(plugin.c
-	plugin_codec
-	${CODEC_SRC}
-)
-
-add_plugin_library(g729 codecs)
-
-target_link_libraries(g729 wsutil ${BCG729_LIBRARIES})
-
-target_include_directories(g729 SYSTEM PRIVATE ${BCG729_INCLUDE_DIRS})
-
-install_plugin(g729 codecs)
-
-file(GLOB CODEC_HEADERS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "*.h")
-CHECKAPI(
-	NAME
-	  g729
-	SWITCHES
-	  -g abort -g termoutput -build
-	SOURCES
-	  ${CODEC_SRC}
-	  ${CODEC_HEADERS}
+add_wireshark_codec_plugin_library(g729
+	PLUGIN_LIBS ${BCG729_LIBRARIES}
+	PLUGIN_INCS ${BCG729_INCLUDE_DIRS}
 )
 
 #

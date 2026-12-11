@@ -10,8 +10,12 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#ifndef __PACKET_RMT_COMMON__
-#define __PACKET_RMT_COMMON__
+#ifndef __PACKET_ATSC3_COMMON__
+#define __PACKET_ATSC3_COMMON__
+
+//jjustman-2022-10-08 - hack!!!
+//#define __JJ_PACKET_INVALID_EVERY_N
+
 
 #include <epan/params.h>
 #include <glib.h>
@@ -23,15 +27,57 @@
 #include "packet-xml.h"
 #include "proto_data.h"
 
-//jjustman-2022-09-13 - for htonl
-#ifdef HAVE_ARPA_INET_H
-    #include <arpa/inet.h>
-#endif
+#include <wsutil/inet_addr.h>
+#include <wsutil/strtoi.h>
 
-#ifdef _WIN32
-	#include <winsock2.h>
-	#include <malloc.h>
-#endif
+/*
+ * Signalling (SLT, USBD) attribute helpers. Values that are absent or not
+ * well-formed come back as 0.
+ */
+
+/* The value of attribute `name` of XML element `tag`, in `scope`, or NULL */
+static inline const char *
+atsc3_xml_attrib_string(wmem_allocator_t *scope, xml_frame_t *tag, const char *name)
+{
+    xml_frame_t *attr = tag ? xml_get_attrib(tag, name) : NULL;
+
+    if (!attr || !attr->value)
+        return NULL;
+    return (const char *)tvb_get_string_enc(scope, attr->value, 0,
+            tvb_reported_length(attr->value), ENC_UTF_8);
+}
+
+/* A dotted-quad IPv4 address, in network byte order */
+static inline ws_in4_addr
+atsc3_parse_ipv4(const char *s)
+{
+    ws_in4_addr addr = 0;
+
+    if (!s || !ws_inet_pton4(s, &addr))
+        addr = 0;
+    return addr;
+}
+
+static inline uint16_t
+atsc3_parse_u16(const char *s)
+{
+    uint16_t v = 0;
+
+    if (!s || !ws_strtou16(s, NULL, &v))
+        v = 0;
+    return v;
+}
+
+static inline uint8_t
+atsc3_parse_u8(const char *s)
+{
+    uint8_t v = 0;
+
+    if (!s || !ws_strtou8(s, NULL, &v))
+        v = 0;
+    return v;
+}
+
 
 /* ATSC3.0 LLS Info */
 #define ATSC3_LLS_IP_ADDRESS 		224.0.23.60
@@ -54,18 +100,33 @@
 		RESERVED = 0x00,             //anything else...
 	} lls_table_type_t;
  */
+#define ATSC3_LLS_ServiceLocationTable				0x01
+#define ATSC3_LLS_RegionRatingTable 				0x02
+#define ATSC3_LLS_SystemTimeTable	 				0x03
+#define ATSC3_LLS_AdvancedEmergencyAlertingTable 	0x04
+#define ATSC3_LLS_OnscreenMessageNotification 		0x05
+#define ATSC3_LLS_CertificationData 				0x06
+#define ATSC3_LLS_SignedMultiTable 					0xFE
+#define ATSC3_LLS_UserDefined 						0xFF
 
 static const value_string atsc3_lls_table_strings[] = {
-	{ 0x01, 	"SLT" },
-	{ 0x02, 	"RRT" },
-	{ 0x03, 	"SystemTime" },
-	{ 0x04, 	"AEAT" },
-	{ 0x05, 	"OnscreenMessageNotification" },
-	{ 0x06, 	"CertificationData" },
-	{ 0xFE, 	"SignedMultiTable" },
-	{ 0xFF, 	"UserDefined" },
+	{ ATSC3_LLS_ServiceLocationTable, 			"SLT" },
+	{ ATSC3_LLS_RegionRatingTable, 				"RRT" },
+	{ ATSC3_LLS_SystemTimeTable, 				"SystemTime" },
+	{ ATSC3_LLS_AdvancedEmergencyAlertingTable, "AEAT" },
+	{ ATSC3_LLS_OnscreenMessageNotification, 	"OnscreenMessageNotification" },
+	{ ATSC3_LLS_CertificationData,				"CertificationData" },
+	{ ATSC3_LLS_SignedMultiTable, 				"SignedMultiTable" },
+	{ ATSC3_LLS_UserDefined, 					"UserDefined" },
 	{ 0,       	NULL }
 };
+
+
+typedef struct atsc3_lls_certificationdata_certificate {
+	int 	index;
+	guchar* certificate_base64;
+
+} atsc3_lls_certificationdata_certificate_t;
 
 
 /* MMT - payload_type */
@@ -413,8 +474,9 @@ typedef struct lct_data_exchange
 {
 
 	//jjustman-2022-09-06 - should be quint32 to be in alignment with a/331
-	guint64 tsi;
-	guint64 toi;
+	guint32 tsi;
+	guint32 toi;
+	gboolean close_object_flag;
 
 	/* inputs */
 //	qint ext_48; //EXT_TOL_48
@@ -427,6 +489,10 @@ typedef struct lct_data_exchange
 	/* outputs */
 	guint8 codepoint;
 	gboolean is_flute;
+
+	gboolean has_ext_tol_24;
+	gboolean has_ext_tol_48;
+	guint64 tol;
 
 } lct_data_exchange_t;
 
@@ -442,17 +508,15 @@ typedef struct fec_data_exchange
 /* Common ATSC3 exported functions */
 /* ============================= */
 
-#define DPRINT(arg) \
-          g_printerr("%*.*s%s: ", \
-                     1,1," ", \
-                     G_STRLOC); \
-          g_printerr arg; \
-          g_printerr("\n")
 
 
 
-extern void atsc_lls_slt_add_conversations_from_xml_dissector(xml_frame_t* xml_dissector_frame);
-extern void atsc3_mmt_atsc3_message_usbd_parse_routecomponent(xml_frame_t* xml_dissector_frame);
+extern guint atsc3_lls_process_table(proto_item* ti, proto_tree* lls_tree, tvbuff_t *tvb, packet_info *pinfo, guint offset, guint32 lls_table_id, guint32 lls_group_id, guint32 lls_group_count_minus_1, guint32 lls_table_version, guint32 lls_table_length);
+
+extern void atsc3_lls_slt_add_conversations_from_xml_dissector(wmem_allocator_t *scope, xml_frame_t* xml_dissector_frame);
+extern void atsc3_lls_certificationdata_persist_certificates_from_xml_dissector(xml_frame_t* xml_dissector_frame);
+
+extern void atsc3_mmt_atsc3_message_usbd_parse_routecomponent(wmem_allocator_t *scope, xml_frame_t* xml_dissector_frame);
 
 extern int atsc3_lct_ext_decode(proto_tree *tree, tvbuff_t *tvb, packet_info *pinfo, guint offset, guint offset_max, lct_data_exchange_t *data_exchange,
                    int hfext, int ettext);
@@ -476,6 +540,9 @@ extern guint atsc3_mmt_descriptor_decode(tvbuff_t *tvb, guint offset, packet_inf
 
 extern int proto_atsc3_route;
 extern int proto_atsc3_mmtp;
+
+
+//jjustman-2022-10-08
 
 
 #endif

@@ -1,4 +1,4 @@
-/* export_object_action.h
+/** @file
  *
  * Wireshark - Network traffic analyzer
  * By Gerald Combs <gerald@wireshark.org>
@@ -12,7 +12,6 @@
 
 #include "config.h"
 
-#include <glib.h>
 #include <epan/packet_info.h>
 #include <epan/export_object.h>
 
@@ -22,32 +21,36 @@
 
 // Actions for "Export Objects" menu items.
 
+/**
+ * @brief An action to trigger the export of a specific object type from a capture file.
+ */
 class ExportObjectAction : public QAction
 {
     Q_OBJECT
 public:
+    /**
+     * @brief Constructs a new ExportObjectAction.
+     * @param parent The parent QObject.
+     * @param eo Pointer to the registered export object type (defaults to NULL).
+     */
     ExportObjectAction(QObject *parent, register_eo_t *eo = NULL);
 
+    /**
+     * @brief Retrieves the associated export object type.
+     * @return Pointer to the registered export object.
+     */
     register_eo_t* exportObject() {return eo_;}
 
 public slots:
+    /**
+     * @brief Handles capture file events to update the action's state.
+     * @param e The capture file event to handle.
+     */
     void captureFileEvent(CaptureEvent e);
 
 private:
+    /** Pointer to the registered export object type. */
     register_eo_t *eo_;
 };
 
 #endif // EXPORTOBJECTACTION_H
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

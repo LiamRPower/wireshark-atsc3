@@ -16,7 +16,10 @@
 
 #include <ui/qt/utils/qt_ui_utils.h>
 #include <ui/qt/widgets/syntax_line_edit.h>
-#include "wireshark_application.h"
+#include "ui/simple_dialog.h"
+#include <file.h>
+
+#include "main_application.h"
 
 enum {
     col_src_addr_,
@@ -57,10 +60,18 @@ public:
         num_buff_alarms_ = 0;
     }
 
+    ~MulticastStatTreeWidgetItem() override
+    {
+        // This probably doesn't outlive the stream_info, so perhaps we
+        // could shallow copy the addresses.
+        free_address_wmem(NULL, &src_addr_);
+        free_address_wmem(NULL, &dst_addr_);
+    }
+
     void updateStreamInfo(const mcast_stream_info_t *stream_info) {
-        copy_address(&src_addr_, &stream_info->src_addr);
+        copy_address_wmem(NULL, &src_addr_, &stream_info->src_addr);
         src_port_ = stream_info->src_port;
-        copy_address(&dst_addr_, &stream_info->dest_addr);
+        copy_address_wmem(NULL, &dst_addr_, &stream_info->dest_addr);
         dst_port_ = stream_info->dest_port;
         num_packets_ = stream_info->npackets;
         avg_pps_ = stream_info->apackets;
@@ -83,13 +94,13 @@ public:
         setText(col_packets_s_, QString::number(avg_pps_, 'f', 2));
         setText(col_avg_bw_, bits_s_to_qstring(avg_bw_));
         setText(col_max_bw_, bits_s_to_qstring(max_bw_));
-        setText(col_max_burst_, QString("%1 / %2ms").arg(top_burst_size_).arg(mcast_stream_burstint));
+        setText(col_max_burst_, QStringLiteral("%1 / %2ms").arg(top_burst_size_).arg(mcast_stream_burstint));
         setText(col_burst_alarms_, QString::number(num_bursts_));
         setText(col_max_buffers_, bits_s_to_qstring(top_buff_usage_));
         setText(col_buffer_alarms_, QString::number(num_buff_alarms_));
     }
 
-    bool operator< (const QTreeWidgetItem &other) const
+    bool operator< (const QTreeWidgetItem &other) const override
     {
         if (other.type() != mcast_table_type_) return QTreeWidgetItem::operator< (other);
         const MulticastStatTreeWidgetItem *other_row = static_cast<const MulticastStatTreeWidgetItem *>(&other);
@@ -139,7 +150,7 @@ public:
 
         if (src_addr_.type == AT_IPv6) ip_version = "v6";
 
-        const QString filter_expr = QString("(ip%1.src==%2 && udp.srcport==%3 && ip%1.dst==%4 && udp.dstport==%5)")
+        const QString filter_expr = QStringLiteral("(ip%1.src==%2 && udp.srcport==%3 && ip%1.dst==%4 && udp.dstport==%5)")
                 .arg(ip_version)
                 .arg(address_to_qstring(&src_addr_))
                 .arg(src_port_)
@@ -150,9 +161,9 @@ public:
 
 private:
     address src_addr_;
-    guint16 src_port_;
+    uint16_t src_port_;
     address dst_addr_;
-    guint16 dst_port_;
+    uint16_t dst_port_;
     unsigned num_packets_;
     double avg_pps_;
     double avg_bw_;
@@ -229,9 +240,10 @@ MulticastStatisticsDialog::MulticastStatisticsDialog(QWidget &parent, CaptureFil
             << buffer_alarm_threshold_le_ << stream_empty_speed_le_
             << total_empty_speed_le_;
 
-    foreach (QWidget *line_edit, line_edits_) {
+    foreach (QWidget *w, line_edits_) {
+        QLineEdit *line_edit = qobject_cast<QLineEdit *>(w);
         line_edit->setMinimumWidth(one_em * 5);
-        connect(line_edit, SIGNAL(textEdited(QString)), this, SLOT(updateWidgets()));
+        connect(line_edit, &QLineEdit::textEdited, this, &MulticastStatisticsDialog::updateWidgets);
     }
 
     addFilterActions();
@@ -240,14 +252,16 @@ MulticastStatisticsDialog::MulticastStatisticsDialog(QWidget &parent, CaptureFil
         setDisplayFilter(filter);
     }
 
-    connect(this, SIGNAL(updateFilter(QString)),
-            this, SLOT(updateMulticastParameters()));
-
-    connect(&cap_file_, SIGNAL(captureEvent(CaptureEvent)),
-            this, SLOT(captureEvent(CaptureEvent)));
+    connect(this, &MulticastStatisticsDialog::updateFilter,
+            this, &MulticastStatisticsDialog::updateMulticastParameters);
 
     /* Register the tap listener */
-    register_tap_listener_mcast_stream(tapinfo_);
+    GString * error_string = register_tap_listener_mcast_stream(tapinfo_);
+    if (error_string != NULL) {
+        simple_dialog(ESD_TYPE_ERROR, ESD_BTN_OK,
+                        "%s", error_string->str);
+        g_string_free(error_string, TRUE);
+    }
 
     updateWidgets();
 }
@@ -407,7 +421,7 @@ void MulticastStatisticsDialog::updateMulticastParameters()
 
     param = burst_measurement_interval_le_->text().toUInt(&ok);
     if (ok && param > 0 && param <= 1000) {
-        mcast_stream_burstint = (guint16) param;
+        mcast_stream_burstint = (uint16_t) param;
     }
 
     param = burst_alarm_threshold_le_->text().toInt(&ok);
@@ -438,9 +452,7 @@ void MulticastStatisticsDialog::fillTree()
 
     foreach (QWidget *w, disable_widgets) w->setEnabled(false);
 
-    /* Scan for Mcast streams (redissect all packets) */
-    mcaststream_scan(tapinfo_, cap_file_.capFile());
-    tapDraw(tapinfo_);
+    rescan();
 
     foreach (QWidget *w, disable_widgets) w->setEnabled(true);
     for (int col = 0; col < statsTreeWidget()->columnCount() - 1; col++) {
@@ -449,29 +461,39 @@ void MulticastStatisticsDialog::fillTree()
     updateWidgets();
 }
 
-void MulticastStatisticsDialog::captureEvent(CaptureEvent e)
+void MulticastStatisticsDialog::rescan()
 {
-    if ((e.captureContext() == CaptureEvent::File) &&
-            (e.eventType() == CaptureEvent::Closing))
-    {
-        /* Remove the stream tap listener */
+    bool was_registered = tapinfo_->is_registered;
+    if (!tapinfo_->is_registered)
+        register_tap_listener_mcast_stream(tapinfo_);
+
+    cf_retap_packets(cap_file_.capFile());
+
+    if (!was_registered)
         remove_tap_listener_mcast_stream(tapinfo_);
 
-        updateWidgets();
-        WiresharkDialog::captureFileClosing();
-    }
+    tapDraw(tapinfo_);
+}
+
+void MulticastStatisticsDialog::captureFileClosing()
+{
+    /* Remove the stream tap listener */
+    remove_tap_listener_mcast_stream(tapinfo_);
+
+    WiresharkDialog::captureFileClosing();
 }
 
 // Stat command + args
 
-static void
+static bool
 multicast_statistics_init(const char *args, void*) {
     QStringList args_l = QString(args).split(',');
     QByteArray filter;
     if (args_l.length() > 2) {
         filter = QStringList(args_l.mid(2)).join(",").toUtf8();
     }
-    wsApp->emitStatCommandSignal("MulticastStatistics", filter.constData(), NULL);
+    mainApp->emitStatCommandSignal("MulticastStatistics", filter.constData(), NULL);
+    return true;
 }
 
 static stat_tap_ui multicast_statistics_ui = {
@@ -484,22 +506,13 @@ static stat_tap_ui multicast_statistics_ui = {
 };
 
 extern "C" {
+
+void register_tap_listener_qt_multicast_statistics(void);
+
 void
 register_tap_listener_qt_multicast_statistics(void)
 {
     register_stat_tap_ui(&multicast_statistics_ui, NULL);
 }
-}
 
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */
+}

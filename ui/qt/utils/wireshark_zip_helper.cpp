@@ -11,17 +11,42 @@
 
 #include <ui/qt/utils/wireshark_zip_helper.h>
 
-#ifdef HAVE_MINIZIP
+#if defined(HAVE_MINIZIP) || defined(HAVE_MINIZIPNG)
 #include "config.h"
-
-#include "glib.h"
 
 #include <iosfwd>
 #include <iostream>
-#include <zlib.h>  // For Z_DEFLATED, etc.
+// The original minizip API uses constants defined in zlib.h like Z_DEFLATED.
+// The original minizip's zip.h and unzip.h include zlib.h, but minizip-ng's
+// do not until 4.0.8.
+// https://github.com/zlib-ng/minizip-ng/commit/91112baa265fcea729f534ceb085c54f4fd285d3
+//
+// The minizip-ng library itself does include either zlib.h or zlib-ng.h, depending
+// on which one was linked against when building.
+// The zlib.h included with the MacOS SDK is built without ZLIB_CONST so it's
+// not ABI compatible with zlib.h that do define ZLIB_CONST (or with zlib-ng.h
+// in general) so if we include one here, we have to include the same one used
+// when building minizip-ng.
+// Fedora and Red Hat Linux provide minizip-ng and zlib-ng as minizip and zlib,
+// respectively, so HAVE_MINIZIP being defined doesn't necessarily mean we have
+// the original minizip instead of minizip-ng.
+#ifdef HAVE_MINIZIP
 #include <minizip/unzip.h>
 #include <minizip/zip.h>
-
+#if !defined(Z_DEFLATED) || !defined(Z_DEFAULT_STRATEGY)
+#include <zlib.h>  // For Z_DEFLATED, etc.
+#endif /* !defined(Z_DEFLATED) || !defined(Z_DEFAULT_STRATEGY) */
+#else /* HAVE_MINIZIP */
+#include <minizip-ng/unzip.h>
+#include <minizip-ng/zip.h>
+#if !defined(Z_DEFLATED) || !defined(Z_DEFAULT_STRATEGY)
+#ifdef HAVE_ZLIBNG
+#include <zlib-ng.h>  // For Z_DEFLATED, etc.
+#else /* HAVE_ZLIBNG */
+#include <zlib.h>  // For Z_DEFLATED, etc.
+#endif /* HAVE_ZLIBNG */
+#endif /* !defined(Z_DEFLATED) || !defined(Z_DEFAULT_STRATEGY) */
+#endif /* HAVE_MINIZIP */
 #include "epan/prefs.h"
 #include "wsutil/file_util.h"
 
@@ -32,7 +57,15 @@
 #include <QDateTime>
 #include <QMap>
 
-bool WiresharkZipHelper::unzip(QString zipFile, QString directory, bool (*fileCheck)(QString, int), QString (*cleanName)(QString))
+/* Whether we are using minizip-ng and it uses an incompatible 'dos_date'
+ * struct member. */
+#ifdef HAVE_MZCOMPAT_DOS_DATE
+#define _MZDOSDATE dos_date
+#else
+#define _MZDOSDATE dosDate
+#endif
+
+bool WiresharkZipHelper::unzip(QString zipFile, QString directory, bool (*fileCheck)(QString, uint64_t), QString (*cleanName)(QString))
 {
     unzFile uf = Q_NULLPTR;
     QFileInfo fi(zipFile);
@@ -53,6 +86,14 @@ bool WiresharkZipHelper::unzip(QString zipFile, QString directory, bool (*fileCh
         return false;
 
     QMap<QString, QString> cleanPaths;
+    QString canonicalDir = di.canonicalPath();
+    if (canonicalDir.isEmpty()) {
+        // Effectively re-checks !di.exists()
+        return false;
+    }
+    if (!canonicalDir.endsWith('/')) {
+        canonicalDir += '/';
+    }
 
     for (unsigned int cnt = 0; cnt < nmbr; cnt++)
     {
@@ -63,16 +104,69 @@ bool WiresharkZipHelper::unzip(QString zipFile, QString directory, bool (*fileCh
         if (err == UNZ_OK)
         {
             QString fileInZip(filename_inzip);
-            int fileSize = static_cast<int>(file_info.uncompressed_size);
+            uint64_t fileSize = file_info.uncompressed_size;
 
-            /* Sanity check for the filen */
+            /* Sanity check for the file */
             if (fileInZip.length() == 0 || (fileCheck && ! fileCheck(fileInZip, fileSize)) )
-                continue;
-
-            if (di.exists())
             {
-                QString fullPath = di.path() + "/" + fileInZip;
-                QFileInfo fi(fullPath);
+                if ((cnt + 1) < nmbr)
+                {
+                    err = unzGoToNextFile(uf);
+                    if (err != UNZ_OK)
+                    {
+                        break;
+                    }
+                }
+                continue;
+            }
+
+            /* ZIP archives created by Wireshark *should* have paths relative
+             * to the profiles directory. This was not the case prior to 3.2.5
+             * (issue #16608) on Windows, probably due to directory separators
+             * or case-insensitivity or similar.
+             */
+            if (QDir::isAbsolutePath(fileInZip)) {
+#ifdef _WIN32
+                /* We use the last directory as the profile name (there should
+                 * not be multiple levels) to workaround the issue and allow
+                 * importing the profile even if the higher level directory
+                 * structure doesn't match.
+                 * XXX - Remove this, since bad profile ZIP files haven't been
+                 * produced since 3.2.4? */
+                QFileInfo fileName(fileInZip);
+                if (fileName.fileName().isEmpty()) {
+                    // ZIP file entries that are just directories must end in
+                    // a directory separator. ("All slashes MUST be forward
+                    // slashes" according to APPNOTE.TXT but sometimes there
+                    // are broken archives.) Those have empty fileName(); skip.
+                    continue;
+                }
+                QString fileNameDir = fileName.dir().dirName();
+                // Note that QDir::dirName never includes a drive letter
+                // but is empty at a drive root. We should always have a
+                // profile name here in an archive created by Wireshark.
+                if (fileNameDir.isEmpty()) {
+                    continue;
+                }
+                fileInZip = QStringLiteral("%1/%2").arg(fileNameDir, fileName.fileName());
+#else
+                continue;
+#endif
+            }
+            if (di.exists()) // XXX - Do we need to test this yet again?
+            {
+                // Reject paths outside the extraction root, to prevent directory
+                // traversal attacks. The full path shouldn't exist yet, so no
+                // using canonical* functions, and the absolute* functions don't
+                // guarantee removing "..", etc., so use QDir::cleanPath.
+                // Note we ensured canonicalDir ends with '/'.
+                QString fullPath = QDir::cleanPath(QStringLiteral("%1%2").arg(canonicalDir, fileInZip));
+                if (!fullPath.startsWith(canonicalDir)) {
+                    continue;
+                }
+                // A directory entry ends with a separator, and is an empty profile
+                bool isDir = fileInZip.endsWith("/");
+                QFileInfo fi(isDir ? fullPath + "/" : fullPath);
                 QString dirPath = fi.absolutePath();
 
                 /* clean up name from import. e.g. illegal characters in name */
@@ -82,9 +176,11 @@ bool WiresharkZipHelper::unzip(QString zipFile, QString directory, bool (*fileCh
                     {
                         QString tempPath = cleanName(dirPath);
                         int cnt = 1;
-                        while (QFile::exists(tempPath))
+                        // Only rename to avoid clashes with other cleaned names, as
+                        // parent directories may already exist for nested files
+                        while (tempPath != dirPath && QFile::exists(tempPath))
                         {
-                            tempPath = cleanName(dirPath) + QString::number(cnt);
+                            tempPath = QStringLiteral("%1%2").arg(cleanName(dirPath)).arg(cnt);
                             cnt++;
                         }
                         cleanPaths.insert(dirPath, tempPath);
@@ -104,7 +200,7 @@ bool WiresharkZipHelper::unzip(QString zipFile, QString directory, bool (*fileCh
                 if (! tP.exists())
                     di.mkpath(fi.absolutePath());
 
-                if (fileInZip.contains("/"))
+                if (!isDir && fileInZip.contains("/"))
                 {
                     QString filePath = fi.absoluteFilePath();
                     QFile file(filePath);
@@ -113,16 +209,16 @@ bool WiresharkZipHelper::unzip(QString zipFile, QString directory, bool (*fileCh
                         err = unzOpenCurrentFile(uf);
                         if (err == UNZ_OK)
                         {
-                            char * buf = static_cast<char *>(malloc(IO_BUF_SIZE));
                             if (file.open(QIODevice::WriteOnly))
                             {
-                                while ((err = unzReadCurrentFile(uf, buf, IO_BUF_SIZE)) != UNZ_EOF)
-                                    file.write(buf, err);
+                                QByteArray buf;
+                                buf.resize(IO_BUF_SIZE);
+                                while ((err = unzReadCurrentFile(uf, buf.data(), static_cast<int>(buf.size()))) != UNZ_EOF)
+                                    file.write(buf.constData(), err);
 
                                 file.close();
                             }
                             unzCloseCurrentFile(uf);
-                            free(buf);
 
                             files++;
                         }
@@ -150,7 +246,7 @@ bool WiresharkZipHelper::unzip(QString zipFile, QString directory, bool (*fileCh
 #define UINT32_MAX  (0xffffffff)
 #endif
 
-static unsigned long qDateToDosDate(QDateTime time)
+static uint32_t qDateToDosDate(QDateTime time)
 {
     QDate ld = time.toLocalTime().date();
 
@@ -165,7 +261,7 @@ static unsigned long qDateToDosDate(QDateTime time)
     int month = ld.month() - 1;
     int day = ld.day();
 
-    if (year < 0 || year > 207 || month < 1 || month > 31)
+    if (year < 0 || year > 127 || month < 1 || month > 31)
         return 0;
 
     QTime lt = time.toLocalTime().time();
@@ -173,7 +269,7 @@ static unsigned long qDateToDosDate(QDateTime time)
     unsigned int dosDate = static_cast<unsigned int>((day + (32 * (month + 1)) + (512 * year)));
     unsigned int dosTime = static_cast<unsigned int>((lt.second() / 2) + (32 * lt.minute()) + (2048 * lt.hour()));
 
-    return dosDate << 16 | dosTime;
+    return (uint32_t)(dosDate << 16 | dosTime);
 }
 
 void WiresharkZipHelper::addFileToZip(zipFile zf, QString filepath, QString fileInZip)
@@ -185,7 +281,7 @@ void WiresharkZipHelper::addFileToZip(zipFile zf, QString filepath, QString file
     memset(&zi, 0, sizeof(zi));
 
     QDateTime fTime = fi.lastModified();
-    zi.dosDate = qDateToDosDate(fTime);
+    zi._MZDOSDATE = qDateToDosDate(fTime);
 
     QFile fh(filepath);
     /* Checks if a large file block has to be written */
@@ -201,25 +297,24 @@ void WiresharkZipHelper::addFileToZip(zipFile zf, QString filepath, QString file
 
     if (fh.open(QIODevice::ReadOnly))
     {
-        char * buf = static_cast<char *>(malloc(IO_BUF_SIZE));
+        QByteArray buf;
+        buf.resize(IO_BUF_SIZE);
         while (! fh.atEnd() && err == ZIP_OK)
         {
-            qint64 bytesIn = fh.read(buf, IO_BUF_SIZE);
-            if (bytesIn > 0 && bytesIn <= IO_BUF_SIZE)
+            qint64 bytesIn = fh.read(buf.data(), buf.size());
+            if (bytesIn > 0 && bytesIn <= buf.size())
             {
                 err = zipWriteInFileInZip(zf, buf, (unsigned int) bytesIn);
             }
         }
-        free(buf);
         fh.close();
     }
 
     zipCloseFileInZip(zf);
 }
 
-bool WiresharkZipHelper::zip(QString fileName, QStringList files, QString relativeTo)
+bool WiresharkZipHelper::zip(QString fileName, const QList<QPair<QString, QString>> &files)
 {
-
     QFileInfo fi(fileName);
     if (fi.exists())
         QFile::remove(fileName);
@@ -228,17 +323,17 @@ bool WiresharkZipHelper::zip(QString fileName, QStringList files, QString relati
     if (zf == Q_NULLPTR)
         return false;
 
-    for (int cnt = 0; cnt < files.count(); cnt++)
+    for (const auto &file : files)
     {
-        QFileInfo sf(files.at(cnt));
-        QString fileInZip = sf.absoluteFilePath();
-        fileInZip.replace(relativeTo, "");
-        /* Windows cannot open zip files, if the filenames starts with a separator */
+        QFileInfo sf(file.first);
+        QString fileInZip = file.second;
+        /* Windows cannot open zip files if the filenames starts with a separator */
         while (fileInZip.length() > 0 && fileInZip.startsWith("/"))
             fileInZip = fileInZip.right(fileInZip.length() - 1);
+        if (sf.isDir())
+            fileInZip += "/";
 
         WiresharkZipHelper::addFileToZip(zf, sf.absoluteFilePath(), fileInZip);
-
     }
 
     if (zipClose(zf, Q_NULLPTR))
@@ -248,16 +343,3 @@ bool WiresharkZipHelper::zip(QString fileName, QStringList files, QString relati
 }
 
 #endif
-
-/*
- * Editor modelines  -  https://www.wireshark.org/tools/modelines.html
- *
- * Local variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * vi: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

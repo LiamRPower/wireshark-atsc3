@@ -14,9 +14,13 @@ set_module_info(opcua 1 0 0 0)
 
 set(DISSECTOR_SRC
 	opcua.c
+	packet-opcua-pubsub.c
 )
 
 set(DISSECTOR_SUPPORT_SRC
+	infomodel_elements.c
+	infomodel_parser.c
+	opcua_infomodel.c
 	opcua_transport_layer.c
 	opcua_security_layer.c
 	opcua_application_layer.c
@@ -28,44 +32,12 @@ set(DISSECTOR_SUPPORT_SRC
 	opcua_extensionobjecttable.c
 	opcua_hfindeces.c
 	opcua_statuscode.c
+	opcua_keyset.c
 )
 
-set(PLUGIN_FILES
-	plugin.c
-	${DISSECTOR_SRC}
-	${DISSECTOR_SUPPORT_SRC}
-)
-
-set_source_files_properties(
-	${PLUGIN_FILES}
-	PROPERTIES
-	COMPILE_FLAGS "${WERROR_COMMON_FLAGS}"
-)
-
-include_directories(${CMAKE_CURRENT_SOURCE_DIR})
-
-register_plugin_files(plugin.c
-	plugin
-	${DISSECTOR_SRC}
-	${DISSECTOR_SUPPORT_SRC}
-)
-
-add_plugin_library(opcua epan)
-
-target_link_libraries(opcua epan)
-
-install_plugin(opcua epan)
-
-file(GLOB DISSECTOR_HEADERS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "*.h")
-CHECKAPI(
-	NAME
-	  opcua
-	SWITCHES
-	  -g abort -g termoutput -build
-	SOURCES
-	  ${DISSECTOR_SRC}
-	  ${DISSECTOR_SUPPORT_SRC}
-	  ${DISSECTOR_HEADERS}
+add_wireshark_epan_plugin_library(opcua
+	PLUGIN_LIBS ${GCRYPT_LIBRARIES}
+	PLUGIN_INCS ${GCRYPT_INCLUDE_DIRS}
 )
 
 #

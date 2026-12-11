@@ -27,60 +27,62 @@ void proto_reg_handoff_isis_lsp(void);
 void proto_register_isis_hello(void);
 void proto_reg_handoff_isis_hello(void);
 
-static int proto_isis_csnp = -1;
-static int proto_isis_psnp = -1;
+static int proto_isis_csnp;
+static int proto_isis_psnp;
 
 /* csnp packets */
-static int hf_isis_csnp_pdu_length = -1;
-static int hf_isis_csnp_source_id = -1;
-static int hf_isis_csnp_start_lsp_id = -1;
-static int hf_isis_csnp_end_lsp_id = -1;
-static int hf_isis_csnp_lsp_id = -1;
-static int hf_isis_csnp_lsp_seq_num = -1;
-static int hf_isis_csnp_lsp_remain_life = -1;
-static int hf_isis_csnp_lsp_checksum = -1;
-static int hf_isis_csnp_checksum = -1;
-static int hf_isis_csnp_checksum_status = -1;
-static int hf_isis_csnp_clv_type = -1;
-static int hf_isis_csnp_clv_length = -1;
-static int hf_isis_csnp_ip_authentication = -1;
-static int hf_isis_csnp_authentication = -1;
-static int hf_isis_csnp_instance_identifier = -1;
-static int hf_isis_csnp_supported_itid = -1;
-static gint ett_isis_csnp = -1;
-static gint ett_isis_csnp_clv_lsp_entries = -1;
-static gint ett_isis_csnp_lsp_entry = -1;
-static gint ett_isis_csnp_clv_authentication = -1;
-static gint ett_isis_csnp_clv_ip_authentication = -1;
-static gint ett_isis_csnp_clv_instance_identifier = -1;
-static gint ett_isis_csnp_clv_checksum = -1;
-static gint ett_isis_csnp_clv_unknown = -1;
+static int hf_isis_csnp_pdu_length;
+static int hf_isis_csnp_source_id;
+static int hf_isis_csnp_source_circuit;
+static int hf_isis_csnp_start_lsp_id;
+static int hf_isis_csnp_end_lsp_id;
+static int hf_isis_csnp_lsp_id;
+static int hf_isis_csnp_lsp_seq_num;
+static int hf_isis_csnp_lsp_remain_life;
+static int hf_isis_csnp_lsp_checksum;
+static int hf_isis_csnp_checksum;
+static int hf_isis_csnp_checksum_status;
+static int hf_isis_csnp_clv_type;
+static int hf_isis_csnp_clv_length;
+static int hf_isis_csnp_ip_authentication;
+static int hf_isis_csnp_authentication;
+static int hf_isis_csnp_instance_identifier;
+static int hf_isis_csnp_supported_itid;
+static int ett_isis_csnp;
+static int ett_isis_csnp_clv_lsp_entries;
+static int ett_isis_csnp_lsp_entry;
+static int ett_isis_csnp_clv_authentication;
+static int ett_isis_csnp_clv_ip_authentication;
+static int ett_isis_csnp_clv_instance_identifier;
+static int ett_isis_csnp_clv_checksum;
+static int ett_isis_csnp_clv_unknown;
 
-static expert_field ei_isis_csnp_short_pdu = EI_INIT;
-static expert_field ei_isis_csnp_long_pdu = EI_INIT;
-static expert_field ei_isis_csnp_bad_checksum = EI_INIT;
-static expert_field ei_isis_csnp_authentication = EI_INIT;
-static expert_field ei_isis_csnp_short_clv = EI_INIT;
-static expert_field ei_isis_csnp_clv_unknown = EI_INIT;
+static expert_field ei_isis_csnp_short_pdu;
+static expert_field ei_isis_csnp_long_pdu;
+static expert_field ei_isis_csnp_bad_checksum;
+static expert_field ei_isis_csnp_authentication;
+static expert_field ei_isis_csnp_short_clv;
+static expert_field ei_isis_csnp_clv_unknown;
 
 /* psnp packets */
-static int hf_isis_psnp_pdu_length = -1;
-static int hf_isis_psnp_source_id = -1;
-static int hf_isis_psnp_clv_type = -1;
-static int hf_isis_psnp_clv_length = -1;
-static int hf_isis_psnp_ip_authentication = -1;
-static gint ett_isis_psnp = -1;
-static gint ett_isis_psnp_clv_lsp_entries = -1;
-static gint ett_isis_psnp_lsp_entry = -1;
-static gint ett_isis_psnp_clv_authentication = -1;
-static gint ett_isis_psnp_clv_ip_authentication = -1;
-static gint ett_isis_psnp_clv_checksum = -1;
-static gint ett_isis_psnp_clv_unknown = -1;
+static int hf_isis_psnp_pdu_length;
+static int hf_isis_psnp_source_id;
+static int hf_isis_psnp_source_circuit;
+static int hf_isis_psnp_clv_type;
+static int hf_isis_psnp_clv_length;
+static int hf_isis_psnp_ip_authentication;
+static int ett_isis_psnp;
+static int ett_isis_psnp_clv_lsp_entries;
+static int ett_isis_psnp_lsp_entry;
+static int ett_isis_psnp_clv_authentication;
+static int ett_isis_psnp_clv_ip_authentication;
+static int ett_isis_psnp_clv_checksum;
+static int ett_isis_psnp_clv_unknown;
 
-static expert_field ei_isis_psnp_short_pdu = EI_INIT;
-static expert_field ei_isis_psnp_long_pdu = EI_INIT;
-static expert_field ei_isis_psnp_short_clv = EI_INIT;
-static expert_field ei_isis_psnp_clv_unknown = EI_INIT;
+static expert_field ei_isis_psnp_short_pdu;
+static expert_field ei_isis_psnp_long_pdu;
+static expert_field ei_isis_psnp_short_clv;
+static expert_field ei_isis_psnp_clv_unknown;
 
 static void
 dissect_snp_authentication_clv(tvbuff_t *tvb, packet_info* pinfo, proto_tree *tree, int offset,
@@ -94,7 +96,7 @@ dissect_csnp_ip_authentication_clv(tvbuff_t *tvb, packet_info* pinfo _U_, proto_
     isis_data_t *isis _U_, int length)
 {
     if ( length != 0 ) {
-       proto_tree_add_item(tree, hf_isis_csnp_ip_authentication, tvb, offset, length, ENC_ASCII|ENC_NA);
+       proto_tree_add_item(tree, hf_isis_csnp_ip_authentication, tvb, offset, length, ENC_ASCII);
     }
 }
 
@@ -103,7 +105,7 @@ dissect_psnp_ip_authentication_clv(tvbuff_t *tvb, packet_info* pinfo _U_, proto_
     isis_data_t *isis _U_, int length)
 {
     if ( length != 0 ) {
-       proto_tree_add_item(tree, hf_isis_psnp_ip_authentication, tvb, offset, length, ENC_ASCII|ENC_NA);
+       proto_tree_add_item(tree, hf_isis_psnp_ip_authentication, tvb, offset, length, ENC_ASCII);
     }
 }
 
@@ -117,10 +119,10 @@ static void
 dissect_snp_checksum_clv(tvbuff_t *tvb, packet_info* pinfo,
         proto_tree *tree, int offset, isis_data_t *isis, int length) {
 
-    guint16 checksum, cacl_checksum=0;
+    uint16_t checksum, cacl_checksum=0;
 
     if ( length != 2 ) {
-        proto_tree_add_expert_format(tree, pinfo, &ei_isis_csnp_short_clv, tvb, offset, -1,
+        proto_tree_add_expert_format_remaining(tree, pinfo, &ei_isis_csnp_short_clv, tvb, offset,
             "incorrect checksum length (%u), should be (2)", length );
             return;
     }
@@ -161,7 +163,7 @@ dissect_snp_lsp_entries_clv(tvbuff_t *tvb, packet_info* pinfo, proto_tree *tree,
 
     while ( length > 0 ) {
         if ( length < 2+isis->system_id_len+2+4+2 ) {
-            proto_tree_add_expert_format(tree, pinfo, &ei_isis_csnp_short_clv, tvb, offset, -1,
+            proto_tree_add_expert_format_remaining(tree, pinfo, &ei_isis_csnp_short_clv, tvb, offset,
                 "Short SNP header entry (%d vs %d)", length, 2+isis->system_id_len+2+4+2 );
             return;
         }
@@ -355,8 +357,8 @@ dissect_isis_csnp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offse
 {
     proto_item    *ti;
     proto_tree    *csnp_tree = NULL;
-    guint16        pdu_length;
-    gboolean       pdu_length_too_short = FALSE;
+    uint16_t       pdu_length;
+    bool           pdu_length_too_short = false;
 
     /*
      * We are passed a tvbuff for the entire ISIS PDU, because some ISIS
@@ -382,7 +384,7 @@ dissect_isis_csnp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offse
             offset, 2, pdu_length);
     if (pdu_length < isis->header_length) {
         expert_add_info(pinfo, ti, &ei_isis_csnp_short_pdu);
-        pdu_length_too_short = TRUE;
+        pdu_length_too_short = true;
     } else if (pdu_length > tvb_reported_length(tvb) + isis->header_length) {
         expert_add_info(pinfo, ti, &ei_isis_csnp_long_pdu);
     }
@@ -394,9 +396,12 @@ dissect_isis_csnp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offse
         expert_add_info(pinfo, isis->header_length_item, isis->ei_bad_header_length);
         return;
     }
-    proto_tree_add_item(csnp_tree, hf_isis_csnp_source_id, tvb, offset, isis->system_id_len + 1, ENC_NA);
-    col_append_fstr(pinfo->cinfo, COL_INFO, ", Source-ID: %s", tvb_print_system_id( tvb, offset, isis->system_id_len ));
-    offset += isis->system_id_len + 1;
+    /* ISO 10589:2002 9.10 "Source ID – the system ID of Intermediate System (with zero Circuit ID)" */
+    proto_tree_add_item(csnp_tree, hf_isis_csnp_source_id, tvb, offset, isis->system_id_len, ENC_NA);
+    col_append_fstr(pinfo->cinfo, COL_INFO, ", Source-ID: %s", tvb_print_system_id( pinfo->pool, tvb, offset, isis->system_id_len+1 ));
+    offset += isis->system_id_len;
+    proto_tree_add_item(csnp_tree, hf_isis_csnp_source_circuit, tvb, offset, 1, ENC_NA);
+    offset++;
 
     if (isis->header_length < 8 + 2 + isis->system_id_len + 1 + isis->system_id_len + 2) {
         /* Not large enough to include the part of the header that
@@ -406,12 +411,12 @@ dissect_isis_csnp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offse
     }
     proto_tree_add_item(csnp_tree, hf_isis_csnp_start_lsp_id, tvb, offset, isis->system_id_len + 2, ENC_NA);
     col_append_fstr(pinfo->cinfo, COL_INFO, ", Start LSP-ID: %s",
-                    tvb_print_system_id( tvb, offset, isis->system_id_len+2 ));
+                    tvb_print_system_id( pinfo->pool, tvb, offset, isis->system_id_len+2 ));
     offset += isis->system_id_len + 2;
 
     proto_tree_add_item(csnp_tree, hf_isis_csnp_end_lsp_id, tvb, offset, isis->system_id_len + 2, ENC_NA);
     col_append_fstr(pinfo->cinfo, COL_INFO, ", End LSP-ID: %s",
-                    tvb_print_system_id( tvb, offset, isis->system_id_len+2 ));
+                    tvb_print_system_id( pinfo->pool, tvb, offset, isis->system_id_len+2 ));
     offset += isis->system_id_len + 2;
 
     if (pdu_length_too_short) {
@@ -447,8 +452,8 @@ dissect_isis_psnp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offse
 {
     proto_item    *ti;
     proto_tree    *psnp_tree;
-    guint16        pdu_length;
-    gboolean       pdu_length_too_short = FALSE;
+    uint16_t       pdu_length;
+    bool           pdu_length_too_short = false;
 
     /*
      * We are passed a tvbuff for the entire ISIS PDU, because some ISIS
@@ -474,7 +479,7 @@ dissect_isis_psnp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offse
             offset, 2, pdu_length);
     if (pdu_length < isis->header_length) {
         expert_add_info(pinfo, ti, &ei_isis_psnp_short_pdu);
-        pdu_length_too_short = TRUE;
+        pdu_length_too_short = true;
     } else if (pdu_length > tvb_reported_length(tvb) + isis->header_length) {
         expert_add_info(pinfo, ti, &ei_isis_psnp_long_pdu);
     }
@@ -486,9 +491,12 @@ dissect_isis_psnp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offse
         expert_add_info(pinfo, isis->header_length_item, isis->ei_bad_header_length);
         return;
     }
+    /* ISO 10589:2002 9.10 "Source ID – the system ID of Intermediate System (with zero Circuit ID)" */
     proto_tree_add_item(psnp_tree, hf_isis_psnp_source_id, tvb, offset, isis->system_id_len, ENC_NA);
-    col_append_fstr(pinfo->cinfo, COL_INFO, ", Source-ID: %s", tvb_print_system_id( tvb, offset, isis->system_id_len ));
-    offset += isis->system_id_len + 1;
+    col_append_fstr(pinfo->cinfo, COL_INFO, ", Source-ID: %s", tvb_print_system_id( pinfo->pool, tvb, offset, isis->system_id_len+1 ));
+    offset += isis->system_id_len;
+    proto_tree_add_item(psnp_tree, hf_isis_psnp_source_circuit, tvb, offset, 1, ENC_NA);
+    offset++;
 
     if (pdu_length_too_short) {
         return;
@@ -526,6 +534,9 @@ proto_register_isis_csnp(void)
         { &hf_isis_csnp_source_id,
         { "Source-ID", "isis.csnp.source_id",
             FT_SYSTEM_ID, BASE_NONE, NULL, 0x0, NULL, HFILL }},
+        { &hf_isis_csnp_source_circuit,
+        { "Source-ID-Circuit", "isis.csnp.source_circuit",
+            FT_BYTES, BASE_NONE, NULL, 0x0, "Must be Zero", HFILL }},
         { &hf_isis_csnp_start_lsp_id,
         { "Start LSP-ID", "isis.csnp.start_lsp_id",
             FT_SYSTEM_ID, BASE_NONE, NULL, 0x0, NULL, HFILL }},
@@ -570,7 +581,7 @@ proto_register_isis_csnp(void)
            BASE_DEC, NULL, 0x0, NULL, HFILL }},
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_isis_csnp,
         &ett_isis_csnp_clv_lsp_entries,
         &ett_isis_csnp_lsp_entry,
@@ -616,7 +627,10 @@ proto_register_isis_psnp(void)
           BASE_DEC, NULL, 0x0, NULL, HFILL }},
         { &hf_isis_psnp_source_id,
         { "Source-ID", "isis.psnp.source_id",
-            FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }},
+            FT_SYSTEM_ID, BASE_NONE, NULL, 0x0, NULL, HFILL }},
+        { &hf_isis_psnp_source_circuit,
+        { "Source-ID-Circuit", "isis.psnp.source_circuit",
+            FT_BYTES, BASE_NONE, NULL, 0x0, "Must be Zero", HFILL }},
         { &hf_isis_psnp_clv_type,
         { "Type",        "isis.psnp.clv.type", FT_UINT8,
           BASE_DEC, NULL, 0x0, NULL, HFILL }},
@@ -628,7 +642,7 @@ proto_register_isis_psnp(void)
           BASE_NONE, NULL, 0x0, NULL, HFILL }},
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_isis_psnp,
         &ett_isis_psnp_clv_lsp_entries,
         &ett_isis_psnp_lsp_entry,

@@ -9,7 +9,7 @@
 
 #include "config.h"
 
-#include <glib.h>
+#include "wireshark.h"
 
 #include "ui/capture_info.h"
 
@@ -19,9 +19,9 @@
 #include "ui/capture.h"
 
 #include "capture_info_dialog.h"
-#include "ui_capture_info_dialog.h"
+#include <ui_capture_info_dialog.h>
 
-#include "wireshark_application.h"
+#include "main_application.h"
 
 #include "ui/qt/models/sparkline_delegate.h"
 
@@ -78,6 +78,7 @@ capture_info    *cinfo)
 {
     CaptureInfoDialog *ci_dlg = qobject_cast<CaptureInfoDialog *>((QObject *)cinfo->ui);
     if (!ci_dlg) return;
+    cinfo->ui = NULL;
     delete ci_dlg;
 }
 
@@ -90,8 +91,9 @@ CaptureInfoDialog::CaptureInfoDialog(struct _capture_info *cap_info, struct _cap
     cap_session_(cap_session)
 {
     ui->setupUi(this);
+    ui->buttonBox->button(QDialogButtonBox::Help)->setFocusPolicy(Qt::NoFocus);
     loadGeometry();
-    setWindowTitle(wsApp->windowTitleString(tr("Capture Information")));
+    setWindowTitle(mainApp->windowTitleString(tr("Capture Information")));
 
     QPushButton *button = ui->buttonBox->button(QDialogButtonBox::Abort);
     button->setText(tr("Stop Capture"));
@@ -132,6 +134,11 @@ void CaptureInfoDialog::stopCapture()
 #endif // HAVE_LIBPCAP
 }
 
+void CaptureInfoDialog::on_buttonBox_helpRequested()
+{
+    mainApp->helpTopicAction(HELP_CAPTURE_INFO_DIALOG);
+}
+
 CaptureInfoModel::CaptureInfoModel(struct _capture_info *cap_info, QObject *parent) :
     QAbstractTableModel(parent),
     cap_info_(cap_info),
@@ -145,16 +152,16 @@ void CaptureInfoModel::updateInfo()
     if (!cap_info_) return;
 
     GHashTableIter iter;
-    gpointer key, value;
+    void *key, *value;
 
     samples_++;
-    other_points_.append(cap_info_->counts->other - last_other_);
+    other_points_.append(static_cast<int>(cap_info_->counts->other - last_other_));
     last_other_ = cap_info_->counts->other;
 
     g_hash_table_iter_init (&iter, cap_info_->counts->counts_hash);
     while (g_hash_table_iter_next (&iter, &key, &value)) {
         int proto_id = GPOINTER_TO_INT(key);
-        int cur_count = (int) capture_dissector_get_count(cap_info_->counts, proto_id);
+        uint64_t cur_count = capture_dissector_get_count(cap_info_->counts, proto_id);
         if (!points_.contains(proto_id)) {
             emit beginInsertRows(QModelIndex(), rowCount(), rowCount());
             QVector<int> zeroes = QVector<int>(samples_, 0);
@@ -162,7 +169,7 @@ void CaptureInfoModel::updateInfo()
             last_count_[proto_id] = 0;
             emit endInsertRows();
         } else {
-            points_[proto_id].append(cur_count - last_count_[proto_id]);
+            points_[proto_id].append(static_cast<int>(cur_count - last_count_[proto_id]));
             last_count_[proto_id] = cur_count;
         }
     }
@@ -172,7 +179,7 @@ void CaptureInfoModel::updateInfo()
 int CaptureInfoModel::rowCount(const QModelIndex &) const
 {
     if (!cap_info_) return 0;
-    return points_.keys().size() + 1;
+    return static_cast<int>(points_.keys().size()) + 1;
 }
 
 int CaptureInfoModel::columnCount(const QModelIndex &) const
@@ -202,16 +209,3 @@ QVariant CaptureInfoModel::data(const QModelIndex &index, int role) const
     }
     return QVariant();
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

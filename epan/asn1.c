@@ -16,16 +16,16 @@
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
-#ifdef DEBUG
-#include <stdio.h>
-#include <wsutil/ws_printf.h> /* ws_debug_printf */
-#endif
+#include <errno.h>
+#include <fenv.h>
 
 #include <epan/packet.h>
+#include <wsutil/pint.h>
+#include <wsutil/sign_ext.h>
 
 #include "asn1.h"
 
-void asn1_ctx_init(asn1_ctx_t *actx, asn1_enc_e encoding, gboolean aligned, packet_info *pinfo) {
+void asn1_ctx_init(asn1_ctx_t *actx, asn1_enc_e encoding, bool aligned, packet_info *pinfo) {
   memset(actx, '\0', sizeof(*actx));
   actx->signature = ASN1_CTX_SIGNATURE;
   actx->encoding = encoding;
@@ -33,7 +33,7 @@ void asn1_ctx_init(asn1_ctx_t *actx, asn1_enc_e encoding, gboolean aligned, pack
   actx->pinfo = pinfo;
 }
 
-gboolean asn1_ctx_check_signature(asn1_ctx_t *actx) {
+bool asn1_ctx_check_signature(asn1_ctx_t *actx) {
   return actx && (actx->signature == ASN1_CTX_SIGNATURE);
 }
 
@@ -52,22 +52,22 @@ void asn1_ctx_clean_epdv(asn1_ctx_t *actx) {
 
 /*--- stack/parameters ---*/
 
-void asn1_stack_frame_push(asn1_ctx_t *actx, const gchar *name) {
+void asn1_stack_frame_push(asn1_ctx_t *actx, const char *name) {
   asn1_stack_frame_t *frame;
 
-  frame = wmem_new0(wmem_packet_scope(), asn1_stack_frame_t);
+  frame = wmem_new0(actx->pinfo->pool, asn1_stack_frame_t);
   frame->name = name;
   frame->next = actx->stack;
   actx->stack = frame;
 }
 
-void asn1_stack_frame_pop(asn1_ctx_t *actx, const gchar *name) {
+void asn1_stack_frame_pop(asn1_ctx_t *actx, const char *name) {
   DISSECTOR_ASSERT(actx->stack);
   DISSECTOR_ASSERT(!strcmp(actx->stack->name, name));
   actx->stack = actx->stack->next;
 }
 
-void asn1_stack_frame_check(asn1_ctx_t *actx, const gchar *name, const asn1_par_def_t *par_def) {
+void asn1_stack_frame_check(asn1_ctx_t *actx, const char *name, const asn1_par_def_t *par_def) {
   const asn1_par_def_t *pd = par_def;
   asn1_par_t *par;
 
@@ -85,7 +85,7 @@ void asn1_stack_frame_check(asn1_ctx_t *actx, const gchar *name, const asn1_par_
   DISSECTOR_ASSERT(!par);
 }
 
-static asn1_par_t *get_par_by_name(asn1_ctx_t *actx, const gchar *name) {
+static asn1_par_t *get_par_by_name(asn1_ctx_t *actx, const char *name) {
   asn1_par_t *par = NULL;
 
   DISSECTOR_ASSERT(actx->stack);
@@ -103,7 +103,7 @@ static asn1_par_t *push_new_par(asn1_ctx_t *actx) {
 
   DISSECTOR_ASSERT(actx->stack);
 
-  par = wmem_new0(wmem_packet_scope(), asn1_par_t);
+  par = wmem_new0(actx->pinfo->pool, asn1_par_t);
 
   pp = &(actx->stack->par);
   while (*pp)
@@ -113,7 +113,7 @@ static asn1_par_t *push_new_par(asn1_ctx_t *actx) {
   return par;
 }
 
-void asn1_param_push_boolean(asn1_ctx_t *actx, gboolean value) {
+void asn1_param_push_boolean(asn1_ctx_t *actx, bool value) {
   asn1_par_t *par;
 
   par = push_new_par(actx);
@@ -121,7 +121,7 @@ void asn1_param_push_boolean(asn1_ctx_t *actx, gboolean value) {
   par->value.v_boolean = value;
 }
 
-void asn1_param_push_integer(asn1_ctx_t *actx, gint32 value) {
+void asn1_param_push_integer(asn1_ctx_t *actx, int32_t value) {
   asn1_par_t *par;
 
   par = push_new_par(actx);
@@ -129,7 +129,7 @@ void asn1_param_push_integer(asn1_ctx_t *actx, gint32 value) {
   par->value.v_integer = value;
 }
 
-gboolean asn1_param_get_boolean(asn1_ctx_t *actx, const gchar *name) {
+bool asn1_param_get_boolean(asn1_ctx_t *actx, const char *name) {
   asn1_par_t *par = NULL;
 
   par = get_par_by_name(actx, name);
@@ -137,7 +137,7 @@ gboolean asn1_param_get_boolean(asn1_ctx_t *actx, const gchar *name) {
   return par->value.v_boolean;
 }
 
-gint32 asn1_param_get_integer(asn1_ctx_t *actx, const gchar *name) {
+int32_t asn1_param_get_integer(asn1_ctx_t *actx, const char *name) {
   asn1_par_t *par = NULL;
 
   par = get_par_by_name(actx, name);
@@ -153,7 +153,7 @@ void rose_ctx_init(rose_ctx_t *rctx) {
   rctx->signature = ROSE_CTX_SIGNATURE;
 }
 
-gboolean rose_ctx_check_signature(rose_ctx_t *rctx) {
+bool rose_ctx_check_signature(rose_ctx_t *rctx) {
   return rctx && (rctx->signature == ROSE_CTX_SIGNATURE);
 }
 
@@ -187,12 +187,36 @@ rose_ctx_t *get_rose_ctx(void *ptr) {
   return rctx;
 }
 
-/** Only tested for BER */
-double asn1_get_real(const guint8 *real_ptr, gint len) {
-  guint8 octet;
-  const guint8 *p;
-  guint8 *buf;
+static double
+asn1_get_overflow(uint8_t first_octet, int S) {
+  if (first_octet & 0x80) {
+    // Negative exponent
+    return S * 0.0;
+  } else {
+    // Positive exponent
+    return S * HUGE_VAL;
+  }
+}
+
+#ifdef _MSC_VER
+/* MSVC way of turning on floating point exceptions. */
+#pragma float_control(precise, on, push)
+#pragma float_control(except, on)
+#pragma fenv_access(on)
+#endif
+
+double asn1_get_real(const uint8_t *real_ptr, int len, int *err) {
+  uint8_t octet;
+  const uint8_t *p;
   double val = 0;
+  *err = 0;
+
+  /* XXX - We don't check the asn1 context, and so allow any encoding which
+   * is acceptable in BER, instead of setting EINVAL for overlong encodings
+   * which are not allowed in CER and DER (11.3) nor PER, which uses the
+   * same encoding as CER & DER for the real type after octet alignment
+   * (X.691 15.2). Many of those will set ERANGE instead of EINVAL.
+   */
 
   /* 8.5.2    If the real value is the value zero,
    *          there shall be no contents octets in the encoding.
@@ -204,78 +228,178 @@ double asn1_get_real(const guint8 *real_ptr, gint len) {
   len -= 1;
   if (octet & 0x80) {  /* binary encoding */
     int i;
-    gboolean Eneg;
-    gint8 S; /* Sign */
-    guint8 B; /* Base */
-    guint8 F; /* scaling Factor */
-    gint32 E = 0; /* Exponent (supported max 3 octets/24 bit) */
-    guint64 N = 0; /* N (supported max 8 octets/64 bit) */
+    int8_t S; /* Sign */
+    uint8_t B; /* log base 2 of the Base */
+    uint8_t F; /* scaling Factor */
+    int32_t E = 0; /* Exponent (supported max 3 octets/24 bit) */
+    uint64_t N = 0; /* N (supported max 8 octets/64 bit) */
+    int exp = 0;
 
-    guint8 lenE, lenN;
+    uint8_t lenE, lenN;
 
     if(octet & 0x40) S = -1; else S = 1;
     switch(octet & 0x30) {
-      case 0x00: B = 2; break;
-      case 0x10: B = 8; break;
-      case 0x20: B = 16; break;
+      case 0x00: B = 1; break;
+      case 0x10: B = 3; break;
+      case 0x20: B = 4; break;
       case 0x30: /* Reserved */
       default:
-        /* TODO Add some warning in tree about reserved value for Base */
-        return 0;
+        *err = EINVAL;
+        return val;
     }
     F = (octet & 0x0c) >> 2;
 
-    /* 8.5.6.4 Exponent length */
+    /* 8.5.7.4 Exponent length */
     lenE = (octet & 0x3) + 1;
 
-    /* we can't handle exponents > 24 bits */
-    /* TODO Next octet(s) define length of exponent */
-    DISSECTOR_ASSERT(lenE != 4);
+    /* 8.5.7.4 d) Next octet defines length of exponent */
+    if (lenE == 4) {
+      if (len < 1) {
+        *err = EINVAL;
+        return val;
+      }
+      lenE = *p;
+      p++;
+      len--;
+      if (lenE == 0 || lenE >= 3) {
+        /* "the third up to the (X plus 3)th (inclusive) contents octets encode
+         * the value of the exponent as a two's complement binary number; the
+         * value of X shall be at least one; the first nine bits of the
+         * transmitted exponent shall not be all zeros or all ones."
+         * The last part means that the exponent could not be representable
+         * as a two's complement number using fewer octets. If there are
+         * three octets, that means that the exponent must be sufficiently
+         * large as not to fit in a IEEE 754 double precision floating point
+         * (exponent offset binary width 11) or even a quadruple precision
+         * binary128 (exponent offset binary width 15), or for that matter,
+         * in an IBM double-precision/long hexadecimal floating point.
+         *
+         * Note that if lenE is 1 or 2 here this is not the smallest encoding
+         * as 8.5.7.4 a) or b) could have been used, so it is still invalid
+         * in CER, DER, or PER.
+         */
+        if (lenE == 0) {
+          *err = EINVAL;
+        } else if (lenE >= 3) {
+          if (lenE > len) {
+            *err = ERANGE;
+          } else {
+            val = asn1_get_overflow(*p, S);
+          }
+          *err = ERANGE;
+        }
+        return val;
+      }
+    }
 
     /* Ensure the buffer len and its content are coherent */
-    DISSECTOR_ASSERT(lenE < len - 1);
-
-    Eneg = (*p) & 0x80 ? TRUE : FALSE;
-    for (i = 0; i < lenE; i++) {
-      if(Eneg) {
-        /* 2's complement: inverse bits */
-        E = (E<<8) | ((guint8) ~(*p));
-      } else {
-        E = (E<<8) | *p;
-      }
-      p++;
-    }
-    if(Eneg) {
-      /* 2's complement: ... and add 1 (and make negative of course) */
-      E = -(E + 1);
+    if (lenE > len) {
+      *err = EINVAL;
+      return val;
     }
 
+    switch (lenE) {
+    case 1:
+      E = ws_sign_ext32(pntohu8(p), 8);
+      break;
+    case 2:
+      E = ws_sign_ext32(pntohu16(p), 16);
+      break;
+    case 3:
+      E = ws_sign_ext32(pntohu24(p), 24);
+      break;
+    default:
+      ws_assert_not_reached();
+    }
+
+    p += lenE;
+
+    /* 8.5.7.5 "The remaining contents octets encode the value of the integer
+     * N as an unsigned binary number." */
     lenN = len - lenE;
 
-    /* we can't handle integers > 64 bits */
-    DISSECTOR_ASSERT(lenN <= 8);
+    /* we can't handle integers > 64 bits, but that's ok, as no double precision
+     * floating format can handle that much precision by definition. */
+    /* Take the fraction from the first 8 octets and then use the length of the
+     * remaining octets to adjust the exponent, losing the excess precision.
+     * If the first octet is all zeros, which is allowed in BER, sigh, NOTE 1,
+     * we should skip past it and any other all zero octets, but we don't.
+     * We also ideally should set floating point exception FE_EXACT or an
+     * errno substitute. */
+    if (lenN > 8) {
+      // Store the excess precision in bits
+      if (ckd_mul(&exp, 8, lenN - 8)) {
+        // Wow. Really?
+        val = S * HUGE_VAL;
+        *err = ERANGE;
+        return val;
+      }
+      lenN = 8;
+    }
 
     for (i=0; i<lenN; i++) {
       N = (N<<8) | *p;
       p++;
     }
-    val = (double) S * N * pow(2, F) * pow(B, E);
-#ifdef DEBUG
-    ws_debug_printf("S = %d, N = %lu, F = %u, B = %u, E = %d -> %f\n", S, N, F, B, E, val);
+    /* Since E is never larger than 24 bits, B no larger than 4, B*E + F
+     * doesn't overflow an int. */
+    if (ckd_add(&exp, exp, B*E + F)) {
+      val = S * HUGE_VAL;
+      *err = ERANGE;
+    } else {
+#ifndef _MSC_VER
+      /* According to the C standard (7.6.1), #pragma STDC FENV_ACCESS ON can
+       * appear at the start of a compound statement (i.e., here), and then
+       * it is restored to its previous state. GCC doesn't support the pragma
+       * and will warn about an unknown pragma. Luckily it doesn't need it
+       * either, but some compilers might. */
+      DIAG_OFF(unknown-pragmas)
+      #pragma STDC FENV_ACCESS ON
 #endif
+      errno = 0;
+      feclearexcept(FE_ALL_EXCEPT);
+      val = ldexp((double) S * N, exp);
+      if (errno || fetestexcept(FE_OVERFLOW | FE_UNDERFLOW)) {
+        *err = ERANGE;
+      }
+#ifndef _MSC_VER
+      DIAG_ON(unknown-pragmas)
+#endif
+    }
   } else if (octet & 0x40) {  /* SpecialRealValue */
     switch (octet & 0x3F) {
       case 0x00: val = HUGE_VAL; break;
       case 0x01: val = -HUGE_VAL; break;
+      case 0x02: val = NAN; break;
+      case 0x03: val = -0.0; break; /* Yes, negative 0 is different. */
+      default:
+        *err = EINVAL;
+        break;
     }
   } else {  /* decimal encoding */
-    buf = g_strndup(p, len);
+    char *buf;
+
+    buf = g_strndup((const char*)p, len);
+    /* g_ascii_strtod resets errno and returns ERANGE as appropriate */
     val = g_ascii_strtod(buf, NULL);
+    if (errno == ERANGE) {
+      *err = ERANGE;
+    } else if (val == 0.0) {
+      /* Since 0.0 "shall" be encoded with no contents octets (8.5.2), (and
+       * minus 0 per 8.5.9) a return value of 0.0 must be a failed conversion
+       * or where a zero was encoded with decimal encoding in violation of
+       * the specification, and thus EINVAL is appropriate. */
+      *err = EINVAL;
+    }
     g_free(buf);
   }
 
   return val;
 }
+
+#ifdef _MSC_VER
+#pragma float_control(pop)
+#endif
 
 /*
  * Editor modelines  -  https://www.wireshark.org/tools/modelines.html

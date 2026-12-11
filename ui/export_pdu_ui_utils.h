@@ -1,5 +1,5 @@
-/*
- * export_pdu_ui_utils.h
+/** @file
+ *
  * Routines for exported_pdu dissection
  * Copyright 2013, Anders Broman <anders-broman@ericsson.com>
  *
@@ -18,10 +18,13 @@ extern "C" {
 #endif /* __cplusplus */
 
 /**
-* Filters the current opened capture file into a temporary file. On success,
-* TRUE is returned and the filtered file is opened into the UI.
+* @brief Filters the current opened capture file into a temporary file. On success,
+* the filtered file is opened into the UI.
+* @param filter The display filter to apply to the current capture file.
+* @param temp_dir The directory where the temporary file should be created.
+* @param tap_name The name of the tap to use for exporting the PDU, or NULL to use the default tap.
 */
-gboolean do_export_pdu(const char *filter, const gchar *tap_name, exp_pdu_t *data);
+void do_export_pdu(const char *filter, const char *temp_dir, const char *tap_name);
 
 
 #ifdef __cplusplus

@@ -1,65 +1,65 @@
 [
   {
     "_index": "packets-2004-12-05",
-    "_type": "doc",
     "_score": null,
     "_source": {
       "layers": {
         "frame": {
           "frame.encap_type": "1",
-          "frame.time": "Dec  5, 2004 19:16:24.317453000 UTC",
+          "frame.time": "2004-12-05T19:16:24.317453000Z",
+          "frame.time_utc": "2004-12-05T19:16:24.317453000Z",
+          "frame.time_epoch": "2004-12-05T19:16:24.317453000Z",
           "frame.offset_shift": "0.000000000",
-          "frame.time_epoch": "1102274184.317453000",
-          "frame.time_delta": "0.000000000",
-          "frame.time_delta_displayed": "0.000000000",
           "frame.time_relative": "0.000000000",
           "frame.number": "1",
           "frame.len": "314",
           "frame.cap_len": "314",
           "frame.marked": "0",
           "frame.ignored": "0",
-          "frame.protocols": "eth:ethertype:ip:udp:dhcp"
+          "frame.protocols": "eth:ethertype:ip:udp:dhcp",
+          "frame.encoding": "0"
         },
         "eth": {
           "eth.dst": "ff:ff:ff:ff:ff:ff",
           "eth.dst_tree": {
             "eth.dst_resolved": "Broadcast",
             "eth.dst.oui": "16777215",
+            "eth.dst.lg": "1",
+            "eth.dst.ig": "1",
             "eth.addr": "ff:ff:ff:ff:ff:ff",
             "eth.addr_resolved": "Broadcast",
             "eth.addr.oui": "16777215",
-            "eth.dst.lg": "1",
             "eth.lg": "1",
-            "eth.dst.ig": "1",
             "eth.ig": "1"
           },
           "eth.src": "00:0b:82:01:fc:42",
           "eth.src_tree": {
-            "eth.src_resolved": "Grandstr_01:fc:42",
+            "eth.src_resolved": "GrandstreamN_01:fc:42",
             "eth.src.oui": "2946",
             "eth.src.oui_resolved": "Grandstream Networks, Inc.",
+            "eth.src.lg": "0",
+            "eth.src.ig": "0",
             "eth.addr": "00:0b:82:01:fc:42",
-            "eth.addr_resolved": "Grandstr_01:fc:42",
+            "eth.addr_resolved": "GrandstreamN_01:fc:42",
             "eth.addr.oui": "2946",
             "eth.addr.oui_resolved": "Grandstream Networks, Inc.",
-            "eth.src.lg": "0",
             "eth.lg": "0",
-            "eth.src.ig": "0",
             "eth.ig": "0"
           },
-          "eth.type": "0x00000800"
+          "eth.type": "0x0800",
+          "eth.stream": "0"
         },
         "ip": {
           "ip.version": "4",
           "ip.hdr_len": "20",
-          "ip.dsfield": "0x00000000",
+          "ip.dsfield": "0x00",
           "ip.dsfield_tree": {
             "ip.dsfield.dscp": "0",
             "ip.dsfield.ecn": "0"
           },
           "ip.len": "300",
-          "ip.id": "0x0000a836",
-          "ip.flags": "0x00000000",
+          "ip.id": "0xa836",
+          "ip.flags": "0x00",
           "ip.flags_tree": {
             "ip.flags.rb": "0",
             "ip.flags.df": "0",
@@ -68,7 +68,7 @@
           "ip.frag_offset": "0",
           "ip.ttl": "250",
           "ip.proto": "17",
-          "ip.checksum": "0x0000178b",
+          "ip.checksum": "0x178b",
           "ip.checksum.status": "2",
           "ip.src": "0.0.0.0",
           "ip.addr": "0.0.0.0",
@@ -77,7 +77,8 @@
           "ip.dst": "255.255.255.255",
           "ip.addr": "255.255.255.255",
           "ip.dst_host": "255.255.255.255",
-          "ip.host": "255.255.255.255"
+          "ip.host": "255.255.255.255",
+          "ip.stream": "0"
         },
         "udp": {
           "udp.srcport": "68",
@@ -85,9 +86,10 @@
           "udp.port": "68",
           "udp.port": "67",
           "udp.length": "280",
-          "udp.checksum": "0x0000591f",
+          "udp.checksum": "0x591f",
           "udp.checksum.status": "2",
           "udp.stream": "0",
+          "udp.stream.pnum": "1",
           "Timestamps": {
             "udp.time_relative": "0.000000000",
             "udp.time_delta": "0.000000000"
@@ -96,15 +98,15 @@
         },
         "dhcp": {
           "dhcp.type": "1",
-          "dhcp.hw.type": "0x00000001",
+          "dhcp.hw.type": "0x01",
           "dhcp.hw.len": "6",
           "dhcp.hops": "0",
           "dhcp.id": "0x00003d1d",
           "dhcp.secs": "0",
-          "dhcp.flags": "0x00000000",
+          "dhcp.flags": "0x0000",
           "dhcp.flags_tree": {
             "dhcp.flags.bc": "0",
-            "dhcp.flags.reserved": "0x00000000"
+            "dhcp.flags.reserved": "0x0000"
           },
           "dhcp.ip.client": "0.0.0.0",
           "dhcp.ip.your": "0.0.0.0",
@@ -125,7 +127,7 @@
           "dhcp.option.type_tree": {
             "dhcp.option.length": "7",
             "dhcp.option.value": "01:00:0b:82:01:fc:42",
-            "dhcp.hw.type": "0x00000001",
+            "dhcp.hw.type": "0x01",
             "dhcp.hw.mac_addr": "00:0b:82:01:fc:42"
           },
           "dhcp.option.type": "50",
@@ -154,15 +156,15 @@
   },
   {
     "_index": "packets-2004-12-05",
-    "_type": "doc",
     "_score": null,
     "_source": {
       "layers": {
         "frame": {
           "frame.encap_type": "1",
-          "frame.time": "Dec  5, 2004 19:16:24.317748000 UTC",
+          "frame.time": "2004-12-05T19:16:24.317748000Z",
+          "frame.time_utc": "2004-12-05T19:16:24.317748000Z",
+          "frame.time_epoch": "2004-12-05T19:16:24.317748000Z",
           "frame.offset_shift": "0.000000000",
-          "frame.time_epoch": "1102274184.317748000",
           "frame.time_delta": "0.000295000",
           "frame.time_delta_displayed": "0.000295000",
           "frame.time_relative": "0.000295000",
@@ -171,21 +173,22 @@
           "frame.cap_len": "342",
           "frame.marked": "0",
           "frame.ignored": "0",
-          "frame.protocols": "eth:ethertype:ip:udp:dhcp"
+          "frame.protocols": "eth:ethertype:ip:udp:dhcp",
+          "frame.encoding": "0"
         },
         "eth": {
           "eth.dst": "00:0b:82:01:fc:42",
           "eth.dst_tree": {
-            "eth.dst_resolved": "Grandstr_01:fc:42",
+            "eth.dst_resolved": "GrandstreamN_01:fc:42",
             "eth.dst.oui": "2946",
             "eth.dst.oui_resolved": "Grandstream Networks, Inc.",
+            "eth.dst.lg": "0",
+            "eth.dst.ig": "0",
             "eth.addr": "00:0b:82:01:fc:42",
-            "eth.addr_resolved": "Grandstr_01:fc:42",
+            "eth.addr_resolved": "GrandstreamN_01:fc:42",
             "eth.addr.oui": "2946",
             "eth.addr.oui_resolved": "Grandstream Networks, Inc.",
-            "eth.dst.lg": "0",
             "eth.lg": "0",
-            "eth.dst.ig": "0",
             "eth.ig": "0"
           },
           "eth.src": "00:08:74:ad:f1:9b",
@@ -193,28 +196,29 @@
             "eth.src_resolved": "Dell_ad:f1:9b",
             "eth.src.oui": "2164",
             "eth.src.oui_resolved": "Dell Inc.",
+            "eth.src.lg": "0",
+            "eth.src.ig": "0",
             "eth.addr": "00:08:74:ad:f1:9b",
             "eth.addr_resolved": "Dell_ad:f1:9b",
             "eth.addr.oui": "2164",
             "eth.addr.oui_resolved": "Dell Inc.",
-            "eth.src.lg": "0",
             "eth.lg": "0",
-            "eth.src.ig": "0",
             "eth.ig": "0"
           },
-          "eth.type": "0x00000800"
+          "eth.type": "0x0800",
+          "eth.stream": "1"
         },
         "ip": {
           "ip.version": "4",
           "ip.hdr_len": "20",
-          "ip.dsfield": "0x00000000",
+          "ip.dsfield": "0x00",
           "ip.dsfield_tree": {
             "ip.dsfield.dscp": "0",
             "ip.dsfield.ecn": "0"
           },
           "ip.len": "328",
-          "ip.id": "0x00000445",
-          "ip.flags": "0x00000000",
+          "ip.id": "0x0445",
+          "ip.flags": "0x00",
           "ip.flags_tree": {
             "ip.flags.rb": "0",
             "ip.flags.df": "0",
@@ -223,7 +227,7 @@
           "ip.frag_offset": "0",
           "ip.ttl": "128",
           "ip.proto": "17",
-          "ip.checksum": "0x00000000",
+          "ip.checksum": "0x0000",
           "ip.checksum.status": "2",
           "ip.src": "192.168.0.1",
           "ip.addr": "192.168.0.1",
@@ -232,7 +236,8 @@
           "ip.dst": "192.168.0.10",
           "ip.addr": "192.168.0.10",
           "ip.dst_host": "192.168.0.10",
-          "ip.host": "192.168.0.10"
+          "ip.host": "192.168.0.10",
+          "ip.stream": "1"
         },
         "udp": {
           "udp.srcport": "67",
@@ -240,9 +245,10 @@
           "udp.port": "67",
           "udp.port": "68",
           "udp.length": "308",
-          "udp.checksum": "0x00002233",
+          "udp.checksum": "0x2233",
           "udp.checksum.status": "2",
           "udp.stream": "1",
+          "udp.stream.pnum": "1",
           "Timestamps": {
             "udp.time_relative": "0.000000000",
             "udp.time_delta": "0.000000000"
@@ -251,15 +257,15 @@
         },
         "dhcp": {
           "dhcp.type": "2",
-          "dhcp.hw.type": "0x00000001",
+          "dhcp.hw.type": "0x01",
           "dhcp.hw.len": "6",
           "dhcp.hops": "0",
           "dhcp.id": "0x00003d1d",
           "dhcp.secs": "0",
-          "dhcp.flags": "0x00000000",
+          "dhcp.flags": "0x0000",
           "dhcp.flags_tree": {
             "dhcp.flags.bc": "0",
-            "dhcp.flags.reserved": "0x00000000"
+            "dhcp.flags.reserved": "0x0000"
           },
           "dhcp.ip.client": "0.0.0.0",
           "dhcp.ip.your": "192.168.0.10",
@@ -317,15 +323,15 @@
   },
   {
     "_index": "packets-2004-12-05",
-    "_type": "doc",
     "_score": null,
     "_source": {
       "layers": {
         "frame": {
           "frame.encap_type": "1",
-          "frame.time": "Dec  5, 2004 19:16:24.387484000 UTC",
+          "frame.time": "2004-12-05T19:16:24.387484000Z",
+          "frame.time_utc": "2004-12-05T19:16:24.387484000Z",
+          "frame.time_epoch": "2004-12-05T19:16:24.387484000Z",
           "frame.offset_shift": "0.000000000",
-          "frame.time_epoch": "1102274184.387484000",
           "frame.time_delta": "0.069736000",
           "frame.time_delta_displayed": "0.069736000",
           "frame.time_relative": "0.070031000",
@@ -334,48 +340,50 @@
           "frame.cap_len": "314",
           "frame.marked": "0",
           "frame.ignored": "0",
-          "frame.protocols": "eth:ethertype:ip:udp:dhcp"
+          "frame.protocols": "eth:ethertype:ip:udp:dhcp",
+          "frame.encoding": "0"
         },
         "eth": {
           "eth.dst": "ff:ff:ff:ff:ff:ff",
           "eth.dst_tree": {
             "eth.dst_resolved": "Broadcast",
             "eth.dst.oui": "16777215",
+            "eth.dst.lg": "1",
+            "eth.dst.ig": "1",
             "eth.addr": "ff:ff:ff:ff:ff:ff",
             "eth.addr_resolved": "Broadcast",
             "eth.addr.oui": "16777215",
-            "eth.dst.lg": "1",
             "eth.lg": "1",
-            "eth.dst.ig": "1",
             "eth.ig": "1"
           },
           "eth.src": "00:0b:82:01:fc:42",
           "eth.src_tree": {
-            "eth.src_resolved": "Grandstr_01:fc:42",
+            "eth.src_resolved": "GrandstreamN_01:fc:42",
             "eth.src.oui": "2946",
             "eth.src.oui_resolved": "Grandstream Networks, Inc.",
+            "eth.src.lg": "0",
+            "eth.src.ig": "0",
             "eth.addr": "00:0b:82:01:fc:42",
-            "eth.addr_resolved": "Grandstr_01:fc:42",
+            "eth.addr_resolved": "GrandstreamN_01:fc:42",
             "eth.addr.oui": "2946",
             "eth.addr.oui_resolved": "Grandstream Networks, Inc.",
-            "eth.src.lg": "0",
             "eth.lg": "0",
-            "eth.src.ig": "0",
             "eth.ig": "0"
           },
-          "eth.type": "0x00000800"
+          "eth.type": "0x0800",
+          "eth.stream": "0"
         },
         "ip": {
           "ip.version": "4",
           "ip.hdr_len": "20",
-          "ip.dsfield": "0x00000000",
+          "ip.dsfield": "0x00",
           "ip.dsfield_tree": {
             "ip.dsfield.dscp": "0",
             "ip.dsfield.ecn": "0"
           },
           "ip.len": "300",
-          "ip.id": "0x0000a837",
-          "ip.flags": "0x00000000",
+          "ip.id": "0xa837",
+          "ip.flags": "0x00",
           "ip.flags_tree": {
             "ip.flags.rb": "0",
             "ip.flags.df": "0",
@@ -384,7 +392,7 @@
           "ip.frag_offset": "0",
           "ip.ttl": "250",
           "ip.proto": "17",
-          "ip.checksum": "0x0000178a",
+          "ip.checksum": "0x178a",
           "ip.checksum.status": "2",
           "ip.src": "0.0.0.0",
           "ip.addr": "0.0.0.0",
@@ -393,7 +401,8 @@
           "ip.dst": "255.255.255.255",
           "ip.addr": "255.255.255.255",
           "ip.dst_host": "255.255.255.255",
-          "ip.host": "255.255.255.255"
+          "ip.host": "255.255.255.255",
+          "ip.stream": "0"
         },
         "udp": {
           "udp.srcport": "68",
@@ -401,9 +410,10 @@
           "udp.port": "68",
           "udp.port": "67",
           "udp.length": "280",
-          "udp.checksum": "0x00009fbd",
+          "udp.checksum": "0x9fbd",
           "udp.checksum.status": "2",
           "udp.stream": "0",
+          "udp.stream.pnum": "2",
           "Timestamps": {
             "udp.time_relative": "0.070031000",
             "udp.time_delta": "0.070031000"
@@ -412,15 +422,15 @@
         },
         "dhcp": {
           "dhcp.type": "1",
-          "dhcp.hw.type": "0x00000001",
+          "dhcp.hw.type": "0x01",
           "dhcp.hw.len": "6",
           "dhcp.hops": "0",
           "dhcp.id": "0x00003d1e",
           "dhcp.secs": "0",
-          "dhcp.flags": "0x00000000",
+          "dhcp.flags": "0x0000",
           "dhcp.flags_tree": {
             "dhcp.flags.bc": "0",
-            "dhcp.flags.reserved": "0x00000000"
+            "dhcp.flags.reserved": "0x0000"
           },
           "dhcp.ip.client": "0.0.0.0",
           "dhcp.ip.your": "0.0.0.0",
@@ -441,7 +451,7 @@
           "dhcp.option.type_tree": {
             "dhcp.option.length": "7",
             "dhcp.option.value": "01:00:0b:82:01:fc:42",
-            "dhcp.hw.type": "0x00000001",
+            "dhcp.hw.type": "0x01",
             "dhcp.hw.mac_addr": "00:0b:82:01:fc:42"
           },
           "dhcp.option.type": "50",
@@ -476,15 +486,15 @@
   },
   {
     "_index": "packets-2004-12-05",
-    "_type": "doc",
     "_score": null,
     "_source": {
       "layers": {
         "frame": {
           "frame.encap_type": "1",
-          "frame.time": "Dec  5, 2004 19:16:24.387798000 UTC",
+          "frame.time": "2004-12-05T19:16:24.387798000Z",
+          "frame.time_utc": "2004-12-05T19:16:24.387798000Z",
+          "frame.time_epoch": "2004-12-05T19:16:24.387798000Z",
           "frame.offset_shift": "0.000000000",
-          "frame.time_epoch": "1102274184.387798000",
           "frame.time_delta": "0.000314000",
           "frame.time_delta_displayed": "0.000314000",
           "frame.time_relative": "0.070345000",
@@ -493,21 +503,22 @@
           "frame.cap_len": "342",
           "frame.marked": "0",
           "frame.ignored": "0",
-          "frame.protocols": "eth:ethertype:ip:udp:dhcp"
+          "frame.protocols": "eth:ethertype:ip:udp:dhcp",
+          "frame.encoding": "0"
         },
         "eth": {
           "eth.dst": "00:0b:82:01:fc:42",
           "eth.dst_tree": {
-            "eth.dst_resolved": "Grandstr_01:fc:42",
+            "eth.dst_resolved": "GrandstreamN_01:fc:42",
             "eth.dst.oui": "2946",
             "eth.dst.oui_resolved": "Grandstream Networks, Inc.",
+            "eth.dst.lg": "0",
+            "eth.dst.ig": "0",
             "eth.addr": "00:0b:82:01:fc:42",
-            "eth.addr_resolved": "Grandstr_01:fc:42",
+            "eth.addr_resolved": "GrandstreamN_01:fc:42",
             "eth.addr.oui": "2946",
             "eth.addr.oui_resolved": "Grandstream Networks, Inc.",
-            "eth.dst.lg": "0",
             "eth.lg": "0",
-            "eth.dst.ig": "0",
             "eth.ig": "0"
           },
           "eth.src": "00:08:74:ad:f1:9b",
@@ -515,28 +526,29 @@
             "eth.src_resolved": "Dell_ad:f1:9b",
             "eth.src.oui": "2164",
             "eth.src.oui_resolved": "Dell Inc.",
+            "eth.src.lg": "0",
+            "eth.src.ig": "0",
             "eth.addr": "00:08:74:ad:f1:9b",
             "eth.addr_resolved": "Dell_ad:f1:9b",
             "eth.addr.oui": "2164",
             "eth.addr.oui_resolved": "Dell Inc.",
-            "eth.src.lg": "0",
             "eth.lg": "0",
-            "eth.src.ig": "0",
             "eth.ig": "0"
           },
-          "eth.type": "0x00000800"
+          "eth.type": "0x0800",
+          "eth.stream": "1"
         },
         "ip": {
           "ip.version": "4",
           "ip.hdr_len": "20",
-          "ip.dsfield": "0x00000000",
+          "ip.dsfield": "0x00",
           "ip.dsfield_tree": {
             "ip.dsfield.dscp": "0",
             "ip.dsfield.ecn": "0"
           },
           "ip.len": "328",
-          "ip.id": "0x00000446",
-          "ip.flags": "0x00000000",
+          "ip.id": "0x0446",
+          "ip.flags": "0x00",
           "ip.flags_tree": {
             "ip.flags.rb": "0",
             "ip.flags.df": "0",
@@ -545,7 +557,7 @@
           "ip.frag_offset": "0",
           "ip.ttl": "128",
           "ip.proto": "17",
-          "ip.checksum": "0x00000000",
+          "ip.checksum": "0x0000",
           "ip.checksum.status": "2",
           "ip.src": "192.168.0.1",
           "ip.addr": "192.168.0.1",
@@ -554,7 +566,8 @@
           "ip.dst": "192.168.0.10",
           "ip.addr": "192.168.0.10",
           "ip.dst_host": "192.168.0.10",
-          "ip.host": "192.168.0.10"
+          "ip.host": "192.168.0.10",
+          "ip.stream": "1"
         },
         "udp": {
           "udp.srcport": "67",
@@ -562,9 +575,10 @@
           "udp.port": "67",
           "udp.port": "68",
           "udp.length": "308",
-          "udp.checksum": "0x0000dfdb",
+          "udp.checksum": "0xdfdb",
           "udp.checksum.status": "2",
           "udp.stream": "1",
+          "udp.stream.pnum": "2",
           "Timestamps": {
             "udp.time_relative": "0.070050000",
             "udp.time_delta": "0.070050000"
@@ -573,15 +587,15 @@
         },
         "dhcp": {
           "dhcp.type": "2",
-          "dhcp.hw.type": "0x00000001",
+          "dhcp.hw.type": "0x01",
           "dhcp.hw.len": "6",
           "dhcp.hops": "0",
           "dhcp.id": "0x00003d1e",
           "dhcp.secs": "0",
-          "dhcp.flags": "0x00000000",
+          "dhcp.flags": "0x0000",
           "dhcp.flags_tree": {
             "dhcp.flags.bc": "0",
-            "dhcp.flags.reserved": "0x00000000"
+            "dhcp.flags.reserved": "0x0000"
           },
           "dhcp.ip.client": "0.0.0.0",
           "dhcp.ip.your": "192.168.0.10",

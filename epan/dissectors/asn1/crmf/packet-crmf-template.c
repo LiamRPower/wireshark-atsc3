@@ -14,23 +14,21 @@
 #include <epan/packet.h>
 #include <epan/oids.h>
 #include <epan/asn1.h>
+#include <wsutil/array.h>
 
 #include "packet-ber.h"
 #include "packet-crmf.h"
 #include "packet-cms.h"
 #include "packet-pkix1explicit.h"
 #include "packet-pkix1implicit.h"
-
-#define PNAME  "Certificate Request Message Format"
-#define PSNAME "CRMF"
-#define PFNAME "crmf"
+#include "packet-x509ce.h"
 
 void proto_register_crmf(void);
 void proto_reg_handoff_crmf(void);
 
 /* Initialize the protocol and registered fields */
-static int proto_crmf = -1;
-static int hf_crmf_type_oid = -1;
+static int proto_crmf;
+static int hf_crmf_type_oid;
 #include "packet-crmf-hf.c"
 
 /* Initialize the subtree pointers */
@@ -51,12 +49,12 @@ void proto_register_crmf(void) {
   };
 
   /* List of subtrees */
-  static gint *ett[] = {
+  static int *ett[] = {
 #include "packet-crmf-ettarr.c"
   };
 
   /* Register protocol */
-  proto_crmf = proto_register_protocol(PNAME, PSNAME, PFNAME);
+  proto_crmf = proto_register_protocol("Certificate Request Message Format", "CRMF", "crmf");
 
   /* Register fields and subtrees */
   proto_register_field_array(proto_crmf, hf, array_length(hf));

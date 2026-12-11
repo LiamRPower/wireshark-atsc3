@@ -1,0 +1,50 @@
+= WiX (.msi) Installer For Wireshark
+
+This is an experimental feature to provide Wireshark with an .msi installer as requested in https://gitlab.com/wireshark/wireshark/-/issues/8814[issue 8814].
+It might one day replace the NSIS installer, but needs to be a little more complete before doing so.
+
+== Differences/Notes Compared To The NSIS Installer
+
+. You need the https://wixtoolset.org/[WiX toolset] to build the .msi installer.
+Version 7 or later is recommended.
+
+. The User's Guide, SNMP, Radius, Diameter, and Qt translations files are harvested to
+be included in the installer.  Any custom/additional files just need to be written to the
+appropriate build output directory and the installer will pick them up.  NSIS required
+modifying a file (custom_mibs.txt, etc) for inclusion
+
+. Plugin DLLs are not automatically harvested. To include your DLL, modify Plugins.wxi.
+
+. To build the WiX installer run:
+----
+> msbuild /m /p:Configuration=RelWithDebInfo wireshark_wix_prep.vcxproj
+> msbuild /m /p:Configuration=RelWithDebInfo wireshark_wix.vcxproj
+----
++
+To build the Stratoshark installer, use the `stratoshark_wix_prep` and `stratoshark_wix` targets instead.
+Files that are specific to Stratoshark start with "Stratoshark", and files that are specific to Wireshark start with "Wireshark".
+The Stratoshark package doesn't include the User's Guide.
+
+== Known Issues
+
+. The .msi installer does not include and install Npcap or USBPcap like the NSIS installer does.
+These currently come as NSIS-generated .exe installers.
+We might be able to bundle them as https://docs.firegiant.com/wix/schema/wxs/exepackage/[ExePackage elements].
+
+. The .msi installer does not bundle the Microsoft Visual C++ Redistributable.
+Instead, the installer checks the registry for a matching installed version and aborts with an explanatory message if it isn't found.
+See Prerequisites.wxi for details.
+
+. Transitioning, upgrading, downgrading, and reinstalling is more tricky.
+The NSIS-based installer handles previously-installed versions by running any existing uninstaller prior to installation, which empties the installation directory and removes registry entries.
+These are subsequently filled back in by the installer.
+The Windows Installer architecture keeps track of installed items in a https://docs.microsoft.com/en-us/windows/win32/msi/installer-database[database] and uses the https://docs.microsoft.com/en-us/windows/win32/msi/upgradecode[UpgradeCode property] to identify installed products and the https://docs.firegiant.com/wix/schema/wxs/majorupgrade/[MajorUpgrade property] to control upgrade behavior.
+As a result,
+  * We can't easily upgrade from an NSIS-based installation to a .msi installation, and vice versa.
+  * We have to be careful about setting things like UpgradeCode, MajorUpgrade, and REINSTALLMODE in our WiX configuration.
+
+. The lax behavior of the NSIS-based installer lets you install more than one copy of Wireshark if you specify different installation directories.
+(The most recently installed version "wins" as far as registry entries and file associations go).
+The .msi installer doesn't allow this.
+
+Patches welcome to address any of the issues above or improvements you think can be made.

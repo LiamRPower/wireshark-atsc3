@@ -38,21 +38,23 @@
 #include "epan/dissectors/packet-actrace.h"
 #include "epan/dissectors/packet-q931.h"
 #include "epan/dissectors/packet-rtp.h"
+#include "epan/dissectors/packet-rtp_pt.h"
 #include "epan/dissectors/packet-rtp-events.h"
 #include "epan/dissectors/packet-t38.h"
-#include "epan/dissectors/packet-t30.h"
 #include "epan/dissectors/packet-h248.h"
 #include "epan/dissectors/packet-sccp.h"
 #include "plugins/epan/unistim/packet-unistim.h"
 #include "epan/dissectors/packet-skinny.h"
 #include "epan/dissectors/packet-iax2.h"
-#include "epan/rtp_pt.h"
 
 #include "ui/rtp_stream.h"
 #include "ui/simple_dialog.h"
 #include "ui/tap-rtp-common.h"
 #include "ui/ws_ui_util.h"
 #include "ui/voip_calls.h"
+
+#include "wsutil/glib-compat.h"
+#include <wsutil/ws_assert.h>
 
 #define DUMP_PTR1(p) printf("#=> %p\n",(void *)p)
 #define DUMP_PTR2(p) printf("==> %p\n",(void *)p)
@@ -149,15 +151,15 @@ tap_id_to_base(void* tap_id, int offset) {
 }
 
 typedef struct {
-    gchar *frame_label;
-    gchar *comment;
+    char *frame_label;
+    char *comment;
 } graph_str;
 
 #define H245_MAX 6
 
 typedef struct _h245_labels {
-    guint32   frame_num;
-    gint8     labels_count;
+    uint32_t  frame_num;
+    uint8_t   labels_count;
     graph_str labels[H245_MAX];
 } h245_labels_t;
 
@@ -270,34 +272,30 @@ voip_calls_reset_all_taps(voip_calls_tapinfo_t *tapinfo)
     while (list)
     {
         callsinfo = (voip_calls_info_t *)list->data;
-        g_free(callsinfo->call_id);
-        g_free(callsinfo->from_identity);
-        g_free(callsinfo->to_identity);
-        free_address(&callsinfo->initial_speaker);
-        g_free(callsinfo->protocol_name);
-        g_free(callsinfo->call_comment);
-
-        if (callsinfo->free_prot_info && callsinfo->prot_info)
-            callsinfo->free_prot_info(callsinfo->prot_info);
-
-        g_free(list->data);
+        voip_calls_free_callsinfo(callsinfo);
         list = g_list_next(list);
     }
     g_queue_clear(tapinfo->callsinfos);
     /* free the SIP_HASH */
     if(NULL!=tapinfo->callsinfo_hashtable[SIP_HASH])
-        g_hash_table_remove_all (tapinfo->callsinfo_hashtable[SIP_HASH]);
+    {
+        g_hash_table_destroy(tapinfo->callsinfo_hashtable[SIP_HASH]);
+        tapinfo->callsinfo_hashtable[SIP_HASH] = NULL;
+    }
 
     /* free the strinfo data items first */
     list = g_list_first(tapinfo->rtpstream_list);
     while(list)
     {
         strinfo = (rtpstream_info_t *)list->data;
-        rtpstream_info_free_data(strinfo);
+        rtpstream_info_free_all(strinfo);
         list = g_list_next(list);
     }
     g_list_free(tapinfo->rtpstream_list);
     tapinfo->rtpstream_list = NULL;
+
+    g_free(tapinfo->sdp_summary);
+    tapinfo->sdp_summary = NULL;
 
     if (tapinfo->h245_labels) {
         memset(tapinfo->h245_labels, 0, sizeof(h245_labels_t));
@@ -311,19 +309,50 @@ voip_calls_reset_all_taps(voip_calls_tapinfo_t *tapinfo)
     return;
 }
 
+void
+voip_calls_set_apply_display_filter(voip_calls_tapinfo_t *tapinfo, bool apply)
+{
+    if (tapinfo->apply_display_filter != apply) {
+        for (int id_offset = tap_id_offset_actrace_; id_offset <= tap_id_offset_voip_; id_offset++) {
+            /* set_tap_flags is a no-op if the tap is not registered, e.g.
+             * if the plugin isn't loaded, so we don't need to check. */
+            set_tap_flags(tap_base_to_id(tapinfo, id_offset), apply ? TL_LIMIT_TO_DISPLAY_FILTER : 0);
+        }
+        tapinfo->apply_display_filter = apply;
+    }
+}
+
+/****************************************************************************/
+/* free one callsinfo */
+void
+voip_calls_free_callsinfo(voip_calls_info_t *callsinfo)
+{
+    g_free(callsinfo->call_id);
+    g_free(callsinfo->from_identity);
+    g_free(callsinfo->to_identity);
+    free_address(&callsinfo->initial_speaker);
+    g_free(callsinfo->protocol_name);
+    g_free(callsinfo->call_comment);
+
+    if (callsinfo->free_prot_info && callsinfo->prot_info)
+        callsinfo->free_prot_info(callsinfo->prot_info);
+
+    g_free(callsinfo);
+}
+
 /****************************************************************************/
 /* Add a new item into the graph */
 static void
-add_to_graph(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan_dissect_t *edt, const gchar *frame_label, const gchar *comment, guint16 call_num, address *src_addr, address *dst_addr, guint16 line_style)
+add_to_graph(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan_dissect_t *edt, const char *frame_label, const char *comment, uint16_t call_num, address *src_addr, address *dst_addr, uint16_t line_style)
 {
     seq_analysis_item_t *gai;
-    gchar time_str[COL_MAX_LEN];
+    char time_str[COL_MAX_LEN];
 
     if (!tapinfo->graph_analysis) {
         return;
     }
 
-    gai = (seq_analysis_item_t *)g_malloc0(sizeof(seq_analysis_item_t));
+    gai = g_new0(seq_analysis_item_t, 1);
     gai->frame_number = pinfo->num;
     copy_address(&(gai->src_addr),src_addr);
     copy_address(&(gai->dst_addr),dst_addr);
@@ -345,7 +374,7 @@ add_to_graph(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan_dissect_t *
     gai->line_style=line_style;
     set_fd_time(edt->session, pinfo->fd, time_str);
     gai->time_str = g_strdup(time_str);
-    gai->display=FALSE;
+    gai->display=false;
 
     g_queue_push_tail(tapinfo->graph_analysis->items, gai);
     g_hash_table_insert(tapinfo->graph_analysis->ht, GUINT_TO_POINTER(gai->frame_number), gai);
@@ -354,11 +383,11 @@ add_to_graph(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan_dissect_t *
 /****************************************************************************/
 /* Append str to frame_label and comment in a graph item */
 /* return 0 if the frame_num is not in the graph list */
-static int append_to_frame_graph(voip_calls_tapinfo_t *tapinfo, guint32 frame_num, const gchar *new_frame_label, const gchar *new_comment)
+static int append_to_frame_graph(voip_calls_tapinfo_t *tapinfo, uint32_t frame_num, const char *new_frame_label, const char *new_comment)
 {
     seq_analysis_item_t *gai=NULL;
-    gchar *frame_label = NULL;
-    gchar *comment = NULL;
+    char *frame_label = NULL;
+    char *comment = NULL;
 
     if(tapinfo->graph_analysis && NULL!=tapinfo->graph_analysis->ht)
         gai=(seq_analysis_item_t *)g_hash_table_lookup(tapinfo->graph_analysis->ht, GUINT_TO_POINTER(frame_num));
@@ -367,12 +396,12 @@ static int append_to_frame_graph(voip_calls_tapinfo_t *tapinfo, guint32 frame_nu
         comment = gai->comment;
 
         if (new_frame_label != NULL) {
-            gai->frame_label = g_strdup_printf("%s %s", frame_label, new_frame_label);
+            gai->frame_label = ws_strdup_printf("%s %s", frame_label, new_frame_label);
             g_free(frame_label);
         }
 
         if (new_comment != NULL) {
-            gai->comment = g_strdup_printf("%s %s", comment, new_comment);
+            gai->comment = ws_strdup_printf("%s %s", comment, new_comment);
             g_free(comment);
         }
     }
@@ -383,11 +412,11 @@ static int append_to_frame_graph(voip_calls_tapinfo_t *tapinfo, guint32 frame_nu
 /****************************************************************************/
 /* Change the frame_label and comment in a graph item if not NULL*/
 /* return 0 if the frame_num is not in the graph list */
-static int change_frame_graph(voip_calls_tapinfo_t *tapinfo, guint32 frame_num, const gchar *new_frame_label, const gchar *new_comment)
+static int change_frame_graph(voip_calls_tapinfo_t *tapinfo, uint32_t frame_num, const char *new_frame_label, const char *new_comment)
 {
     seq_analysis_item_t *gai=NULL;
-    gchar *frame_label = NULL;
-    gchar *comment = NULL;
+    char *frame_label = NULL;
+    char *comment = NULL;
 
     if(tapinfo->graph_analysis && NULL!=tapinfo->graph_analysis->ht)
         gai=(seq_analysis_item_t *)g_hash_table_lookup(tapinfo->graph_analysis->ht, GUINT_TO_POINTER(frame_num));
@@ -411,11 +440,11 @@ static int change_frame_graph(voip_calls_tapinfo_t *tapinfo, guint32 frame_num, 
 
 /****************************************************************************/
 /* Change all the graph items with call_num to new_call_num */
-static guint change_call_num_graph(voip_calls_tapinfo_t *tapinfo, guint16 call_num, guint16 new_call_num)
+static unsigned change_call_num_graph(voip_calls_tapinfo_t *tapinfo, uint16_t call_num, uint16_t new_call_num)
 {
     seq_analysis_item_t *gai;
     GList *list;
-    guint  items_changed;
+    unsigned  items_changed;
 
     items_changed = 0;
     if(tapinfo->graph_analysis){
@@ -435,15 +464,19 @@ static guint change_call_num_graph(voip_calls_tapinfo_t *tapinfo, guint16 call_n
 
 /****************************************************************************/
 /* Insert the item in the graph list */
-static void insert_to_graph_t38(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan_dissect_t *edt, const gchar *frame_label, const gchar *comment, guint16 call_num, address *src_addr, address *dst_addr, guint16 line_style, guint32 frame_num)
+static void insert_to_graph_t38(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan_dissect_t *edt, const char *frame_label, const char *comment, uint16_t call_num, address *src_addr, address *dst_addr, uint16_t line_style, uint32_t frame_num)
 {
     seq_analysis_item_t *gai, *new_gai;
     GList    *list;
-    guint     item_num;
-    gboolean  inserted;
-    gchar     time_str[COL_MAX_LEN];
+    bool      inserted;
+    char      time_str[COL_MAX_LEN];
 
-    new_gai = (seq_analysis_item_t *)g_malloc0(sizeof(seq_analysis_item_t));
+    if (!tapinfo->graph_analysis){
+        /* Nothing to do */
+        return;
+    }
+
+    new_gai = g_new0(seq_analysis_item_t, 1);
     new_gai->frame_number = frame_num;
     copy_address(&(new_gai->src_addr),src_addr);
     copy_address(&(new_gai->dst_addr),dst_addr);
@@ -463,29 +496,27 @@ static void insert_to_graph_t38(voip_calls_tapinfo_t *tapinfo, packet_info *pinf
     new_gai->line_style=line_style;
     set_fd_time(edt->session, pinfo->fd, time_str);
     new_gai->time_str = g_strdup(time_str);
-    new_gai->display=FALSE;
+    new_gai->display=false;
 
-    item_num = 0;
-    inserted = FALSE;
-    if(tapinfo->graph_analysis){
-        list = g_queue_peek_nth_link(tapinfo->graph_analysis->items, 0);
-        while (list)
-        {
-            gai = (seq_analysis_item_t *)list->data;
-            if (gai->frame_number > frame_num) {
-                g_queue_insert_before(tapinfo->graph_analysis->items, list, new_gai);
-                g_hash_table_insert(tapinfo->graph_analysis->ht, GUINT_TO_POINTER(new_gai->frame_number), new_gai);
-                inserted = TRUE;
-                break;
-            }
-            list = g_list_next(list);
-            item_num++;
-        }
+    inserted = false;
 
-        if (!inserted) {
-            g_queue_push_tail(tapinfo->graph_analysis->items, new_gai);
+    list = g_queue_peek_nth_link(tapinfo->graph_analysis->items, 0);
+    while (list)
+    {
+        gai = (seq_analysis_item_t *)list->data;
+        if (gai->frame_number > frame_num) {
+            g_queue_insert_before(tapinfo->graph_analysis->items, list, new_gai);
             g_hash_table_insert(tapinfo->graph_analysis->ht, GUINT_TO_POINTER(new_gai->frame_number), new_gai);
+            inserted = true;
+            break;
         }
+        list = g_list_next(list);
+    }
+
+    if (!inserted) {
+        /* Just add to the end */
+        g_queue_push_tail(tapinfo->graph_analysis->items, new_gai);
+        g_hash_table_insert(tapinfo->graph_analysis->ht, GUINT_TO_POINTER(new_gai->frame_number), new_gai);
     }
 }
 
@@ -493,12 +524,12 @@ static void insert_to_graph_t38(voip_calls_tapinfo_t *tapinfo, packet_info *pinf
 /* ***************************TAP for RTP Events*****************************/
 /****************************************************************************/
 
-/*static guint32 rtp_evt_setup_frame_num = 0;*/
+/*static uint32_t rtp_evt_setup_frame_num = 0;*/
 
 /****************************************************************************/
 /* whenever a rtp event packet is seen by the tap listener */
 static tap_packet_status
-rtp_event_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt _U_, const void *rtp_event_info)
+rtp_event_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt _U_, const void *rtp_event_info, tap_flags_t flags _U_)
 {
     voip_calls_tapinfo_t         *tapinfo = tap_id_to_base(tap_offset_ptr, tap_id_offset_rtp_event_);
     const struct _rtp_event_info *pi      = (const struct _rtp_event_info *)rtp_event_info;
@@ -571,9 +602,7 @@ rtp_reset(void *tap_offset_ptr)
     tapinfo->rtpstream_list = NULL;
     tapinfo->nrtpstreams = 0;
 
-    if (tapinfo->graph_analysis) {
-            sequence_analysis_list_free(tapinfo->graph_analysis);
-    }
+    // Do not touch graph_analysis, it is handled by caller
 
     if (tapinfo->tap_reset) {
         tapinfo->tap_reset(tapinfo);
@@ -585,13 +614,13 @@ rtp_reset(void *tap_offset_ptr)
 /****************************************************************************/
 /* whenever a RTP packet is seen by the tap listener */
 static tap_packet_status
-rtp_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, void const *rtp_info_ptr)
+rtp_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, void const *rtp_info_ptr, tap_flags_t flags)
 {
     voip_calls_tapinfo_t *tapinfo = tap_id_to_base(tap_offset_ptr, tap_id_offset_rtp_);
     rtpstream_info_t    *tmp_listinfo;
     rtpstream_info_t    *strinfo = NULL;
     GList                *list;
-    struct _rtp_conversation_info *p_conv_data = NULL;
+    struct _rtp_packet_info *p_packet_data = NULL;
 
     const struct _rtp_info *rtp_info = (const struct _rtp_info *)rtp_info_ptr;
 
@@ -601,7 +630,7 @@ rtp_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, void c
     }
 
     if (tapinfo->tap_packet) {
-        tapinfo->tap_packet(tapinfo, pinfo, edt, rtp_info_ptr);
+        tapinfo->tap_packet(tapinfo, pinfo, edt, rtp_info_ptr, flags);
     }
 
     /* check whether we already have a RTP stream with this setup frame and ssrc in the list */
@@ -610,11 +639,11 @@ rtp_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, void c
     {
         tmp_listinfo=(rtpstream_info_t *)list->data;
         if ( (tmp_listinfo->setup_frame_number == rtp_info->info_setup_frame_num)
-                && (tmp_listinfo->id.ssrc == rtp_info->info_sync_src) && (tmp_listinfo->end_stream == FALSE)) {
+                && (tmp_listinfo->id.ssrc == rtp_info->info_sync_src) && (tmp_listinfo->end_stream == false)) {
             /* if the payload type has changed, we mark the stream as finished to create a new one
                this is to show multiple payload changes in the Graph for example for DTMF RFC2833 */
             if ( tmp_listinfo->first_payload_type != rtp_info->info_payload_type ) {
-                tmp_listinfo->end_stream = TRUE;
+                tmp_listinfo->end_stream = true;
             } else if ( ( ( tmp_listinfo->ed137_info == NULL ) && (rtp_info->info_ed137_info != NULL) ) ||
                         ( ( tmp_listinfo->ed137_info != NULL ) && (rtp_info->info_ed137_info == NULL) ) ||
                         ( ( tmp_listinfo->ed137_info != NULL ) && (rtp_info->info_ed137_info != NULL) &&
@@ -622,7 +651,7 @@ rtp_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, void c
                         )
                       ) {
             /* if ed137_info has changed, create new stream */
-                tmp_listinfo->end_stream = TRUE;
+                tmp_listinfo->end_stream = true;
             } else {
                 strinfo = (rtpstream_info_t*)(list->data);
                 break;
@@ -632,30 +661,27 @@ rtp_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, void c
     }
 
     /* if this is a duplicated RTP Event End, just return */
-    if ((tapinfo->rtp_evt_frame_num == pinfo->num) && !strinfo && (tapinfo->rtp_evt_end == TRUE)) {
+    if ((tapinfo->rtp_evt_frame_num == pinfo->num) && !strinfo && (tapinfo->rtp_evt_end == true)) {
         return TAP_PACKET_DONT_REDRAW;
     }
 
     /* not in the list? then create a new entry */
     if (strinfo==NULL) {
         strinfo = rtpstream_info_malloc_and_init();
-        rtpstream_id_copy_pinfo(pinfo,&(strinfo->id),FALSE);
+        rtpstream_id_copy_pinfo(pinfo,&(strinfo->id),false);
         strinfo->id.ssrc = rtp_info->info_sync_src;
         strinfo->first_payload_type = rtp_info->info_payload_type;
         strinfo->is_srtp = rtp_info->info_is_srtp;
         /* if it is dynamic payload, let use the conv data to see if it is defined */
         if ( (strinfo->first_payload_type >= PT_UNDF_96) && (strinfo->first_payload_type <= PT_UNDF_127) ) {
             /* Use existing packet info if available */
-            p_conv_data = (struct _rtp_conversation_info *)p_get_proto_data(wmem_file_scope(), pinfo, proto_get_id_by_filter_name("rtp"), 0);
-            if (p_conv_data && p_conv_data->rtp_dyn_payload) {
-                const gchar *encoding_name = rtp_dyn_payload_get_name(p_conv_data->rtp_dyn_payload, strinfo->first_payload_type);
-                if (encoding_name) {
-                    strinfo->first_payload_type_name = encoding_name;
-                }
+            p_packet_data = (struct _rtp_packet_info *)p_get_proto_data(wmem_file_scope(), pinfo, proto_get_id_by_filter_name("rtp"), RTP_CONVERSATION_PROTO_DATA);
+            if (p_packet_data && p_packet_data->dyn_payload_encoding_name) {
+                strinfo->first_payload_type_name = p_packet_data->dyn_payload_encoding_name;
             }
         }
         if (!strinfo->first_payload_type_name) {
-            strinfo->first_payload_type_name = val_to_str_ext(strinfo->first_payload_type, &rtp_payload_type_short_vals_ext, "%u");
+            strinfo->first_payload_type_name = val_to_str_ext(wmem_file_scope(), strinfo->first_payload_type, get_external_value_string_ext("rtp_payload_type_short_vals_ext"), "%u");
         }
         strinfo->start_fd = pinfo->fd;
         strinfo->start_rel_time = pinfo->rel_ts;
@@ -679,8 +705,8 @@ rtp_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, void c
     /* process RTP Event */
     if (tapinfo->rtp_evt_frame_num == pinfo->num) {
         strinfo->rtp_event = tapinfo->rtp_evt;
-        if (tapinfo->rtp_evt_end == TRUE) {
-            strinfo->end_stream = TRUE;
+        if (tapinfo->rtp_evt_end == true) {
+            strinfo->end_stream = true;
         }
     }
 
@@ -700,9 +726,9 @@ rtp_draw(void *tap_offset_ptr)
     /* GList *voip_calls_graph_list; */
     seq_analysis_item_t  *gai     = NULL;
     seq_analysis_item_t  *new_gai;
-    guint16               conv_num;
-    guint32               duration;
-    gchar                 time_str[COL_MAX_LEN];
+    uint16_t              conv_num;
+    double                duration;
+    char                  time_str[COL_MAX_LEN];
 
     /* add each rtp stream to the graph */
     rtpstreams_list = g_list_first(tapinfo->rtpstream_list);
@@ -716,44 +742,58 @@ rtp_draw(void *tap_offset_ptr)
             gai = (seq_analysis_item_t *)g_hash_table_lookup(tapinfo->graph_analysis->ht, GUINT_TO_POINTER(rtp_listinfo->setup_frame_number));
         }
         if(gai != NULL) {
-            const char *comment_fmt = "%s, %u packets. Duration: %u.%03us SSRC: 0x%X";
+            const char *comment_fmt_src = "%%s, %%u packets. Duration: %%.%dfs SSRC: 0x%%X";
+            char *comment_fmt = ws_strdup_printf(comment_fmt_src, prefs.gui_decimal_places1);
             /* Found the setup frame*/
             conv_num = gai->conv_num;
             /* if RTP was already in the Graph, just update the comment information */
             gai = (seq_analysis_item_t *)g_hash_table_lookup(tapinfo->graph_analysis->ht, GUINT_TO_POINTER(rtp_listinfo->start_fd->num));
             if (gai != NULL) {
-                duration = (guint32)(nstime_to_msec(&rtp_listinfo->stop_rel_time) - nstime_to_msec(&rtp_listinfo->start_rel_time));
+                duration = (double)(nstime_to_msec(&rtp_listinfo->stop_rel_time) - nstime_to_msec(&rtp_listinfo->start_rel_time));
                 g_free(gai->comment);
-                gai->comment = g_strdup_printf(comment_fmt,
+                gai->comment = ws_strdup_printf(comment_fmt,
                         (rtp_listinfo->is_srtp)?"SRTP":"RTP", rtp_listinfo->packet_count,
-                        duration/1000,(duration%1000), rtp_listinfo->id.ssrc);
+                        duration/1000, rtp_listinfo->id.ssrc);
             } else {
-                new_gai = (seq_analysis_item_t *)g_malloc0(sizeof(seq_analysis_item_t));
+                new_gai = g_new0(seq_analysis_item_t, 1);
                 new_gai->frame_number = rtp_listinfo->start_fd->num;
                 copy_address(&(new_gai->src_addr),&(rtp_listinfo->id.src_addr));
                 copy_address(&(new_gai->dst_addr),&(rtp_listinfo->id.dst_addr));
                 new_gai->port_src = rtp_listinfo->id.src_port;
                 new_gai->port_dst = rtp_listinfo->id.dst_port;
-                duration = (guint32)(nstime_to_msec(&rtp_listinfo->stop_rel_time) - nstime_to_msec(&rtp_listinfo->start_rel_time));
-                new_gai->frame_label = g_strdup_printf("%s (%s) %s%s%s",
+                duration = (double)(nstime_to_msec(&rtp_listinfo->stop_rel_time) - nstime_to_msec(&rtp_listinfo->start_rel_time));
+                new_gai->frame_label = ws_strdup_printf("%s (%s) %s%s%s",
                         (rtp_listinfo->is_srtp)?"SRTP":"RTP",
                         rtp_listinfo->first_payload_type_name,
                         (rtp_listinfo->rtp_event == -1)?
-                        "":val_to_str_ext_const(rtp_listinfo->rtp_event, &rtp_event_type_values_ext, "Unknown RTP Event"),
+                        "":val_to_str_ext_const(rtp_listinfo->rtp_event, get_external_value_string_ext("rtp_event_type_values_ext"), "Unknown RTP Event"),
                         (rtp_listinfo->ed137_info!=NULL?" ":""),
                         (rtp_listinfo->ed137_info!=NULL?rtp_listinfo->ed137_info:"")
                 );
-                new_gai->comment = g_strdup_printf(comment_fmt,
+                new_gai->comment = ws_strdup_printf(comment_fmt,
                         (rtp_listinfo->is_srtp)?"SRTP":"RTP", rtp_listinfo->packet_count,
-                        duration/1000,(duration%1000), rtp_listinfo->id.ssrc);
+                        duration/1000, rtp_listinfo->id.ssrc);
+                new_gai->info_type=GA_INFO_TYPE_RTP;
+                rtpstream_info_t *new_info = g_new(rtpstream_info_t, 1);
+                new_gai->info_ptr = new_info;
+                new_gai->free_info_ptr = (ga_info_ptr_free_cb)rtpstream_info_free_all;
+                rtpstream_info_init(new_info);
+                rtpstream_id_copy(&rtp_listinfo->id, &new_info->id);
+                new_info->packet_count = rtp_listinfo->packet_count;
+                new_info->setup_frame_number = rtp_listinfo->setup_frame_number;
+                new_info->rtp_stats = rtp_listinfo->rtp_stats;
+                nstime_copy(&new_info->start_rel_time, &rtp_listinfo->start_rel_time);
+                nstime_copy(&new_info->stop_rel_time, &rtp_listinfo->stop_rel_time);
+                nstime_copy(&new_info->start_abs_time, &rtp_listinfo->start_abs_time);
                 new_gai->conv_num = conv_num;
                 set_fd_time(tapinfo->session, rtp_listinfo->start_fd, time_str);
                 new_gai->time_str = g_strdup(time_str);
-                new_gai->display=FALSE;
+                new_gai->display=false;
                 new_gai->line_style = 2;  /* the arrow line will be 2 pixels width */
                 g_queue_push_tail(tapinfo->graph_analysis->items, new_gai);
                 g_hash_table_insert(tapinfo->graph_analysis->ht, GUINT_TO_POINTER(rtp_listinfo->start_fd->num), new_gai);
             }
+            g_free(comment_fmt);
         }
         rtpstreams_list = g_list_next(rtpstreams_list);
     } /* while (rtpstreams_list) */
@@ -771,12 +811,12 @@ rtp_packet_draw(void *tap_offset_ptr)
     GList                *rtpstreams_list;
     rtpstream_info_t     *rtp_listinfo;
     GList                *voip_calls_graph_list;
-    guint                 item;
+    unsigned              item;
     seq_analysis_item_t  *gai;
     seq_analysis_item_t  *new_gai;
-    guint16               conv_num;
-    guint32               duration;
-    gchar                 time_str[COL_MAX_LEN];
+    uint16_t              conv_num;
+    uint32_t              duration;
+    char                  time_str[COL_MAX_LEN];
 
     /* add each rtp stream to the graph */
     rtpstreams_list = g_list_first(tapinfo->stream_list);
@@ -799,9 +839,9 @@ rtp_packet_draw(void *tap_offset_ptr)
                     gai = voip_calls_graph_list->data;
                     /* if RTP was already in the Graph, just update the comment information */
                     if (rtp_listinfo->start_fd->num == gai->frame_number) {
-                        duration = (guint32)(nstime_to_msec(&rtp_listinfo->stop_fd->rel_ts) - nstime_to_msec(&rtp_listinfo->start_fd->rel_ts));
+                        duration = (uint32_t)(nstime_to_msec(&rtp_listinfo->stop_fd->rel_ts) - nstime_to_msec(&rtp_listinfo->start_fd->rel_ts));
                         g_free(gai->comment);
-                        gai->comment = g_strdup_printf("%s Num packets:%u  Duration:%u.%03us SSRC:0x%X",
+                        gai->comment = ws_strdup_printf("%s Num packets:%u  Duration:%u.%03us SSRC:0x%X",
                                                        (rtp_listinfo->is_srtp)?"SRTP":"RTP", rtp_listinfo->npackets,
                                                        duration/1000,(duration%1000), rtp_listinfo->id.ssrc);
                         break;
@@ -813,26 +853,26 @@ rtp_packet_draw(void *tap_offset_ptr)
 
                     /* add the RTP item to the graph if was not there*/
                     if (rtp_listinfo->start_fd->num<gai->frame_number || !voip_calls_graph_list) {
-                        new_gai = g_malloc0(sizeof(seq_analysis_item_t));
+                        new_gai = g_new0(seq_analysis_item_t, 1);
                         new_gai->frame_number = rtp_listinfo->start_fd->num;
                         copy_address(&(new_gai->src_addr),&(rtp_listinfo->src_addr));
                         copy_address(&(new_gai->dst_addr),&(rtp_listinfo->dst_addr));
                         new_gai->port_src = rtp_listinfo->id.src_port;
                         new_gai->port_dst = rtp_listinfo->id.dst_port;
                         new_gai->protocol = g_strdup(port_type_to_str(pinfo->ptype));
-                        duration = (guint32)(nstime_to_msec(&rtp_listinfo->stop_fd->rel_ts) - nstime_to_msec(&rtp_listinfo->start_fd->rel_ts));
-                        new_gai->frame_label = g_strdup_printf("%s (%s) %s",
+                        duration = (uint32_t)(nstime_to_msec(&rtp_listinfo->stop_fd->rel_ts) - nstime_to_msec(&rtp_listinfo->start_fd->rel_ts));
+                        new_gai->frame_label = ws_strdup_printf("%s (%s) %s",
                                                                (rtp_listinfo->is_srtp)?"SRTP":"RTP",
                                                                rtp_listinfo->first_payload_type_str,
                                                                (rtp_listinfo->rtp_event == -1)?
-                                                               "":val_to_str_ext_const(rtp_listinfo->rtp_event, &rtp_event_type_values_ext, "Unknown RTP Event"));
-                        new_gai->comment = g_strdup_printf("%s Num packets:%u  Duration:%u.%03us SSRC:0x%X",
+                                                               "":val_to_str_ext_const(rtp_listinfo->rtp_event, get_external_value_string_ext("rtp_event_type_values_ext"), "Unknown RTP Event"));
+                        new_gai->comment = ws_strdup_printf("%s Num packets:%u  Duration:%u.%03us SSRC:0x%X",
                                                            (rtp_listinfo->is_srtp)?"SRTP":"RTP", rtp_listinfo->npackets,
                                                            duration/1000,(duration%1000), rtp_listinfo->id.ssrc);
                         new_gai->conv_num = conv_num;
                         set_fd_time(cfile.epan, rtp_listinfo->start_fd, time_str);
                         new_gai->time_str = g_strdup(time_str);
-                        new_gai->display=FALSE;
+                        new_gai->display=false;
                         new_gai->line_style = 2;  /* the arrow line will be 2 pixels width */
                         tapinfo->graph_analysis->list = g_list_insert(tapinfo->graph_analysis->list, new_gai, item);
                         break;
@@ -882,7 +922,7 @@ remove_tap_listener_rtp(voip_calls_tapinfo_t *tap_id_base)
 /****************************************************************************/
 /* whenever a T38 packet is seen by the tap listener */
 static tap_packet_status
-t38_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *t38_info_ptr)
+t38_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *t38_info_ptr, tap_flags_t flags _U_)
 {
     voip_calls_tapinfo_t *tapinfo               = tap_id_to_base(tap_offset_ptr, tap_id_offset_t38_);
 
@@ -890,11 +930,11 @@ t38_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const 
     voip_calls_info_t    *tmp_listinfo;
     GList                *voip_calls_graph_list = NULL;
     GList                *list;
-    gchar                *frame_label           = NULL;
-    gchar                *comment               = NULL;
+    char                 *frame_label           = NULL;
+    char                 *comment               = NULL;
     seq_analysis_item_t  *tmp_gai, *gai         = NULL;
-    gchar                *tmp_str1, *tmp_str2;
-    guint16               line_style            = 2;
+    char                 *tmp_str1, *tmp_str2;
+    uint16_t              line_style            = 2;
     double                duration;
     int                   conv_num              = -1;
 
@@ -917,8 +957,8 @@ t38_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const 
         if (gai) conv_num = (int) gai->conv_num;
     }
 
-    /* if setup_frame_number in the t38 packet is 0, it means it was not set using an SDP or H245 sesion, which means we don't
-     * have the associated Voip calls. It probably means the the packet was decoded using the default t38 port, or using "Decode as.."
+    /* if setup_frame_number in the t38 packet is 0, it means it was not set using an SDP or H245 session, which means we don't
+     * have the associated Voip calls. It probably means that the packet was decoded using the default t38 port, or using "Decode as.."
      * in this case we create a "voip" call that only have t38 media (no signaling)
      * OR if we have not found the Setup message in the graph.
      */
@@ -937,7 +977,7 @@ t38_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const 
 
         /* not in the list? then create a new entry */
         if (callsinfo==NULL) {
-            callsinfo = (voip_calls_info_t *)g_malloc0(sizeof(voip_calls_info_t));
+            callsinfo = g_new0(voip_calls_info_t, 1);
             callsinfo->call_active_state = VOIP_ACTIVE;
             callsinfo->call_state = VOIP_UNKNOWN;
             callsinfo->from_identity=g_strdup("T38 Media only");
@@ -968,9 +1008,9 @@ t38_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const 
 
     /* add the item to the graph list */
     if (t38_info->type_msg == 0) { /* 0=t30-indicator */
-        tmp_str1 = val_to_str_wmem(NULL, t38_info->t30ind_value, t38_T30_indicator_vals, "Ukn (0x%02X)");
+        tmp_str1 = val_to_str(NULL, t38_info->t30ind_value, get_external_value_string("t38_T30_indicator_vals"), "Ukn (0x%02X)");
         frame_label = g_strdup(tmp_str1);
-        comment = g_strdup_printf("t38:t30 Ind:%s", tmp_str1);
+        comment = ws_strdup_printf("t38:t30 Ind:%s", tmp_str1);
         wmem_free(NULL, tmp_str1);
         line_style = 1;
     } else if (t38_info->type_msg == 1) {  /* 1=data */
@@ -979,49 +1019,52 @@ t38_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const 
                 break;
             case 2: /* hdlc-fcs-OK */
             case 4: /* hdlc-fcs-OK-sig-end */
-                tmp_str1 = val_to_str_ext_wmem(NULL, t38_info->t30_Facsimile_Control & 0x7F,
-                            &t30_facsimile_control_field_vals_short_ext,
+                tmp_str1 = val_to_str_ext(NULL, t38_info->t30_Facsimile_Control & 0x7F,
+                            get_external_value_string_ext("t30_facsimile_control_field_vals_short_ext"),
                             "Ukn (0x%02X)");
-                frame_label = g_strdup_printf("%s %s",
+                frame_label = ws_strdup_printf("%s %s",
                         tmp_str1,
                         t38_info->desc);
                 wmem_free(NULL, tmp_str1);
 
-                tmp_str1 = val_to_str_ext_wmem(NULL, t38_info->t30_Facsimile_Control & 0x7F,
-                            &t30_facsimile_control_field_vals_ext,
+                tmp_str1 = val_to_str_ext(NULL, t38_info->t30_Facsimile_Control & 0x7F,
+                            get_external_value_string_ext("t30_facsimile_control_field_vals_ext"),
                             "Ukn (0x%02X)");
-                tmp_str2 = val_to_str_wmem(NULL, t38_info->data_value,
-                            t38_T30_data_vals,
+                tmp_str2 = val_to_str(NULL, t38_info->data_value,
+                            get_external_value_string("t38_T30_data_vals"),
                             "Ukn (0x%02X)");
-                comment      = g_strdup_printf("t38:%s:HDLC:%s", tmp_str2, tmp_str1);
+                comment      = ws_strdup_printf("t38:%s:HDLC:%s", tmp_str2, tmp_str1);
                 wmem_free(NULL, tmp_str1);
                 wmem_free(NULL, tmp_str2);
                 break;
             case 3: /* hdlc-fcs-BAD */
             case 5: /* hdlc-fcs-BAD-sig-end */
                 frame_label = g_strdup(t38_info->Data_Field_field_type_value == 3 ? "fcs-BAD" : "fcs-BAD-sig-end");
-                tmp_str1    = val_to_str_wmem(NULL, t38_info->data_value, t38_T30_data_vals, "Ukn (0x%02X)");
-                comment    = g_strdup_printf("WARNING: received t38:%s:HDLC:%s",
+                tmp_str1    = val_to_str(NULL, t38_info->data_value, get_external_value_string("t38_T30_data_vals"), "Ukn (0x%02X)");
+                comment    = ws_strdup_printf("WARNING: received t38:%s:HDLC:%s",
                         tmp_str1,
                         t38_info->Data_Field_field_type_value == 3 ? "fcs-BAD" : "fcs-BAD-sig-end");
                 wmem_free(NULL, tmp_str1);
                 break;
             case 7: /* t4-non-ecm-sig-end */
                 duration = nstime_to_sec(&pinfo->rel_ts) - t38_info->time_first_t4_data;
-                tmp_str1    = val_to_str_wmem(NULL, t38_info->data_value, t38_T30_data_vals, "Ukn (0x%02X)");
-                frame_label = g_strdup_printf("t4-non-ecm-data:%s", tmp_str1);
-                comment     = g_strdup_printf("t38:t4-non-ecm-data:%s Duration: %.2fs %s",
+                tmp_str1    = val_to_str(NULL, t38_info->data_value, get_external_value_string("t38_T30_data_vals"), "Ukn (0x%02X)");
+                frame_label = ws_strdup_printf("t4-non-ecm-data:%s", tmp_str1);
+                const char *comment_fmt_src = "t38:t4-non-ecm-data:%%s Duration: %%.%dfs %%s";
+                char *comment_fmt = ws_strdup_printf(comment_fmt_src, prefs.gui_decimal_places1);
+                comment = ws_strdup_printf(comment_fmt,
                         tmp_str1, duration, t38_info->desc_comment );
                 insert_to_graph_t38(tapinfo, pinfo, edt, frame_label, comment,
-                        (guint16)conv_num, &(pinfo->src), &(pinfo->dst),
+                        (uint16_t)conv_num, &(pinfo->src), &(pinfo->dst),
                         line_style, t38_info->frame_num_first_t4_data);
+                g_free(comment_fmt);
                 wmem_free(NULL, tmp_str1);
                 break;
         }
     }
 
     if (frame_label && !(t38_info->Data_Field_field_type_value == 7 && t38_info->type_msg == 1)) {
-        add_to_graph(tapinfo, pinfo, edt, frame_label, comment, (guint16)conv_num, &(pinfo->src), &(pinfo->dst), line_style);
+        add_to_graph(tapinfo, pinfo, edt, frame_label, comment, (uint16_t)conv_num, &(pinfo->src), &(pinfo->dst), line_style);
     }
 
     g_free(comment);
@@ -1077,7 +1120,7 @@ remove_tap_listener_t38(voip_calls_tapinfo_t *tap_id_base)
 /****************************************************************************/
 
 static void
-free_sip_info(gpointer p) {
+free_sip_info(void *p) {
     sip_calls_info_t *si = (sip_calls_info_t *)p;
 
     g_free(si->call_identifier);
@@ -1087,7 +1130,7 @@ free_sip_info(gpointer p) {
 /****************************************************************************/
 /* whenever a SIP packet is seen by the tap listener */
 static tap_packet_status
-sip_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt , const void *SIPinfo)
+sip_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt , const void *SIPinfo, tap_flags_t flags _U_)
 {
     voip_calls_tapinfo_t *tapinfo     = tap_id_to_base(tap_offset_ptr, tap_id_offset_sip_);
     /* we just take note of the ISUP data here; when we receive the MTP3 part everything will
@@ -1096,10 +1139,10 @@ sip_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt ,
     voip_calls_info_t    *callsinfo   = NULL;
     sip_calls_info_t     *tmp_sipinfo = NULL;
     address               tmp_src, tmp_dst;
-    gchar                *frame_label = NULL;
-    gchar                *comment     = NULL;
-    gchar                *old_comment = NULL;
-    gchar                *key         = NULL;
+    char                 *frame_label = NULL;
+    char                 *comment     = NULL;
+    char                 *old_comment = NULL;
+    char                 *key         = NULL;
 
     const sip_info_value_t *pi = (const sip_info_value_t *)SIPinfo;
 
@@ -1131,8 +1174,8 @@ sip_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt ,
 
         if (tapinfo->fs_option == FLOW_ALL ||
                 (tapinfo->fs_option == FLOW_ONLY_INVITES &&
-                 strcmp(pi->request_method,"INVITE")==0)) {
-            callsinfo = (voip_calls_info_t *)g_malloc0(sizeof(voip_calls_info_t));
+                 strcmp((const char*)pi->request_method,"INVITE")==0)) {
+            callsinfo = g_new0(voip_calls_info_t, 1);
             callsinfo->call_active_state = VOIP_ACTIVE;
             callsinfo->call_state = VOIP_CALL_SETUP;
             callsinfo->from_identity=g_strdup(pi->tap_from_addr);
@@ -1141,7 +1184,7 @@ sip_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt ,
             callsinfo->start_fd=pinfo->fd;
             callsinfo->start_rel_ts=pinfo->rel_ts;
             callsinfo->protocol=VOIP_SIP;
-            callsinfo->prot_info=g_malloc(sizeof(sip_calls_info_t));
+            callsinfo->prot_info=g_new(sip_calls_info_t, 1);
             callsinfo->free_prot_info = free_sip_info;
             callsinfo->call_id = g_strdup(pi->tap_call_id);
             tmp_sipinfo = (sip_calls_info_t *)callsinfo->prot_info;
@@ -1152,7 +1195,7 @@ sip_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt ,
             callsinfo->call_num = tapinfo->ncalls++;
 
             /* show method in comment in conversation list dialog, user can discern different conversation types */
-            callsinfo->call_comment=g_strdup(pi->request_method);
+            callsinfo->call_comment=g_strdup((const char*)pi->request_method);
 
             g_queue_push_tail(tapinfo->callsinfos, callsinfo);
             /* insert the call information in the SIP_HASH */
@@ -1170,12 +1213,23 @@ sip_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt ,
         copy_address(&(tmp_dst), &(pinfo->dst));
 
         if (pi->request_method == NULL) {
-            frame_label = g_strdup_printf("%u %s", pi->response_code, pi->reason_phrase );
-            comment = g_strdup_printf("SIP Status %u %s", pi->response_code, pi->reason_phrase );
+            frame_label = ws_strdup_printf("%u %s", pi->response_code, pi->reason_phrase );
+            comment = ws_strdup_printf("SIP Status %u %s", pi->response_code, pi->reason_phrase );
 
             if ((tmp_sipinfo && pi->tap_cseq_number == tmp_sipinfo->invite_cseq)&&(addresses_equal(&tmp_dst,&(callsinfo->initial_speaker)))) {
                 if ((pi->response_code > 199) && (pi->response_code<300) && (tmp_sipinfo->sip_state == SIP_INVITE_SENT)) {
                     tmp_sipinfo->sip_state = SIP_200_REC;
+                    /* XXX - If tapinfo->fs_open is FLOW_ALL and the method,
+                     * i.e., the prefix of callsinfo->call_comment, is something
+                     * other than INVITE, then this is the transaction end. See
+                     * RFC 3261 17.1.2 "Non-INVITE transactions do not make use
+                     * of ACK." (This holds for methods registered with IANA
+                     * subsequent to publishing of RFC 3261.) Therefore, we
+                     * should probably either update callsinfo->call_state to
+                     * VOIP_COMPLETED, or else the VOIP Calls dialog and model,
+                     * when in "SIP Flows" / all_flows_ mode, should use the
+                     * SIP-specific information for the state.
+                     */
                 }
                 else if ((pi->response_code>299)&&(tmp_sipinfo->sip_state == SIP_INVITE_SENT)) {
                     callsinfo->call_state = VOIP_REJECTED;
@@ -1187,7 +1241,7 @@ sip_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt ,
 TODO: is useful but not perfect, what is appended is truncated when displayed in dialog window */
                 if (pi->response_code >= 200) {
                     old_comment = callsinfo->call_comment;
-                    callsinfo->call_comment=g_strdup_printf("%s %u",
+                    callsinfo->call_comment=ws_strdup_printf("%s %u",
                             callsinfo->call_comment,
                             pi->response_code/*, pi->reason_phrase*/);
 
@@ -1198,35 +1252,54 @@ TODO: is useful but not perfect, what is appended is truncated when displayed in
 
         }
         else {
-            frame_label = g_strdup(pi->request_method);
+            frame_label = g_strdup((const char*)pi->request_method);
 
-            if ((strcmp(pi->request_method,"INVITE")==0)&&(addresses_equal(&tmp_src,&(callsinfo->initial_speaker)))) {
+            if ((strcmp((const char*)pi->request_method,"INVITE")==0)&&(addresses_equal(&tmp_src,&(callsinfo->initial_speaker)))) {
                 tmp_sipinfo->invite_cseq = pi->tap_cseq_number;
                 callsinfo->call_state = VOIP_CALL_SETUP;
                 /* TODO: sometimes truncated when displayed in dialog window */
-                comment = g_strdup_printf("SIP INVITE From: %s To:%s Call-ID:%s CSeq:%d",
+                comment = ws_strdup_printf("SIP INVITE From: %s To:%s Call-ID:%s CSeq:%d",
                         callsinfo->from_identity, callsinfo->to_identity,
                         callsinfo->call_id, pi->tap_cseq_number);
             }
-            else if ((strcmp(pi->request_method,"ACK")==0)&&(pi->tap_cseq_number == tmp_sipinfo->invite_cseq)
+            else if ((strcmp((const char*)pi->request_method,"ACK")==0)&&(pi->tap_cseq_number == tmp_sipinfo->invite_cseq)
                     &&(addresses_equal(&tmp_src,&(callsinfo->initial_speaker)))&&(tmp_sipinfo->sip_state==SIP_200_REC)
                     &&(callsinfo->call_state == VOIP_CALL_SETUP)) {
                 callsinfo->call_state = VOIP_IN_CALL;
-                comment = g_strdup_printf("SIP Request INVITE ACK 200 CSeq:%d", pi->tap_cseq_number);
+                comment = ws_strdup_printf("SIP Request INVITE ACK 200 CSeq:%d", pi->tap_cseq_number);
             }
-            else if (strcmp(pi->request_method,"BYE")==0) {
+            else if (strcmp((const char*)pi->request_method,"BYE")==0) {
                 callsinfo->call_state = VOIP_COMPLETED;
                 tapinfo->completed_calls++;
-                comment = g_strdup_printf("SIP Request BYE CSeq:%d", pi->tap_cseq_number);
+                comment = ws_strdup_printf("SIP Request BYE CSeq:%d", pi->tap_cseq_number);
             }
-            else if ((strcmp(pi->request_method,"CANCEL")==0)&&(pi->tap_cseq_number == tmp_sipinfo->invite_cseq)
+            else if ((strcmp((const char*)pi->request_method,"CANCEL")==0)&&(pi->tap_cseq_number == tmp_sipinfo->invite_cseq)
                     &&(addresses_equal(&tmp_src,&(callsinfo->initial_speaker)))&&(callsinfo->call_state==VOIP_CALL_SETUP)) {
                 callsinfo->call_state = VOIP_CANCELLED;
                 tmp_sipinfo->sip_state = SIP_CANCEL_SENT;
-                comment = g_strdup_printf("SIP Request CANCEL CSeq:%d", pi->tap_cseq_number);
+                comment = ws_strdup_printf("SIP Request CANCEL CSeq:%d", pi->tap_cseq_number);
+            }
+            else if ((pi->tap_cseq_number == tmp_sipinfo->invite_cseq + 1)
+                    &&(addresses_equal(&tmp_src,&(callsinfo->initial_speaker)))&&(callsinfo->call_state==VOIP_REJECTED)
+                    &&(g_str_has_prefix(callsinfo->call_comment, pi->request_method))) {
+                /* RFC 3261 8.1.3.5 Processing 4xx Responses
+                 * This new request constitutes a new transaction and SHOULD
+                 * have the same value of the Call-ID, To, and From of the
+                 * previous request, but the CSeq should contain a new sequence
+                 * number that is one higher than the previous.
+                 *
+                 * (This same behavior has been adopted for 4xx Responses that
+                 * allow retry registered with IANA post RFC 3261.)
+                 */
+                tmp_sipinfo->invite_cseq = pi->tap_cseq_number;
+                callsinfo->call_state = VOIP_CALL_SETUP;
+                tapinfo->rejected_calls--;
+                /* Clear the old response code from the comment. */
+                g_free(callsinfo->call_comment);
+                callsinfo->call_comment=g_strdup((const char*)pi->request_method);
             } else {
-                /* comment = g_strdup_printf("SIP %s", pi->request_method); */
-                comment = g_strdup_printf("SIP %s From: %s To:%s CSeq:%d",
+                /* comment = ws_strdup_printf("SIP %s", pi->request_method); */
+                comment = ws_strdup_printf("SIP %s From: %s To:%s CSeq:%d",
                         pi->request_method,
                         callsinfo->from_identity,
                         callsinfo->to_identity, pi->tap_cseq_number);
@@ -1309,18 +1382,18 @@ remove_tap_listener_sip_calls(voip_calls_tapinfo_t *tap_id_base)
 /****************************************************************************/
 /* whenever a isup_ packet is seen by the tap listener */
 static tap_packet_status
-isup_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *isup_info)
+isup_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *isup_info, tap_flags_t flags _U_)
 {
     voip_calls_tapinfo_t *tapinfo     = tap_id_to_base(tap_offset_ptr, tap_id_offset_isup_);
     voip_calls_info_t    *tmp_listinfo;
     voip_calls_info_t    *callsinfo   = NULL;
     isup_calls_info_t    *tmp_isupinfo;
-    gboolean              found       = FALSE;
-    gboolean              forward     = FALSE;
-    gboolean              right_pair;
+    bool                  found       = false;
+    bool                  forward     = false;
+    bool                  right_pair;
     GList                *list;
-    gchar                *frame_label = NULL;
-    gchar                *comment     = NULL;
+    char                 *frame_label = NULL;
+    char                 *comment     = NULL;
 
     const isup_tap_rec_t *pi = (const isup_tap_rec_t *)isup_info;
 
@@ -1332,26 +1405,26 @@ isup_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
     list = g_queue_peek_nth_link(tapinfo->callsinfos, 0);
     while (list)
     {
-        right_pair = TRUE;
+        right_pair = true;
         tmp_listinfo=(voip_calls_info_t *)list->data;
         if ((tmp_listinfo->protocol == VOIP_ISUP)&&(tmp_listinfo->call_active_state==VOIP_ACTIVE)) {
             tmp_isupinfo = (isup_calls_info_t *)tmp_listinfo->prot_info;
             if ((tmp_isupinfo->cic == pi->circuit_id)&&(tmp_isupinfo->ni == tapinfo->mtp3_ni)) {
                 if ((tmp_isupinfo->opc == tapinfo->mtp3_opc)&&(tmp_isupinfo->dpc == tapinfo->mtp3_dpc)) {
-                    forward = TRUE;
+                    forward = true;
                 } else if ((tmp_isupinfo->dpc == tapinfo->mtp3_opc)&&(tmp_isupinfo->opc == tapinfo->mtp3_dpc)) {
-                    forward = FALSE;
+                    forward = false;
                 } else {
-                    right_pair = FALSE;
+                    right_pair = false;
                 }
 
                 if (right_pair) {
                     /* if there is an IAM for a call that is not in setup state, that means the previous call in the same
                        cic is no longer active */
                     if (tmp_listinfo->call_state == VOIP_CALL_SETUP) {
-                        found = TRUE;
+                        found = true;
                     } else if (pi->message_type != 1) {
-                        found = TRUE;
+                        found = true;
                     } else {
                         tmp_listinfo->call_active_state=VOIP_INACTIVE;
                     }
@@ -1370,7 +1443,7 @@ isup_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
        -i.e. if this session is a call*/
 
     if ((callsinfo==NULL) &&(pi->message_type==1)) {
-        callsinfo = (voip_calls_info_t *)g_malloc0(sizeof(voip_calls_info_t));
+        callsinfo = g_new0(voip_calls_info_t, 1);
         callsinfo->call_active_state = VOIP_ACTIVE;
         callsinfo->call_state = VOIP_UNKNOWN;
         copy_address(&(callsinfo->initial_speaker),&(pinfo->src));
@@ -1379,7 +1452,7 @@ isup_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
         callsinfo->protocol       = VOIP_ISUP;
         callsinfo->from_identity  = g_strdup(pi->calling_number);
         callsinfo->to_identity    = g_strdup(pi->called_number);
-        callsinfo->prot_info      = g_malloc(sizeof(isup_calls_info_t));
+        callsinfo->prot_info      = g_new(isup_calls_info_t, 1);
         callsinfo->free_prot_info = g_free;
         tmp_isupinfo              = (isup_calls_info_t *)callsinfo->prot_info;
         tmp_isupinfo->opc         = tapinfo->mtp3_opc;
@@ -1399,21 +1472,21 @@ isup_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
 
         /* Let's analyze the call state */
 
-        frame_label = g_strdup(val_to_str_ext_const(pi->message_type, &isup_message_type_value_acro_ext, "Unknown"));
+        frame_label = g_strdup(val_to_str_ext_const(pi->message_type, get_external_value_string_ext("isup_message_type_value_acro_ext"), "Unknown"));
 
         if (callsinfo->npackets == 1) { /* this is the first packet, that must be an IAM */
 
             if ((pi->calling_number!=NULL)&&(pi->called_number !=NULL)) {
-                comment = g_strdup_printf("Call from %s to %s",
+                comment = ws_strdup_printf("Call from %s to %s",
                         pi->calling_number, pi->called_number);
             }
         } else if (callsinfo->npackets == 2) { /* in the second packet we show the SPs */
             if (forward) {
-                comment = g_strdup_printf("%i-%i -> %i-%i. Cic:%i",
+                comment = ws_strdup_printf("%i-%i -> %i-%i. Cic:%i",
                         tapinfo->mtp3_ni, tapinfo->mtp3_opc,
                         tapinfo->mtp3_ni, tapinfo->mtp3_dpc, pi->circuit_id);
             } else {
-                comment = g_strdup_printf("%i-%i -> %i-%i. Cic:%i",
+                comment = ws_strdup_printf("%i-%i -> %i-%i. Cic:%i",
                         tapinfo->mtp3_ni, tapinfo->mtp3_dpc,
                         tapinfo->mtp3_ni, tapinfo->mtp3_opc, pi->circuit_id);
             }
@@ -1441,9 +1514,11 @@ isup_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
                     callsinfo->call_state = VOIP_COMPLETED;
                     tapinfo->completed_calls++;
                 }
-                comment = g_strdup_printf("Cause %i - %s",
+                /* Overwrite any comment set above */
+                g_free(comment);
+                comment = ws_strdup_printf("Cause %i - %s",
                         pi->cause_value,
-                        val_to_str_ext_const(pi->cause_value, &q931_cause_code_vals_ext, "(Unknown)"));
+                        val_to_str_ext_const(pi->cause_value, get_external_value_string_ext("q931_cause_code_vals_ext"), "(Unknown)"));
                 break;
         }
 
@@ -1512,7 +1587,7 @@ remove_tap_listener_isup_calls(voip_calls_tapinfo_t *tap_id_base)
 /****************************************************************************/
 /* whenever a mtp3_ packet is seen by the tap listener */
 static tap_packet_status
-mtp3_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt _U_, const void *mtp3_info)
+mtp3_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt _U_, const void *mtp3_info, tap_flags_t flags _U_)
 {
     voip_calls_tapinfo_t *tapinfo = tap_id_to_base(tap_offset_ptr, tap_id_offset_mtp3_);
     const mtp3_tap_rec_t *pi      = (const mtp3_tap_rec_t *)mtp3_info;
@@ -1528,7 +1603,7 @@ mtp3_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt 
 }
 
 static tap_packet_status
-m3ua_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt _U_, const void *mtp3_info)
+m3ua_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt _U_, const void *mtp3_info, tap_flags_t flags _U_)
 {
     voip_calls_tapinfo_t *tapinfo = tap_id_to_base(tap_offset_ptr, tap_id_offset_m3ua_);
     const mtp3_tap_rec_t *pi = (const mtp3_tap_rec_t *)mtp3_info;
@@ -1594,14 +1669,14 @@ remove_tap_listener_mtp3_calls(voip_calls_tapinfo_t *tap_id_base)
 /****************************************************************************/
 /* ***************************TAP for Q931 **********************************/
 /****************************************************************************/
-static void h245_add_to_graph(voip_calls_tapinfo_t *tapinfo, guint32 new_frame_num);
+static void h245_add_to_graph(voip_calls_tapinfo_t *tapinfo, uint32_t new_frame_num);
 static const e_guid_t guid_allzero = {0, 0, 0, { 0, 0, 0, 0, 0, 0, 0, 0 } };
 /* defines specific H323 data */
 
 /****************************************************************************/
 /* whenever a q931_ packet is seen by the tap listener */
 static tap_packet_status
-q931_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *q931_info)
+q931_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *q931_info, tap_flags_t flags _U_)
 {
     GList                     *list,*list2;
     voip_calls_tapinfo_t      *tapinfo   = tap_id_to_base(tap_offset_ptr, tap_id_offset_q931_);
@@ -1610,23 +1685,22 @@ q931_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
     voip_calls_info_t         *tmp_listinfo;
     voip_calls_info_t         *callsinfo = NULL;
     h245_address_t            *h245_add  = NULL;
-    gchar                     *comment, *tmp_str;
+    char                      *comment, *tmp_str;
 
     const q931_packet_info *pi = (const q931_packet_info *)q931_info;
 
-    /* free previously allocated q931_calling/ed_number */
-    g_free(tapinfo->q931_calling_number);
-    g_free(tapinfo->q931_called_number);
+    const char* q931_calling_number;
+    const char* q931_called_number;
 
     if (pi->calling_number!=NULL)
-        tapinfo->q931_calling_number = g_strdup(pi->calling_number);
+        q931_calling_number = pi->calling_number;
     else
-        tapinfo->q931_calling_number = g_strdup("");
+        q931_calling_number = "";
 
     if (pi->called_number!=NULL)
-        tapinfo->q931_called_number = g_strdup(pi->called_number);
+        q931_called_number = pi->called_number;
     else
-        tapinfo->q931_called_number = g_strdup("");
+        q931_called_number = "";
     tapinfo->q931_cause_value = pi->cause_value;
     tapinfo->q931_frame_num = pinfo->num;
     tapinfo->q931_crv = pi->crv;
@@ -1657,15 +1731,11 @@ q931_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
         if (callsinfo != NULL) {
             comment = NULL;
             if (tapinfo->h225_cstype == H225_SETUP) {
-                /* set te calling and called number from the Q931 packet */
-                if (tapinfo->q931_calling_number != NULL) {
-                    g_free(callsinfo->from_identity);
-                    callsinfo->from_identity=g_strdup(tapinfo->q931_calling_number);
-                }
-                if (tapinfo->q931_called_number != NULL) {
-                    g_free(callsinfo->to_identity);
-                    callsinfo->to_identity=g_strdup(tapinfo->q931_called_number);
-                }
+                /* set the calling and called number from the Q931 packet */
+                g_free(callsinfo->from_identity);
+                callsinfo->from_identity=g_strdup(q931_calling_number);
+                g_free(callsinfo->to_identity);
+                callsinfo->to_identity=g_strdup(q931_called_number);
 
                 /* check if there is an LRQ/LCF that match this Setup */
                 /* TODO: we are just checking the DialedNumer in LRQ/LCF against the Setup
@@ -1687,7 +1757,7 @@ q931_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
                             /* remove this LRQ/LCF call entry because we have found the Setup that match them */
                             g_free(tmp_listinfo->from_identity);
                             g_free(tmp_listinfo->to_identity);
-                            DUMP_PTR2(tmp2_h323info->guid);
+                            /* DUMP_PTR2(tmp2_h323info->guid); */
                             g_free(tmp2_h323info->guid);
 
                             list2 = g_list_first(tmp2_h323info->h245_list);
@@ -1708,13 +1778,13 @@ q931_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
                     list = g_list_next (list);
                 }
 
-                comment = g_strdup_printf("H225 From: %s To:%s  TunnH245:%s FS:%s", callsinfo->from_identity, callsinfo->to_identity, (tmp_h323info->is_h245Tunneling==TRUE?"on":"off"),
-                        (tapinfo->h225_is_faststart==TRUE?"on":"off"));
+                comment = ws_strdup_printf("H225 From: %s To:%s  TunnH245:%s FS:%s", callsinfo->from_identity, callsinfo->to_identity, (tmp_h323info->is_h245Tunneling==true?"on":"off"),
+                        (tapinfo->h225_is_faststart==true?"on":"off"));
             } else if (tapinfo->h225_cstype == H225_RELEASE_COMPLET) {
                 /* get the Q931 Release cause code */
                 if (tapinfo->q931_cause_value != 0xFF) {
-                    comment = g_strdup_printf("H225 Q931 Rel Cause (%i):%s", tapinfo->q931_cause_value,
-                            val_to_str_ext_const(tapinfo->q931_cause_value, &q931_cause_code_vals_ext, "<unknown>"));
+                    comment = ws_strdup_printf("H225 Q931 Rel Cause (%i):%s", tapinfo->q931_cause_value,
+                            val_to_str_ext_const(tapinfo->q931_cause_value, get_external_value_string_ext("q931_cause_code_vals_ext"), "<unknown>"));
                 } else { /* Cause not set */
                     comment = g_strdup("H225 No Q931 Rel Cause");
                 }
@@ -1765,35 +1835,47 @@ q931_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
 
         comment = NULL;
         callsinfo = NULL;
-        list = g_queue_peek_nth_link(tapinfo->callsinfos, 0);
+        /* Start with the most recent calls and search backwards. */
+        list = g_queue_peek_tail_link(tapinfo->callsinfos);
         while (list)
         {
             tmp_listinfo=(voip_calls_info_t *)list->data;
             if ( tmp_listinfo->protocol == VOIP_AC_ISDN ) {
                 tmp_actrace_isdn_info = (actrace_isdn_calls_info_t *)tmp_listinfo->prot_info;
-                /* TODO: Also check the IP of the Blade, and if the call is complete (no active) */
+                /* TODO: Also check the IP of the Blade */
                 if ( (tmp_actrace_isdn_info->crv == tapinfo->q931_crv) && (tmp_actrace_isdn_info->trunk == tapinfo->actrace_trunk) ) {
-                    callsinfo = (voip_calls_info_t*)(list->data);
+                    /* If the most recent call with this CRV is active,
+                     * or this is a call ending, use that call. Else,
+                     * this is a new call. */
+                    if ((tmp_listinfo->call_state != VOIP_COMPLETED &&
+                         tmp_listinfo->call_state != VOIP_CANCELLED &&
+                         tmp_listinfo->call_state != VOIP_REJECTED) ||
+                        (pi->message_type == Q931_DISCONNECT ||
+                         pi->message_type == Q931_RELEASE ||
+                         pi->message_type == Q931_RELEASE_COMPLETE)) {
+
+                        callsinfo = (voip_calls_info_t*)(list->data);
+                    }
                     break;
                 }
             }
-            list = g_list_next (list);
+            list = list->prev;
         }
 
         set_address(&pstn_add, AT_STRINGZ, 5, g_strdup("PSTN"));
 
         /* if it is a new call, add it to the list */
         if (!callsinfo) {
-            callsinfo = (voip_calls_info_t *)g_malloc0(sizeof(voip_calls_info_t));
+            callsinfo = g_new0(voip_calls_info_t, 1);
             callsinfo->call_active_state = VOIP_ACTIVE;
             callsinfo->call_state = VOIP_CALL_SETUP;
-            callsinfo->from_identity=g_strdup(tapinfo->q931_calling_number);
-            callsinfo->to_identity=g_strdup(tapinfo->q931_called_number);
+            callsinfo->from_identity=g_strdup(q931_calling_number);
+            callsinfo->to_identity=g_strdup(q931_called_number);
             copy_address(&(callsinfo->initial_speaker),tapinfo->actrace_direction?&pstn_add:&(pinfo->src));
             callsinfo->start_fd=pinfo->fd;
             callsinfo->start_rel_ts=pinfo->rel_ts;
             callsinfo->protocol=VOIP_AC_ISDN;
-            callsinfo->prot_info=g_malloc(sizeof(actrace_isdn_calls_info_t));
+            callsinfo->prot_info=g_new(actrace_isdn_calls_info_t, 1);
             callsinfo->free_prot_info = g_free;
             tmp_actrace_isdn_info=(actrace_isdn_calls_info_t *)callsinfo->prot_info;
             tmp_actrace_isdn_info->crv=tapinfo->q931_crv;
@@ -1811,7 +1893,7 @@ q931_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
 
         switch(pi->message_type) {
             case Q931_SETUP:
-                comment = g_strdup_printf("AC_ISDN trunk:%u Calling: %s  Called:%s", tapinfo->actrace_trunk, tapinfo->q931_calling_number, tapinfo->q931_called_number);
+                comment = ws_strdup_printf("AC_ISDN trunk:%u Calling: %s  Called:%s", tapinfo->actrace_trunk, q931_calling_number, q931_called_number);
                 callsinfo->call_state=VOIP_CALL_SETUP;
                 break;
             case Q931_CONNECT:
@@ -1833,8 +1915,8 @@ q931_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
                     tapinfo->completed_calls++;
                 }
                 if (tapinfo->q931_cause_value != 0xFF) {
-                    comment = g_strdup_printf("AC_ISDN trunk:%u Q931 Rel Cause (%i):%s", tapinfo->actrace_trunk, tapinfo->q931_cause_value,
-                            val_to_str_ext_const(tapinfo->q931_cause_value, &q931_cause_code_vals_ext, "<unknown>"));
+                    comment = ws_strdup_printf("AC_ISDN trunk:%u Q931 Rel Cause (%i):%s", tapinfo->actrace_trunk, tapinfo->q931_cause_value,
+                            val_to_str_ext_const(tapinfo->q931_cause_value, get_external_value_string_ext("q931_cause_code_vals_ext"), "<unknown>"));
                 } else { /* Cause not set */
                     comment = g_strdup("AC_ISDN No Q931 Rel Cause");
                 }
@@ -1842,9 +1924,9 @@ q931_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
         }
 
         if (!comment)
-            comment = g_strdup_printf("AC_ISDN  trunk:%u", tapinfo->actrace_trunk );
+            comment = ws_strdup_printf("AC_ISDN  trunk:%u", tapinfo->actrace_trunk );
 
-        tmp_str = val_to_str_wmem(NULL, pi->message_type, q931_message_type_vals, "<unknown (%d)>");
+        tmp_str = val_to_str(NULL, pi->message_type, get_external_value_string("q931_message_type_vals"), "<unknown (%d)>");
         add_to_graph(tapinfo, pinfo, edt, tmp_str, comment, callsinfo->call_num,
                 tapinfo->actrace_direction?&pstn_add:&(pinfo->src),
                 tapinfo->actrace_direction?&(pinfo->src):&pstn_add,
@@ -1915,11 +1997,12 @@ add_h245_Address(h323_calls_info_t *h323info,  h245_address_t *h245_address)
 
 
 static void
-free_h225_info(gpointer p) {
+free_h225_info(void *p) {
     h323_calls_info_t *tmp_h323info = (h323_calls_info_t *)p;
 
-    DUMP_PTR2(tmp_h323info->guid);
+    /* DUMP_PTR2(tmp_h323info->guid); */
     g_free(tmp_h323info->guid);
+    free_address(&tmp_h323info->h225SetupAddr);
 
     if (tmp_h323info->h245_list) {
         GList *list2 = g_list_first(tmp_h323info->h245_list);
@@ -1940,14 +2023,14 @@ free_h225_info(gpointer p) {
 /****************************************************************************/
 /* whenever a H225 packet is seen by the tap listener */
 static tap_packet_status
-h225_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *H225info)
+h225_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *H225info, tap_flags_t flags _U_)
 {
     voip_calls_tapinfo_t *tapinfo      = tap_id_to_base(tap_offset_ptr, tap_id_offset_h225_);
     voip_calls_info_t    *tmp_listinfo;
     voip_calls_info_t    *callsinfo    = NULL;
     h323_calls_info_t    *tmp_h323info = NULL;
-    gchar                *frame_label;
-    gchar                *comment;
+    char                 *frame_label;
+    char                 *comment;
     GList                *list;
     h245_address_t       *h245_add     = NULL;
 
@@ -1969,7 +2052,7 @@ h225_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
         while (list)
         {
             tmp_listinfo=(voip_calls_info_t *)list->data;
-            g_assert(tmp_listinfo != NULL);
+            ws_assert(tmp_listinfo != NULL);
             if (tmp_listinfo->protocol == VOIP_H323) {
                 tmp_h323info = (h323_calls_info_t *)tmp_listinfo->prot_info;
                 if (tmp_h323info->requestSeqNum == pi->requestSeqNum) {
@@ -1987,7 +2070,7 @@ h225_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
             tmp_listinfo=(voip_calls_info_t *)list->data;
             if (tmp_listinfo->protocol == VOIP_H323) {
                 tmp_h323info = (h323_calls_info_t *)tmp_listinfo->prot_info;
-                g_assert(tmp_h323info != NULL);
+                ws_assert(tmp_h323info != NULL);
                 if ( (memcmp(tmp_h323info->guid, &guid_allzero, GUID_LEN) != 0) && (memcmp(tmp_h323info->guid, &pi->guid,GUID_LEN)==0) ) {
                     callsinfo = (voip_calls_info_t*)(list->data);
                     break;
@@ -2002,7 +2085,7 @@ h225_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
 
     /* not in the list? then create a new entry */
     if (callsinfo==NULL) {
-        callsinfo = (voip_calls_info_t *)g_malloc0(sizeof(voip_calls_info_t));
+        callsinfo = g_new0(voip_calls_info_t, 1);
         callsinfo->call_active_state = VOIP_ACTIVE;
         callsinfo->call_state = VOIP_UNKNOWN;
         callsinfo->from_identity=g_strdup("");
@@ -2011,20 +2094,20 @@ h225_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
         callsinfo->start_fd=pinfo->fd;
         callsinfo->start_rel_ts=pinfo->rel_ts;
         callsinfo->protocol=VOIP_H323;
-        callsinfo->prot_info=g_malloc(sizeof(h323_calls_info_t));
+        callsinfo->prot_info=g_new(h323_calls_info_t, 1);
         callsinfo->free_prot_info = free_h225_info;
 
         tmp_h323info = (h323_calls_info_t *)callsinfo->prot_info;
-        g_assert(tmp_h323info != NULL);
-        tmp_h323info->guid = (e_guid_t *)g_memdup(&pi->guid, sizeof pi->guid);
-        DUMP_PTR1(tmp_h323info->guid);
+        ws_assert(tmp_h323info != NULL);
+        tmp_h323info->guid = (e_guid_t *)g_memdup2(&pi->guid, sizeof pi->guid);
+        /* DUMP_PTR1(tmp_h323info->guid); */
 
         clear_address(&tmp_h323info->h225SetupAddr);
         tmp_h323info->h245_list = NULL;
-        tmp_h323info->is_faststart_Setup = FALSE;
-        tmp_h323info->is_faststart_Proc = FALSE;
-        tmp_h323info->is_h245Tunneling = FALSE;
-        tmp_h323info->is_h245 = FALSE;
+        tmp_h323info->is_faststart_Setup = false;
+        tmp_h323info->is_faststart_Proc = false;
+        tmp_h323info->is_h245Tunneling = false;
+        tmp_h323info->is_h245 = false;
         tmp_h323info->q931_crv = -1;
         tmp_h323info->q931_crv2 = -1;
         tmp_h323info->requestSeqNum = 0;
@@ -2047,14 +2130,14 @@ h225_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
 
 
     /* XXX: it is supposed to be initialized isn't it? */
-    g_assert(tmp_h323info != NULL);
+    ws_assert(tmp_h323info != NULL);
 
     /* change the status */
     if (pi->msg_type == H225_CS) {
 
         /* this is still IPv4 only, because the dissector is */
-        if (pi->is_h245 == TRUE) {
-            h245_add = (h245_address_t *)g_malloc(sizeof (h245_address_t));
+        if (pi->is_h245 == true) {
+            h245_add = g_new(h245_address_t, 1);
             alloc_address_wmem(NULL, &h245_add->h245_address, AT_IPv4, 4, &pi->h245_address);
             h245_add->h245_port = pi->h245_port;
             add_h245_Address(tmp_h323info, h245_add);
@@ -2072,14 +2155,14 @@ h225_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
                 if (tmp_h323info->h225SetupAddr.type == AT_NONE)
                     copy_address(&(tmp_h323info->h225SetupAddr), &(pinfo->src));
                 callsinfo->call_state=VOIP_CALL_SETUP;
-                comment = g_strdup_printf("H225 TunnH245:%s FS:%s", (tmp_h323info->is_h245Tunneling==TRUE?"on":"off"),
-                        (pi->is_faststart==TRUE?"on":"off"));
+                comment = ws_strdup_printf("H225 TunnH245:%s FS:%s", (tmp_h323info->is_h245Tunneling==true?"on":"off"),
+                        (pi->is_faststart==true?"on":"off"));
                 break;
             case H225_CONNECT:
                 callsinfo->call_state=VOIP_IN_CALL;
-                if (pi->is_faststart == TRUE) tmp_h323info->is_faststart_Proc = TRUE;
-                comment = g_strdup_printf("H225 TunnH245:%s FS:%s", (tmp_h323info->is_h245Tunneling==TRUE?"on":"off"),
-                        (pi->is_faststart==TRUE?"on":"off"));
+                if (pi->is_faststart == true) tmp_h323info->is_faststart_Proc = true;
+                comment = ws_strdup_printf("H225 TunnH245:%s FS:%s", (tmp_h323info->is_h245Tunneling==true?"on":"off"),
+                        (pi->is_faststart==true?"on":"off"));
                 break;
             case H225_RELEASE_COMPLET:
                 if (callsinfo->call_state==VOIP_CALL_SETUP) {
@@ -2099,13 +2182,13 @@ h225_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
             case H225_PROGRESS:
             case H225_ALERTING:
             case H225_CALL_PROCEDING:
-                if (pi->is_faststart == TRUE) tmp_h323info->is_faststart_Proc = TRUE;
-                comment = g_strdup_printf("H225 TunnH245:%s FS:%s", (tmp_h323info->is_h245Tunneling==TRUE?"on":"off"),
-                        (pi->is_faststart==TRUE?"on":"off"));
+                if (pi->is_faststart == true) tmp_h323info->is_faststart_Proc = true;
+                comment = ws_strdup_printf("H225 TunnH245:%s FS:%s", (tmp_h323info->is_h245Tunneling==true?"on":"off"),
+                        (pi->is_faststart==true?"on":"off"));
                 break;
             default:
-                comment = g_strdup_printf("H225 TunnH245:%s FS:%s", (tmp_h323info->is_h245Tunneling==TRUE?"on":"off"),
-                        (pi->is_faststart==TRUE?"on":"off"));
+                comment = ws_strdup_printf("H225 TunnH245:%s FS:%s", (tmp_h323info->is_h245Tunneling==true?"on":"off"),
+                        (pi->is_faststart==true?"on":"off"));
 
         }
     }
@@ -2120,14 +2203,14 @@ h225_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
                 /* Fall Through */
             case 19: /* LCF */
                 if (strlen(pi->dialedDigits))
-                    comment = g_strdup_printf("H225 RAS dialedDigits: %s", pi->dialedDigits);
+                    comment = ws_strdup_printf("H225 RAS dialedDigits: %s", pi->dialedDigits);
                 else
                     comment = g_strdup("H225 RAS");
                 break;
             default:
                 comment = g_strdup("H225 RAS");
         }
-        frame_label = g_strdup(val_to_str_const(pi->msg_tag, h225_RasMessage_vals, "<unknown>"));
+        frame_label = g_strdup(val_to_str_const(pi->msg_tag, get_external_value_string("h225_RasMessage_vals"), "<unknown>"));
     } else {
         frame_label = g_strdup("H225: Unknown");
         comment = NULL;
@@ -2196,13 +2279,11 @@ remove_tap_listener_h225_calls(voip_calls_tapinfo_t *tap_id_base)
 
 /* Add the h245 label info to the graph */
 void
-h245_add_to_graph(voip_calls_tapinfo_t *tapinfo, guint32 new_frame_num)
+h245_add_to_graph(voip_calls_tapinfo_t *tapinfo, uint32_t new_frame_num)
 {
-    gint8 n;
-
     if (new_frame_num != tapinfo->h245_labels->frame_num) return;
 
-    for (n=0; n<tapinfo->h245_labels->labels_count; n++) {
+    for (uint8_t n=0; n<tapinfo->h245_labels->labels_count; n++) {
         append_to_frame_graph(tapinfo, new_frame_num, tapinfo->h245_labels->labels[n].frame_label, tapinfo->h245_labels->labels[n].comment);
         g_free(tapinfo->h245_labels->labels[n].frame_label);
         tapinfo->h245_labels->labels[n].frame_label = NULL;
@@ -2215,13 +2296,11 @@ h245_add_to_graph(voip_calls_tapinfo_t *tapinfo, guint32 new_frame_num)
 
 /* free the h245_labels if the frame number is different */
 static void
-h245_free_labels(voip_calls_tapinfo_t *tapinfo, guint32 new_frame_num)
+h245_free_labels(voip_calls_tapinfo_t *tapinfo, uint32_t new_frame_num)
 {
-    gint8 n;
-
     if (new_frame_num == tapinfo->h245_labels->frame_num) return;
 
-    for (n=0; n<tapinfo->h245_labels->labels_count; n++) {
+    for (uint8_t n=0; n<tapinfo->h245_labels->labels_count; n++) {
         g_free(tapinfo->h245_labels->labels[n].frame_label);
         tapinfo->h245_labels->labels[n].frame_label = NULL;
         g_free(tapinfo->h245_labels->labels[n].comment);
@@ -2233,7 +2312,7 @@ h245_free_labels(voip_calls_tapinfo_t *tapinfo, guint32 new_frame_num)
 
 /* add the frame_label and comment to h245_labels and free the actual one if it is different frame num */
 static void
-h245_add_label(voip_calls_tapinfo_t *tapinfo, guint32 new_frame_num, const gchar *frame_label, const gchar *comment)
+h245_add_label(voip_calls_tapinfo_t *tapinfo, uint32_t new_frame_num, const char *frame_label, const char *comment)
 {
     h245_free_labels(tapinfo, new_frame_num);
 
@@ -2249,7 +2328,7 @@ h245_add_label(voip_calls_tapinfo_t *tapinfo, guint32 new_frame_num, const gchar
 /****************************************************************************/
 /* whenever a H245dg packet is seen by the tap listener (when H245 tunneling is ON) */
 static tap_packet_status
-h245dg_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *H245info)
+h245dg_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *H245info, tap_flags_t flags _U_)
 {
     voip_calls_tapinfo_t *tapinfo   = tap_id_to_base(tap_offset_ptr, tap_id_offset_h245dg_);
     voip_calls_info_t    *tmp_listinfo;
@@ -2302,7 +2381,7 @@ h245dg_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *ed
         }
     } else {
         /* Tunnel is ON, so we save the label info to use it into h225 or q931 tap. OR may be
-           tunnel OFF but we did not matched the h245 add, in this case nobady will set this label
+           tunnel OFF but we did not matched the h245 add, in this case nobody will set this label
            since the frame_num will not match */
 
         h245_add_label(tapinfo, pinfo->num, pi->frame_label, pi->comment);
@@ -2368,7 +2447,7 @@ remove_tap_listener_h245dg_calls(voip_calls_tapinfo_t *tap_id_base)
 /****************************************************************************/
 /* whenever a SDP packet is seen by the tap listener */
 static tap_packet_status
-sdp_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt _U_, const void *SDPinfo)
+sdp_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt _U_, const void *SDPinfo, tap_flags_t flags _U_)
 {
     voip_calls_tapinfo_t  *tapinfo = tap_id_to_base(tap_offset_ptr, tap_id_offset_sdp_);
     const sdp_packet_info *pi      = (const sdp_packet_info *)SDPinfo;
@@ -2380,7 +2459,7 @@ sdp_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt _
     g_free(tapinfo->sdp_summary);
     tapinfo->sdp_frame_num = pinfo->num;
     /* Append to graph the SDP summary if the packet exists */
-    tapinfo->sdp_summary = g_strdup_printf("SDP (%s)", pi->summary_str);
+    tapinfo->sdp_summary = ws_strdup_printf("SDP (%s)", pi->summary_str);
     append_to_frame_graph(tapinfo, pinfo->num, tapinfo->sdp_summary, NULL);
 
     tapinfo->redraw |= REDRAW_SDP;
@@ -2438,18 +2517,18 @@ remove_tap_listener_sdp_calls(voip_calls_tapinfo_t *tap_id_base)
    This function will look for a signal/event in the SignalReq/ObsEvent string
    and return true if it is found
 */
-static gboolean
-is_mgcp_signal(const gchar *signal_str_p, const gchar *signalStr)
+static bool
+is_mgcp_signal(const char *signal_str_p, const char *signalStr)
 {
-    gint    i;
-    gchar **resultArray;
-    gboolean found = FALSE;
+    int     i;
+    char **resultArray;
+    bool found = false;
 
     /* if there is no signalStr, just return false */
-    if (signalStr == NULL) return FALSE;
+    if (signalStr == NULL) return false;
 
     /* if are both "blank" return true */
-    if ( (*signal_str_p == '\0') &&  (*signalStr == '\0') ) return TRUE;
+    if ( (*signal_str_p == '\0') &&  (*signalStr == '\0') ) return true;
 
     /* look for signal in signalStr */
     resultArray = g_strsplit(signalStr, ",", 10);
@@ -2457,7 +2536,7 @@ is_mgcp_signal(const gchar *signal_str_p, const gchar *signalStr)
     for (i = 0; resultArray[i]; i++) {
         g_strstrip(resultArray[i]);
         if (strcmp(resultArray[i], signal_str_p) == 0) {
-            found = TRUE;
+            found = true;
             break;
         }
     }
@@ -2472,9 +2551,9 @@ is_mgcp_signal(const gchar *signal_str_p, const gchar *signalStr)
    This is how it looks the caller Id: rg, ci(02/16/08/29, "3035550002","Ale Sipura 2")
 */
 static void
-mgcp_caller_id(gchar *signalStr, gchar **callerId)
+mgcp_caller_id(char *signalStr, char **callerId)
 {
-    gchar **arrayStr;
+    char **arrayStr;
 
     /* if there is no signalStr, just return false */
     if (signalStr == NULL) return;
@@ -2495,14 +2574,14 @@ mgcp_caller_id(gchar *signalStr, gchar **callerId)
    This is how it looks the dialed digits 5,5,5,0,0,0,2,#,*
 */
 static void
-mgcp_dialed_digits(gchar *signalStr, gchar **dialedDigits)
+mgcp_dialed_digits(char *signalStr, char **dialedDigits)
 {
-    gchar *tmpStr;
-    gchar *resultStr;
-    gint   i,j;
+    char *tmpStr;
+    char *resultStr;
+    int    i,j;
 
     /* start with 1 for the null-terminator */
-    guint resultStrLen = 1;
+    unsigned resultStrLen = 1;
 
     /* if there is no signalStr, just return false */
     if (signalStr == NULL) return;
@@ -2527,7 +2606,7 @@ mgcp_dialed_digits(gchar *signalStr, gchar **dialedDigits)
         return;
     }
 
-    resultStr = (gchar *)g_malloc(resultStrLen);
+    resultStr = (char *)g_malloc(resultStrLen);
 
     for (i = 0, j = 0; tmpStr[i]; i++) {
         if (tmpStr[i] != '?')
@@ -2548,7 +2627,7 @@ mgcp_dialed_digits(gchar *signalStr, gchar **dialedDigits)
 /****************************************************************************/
 /* whenever a MGCP packet is seen by the tap listener */
 static tap_packet_status
-mgcp_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *MGCPinfo)
+mgcp_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *MGCPinfo, tap_flags_t flags _U_)
 {
     voip_calls_tapinfo_t *tapinfo      = tap_id_to_base(tap_offset_ptr, tap_id_offset_mgcp_);
     voip_calls_info_t    *tmp_listinfo;
@@ -2556,15 +2635,14 @@ mgcp_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
     mgcp_calls_info_t    *tmp_mgcpinfo = NULL;
     GList                *list;
     GList                *listGraph    = NULL;
-    gchar                *frame_label  = NULL;
-    gchar                *comment      = NULL;
+    char                 *frame_label  = NULL;
+    char                 *comment      = NULL;
     seq_analysis_item_t  *gai          = NULL;
-    gboolean              newcall      = FALSE;
-    gboolean              fromEndpoint = FALSE; /* true for calls originated in Endpoints, false for calls from MGC */
-    gdouble               diff_time;
+    bool                  newcall      = false;
+    bool                  fromEndpoint = false; /* true for calls originated in Endpoints, false for calls from MGC */
+    double                diff_time;
 
     const mgcp_info_t *pi = (const mgcp_info_t *)MGCPinfo;
-
 
     if ((pi->mgcp_type == MGCP_REQUEST) && !pi->is_duplicate ) {
         /* check whether we already have a call with this Endpoint and it is active*/
@@ -2601,12 +2679,12 @@ mgcp_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
         if (callsinfo == NULL) {
             if ( (strcmp(pi->code, "NTFY") == 0) && is_mgcp_signal("hd", pi->observedEvents) ) { /* off hook transition */
                 /* this is a new call from the Endpoint */
-                fromEndpoint = TRUE;
-                newcall = TRUE;
+                fromEndpoint = true;
+                newcall = true;
             } else if (strcmp(pi->code, "CRCX") == 0) {
                 /* this is a new call from the MGC */
-                fromEndpoint = FALSE;
-                newcall = TRUE;
+                fromEndpoint = false;
+                newcall = true;
             }
             if (!newcall) return TAP_PACKET_DONT_REDRAW;
         }
@@ -2645,7 +2723,7 @@ mgcp_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
 
     /* not in the list? then create a new entry */
     if (callsinfo==NULL) {
-        callsinfo = (voip_calls_info_t *)g_malloc0(sizeof(voip_calls_info_t));
+        callsinfo = g_new0(voip_calls_info_t, 1);
         callsinfo->call_active_state = VOIP_ACTIVE;
         callsinfo->call_state = VOIP_CALL_SETUP;
         if (fromEndpoint) {
@@ -2659,7 +2737,7 @@ mgcp_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
         callsinfo->start_fd=pinfo->fd;
         callsinfo->start_rel_ts=pinfo->rel_ts;
         callsinfo->protocol=VOIP_MGCP;
-        callsinfo->prot_info=g_malloc(sizeof(mgcp_calls_info_t));
+        callsinfo->prot_info=g_new(mgcp_calls_info_t, 1);
         callsinfo->free_prot_info = g_free;
         tmp_mgcpinfo=(mgcp_calls_info_t *)callsinfo->prot_info;
         tmp_mgcpinfo->endpointId = g_strdup(pi->endpointId);
@@ -2669,14 +2747,14 @@ mgcp_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
         g_queue_push_tail(tapinfo->callsinfos, callsinfo);
     }
 
-    g_assert(tmp_mgcpinfo != NULL);
+    ws_assert(tmp_mgcpinfo != NULL);
 
     /* change call state and add to graph */
     switch (pi->mgcp_type)
     {
         case MGCP_REQUEST:
             if ( (strcmp(pi->code, "NTFY") == 0) && (pi->observedEvents != NULL) ) {
-                frame_label = g_strdup_printf("%s ObsEvt:%s",pi->code, pi->observedEvents);
+                frame_label = ws_strdup_printf("%s ObsEvt:%s",pi->code, pi->observedEvents);
 
                 if (tmp_mgcpinfo->fromEndpoint) {
                     /* use the Dialed digits to fill the "To" for the call, but use the first NTFY */
@@ -2712,9 +2790,9 @@ mgcp_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
                 }
 
                 if (pi->signalReq != NULL)
-                    frame_label = g_strdup_printf("%s%sSigReq:%s",pi->code, (pi->hasDigitMap == TRUE)?" DigitMap ":"", pi->signalReq);
+                    frame_label = ws_strdup_printf("%s%sSigReq:%s",pi->code, (pi->hasDigitMap == true)?" DigitMap ":"", pi->signalReq);
                 else
-                    frame_label = g_strdup_printf("%s%s",pi->code, (pi->hasDigitMap == TRUE)?" DigitMap ":"");
+                    frame_label = ws_strdup_printf("%s%s",pi->code, (pi->hasDigitMap == true)?" DigitMap ":"");
 
                 /* use the CallerID info to fill the "From" for the call */
                 if (!tmp_mgcpinfo->fromEndpoint) mgcp_caller_id(pi->signalReq, &(callsinfo->from_identity));
@@ -2734,14 +2812,14 @@ mgcp_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
             if (frame_label == NULL) frame_label = g_strdup(pi->code);
             break;
         case MGCP_RESPONSE:
-            frame_label = g_strdup_printf("%u (%s)",pi->rspcode, pi->code);
+            frame_label = ws_strdup_printf("%u (%s)",pi->rspcode, pi->code);
             break;
         case MGCP_OTHERS:
             /* XXX what to do? */
             break;
     }
 
-    comment = g_strdup_printf("MGCP %s %s%s", tmp_mgcpinfo->endpointId, (pi->mgcp_type == MGCP_REQUEST)?"Request":"Response", pi->is_duplicate?" Duplicate":"");
+    comment = ws_strdup_printf("MGCP %s %s%s", tmp_mgcpinfo->endpointId, (pi->mgcp_type == MGCP_REQUEST)?"Request":"Response", pi->is_duplicate?" Duplicate":"");
 
     callsinfo->stop_fd = pinfo->fd;
     callsinfo->stop_rel_ts = pinfo->rel_ts;
@@ -2821,7 +2899,7 @@ remove_tap_listener_mgcp_calls(voip_calls_tapinfo_t *tap_id_base)
 
 /* whenever a ACTRACE packet is seen by the tap listener */
 static tap_packet_status
-actrace_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *ACTRACEinfo)
+actrace_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *ACTRACEinfo, tap_flags_t flags _U_)
 {
     voip_calls_tapinfo_t     *tapinfo   = tap_id_to_base(tap_offset_ptr, tap_id_offset_actrace_);
     const actrace_info_t     *pi        = (const actrace_info_t *)ACTRACEinfo;
@@ -2836,7 +2914,7 @@ actrace_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
 
     if (pi->type == 1) { /* is CAS protocol */
         address pstn_add;
-        gchar *comment = NULL;
+        char *comment = NULL;
 
         callsinfo = NULL;
         list = g_queue_peek_nth_link(tapinfo->callsinfos, 0);
@@ -2858,7 +2936,7 @@ actrace_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
 
         /* if it is a new call, add it to the list */
         if (!callsinfo) {
-            callsinfo = (voip_calls_info_t *)g_malloc0(sizeof(voip_calls_info_t));
+            callsinfo = g_new0(voip_calls_info_t, 1);
             callsinfo->call_active_state = VOIP_ACTIVE;
             callsinfo->call_state = VOIP_CALL_SETUP;
             callsinfo->from_identity=g_strdup("N/A");
@@ -2867,7 +2945,7 @@ actrace_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
             callsinfo->start_fd=pinfo->fd;
             callsinfo->start_rel_ts=pinfo->rel_ts;
             callsinfo->protocol=VOIP_AC_CAS;
-            callsinfo->prot_info=g_malloc(sizeof(actrace_cas_calls_info_t));
+            callsinfo->prot_info=g_new(actrace_cas_calls_info_t, 1);
             callsinfo->free_prot_info = g_free;
 
             tmp_actrace_cas_info=(actrace_cas_calls_info_t *)callsinfo->prot_info;
@@ -2884,7 +2962,7 @@ actrace_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
         /* increment the packets counter of all calls */
         ++(tapinfo->npackets);
 
-        comment = g_strdup_printf("AC_CAS  trunk:%u", tapinfo->actrace_trunk);
+        comment = ws_strdup_printf("AC_CAS  trunk:%u", tapinfo->actrace_trunk);
 
         add_to_graph(tapinfo, pinfo, edt, pi->cas_frame_label, comment, callsinfo->call_num,
                 tapinfo->actrace_direction?&pstn_add:&(pinfo->src),
@@ -2953,13 +3031,13 @@ remove_tap_listener_actrace_calls(voip_calls_tapinfo_t *tap_id_base)
 
 
 static tap_packet_status
-h248_calls_packet_common(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan_dissect_t *edt, const void *prot_info, guint32 redraw_bit) {
+h248_calls_packet_common(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan_dissect_t *edt, const void *prot_info, uint32_t redraw_bit) {
     const gcp_cmd_t      *cmd       = (const gcp_cmd_t *)prot_info;
     GList                *list;
     voip_calls_info_t    *callsinfo = NULL;
     address              *mgw;
     address              *mgc;
-    gchar                 mgw_addr[128];
+    char                  mgw_addr[128];
 
     if (cmd->ctx->id == NULL_CONTEXT || cmd->ctx->id == ALL_CONTEXTS ) {
         return TAP_PACKET_DONT_REDRAW;
@@ -2992,10 +3070,10 @@ h248_calls_packet_common(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan
 
     if (callsinfo==NULL) {
 
-        callsinfo = (voip_calls_info_t *)g_malloc0(sizeof(voip_calls_info_t));
+        callsinfo = g_new0(voip_calls_info_t, 1);
         callsinfo->call_state = VOIP_NO_STATE;
         callsinfo->call_active_state = VOIP_ACTIVE;
-        callsinfo->from_identity = g_strdup_printf("%s : %.8x", mgw_addr, cmd->ctx->id);
+        callsinfo->from_identity = ws_strdup_printf("%s : %.8x", mgw_addr, cmd->ctx->id);
         callsinfo->to_identity = g_strdup("");
         callsinfo->prot_info = cmd->ctx;
         callsinfo->free_prot_info = NULL;
@@ -3018,7 +3096,7 @@ h248_calls_packet_common(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan
         gcp_terms_t *ctx_term;
 
         g_free(callsinfo->from_identity);
-        callsinfo->from_identity = g_strdup_printf("%s : %.8x", mgw_addr, ((gcp_ctx_t*)callsinfo->prot_info)->id);
+        callsinfo->from_identity = ws_strdup_printf("%s : %.8x", mgw_addr, ((gcp_ctx_t*)callsinfo->prot_info)->id);
 
         g_free(callsinfo->to_identity);
 
@@ -3038,7 +3116,7 @@ h248_calls_packet_common(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan
     }
 
     add_to_graph(tapinfo, pinfo, edt, cmd->str ? cmd->str : "unknown Msg",
-            wmem_strdup_printf(wmem_packet_scope(), "TrxId = %u, CtxId = %.8x",cmd->trx->id,cmd->ctx->id),
+            wmem_strdup_printf(pinfo->pool, "TrxId = %u, CtxId = %.8x",cmd->trx->id,cmd->ctx->id),
             callsinfo->call_num, &(pinfo->src), &(pinfo->dst), 1);
 
     ++(tapinfo->npackets);
@@ -3049,7 +3127,7 @@ h248_calls_packet_common(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan
 }
 
 static tap_packet_status
-h248_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *prot_info) {
+h248_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *prot_info, tap_flags_t flags _U_) {
     voip_calls_tapinfo_t *tapinfo = tap_id_to_base(tap_offset_ptr, tap_id_offset_h248_);
 
     return h248_calls_packet_common(tapinfo, pinfo, edt, prot_info, REDRAW_H248);
@@ -3067,7 +3145,7 @@ h248_calls_draw(void *tap_offset_ptr)
 }
 
 static tap_packet_status
-megaco_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *prot_info) {
+megaco_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *prot_info, tap_flags_t flags _U_) {
     voip_calls_tapinfo_t *tapinfo = tap_id_to_base(tap_offset_ptr, tap_id_offset_megaco_);
 
     return h248_calls_packet_common(tapinfo, pinfo, edt, prot_info, REDRAW_MEGACO);
@@ -3136,16 +3214,16 @@ static const voip_protocol sccp_proto_map[] = {
     TEL_RANAP
 };
 #define SP2VP(ap) ((ap) < SCCP_PLOAD_NUM_PLOADS ? sccp_proto_map[(ap)] : TEL_SCCP)
-const value_string* sccp_payload_values;
+static const value_string* sccp_payload_values;
 
 static tap_packet_status
-sccp_calls(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan_dissect_t *edt, const void *prot_info, guint32 redraw_bit) {
+sccp_calls(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan_dissect_t *edt, const void *prot_info, uint32_t redraw_bit) {
     const sccp_msg_info_t*  msg       = (const sccp_msg_info_t *)prot_info;
     sccp_assoc_info_t*      assoc     = msg->data.co.assoc;
     GList                  *list;
     voip_calls_info_t      *callsinfo = NULL;
-    gchar                  *label     = NULL;
-    const gchar            *comment   = NULL;
+    char                   *label     = NULL;
+    const char             *comment   = NULL;
     /* check whether we already have this assoc in the list */
 
     for(list = g_queue_peek_nth_link(tapinfo->callsinfos, 0) ; list ; list = g_list_next (list) ) {
@@ -3156,7 +3234,7 @@ sccp_calls(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan_dissect_t *ed
     }
 
     if (callsinfo==NULL) {
-        callsinfo = (voip_calls_info_t *)g_malloc0(sizeof(voip_calls_info_t));
+        callsinfo = g_new0(voip_calls_info_t, 1);
         callsinfo->call_state = VOIP_CALL_SETUP;
         callsinfo->call_active_state = VOIP_ACTIVE;
         if ( assoc->calling_party ) {
@@ -3222,7 +3300,7 @@ sccp_calls(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan_dissect_t *ed
     if (msg->data.co.label) {
         label = wmem_strdup(NULL, msg->data.co.label);
     } else {
-        label = val_to_str_wmem(NULL, msg->type, sccp_payload_values, "Unknown(%d)");
+        label = val_to_str(NULL, msg->type, sccp_payload_values, "Unknown(%d)");
     }
 
     if (msg->data.co.comment) {
@@ -3242,10 +3320,10 @@ sccp_calls(voip_calls_tapinfo_t *tapinfo, packet_info *pinfo, epan_dissect_t *ed
 }
 
 static tap_packet_status
-sccp_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *prot_info) {
+sccp_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *prot_info, tap_flags_t flags _U_) {
     voip_calls_tapinfo_t *tapinfo = tap_id_to_base(tap_offset_ptr, tap_id_offset_sccp_);
 
-    sccp_payload_values = sccp_message_type_acro_values;
+    sccp_payload_values = get_external_value_string("sccp_message_type_acro_values");
     return sccp_calls(tapinfo, pinfo, edt, prot_info, REDRAW_SCCP);
 }
 
@@ -3261,10 +3339,10 @@ sccp_calls_draw(void *tap_offset_ptr)
 }
 
 static tap_packet_status
-sua_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *prot_info) {
+sua_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *prot_info, tap_flags_t flags _U_) {
     voip_calls_tapinfo_t *tapinfo = tap_id_to_base(tap_offset_ptr, tap_id_offset_sua_);
 
-    sccp_payload_values = sua_co_class_type_acro_values;
+    sccp_payload_values = get_external_value_string("sua_co_class_type_acro_values");
     return sccp_calls(tapinfo, pinfo, edt, prot_info, REDRAW_SUA);
 }
 
@@ -3325,7 +3403,7 @@ remove_tap_listener_sccp_calls(voip_calls_tapinfo_t *tap_id_base)
 /****************************************************************************/
 
 static tap_packet_status
-unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *unistim_info)
+unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *unistim_info, tap_flags_t flags _U_)
 {
     voip_calls_tapinfo_t *tapinfo          = tap_id_to_base(tap_offset_ptr, tap_id_offset_unistim_);
     voip_calls_info_t    *tmp_listinfo;
@@ -3333,8 +3411,8 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
     unistim_info_t       *tmp_unistim_info = NULL;
     GList                *list             = NULL;
     GString              *g_tmp            = NULL;
-    const gchar          *frame_label      = NULL;
-    gchar                *comment          = NULL;
+    const char           *frame_label      = NULL;
+    char                 *comment          = NULL;
 
     /* Fetch specific packet infos */
     const unistim_info_t *pi = (const unistim_info_t *)unistim_info;
@@ -3399,10 +3477,10 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
             /* If new add to list */
             if (callsinfo==NULL) {
 
-                callsinfo = (voip_calls_info_t *)g_malloc0(sizeof(voip_calls_info_t));
+                callsinfo = g_new0(voip_calls_info_t, 1);
                 callsinfo->call_active_state = VOIP_ACTIVE;
                 callsinfo->call_state = VOIP_CALL_SETUP;
-                callsinfo->from_identity=g_strdup_printf("%x",pi->termid);
+                callsinfo->from_identity=ws_strdup_printf("%x",pi->termid);
                 callsinfo->to_identity=g_strdup("UNKNOWN");
                 copy_address(&(callsinfo->initial_speaker),&(pinfo->src));
 
@@ -3413,7 +3491,7 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
                 callsinfo->start_rel_ts=pinfo->rel_ts;
 
                 callsinfo->protocol=VOIP_UNISTIM;
-                callsinfo->prot_info=g_malloc(sizeof(unistim_info_t));
+                callsinfo->prot_info=g_new(unistim_info_t, 1);
 
                 tmp_unistim_info = (unistim_info_t *)callsinfo->prot_info;
 
@@ -3464,110 +3542,110 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
                 if(tmp_unistim_info->key_buffer != NULL) {
 
                     /* assign to temp variable */
-                    g_string_assign(g_tmp,tmp_unistim_info->key_buffer);
+                    g_string_assign(g_tmp,(const char*)tmp_unistim_info->key_buffer);
 
                     /* Manipulate the data */
                     if(pi->key_val == 10) {
-                        tmp_unistim_info->key_buffer = g_strdup_printf("%s*",g_tmp->str);
+                        tmp_unistim_info->key_buffer = (uint8_t*)ws_strdup_printf("%s*",g_tmp->str);
                     } else if(pi->key_val == 11) {
-                        tmp_unistim_info->key_buffer = g_strdup_printf("%s#",g_tmp->str);
+                        tmp_unistim_info->key_buffer = (uint8_t*)ws_strdup_printf("%s#",g_tmp->str);
                     } else {
-                        tmp_unistim_info->key_buffer = g_strdup_printf("%s%d",g_tmp->str,pi->key_val);
+                        tmp_unistim_info->key_buffer = (uint8_t*)ws_strdup_printf("%s%d",g_tmp->str,pi->key_val);
                     }
 
                 } else {
 
                     /* Create new string */
                     if(pi->key_val == 10) {
-                        tmp_unistim_info->key_buffer = g_strdup("*");
+                        tmp_unistim_info->key_buffer = (uint8_t*)g_strdup("*");
                     } else if(pi->key_val == 11) {
-                        tmp_unistim_info->key_buffer = g_strdup("#");
+                        tmp_unistim_info->key_buffer = (uint8_t*)g_strdup("#");
                     } else {
-                        tmp_unistim_info->key_buffer = g_strdup_printf("%d",pi->key_val);
+                        tmp_unistim_info->key_buffer = (uint8_t*)ws_strdup_printf("%d",pi->key_val);
                     }
 
                 }
 
                 /* Select for non-digit characters */
                 if(pi->key_val == 10) {
-                    comment = g_strdup_printf("Key Input Sent: * (%d)", pi->sequence);
+                    comment = ws_strdup_printf("Key Input Sent: * (%d)", pi->sequence);
                 } else if(pi->key_val == 11) {
-                    comment = g_strdup_printf("Key Input Sent: # (%d)", pi->sequence);
+                    comment = ws_strdup_printf("Key Input Sent: # (%d)", pi->sequence);
                 } else {
-                    comment = g_strdup_printf("Key Input Sent: %d (%d)",pi->key_val, pi->sequence);
+                    comment = ws_strdup_printf("Key Input Sent: %d (%d)",pi->key_val, pi->sequence);
                 }
             } else if(pi->key_val == 12) {
                 /* Set label and comment for graph */
-                comment = g_strdup_printf("Key Input Sent: UP (%d)", pi->sequence);
+                comment = ws_strdup_printf("Key Input Sent: UP (%d)", pi->sequence);
             } else if(pi->key_val == 13) {
                 /* Set label and comment for graph */
-                comment = g_strdup_printf("Key Input Sent: DOWN (%d)", pi->sequence);
+                comment = ws_strdup_printf("Key Input Sent: DOWN (%d)", pi->sequence);
             } else if(pi->key_val == 14) {
                 /* Set label and comment for graph */
-                comment = g_strdup_printf("Key Input Sent: RIGHT (%d)", pi->sequence);
+                comment = ws_strdup_printf("Key Input Sent: RIGHT (%d)", pi->sequence);
             } else if(pi->key_val == 15) {
                 if(pi->key_buffer != NULL) {
                     /* Get data */
-                    g_string_assign(g_tmp,pi->key_buffer);
+                    g_string_assign(g_tmp,(const char*)pi->key_buffer);
 
                     /* Manipulate the data */
                     g_string_truncate(g_tmp,g_tmp->len-1);
 
                     /* Insert new data */
-                    tmp_unistim_info->key_buffer = g_strdup(g_tmp->str);
+                    tmp_unistim_info->key_buffer = (uint8_t*)g_strdup(g_tmp->str);
                 }
 
                 /* Set label and comment for graph */
-                comment = g_strdup_printf("Key Input Sent: LEFT (%d)", pi->sequence);
+                comment = ws_strdup_printf("Key Input Sent: LEFT (%d)", pi->sequence);
             } else if(pi->key_val == 20) {
                 /* User pressed the soft key 0 probably dial */
-                comment = g_strdup_printf("Key Input Sent: S0 (%d)", pi->sequence);
+                comment = ws_strdup_printf("Key Input Sent: S0 (%d)", pi->sequence);
             } else if(pi->key_val == 21) {
                 /* User pressed the soft key 1 */
-                comment = g_strdup_printf("Key Input Sent: S1 (%d)", pi->sequence);
+                comment = ws_strdup_printf("Key Input Sent: S1 (%d)", pi->sequence);
             } else if(pi->key_val == 22) {
                 /* User pressed the soft key 2 */
                 /* On cs2k phones, soft key 2 is backspace. */
                 if(pi->key_buffer != NULL) {
 
                     /* Get data */
-                    g_string_assign(g_tmp,pi->key_buffer);
+                    g_string_assign(g_tmp,(const char*)pi->key_buffer);
 
                     /* Manipulate the data */
                     g_string_truncate(g_tmp,g_tmp->len-1);
 
                     /* Insert new data */
-                    tmp_unistim_info->key_buffer = g_strdup(g_tmp->str);
+                    tmp_unistim_info->key_buffer = (uint8_t*)g_strdup(g_tmp->str);
                 }
 
                 /* add label and comment */
-                comment = g_strdup_printf("Key Input Sent: S2 (%d)", pi->sequence);
+                comment = ws_strdup_printf("Key Input Sent: S2 (%d)", pi->sequence);
             } else if(pi->key_val == 28) {
                 /* User pressed something */
-                comment = g_strdup_printf("Key Input Sent: Release (%d)", pi->sequence);
+                comment = ws_strdup_printf("Key Input Sent: Release (%d)", pi->sequence);
             } else if(pi->key_val == 23) {
                 /* User pressed the soft key 3 */
                 /* Cancel on cs2k so clear buffer */
                 /* On mcs it's config which will clear the buffer too */
-                tmp_unistim_info->key_buffer = g_strdup("\n");
+                tmp_unistim_info->key_buffer = (uint8_t*)g_strdup("\n");
 
                 /* User pressed something, set labels*/
-                comment = g_strdup_printf("Key Input Sent: S3 (%d)", pi->sequence);
+                comment = ws_strdup_printf("Key Input Sent: S3 (%d)", pi->sequence);
             } else if(pi->key_val == 27) {
                 /* User pressed something */
-                comment = g_strdup_printf("Key Input Sent: Hold (%d)", pi->sequence);
+                comment = ws_strdup_printf("Key Input Sent: Hold (%d)", pi->sequence);
             } else if(pi->key_val == 29) {
                 /* User pressed something */
-                comment = g_strdup_printf("Key Input Sent: Mute (%d)", pi->sequence);
+                comment = ws_strdup_printf("Key Input Sent: Mute (%d)", pi->sequence);
             } else if(pi->key_val == 30) {
                 /* User pressed something */
-                comment = g_strdup_printf("Key Input Sent: Headset (%d)", pi->sequence);
+                comment = ws_strdup_printf("Key Input Sent: Headset (%d)", pi->sequence);
             } else if(pi->key_val == 31) {
                 /* Handsfree button */
-                comment = g_strdup_printf("Key Input Sent: Handsfree (%d)", pi->sequence);
+                comment = ws_strdup_printf("Key Input Sent: Handsfree (%d)", pi->sequence);
             } else if(pi->key_val >= 32 && pi->key_val <= 56) {
                 /* Prog. Key X */
-                comment = g_strdup_printf("Key Input Sent: Prog%d (%d)", (pi->key_val & 31), pi->sequence);
+                comment = ws_strdup_printf("Key Input Sent: Prog%d (%d)", (pi->key_val & 31), pi->sequence);
             }
 
             if(pi->key_val != -1) {
@@ -3577,7 +3655,7 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
                 if (comment == NULL)
                     /* Ouch! What do you do!? */
                     /* User pressed something */
-                    comment = g_strdup_printf("Key Input Sent: UNKNOWN - %d (%d)", pi->key_val, pi->sequence);
+                    comment = ws_strdup_printf("Key Input Sent: UNKNOWN - %d (%d)", pi->key_val, pi->sequence);
 
                 /* add to the graph */
                 add_to_graph(tapinfo, pinfo, edt, frame_label, comment, callsinfo->call_num, &(pinfo->src), &(pinfo->dst), 1);
@@ -3589,7 +3667,7 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
 
                 /* Phone is off hook */
                 frame_label = "OFF HOOK";
-                comment = g_strdup_printf("Off Hook (%d)", pi->sequence);
+                comment = ws_strdup_printf("Off Hook (%d)", pi->sequence);
 
                 /* add to the graph */
                 add_to_graph(tapinfo, pinfo, edt, frame_label, comment, callsinfo->call_num, &(pinfo->src), &(pinfo->dst), 1);
@@ -3599,7 +3677,7 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
 
                 /* Phone is on hook */
                 frame_label = "ON HOOK";
-                comment = g_strdup_printf("On Hook (%d)", pi->sequence);
+                comment = ws_strdup_printf("On Hook (%d)", pi->sequence);
 
                 /* add to the graph */
                 add_to_graph(tapinfo, pinfo, edt, frame_label, comment, callsinfo->call_num, &(pinfo->src), &(pinfo->dst), 1);
@@ -3631,7 +3709,7 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
                Call control protocol, we can only guess at the destination by messing with
                key buffers. */
             if(tmp_unistim_info->key_buffer != NULL) {
-                callsinfo->to_identity = g_strdup_printf("?? %s",tmp_unistim_info->key_buffer);
+                callsinfo->to_identity = ws_strdup_printf("?? %s",tmp_unistim_info->key_buffer);
             }
 
             /* change sequence number for ACK detection */
@@ -3643,7 +3721,7 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
 
             /* Add graph data */
             frame_label = "STREAM OPENED";
-            comment = g_strdup_printf("Stream Opened (%d)",pi->sequence);
+            comment = ws_strdup_printf("Stream Opened (%d)",pi->sequence);
 
             /* add to the graph */
             add_to_graph(tapinfo, pinfo, edt, frame_label, comment, callsinfo->call_num, &(pinfo->src), &(pinfo->dst), 1);
@@ -3651,11 +3729,11 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
         } else if(pi->stream_connect == 1 && callsinfo == NULL) {
 
             /* Research indicates some nortel products initiate stream first
-             * without keypresses. therefore creating this solely on a keypress is
+             * without keypresses, therefore creating this solely on a keypress is
              * ineffective.
              * Sometimes calls start immediately with open stream.
              */
-            callsinfo = (voip_calls_info_t *)g_malloc0(sizeof(voip_calls_info_t));
+            callsinfo = g_new0(voip_calls_info_t, 1);
             callsinfo->call_active_state = VOIP_ACTIVE;
             callsinfo->call_state = VOIP_CALL_SETUP;
             callsinfo->from_identity=g_strdup("UNKNOWN");
@@ -3668,14 +3746,14 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
             callsinfo->start_rel_ts=pinfo->rel_ts;
 
             callsinfo->protocol=VOIP_UNISTIM;
-            callsinfo->prot_info=g_malloc(sizeof(unistim_info_t));
+            callsinfo->prot_info=g_new(unistim_info_t, 1);
 
             tmp_unistim_info = (unistim_info_t *)callsinfo->prot_info;
 
             /* Clear tap struct */
             tmp_unistim_info->rudp_type = 0;
             tmp_unistim_info->payload_type = 0;
-            tmp_unistim_info->sequence = pi->sequence;
+            tmp_unistim_info->sequence = 0;
             tmp_unistim_info->termid = 0;
             tmp_unistim_info->key_val = -1;
             tmp_unistim_info->key_state = -1;
@@ -3710,7 +3788,7 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
                Call control protocol, we can only guess at the destination by messing with
                key buffers. */
             if(tmp_unistim_info->key_buffer != NULL) {
-                callsinfo->to_identity = g_strdup_printf("?? %s",tmp_unistim_info->key_buffer);
+                callsinfo->to_identity = ws_strdup_printf("?? %s",tmp_unistim_info->key_buffer);
             }
 
             /* change sequence number for ACK detection */
@@ -3722,7 +3800,7 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
 
             /* Add graph data */
             frame_label = "STREAM OPENED";
-            comment = g_strdup_printf("Stream Opened (%d)",pi->sequence);
+            comment = ws_strdup_printf("Stream Opened (%d)",pi->sequence);
 
             /* add to the graph */
             add_to_graph(tapinfo, pinfo, edt, frame_label, comment, callsinfo->call_num, &(pinfo->src), &(pinfo->dst), 1);
@@ -3746,7 +3824,7 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
             }
 
             frame_label = "STREAM CLOSED";
-            comment = g_strdup_printf("Stream Closed (%d)",pi->sequence);
+            comment = ws_strdup_printf("Stream Closed (%d)",pi->sequence);
 
             /* add to the graph */
             add_to_graph(tapinfo, pinfo, edt, frame_label, comment, callsinfo->call_num, &(pinfo->src), &(pinfo->dst), 1);
@@ -3760,7 +3838,7 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
         if(tmp_unistim_info->sequence == pi->sequence) {
 
             frame_label = "ACK";
-            comment = g_strdup_printf("ACK for sequence %d",pi->sequence);
+            comment = ws_strdup_printf("ACK for sequence %d",pi->sequence);
 
             /* add to the graph */
             add_to_graph(tapinfo, pinfo, edt, frame_label, comment, callsinfo->call_num, &(pinfo->src), &(pinfo->dst), 1);
@@ -3771,7 +3849,7 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
 
         /* NAK */
         frame_label = "NAK";
-        comment = g_strdup_printf("NAK for sequence %d",pi->sequence);
+        comment = ws_strdup_printf("NAK for sequence %d",pi->sequence);
 
         /* add to the graph */
         add_to_graph(tapinfo, pinfo, edt, frame_label, comment, callsinfo->call_num, &(pinfo->src), &(pinfo->dst), 1);
@@ -3780,6 +3858,7 @@ unistim_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *e
 
     /* free data */
     g_free(comment);
+    g_string_free(g_tmp, TRUE);
 
     tapinfo->redraw |= REDRAW_UNISTIM;
 
@@ -3853,7 +3932,7 @@ static const voip_call_state skinny_tap_voip_state[] = {
 };
 
 static tap_packet_status
-skinny_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *skinny_info)
+skinny_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *skinny_info, tap_flags_t flags _U_)
 {
     voip_calls_tapinfo_t *tapinfo = tap_id_to_base(tap_offset_ptr, tap_id_offset_skinny_);
     GList* list;
@@ -3861,7 +3940,7 @@ skinny_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *ed
     address* phone;
     const skinny_info_t *si = (const skinny_info_t *)skinny_info;
     skinny_calls_info_t *tmp_skinnyinfo;
-    gchar *comment;
+    char *comment;
 
     if (si == NULL || (si->callId == 0 && si->passThroughPartyId == 0))
         return TAP_PACKET_DONT_REDRAW;
@@ -3887,13 +3966,13 @@ skinny_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *ed
         phone = &(pinfo->src);
 
     if (callsinfo==NULL) {
-        callsinfo = (voip_calls_info_t *)g_malloc0(sizeof(voip_calls_info_t));
+        callsinfo = g_new0(voip_calls_info_t, 1);
         callsinfo->call_state = VOIP_NO_STATE;
         callsinfo->call_active_state = VOIP_ACTIVE;
-        /* callsinfo->from_identity = g_strdup_printf("%s : %.8x", "Skinny", 1); */
+        /* callsinfo->from_identity = ws_strdup_printf("%s : %.8x", "Skinny", 1); */
         callsinfo->from_identity = g_strdup("");
         callsinfo->to_identity = g_strdup("");
-        callsinfo->prot_info = g_malloc(sizeof(skinny_calls_info_t));
+        callsinfo->prot_info = g_new(skinny_calls_info_t, 1);
         callsinfo->free_prot_info = g_free;
         tmp_skinnyinfo = (skinny_calls_info_t *)callsinfo->prot_info;
         tmp_skinnyinfo->callId = si->callId ? si->callId : si->passThroughPartyId;
@@ -3918,7 +3997,7 @@ skinny_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *ed
             g_free(callsinfo->to_identity);
             callsinfo->to_identity =  g_strdup(si->calledParty);
         }
-        if ((si->callState > 0) && (si->callState < (sizeof(skinny_tap_voip_state)/sizeof(skinny_tap_voip_state[0]))))
+        if ((si->callState > 0) && (si->callState < array_length(skinny_tap_voip_state)))
             callsinfo->call_state = skinny_tap_voip_state[si->callState];
 
         callsinfo->stop_fd = pinfo->fd;
@@ -3928,12 +4007,12 @@ skinny_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *ed
 
     if (si->callId) {
         if (si->passThroughPartyId)
-            comment = g_strdup_printf("CallId = %u, PTId = %u", si->callId, si->passThroughPartyId);
+            comment = ws_strdup_printf("CallId = %u, PTId = %u", si->callId, si->passThroughPartyId);
         else
-            comment = g_strdup_printf("CallId = %u, LineId = %u", si->callId, si->lineId);
+            comment = ws_strdup_printf("CallId = %u, LineId = %u", si->callId, si->lineId);
     } else {
         if (si->passThroughPartyId)
-            comment = g_strdup_printf("PTId = %u", si->passThroughPartyId);
+            comment = ws_strdup_printf("PTId = %u", si->passThroughPartyId);
         else
             comment = NULL;
     }
@@ -3941,6 +4020,7 @@ skinny_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *ed
     add_to_graph(tapinfo, pinfo, edt, si->messageName, comment,
             callsinfo->call_num, &(pinfo->src), &(pinfo->dst), 1);
     g_free(comment);
+    append_to_frame_graph(tapinfo, pinfo->num, si->additionalInfo, NULL);
 
     tapinfo->redraw |= REDRAW_SKINNY;
 
@@ -4000,7 +4080,7 @@ remove_tap_listener_skinny_calls(voip_calls_tapinfo_t *tap_id_base)
 /* ***************************TAP for IAX2 **********************************/
 /****************************************************************************/
 
-static void free_iax2_info(gpointer p) {
+static void free_iax2_info(void *p) {
     iax2_info_t *ii = (iax2_info_t *)p;
 
     g_free(ii);
@@ -4010,7 +4090,7 @@ static void free_iax2_info(gpointer p) {
 /****************************************************************************/
 /* whenever a IAX2 packet is seen by the tap listener */
 static tap_packet_status
-iax2_calls_packet( void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *iax2_info)
+iax2_calls_packet( void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *iax2_info, tap_flags_t flags _U_)
 {
     voip_calls_tapinfo_t *tapinfo   = tap_id_to_base(tap_offset_ptr, tap_id_offset_iax2_);
     GList*                list;
@@ -4043,10 +4123,10 @@ iax2_calls_packet( void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt
         /* We only care about real calls, i.e., no registration stuff */
         if (ii->ftype != AST_FRAME_IAX ||  ii->csub != IAX_COMMAND_NEW)
             return TAP_PACKET_DONT_REDRAW;
-        callsinfo = (voip_calls_info_t *)g_malloc0(sizeof(voip_calls_info_t));
+        callsinfo = g_new0(voip_calls_info_t, 1);
         callsinfo->call_state = VOIP_NO_STATE;
         callsinfo->call_active_state = VOIP_ACTIVE;
-        callsinfo->prot_info=g_malloc(sizeof(iax2_info_t));
+        callsinfo->prot_info=g_new(iax2_info_t, 1);
         callsinfo->free_prot_info = free_iax2_info;
         tmp_iax2info = (iax2_info_t *)callsinfo->prot_info;
 
@@ -4144,7 +4224,7 @@ remove_tap_listener_iax2_calls(voip_calls_tapinfo_t *tap_id_base)
 
 /* voip_calls_packet and voip_calls_init_tap appear to be dead code. We don't have a "voip" tap. */
 static tap_packet_status
-voip_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *VoIPinfo)
+voip_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *VoIPinfo, tap_flags_t flags _U_)
 {
     voip_calls_tapinfo_t *tapinfo = tap_id_to_base(tap_offset_ptr, tap_id_offset_voip_);
     voip_calls_info_t    *callsinfo = NULL;
@@ -4167,7 +4247,7 @@ voip_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt,
     }
 
     if (callsinfo == NULL) {
-        callsinfo = (voip_calls_info_t *)g_malloc0(sizeof(voip_calls_info_t));
+        callsinfo = g_new0(voip_calls_info_t, 1);
         callsinfo->call_active_state = pi->call_active_state;
         callsinfo->call_state = pi->call_state;
         callsinfo->call_id=g_strdup((pi->call_id)?pi->call_id:"");
@@ -4260,9 +4340,10 @@ remove_tap_listener_voip_calls(voip_calls_tapinfo_t *tap_id_base)
 /* whenever a prot_ packet is seen by the tap listener */
 #if 0
 static tap_packet_status
-prot_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt _U_, const void *prot_info _U_)
+prot_calls_packet(void *tap_offset_ptr, packet_info *pinfo, epan_dissect_t *edt _U_, const void *prot_info _U_, tap_flags_t flags _U_)
 {
     voip_calls_tapinfo_t *tapinfo = tap_id_to_base(tap_offset_ptr, tap_id_offset_prot_);
+
     if (callsinfo!=NULL) {
         callsinfo->stop_abs = pinfo->abs_ts;
         callsinfo->stop_rel = pinfo->rel_ts;
@@ -4317,16 +4398,3 @@ remove_tap_listener_prot__calls(voip_calls_tapinfo_t *tap_id_base)
     remove_tap_listener(tap_base_to_id(tap_id_base, tap_id_offset_prot_));
 }
 #endif
-
-/*
- * Editor modelines  -  https://www.wireshark.org/tools/modelines.html
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

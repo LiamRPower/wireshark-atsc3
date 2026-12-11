@@ -19,13 +19,7 @@
 #include <QEvent>
 #include <QLineEdit>
 #include <QTreeView>
-
-typedef struct _dissector_info_t {
-    QString             proto_name;
-    dissector_handle_t  dissector_handle;
-} dissector_info_t;
-
-Q_DECLARE_METATYPE(dissector_info_t *)
+#include <ui/qt/widgets/include_parent_check_box.h>
 
 DecodeAsDelegate::DecodeAsDelegate(QObject *parent, capture_file *cf)
  : QStyledItemDelegate(parent),
@@ -46,11 +40,11 @@ void DecodeAsDelegate::cachePacketProtocols()
     if (cap_file_ && cap_file_->edt) {
 
         wmem_list_frame_t * protos = wmem_list_head(cap_file_->edt->pi.layers);
-        guint8 curr_layer_num = 1;
+        uint8_t curr_layer_num = 1;
 
         while (protos != NULL) {
             int proto_id = GPOINTER_TO_INT(wmem_list_frame_data(protos));
-            const gchar * proto_name = proto_get_protocol_filter_name(proto_id);
+            const char * proto_name = proto_get_protocol_filter_name(proto_id);
             for (GList *cur = decode_as_list; cur; cur = cur->next) {
                 decode_as_t *entry = (decode_as_t *) cur->data;
                 if (g_strcmp0(proto_name, entry->name) == 0) {
@@ -95,11 +89,11 @@ void DecodeAsDelegate::collectDAProtocols(QSet<QString>& all_protocols, QList<QS
 //correspond to using a combo box
 bool DecodeAsDelegate::isSelectorCombo(DecodeAsItem* item) const
 {
-    const gchar *proto_name = NULL;
+    const char *proto_name = NULL;
 
     foreach(packet_proto_data_t proto, packet_proto_list_)
     {
-        if (g_strcmp0(proto.table_ui_name, item->tableUIName_) == 0) {
+        if (g_strcmp0(proto.table_ui_name, item->tableUIName()) == 0) {
             proto_name = proto.proto_name;
             break;
         }
@@ -108,9 +102,8 @@ bool DecodeAsDelegate::isSelectorCombo(DecodeAsItem* item) const
     for (GList *cur = decode_as_list; cur; cur = cur->next) {
         decode_as_t *entry = (decode_as_t *) cur->data;
         if ((g_strcmp0(proto_name, entry->name) == 0) &&
-            (g_strcmp0(item->tableName_, entry->table_name) == 0) &&
-            (cap_file_ && cap_file_->edt) &&
-            (entry->num_items > 1)) {
+            (g_strcmp0(item->tableName(), entry->table_name) == 0) &&
+            (cap_file_ && cap_file_->edt)) {
                 return true;
         }
     }
@@ -118,18 +111,39 @@ bool DecodeAsDelegate::isSelectorCombo(DecodeAsItem* item) const
     return false;
 }
 
-void DecodeAsDelegate::decodeAddProtocol(const gchar *, const gchar *proto_name, gpointer value, gpointer user_data)
+typedef struct _decode_add_protocol_data_t
 {
-    QMap<QString, dissector_info_t*>* proto_list = (QMap<QString, dissector_info_t*>*)user_data;
+    QList<dissector_info_t*> protocols;
+    DecodeAsItem* item;
+} decode_add_protocol_data_t;
 
-    if (!proto_list)
+void DecodeAsDelegate::decodeAddProtocol(const char *, const char *proto_name, void *value, void *user_data)
+{
+    decode_add_protocol_data_t* proto_data = (decode_add_protocol_data_t*)user_data;
+
+    if (!proto_data)
         return;
 
     dissector_info_t  *dissector_info = new dissector_info_t();
     dissector_info->proto_name = proto_name;
-    dissector_info->dissector_handle = (dissector_handle_t) value;
 
-    proto_list->insert(proto_name, dissector_info);
+    if (strcmp(proto_data->item->tableName(), DCERPC_TABLE_NAME) == 0) {
+        memcpy(&dissector_info->dcerpc_uuid, value, sizeof(dissector_info->dcerpc_uuid));
+        dissector_table_t sub_dissectors = find_dissector_table(DCERPC_TABLE_NAME);
+        dissector_info->dissector_handle = dissector_get_guid_handle(sub_dissectors, &dissector_info->dcerpc_uuid);
+    } else {
+        dissector_info->dissector_handle = (dissector_handle_t)value;
+    }
+
+    proto_data->protocols.append(dissector_info);
+}
+
+QSize DecodeAsDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const
+{
+    QStyleOptionViewItem opt = option;
+    initStyleOption(&opt, index);
+    return IncludeParentCheckBox::inheritedSizeHint(opt, QStyledItemDelegate::sizeHint(option, index),
+                                                    false);
 }
 
 QWidget* DecodeAsDelegate::createEditor(QWidget *parentWidget, const QStyleOptionViewItem &option,
@@ -156,7 +170,7 @@ QWidget* DecodeAsDelegate::createEditor(QWidget *parentWidget, const QStyleOptio
             cb_editor->addItem(table_ui_name, table_ui_name);
         }
         if (packet_list.count() > 0) {
-            cb_editor->insertSeparator(packet_list.count());
+            cb_editor->insertSeparator(static_cast<int>(packet_list.count()));
         }
 
         //put the rest of the protocols in the combo box
@@ -179,42 +193,42 @@ QWidget* DecodeAsDelegate::createEditor(QWidget *parentWidget, const QStyleOptio
     case DecodeAsModel::colSelector:
         {
         QComboBox *cb_editor = NULL;
-        const gchar *proto_name = NULL;
+        const char *proto_name = NULL;
         bool edt_present = cap_file_ && cap_file_->edt;
-        gint8 curr_layer_num_saved = edt_present ? cap_file_->edt->pi.curr_layer_num : 0;
+        int8_t curr_layer_num_saved = edt_present ? cap_file_->edt->pi.curr_layer_num : 0;
+        QList<uint8_t> proto_layers;
 
         foreach(packet_proto_data_t proto, packet_proto_list_)
         {
-            if (g_strcmp0(proto.table_ui_name, item->tableUIName_) == 0) {
+            if (g_strcmp0(proto.table_ui_name, item->tableUIName()) == 0) {
                 if (edt_present) {
-                    cap_file_->edt->pi.curr_layer_num = proto.curr_layer_num;
+                    proto_layers << proto.curr_layer_num;
                 }
                 proto_name = proto.proto_name;
-                //XXX - break?  Or do we always want the last layer of tunnelled protocols?
             }
         }
 
         for (GList *cur = decode_as_list; cur; cur = cur->next) {
             decode_as_t *entry = (decode_as_t *) cur->data;
             if ((g_strcmp0(proto_name, entry->name) == 0) &&
-                (g_strcmp0(item->tableName_, entry->table_name) == 0)) {
+                (g_strcmp0(item->tableName(), entry->table_name) == 0)) {
                 if (edt_present) {
-                    if (entry->num_items > 1)
-                    {
-                        //only create a combobox if there is a choice of values, otherwise it looks funny
-                        cb_editor = new QComboBox(parentWidget);
+                    //create a combobox to add the entries from the packet
+                    cb_editor = new QComboBox(parentWidget);
 
-                        //Don't limit user to just what's in combo box
-                        cb_editor->setEditable(true);
+                    //Don't limit user to just what's in combo box
+                    cb_editor->setEditable(true);
 
-                        cb_editor->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+                    cb_editor->setSizeAdjustPolicy(QComboBox::AdjustToContents);
 
-                        //add the current value of the column
-                        const QString& current_value = index.model()->data(index, Qt::EditRole).toString();
-                        if (!current_value.isEmpty())
-                            cb_editor->addItem(current_value);
+                    //add the current value of the column
+                    const QString& current_value = index.model()->data(index, Qt::EditRole).toString();
+                    if (!current_value.isEmpty())
+                        cb_editor->addItem(current_value);
 
-                        //get the value(s) from the packet
+                    //get the value(s) from the packet
+                    foreach(uint8_t current_layer, proto_layers) {
+                        cap_file_->edt->pi.curr_layer_num = current_layer;
                         for (uint ni = 0; ni < entry->num_items; ni++) {
                             if (entry->values[ni].num_values == 1) { // Skip over multi-value ("both") entries
                                 QString entryStr = DecodeAsModel::entryString(entry->table_name,
@@ -224,22 +238,18 @@ QWidget* DecodeAsDelegate::createEditor(QWidget *parentWidget, const QStyleOptio
                                     cb_editor->addItem(entryStr);
                             }
                         }
-                        cb_editor->setCurrentIndex(entry->default_index_value);
-
-                        //Make sure the combo box is at least as wide as the column
-                        QTreeView* parentTree = (QTreeView*)parent();
-                        int protoColWidth = parentTree->columnWidth(index.column());
-                        if (protoColWidth > cb_editor->size().width())
-                            cb_editor->setFixedWidth(protoColWidth);
-
                     }
+                    cap_file_->edt->pi.curr_layer_num = curr_layer_num_saved;
+                    cb_editor->setCurrentIndex(entry->default_index_value);
+
+                    //Make sure the combo box is at least as wide as the column
+                    QTreeView* parentTree = (QTreeView*)parent();
+                    int protoColWidth = parentTree->columnWidth(index.column());
+                    if (protoColWidth > cb_editor->size().width())
+                        cb_editor->setFixedWidth(protoColWidth);
                 }
                 break;
             }
-        }
-
-        if (edt_present) {
-            cap_file_->edt->pi.curr_layer_num = curr_layer_num_saved;
         }
 
         //if there isn't a need for a combobox, just let user have a text box for direct edit
@@ -254,26 +264,35 @@ QWidget* DecodeAsDelegate::createEditor(QWidget *parentWidget, const QStyleOptio
     case DecodeAsModel::colProtocol:
         {
         QComboBox *cb_editor = new QComboBox(parentWidget);
-        QMap<QString, dissector_info_t*> protocols;
+        decode_add_protocol_data_t protocol_data;
+        protocol_data.item = item;
 
         cb_editor->setSizeAdjustPolicy(QComboBox::AdjustToContents);
 
         for (GList *cur = decode_as_list; cur; cur = cur->next) {
             decode_as_t *entry = (decode_as_t *) cur->data;
-            if (g_strcmp0(item->tableName_, entry->table_name) == 0) {
-                entry->populate_list(entry->table_name, decodeAddProtocol, &protocols);
+            if (g_strcmp0(item->tableName(), entry->table_name) == 0) {
+                entry->populate_list(entry->table_name, decodeAddProtocol, &protocol_data);
                 break;
             }
         }
 
+        // Sort by description in a human-readable way (case-insensitive, etc)
+        std::sort(protocol_data.protocols.begin(), protocol_data.protocols.end(), [](dissector_info_t* d1, dissector_info_t* d2) {
+            return d1->proto_name.localeAwareCompare(d2->proto_name) < 0;
+        });
+
         cb_editor->addItem(DECODE_AS_NONE);
         cb_editor->insertSeparator(cb_editor->count());
 
-        //QMap already sorts the keys (protocols) alphabetically
-        QMap<QString, dissector_info_t*>::iterator protocol;
-        for (protocol = protocols.begin(); protocol != protocols.end(); ++protocol)
+        for (dissector_info_t* protocol : protocol_data.protocols)
         {
-            cb_editor->addItem(protocol.key(), VariantPointer<dissector_info_t>::asQVariant(protocol.value()));
+            // Make it easy to reset to the default dissector
+            if (protocol->proto_name == item->defaultDissector()) {
+                cb_editor->insertItem(0, protocol->proto_name, VariantPointer<dissector_info_t>::asQVariant(protocol));
+            } else {
+                cb_editor->addItem(protocol->proto_name, VariantPointer<dissector_info_t>::asQVariant(protocol));
+            }
         }
 
         //Make sure the combo box is at least as wide as the column
@@ -291,6 +310,17 @@ QWidget* DecodeAsDelegate::createEditor(QWidget *parentWidget, const QStyleOptio
         editor->setAutoFillBackground(true);
     }
     return editor;
+}
+
+void DecodeAsDelegate::destroyEditor(QWidget *editor, const QModelIndex &index) const
+{
+    if (index.column() == DecodeAsModel::colProtocol) {
+        QComboBox *cb_editor = (QComboBox*)editor;
+        for (int i=0; i < cb_editor->count(); ++i) {
+            delete VariantPointer<dissector_info_t>::asPtr(cb_editor->itemData(i));
+        }
+    }
+    QStyledItemDelegate::destroyEditor(editor, index);
 }
 
 void DecodeAsDelegate::setEditorData(QWidget *editor, const QModelIndex &index) const
@@ -349,17 +379,12 @@ void DecodeAsDelegate::setModelData(QWidget *editor, QAbstractItemModel *model,
     case DecodeAsModel::colProtocol:
         {
         QComboBox *combobox = static_cast<QComboBox *>(editor);
-        const QString &data = combobox->currentText();
-        model->setData(index, data, Qt::EditRole);
 
         //set the dissector handle
         QVariant var = combobox->itemData(combobox->currentIndex());
         dissector_info_t* dissector_info = VariantPointer<dissector_info_t>::asPtr(var);
-        if (dissector_info != NULL) {
-            ((DecodeAsModel*)model)->setDissectorHandle(index, dissector_info->dissector_handle);
-        } else {
-            ((DecodeAsModel*)model)->setDissectorHandle(index, NULL);
-        }
+
+        model->setData(index, VariantPointer<dissector_info_t>::asQVariant(dissector_info), Qt::EditRole);
         break;
         }
     default:
@@ -376,15 +401,3 @@ void UatDelegate::updateEditorGeometry(QWidget *editor,
     QStyledItemDelegate::updateEditorGeometry(editor, option, index);
 }
 #endif
-
-/* * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

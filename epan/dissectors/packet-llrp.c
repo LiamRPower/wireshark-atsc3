@@ -17,284 +17,290 @@
 
 #include <epan/packet.h>
 #include <epan/expert.h>
+#include <epan/tfs.h>
+#include <wsutil/array.h>
+
 #include "packet-tcp.h"
 
 void proto_register_llrp(void);
 void proto_reg_handoff_llrp(void);
 
+static dissector_handle_t llrp_handle;
+
 #define LLRP_PORT 5084
 
 /* Initialize the protocol and registered fields */
-static int proto_llrp                             = -1;
-static int hf_llrp_version                        = -1;
-static int hf_llrp_type                           = -1;
-static int hf_llrp_length                         = -1;
-static int hf_llrp_id                             = -1;
-static int hf_llrp_cur_ver                        = -1;
-static int hf_llrp_sup_ver                        = -1;
-static int hf_llrp_req_cap                        = -1;
-static int hf_llrp_req_conf                       = -1;
-static int hf_llrp_rospec                         = -1;
-static int hf_llrp_antenna_id                     = -1;
-static int hf_llrp_gpi_port                       = -1;
-static int hf_llrp_gpo_port                       = -1;
-static int hf_llrp_rest_fact                      = -1;
-static int hf_llrp_accessspec                     = -1;
-static int hf_llrp_vendor                         = -1;
-static int hf_llrp_impinj_msg_type                = -1;
-static int hf_llrp_tlv_type                       = -1;
-static int hf_llrp_tv_type                        = -1;
-static int hf_llrp_tlv_len                        = -1;
-static int hf_llrp_param                          = -1;
-static int hf_llrp_num_gpi                        = -1;
-static int hf_llrp_num_gpo                        = -1;
-static int hf_llrp_microseconds                   = -1;
-static int hf_llrp_max_supported_antenna          = -1;
-static int hf_llrp_can_set_antenna_prop           = -1;
-static int hf_llrp_has_utc_clock                  = -1;
-static int hf_llrp_device_manufacturer            = -1;
-static int hf_llrp_model                          = -1;
-static int hf_llrp_firmware_version               = -1;
-static int hf_llrp_max_receive_sense              = -1;
-static int hf_llrp_index                          = -1;
-static int hf_llrp_receive_sense                  = -1;
-static int hf_llrp_receive_sense_index_min        = -1;
-static int hf_llrp_receive_sense_index_max        = -1;
-static int hf_llrp_num_protocols                  = -1;
-static int hf_llrp_protocol_id                    = -1;
-static int hf_llrp_can_do_survey                  = -1;
-static int hf_llrp_can_report_buffer_warning      = -1;
-static int hf_llrp_support_client_opspec          = -1;
-static int hf_llrp_can_stateaware                 = -1;
-static int hf_llrp_support_holding                = -1;
-static int hf_llrp_max_priority_supported         = -1;
-static int hf_llrp_client_opspec_timeout          = -1;
-static int hf_llrp_max_num_rospec                 = -1;
-static int hf_llrp_max_num_spec_per_rospec        = -1;
-static int hf_llrp_max_num_inventory_per_aispec   = -1;
-static int hf_llrp_max_num_accessspec             = -1;
-static int hf_llrp_max_num_opspec_per_accressspec = -1;
-static int hf_llrp_country_code                   = -1;
-static int hf_llrp_comm_standard                  = -1;
-static int hf_llrp_transmit_power                 = -1;
-static int hf_llrp_hopping                        = -1;
-static int hf_llrp_hop_table_id                   = -1;
-static int hf_llrp_rfu                            = -1;
-static int hf_llrp_num_hops                       = -1;
-static int hf_llrp_frequency                      = -1;
-static int hf_llrp_num_freqs                      = -1;
-static int hf_llrp_min_freq                       = -1;
-static int hf_llrp_max_freq                       = -1;
-static int hf_llrp_rospec_id                      = -1;
-static int hf_llrp_priority                       = -1;
-static int hf_llrp_cur_state                      = -1;
-static int hf_llrp_rospec_start_trig_type         = -1;
-static int hf_llrp_offset                         = -1;
-static int hf_llrp_period                         = -1;
-static int hf_llrp_gpi_event                      = -1;
-static int hf_llrp_timeout                        = -1;
-static int hf_llrp_rospec_stop_trig_type          = -1;
-static int hf_llrp_duration_trig                  = -1;
-static int hf_llrp_antenna_count                  = -1;
-static int hf_llrp_antenna                        = -1;
-static int hf_llrp_aispec_stop_trig_type          = -1;
-static int hf_llrp_trig_type                      = -1;
-static int hf_llrp_number_of_tags                 = -1;
-static int hf_llrp_number_of_attempts             = -1;
-static int hf_llrp_t                              = -1;
-static int hf_llrp_inventory_spec_id              = -1;
-static int hf_llrp_start_freq                     = -1;
-static int hf_llrp_stop_freq                      = -1;
-static int hf_llrp_stop_trig_type                 = -1;
-static int hf_llrp_n_4                            = -1;
-static int hf_llrp_duration                       = -1;
-static int hf_llrp_accessspec_id                  = -1;
-static int hf_llrp_access_cur_state               = -1;
-static int hf_llrp_access_stop_trig_type          = -1;
-static int hf_llrp_operation_count                = -1;
-static int hf_llrp_opspec_id                      = -1;
-static int hf_llrp_conf_value                     = -1;
-static int hf_llrp_id_type                        = -1;
-static int hf_llrp_reader_id                      = -1;
-static int hf_llrp_gpo_data                       = -1;
-static int hf_llrp_keepalive_trig_type            = -1;
-static int hf_llrp_time_iterval                   = -1;
-static int hf_llrp_antenna_connected              = -1;
-static int hf_llrp_antenna_gain                   = -1;
-static int hf_llrp_receiver_sense                 = -1;
-static int hf_llrp_channel_idx                    = -1;
-static int hf_llrp_gpi_config                     = -1;
-static int hf_llrp_gpi_state                      = -1;
-static int hf_llrp_hold_events_and_reports        = -1;
-static int hf_llrp_ro_report_trig                 = -1;
-static int hf_llrp_n_2                            = -1;
-static int hf_llrp_enable_rospec_id               = -1;
-static int hf_llrp_enable_spec_idx                = -1;
-static int hf_llrp_enable_inv_spec_id             = -1;
-static int hf_llrp_enable_antenna_id              = -1;
-static int hf_llrp_enable_channel_idx             = -1;
-static int hf_llrp_enable_peak_rssi               = -1;
-static int hf_llrp_enable_first_seen              = -1;
-static int hf_llrp_enable_last_seen               = -1;
-static int hf_llrp_enable_seen_count              = -1;
-static int hf_llrp_enable_accessspec_id           = -1;
-static int hf_llrp_access_report_trig             = -1;
-static int hf_llrp_length_bits                    = -1;
-static int hf_llrp_epc                            = -1;
-static int hf_llrp_spec_idx                       = -1;
-static int hf_llrp_peak_rssi                      = -1;
-static int hf_llrp_tag_count                      = -1;
-static int hf_llrp_bandwidth                      = -1;
-static int hf_llrp_average_rssi                   = -1;
-static int hf_llrp_notif_state                    = -1;
-static int hf_llrp_event_type                     = -1;
-static int hf_llrp_next_chan_idx                  = -1;
-static int hf_llrp_roevent_type                   = -1;
-static int hf_llrp_prem_rospec_id                 = -1;
-static int hf_llrp_buffer_full_percentage         = -1;
-static int hf_llrp_message                        = -1;
-static int hf_llrp_rfevent_type                   = -1;
-static int hf_llrp_aievent_type                   = -1;
-static int hf_llrp_antenna_event_type             = -1;
-static int hf_llrp_conn_status                    = -1;
-static int hf_llrp_loop_count                     = -1;
-static int hf_llrp_status_code                    = -1;
-static int hf_llrp_error_desc                     = -1;
-static int hf_llrp_field_num                      = -1;
-static int hf_llrp_error_code                     = -1;
-static int hf_llrp_parameter_type                 = -1;
-static int hf_llrp_can_support_block_erase        = -1;
-static int hf_llrp_can_support_block_write        = -1;
-static int hf_llrp_can_support_block_permalock    = -1;
-static int hf_llrp_can_support_tag_recomm         = -1;
-static int hf_llrp_can_support_UMI_method2        = -1;
-static int hf_llrp_can_support_XPC                = -1;
-static int hf_llrp_max_num_filter_per_query       = -1;
-static int hf_llrp_mode_ident                     = -1;
-static int hf_llrp_DR                             = -1;
-static int hf_llrp_hag_conformance                = -1;
-static int hf_llrp_mod                            = -1;
-static int hf_llrp_flm                            = -1;
-static int hf_llrp_m                              = -1;
-static int hf_llrp_bdr                            = -1;
-static int hf_llrp_pie                            = -1;
-static int hf_llrp_min_tari                       = -1;
-static int hf_llrp_max_tari                       = -1;
-static int hf_llrp_step_tari                      = -1;
-static int hf_llrp_inventory_state_aware          = -1;
-static int hf_llrp_trunc                          = -1;
-static int hf_llrp_mb                             = -1;
-static int hf_llrp_pointer                        = -1;
-static int hf_llrp_tag_mask                       = -1;
-static int hf_llrp_aware_filter_target            = -1;
-static int hf_llrp_aware_filter_action            = -1;
-static int hf_llrp_unaware_filter_action          = -1;
-static int hf_llrp_mode_idx                       = -1;
-static int hf_llrp_tari                           = -1;
-static int hf_llrp_session                        = -1;
-static int hf_llrp_tag_population                 = -1;
-static int hf_llrp_tag_transit_time               = -1;
-static int hf_llrp_sing_i                         = -1;
-static int hf_llrp_sing_s                         = -1;
-static int hf_llrp_sing_a                         = -1;
-static int hf_llrp_match                          = -1;
-static int hf_llrp_tag_data                       = -1;
-static int hf_llrp_access_pass                    = -1;
-static int hf_llrp_word_pointer                   = -1;
-static int hf_llrp_word_count                     = -1;
-static int hf_llrp_write_data                     = -1;
-static int hf_llrp_kill_pass                      = -1;
-static int hf_llrp_kill_3                         = -1;
-static int hf_llrp_kill_2                         = -1;
-static int hf_llrp_kill_l                         = -1;
-static int hf_llrp_privilege                      = -1;
-static int hf_llrp_data_field                     = -1;
-static int hf_llrp_block_pointer                  = -1;
-static int hf_llrp_block_mask                     = -1;
-static int hf_llrp_length_words                   = -1;
-static int hf_llrp_block_range                    = -1;
-static int hf_llrp_enable_crc                     = -1;
-static int hf_llrp_enable_pc                      = -1;
-static int hf_llrp_enable_xpc                     = -1;
-static int hf_llrp_pc_bits                        = -1;
-static int hf_llrp_xpc_w1                         = -1;
-static int hf_llrp_xpc_w2                         = -1;
-static int hf_llrp_crc                            = -1;
-static int hf_llrp_num_coll                       = -1;
-static int hf_llrp_num_empty                      = -1;
-static int hf_llrp_access_result                  = -1;
-static int hf_llrp_read_data                      = -1;
-static int hf_llrp_num_words_written              = -1;
-static int hf_llrp_permlock_status                = -1;
-static int hf_llrp_vendor_id                      = -1;
-static int hf_llrp_vendor_unknown                 = -1;
-static int hf_llrp_impinj_param_type              = -1;
-static int hf_llrp_save_config                    = -1;
-static int hf_llrp_impinj_req_data                = -1;
-static int hf_llrp_impinj_reg_region              = -1;
-static int hf_llrp_impinj_search_mode             = -1;
-static int hf_llrp_impinj_en_tag_dir              = -1;
-static int hf_llrp_impinj_antenna_conf            = -1;
-static int hf_llrp_decision_time                  = -1;
-static int hf_llrp_impinj_tag_dir                 = -1;
-static int hf_llrp_confidence                     = -1;
-static int hf_llrp_impinj_fix_freq_mode           = -1;
-static int hf_llrp_num_channels                   = -1;
-static int hf_llrp_channel                        = -1;
-static int hf_llrp_impinj_reduce_power_mode       = -1;
-static int hf_llrp_impinj_low_duty_mode           = -1;
-static int hf_llrp_empty_field_timeout            = -1;
-static int hf_llrp_field_ping_interval            = -1;
-static int hf_llrp_model_name                     = -1;
-static int hf_llrp_serial_number                  = -1;
-static int hf_llrp_soft_ver                       = -1;
-static int hf_llrp_firm_ver                       = -1;
-static int hf_llrp_fpga_ver                       = -1;
-static int hf_llrp_pcba_ver                       = -1;
-static int hf_llrp_height_thresh                  = -1;
-static int hf_llrp_zero_motion_thresh             = -1;
-static int hf_llrp_board_manufacturer             = -1;
-static int hf_llrp_fw_ver_hex                     = -1;
-static int hf_llrp_hw_ver_hex                     = -1;
-static int hf_llrp_gpi_debounce                   = -1;
-static int hf_llrp_temperature                    = -1;
-static int hf_llrp_impinj_link_monitor_mode       = -1;
-static int hf_llrp_link_down_thresh               = -1;
-static int hf_llrp_impinj_report_buff_mode        = -1;
-static int hf_llrp_permalock_result               = -1;
-static int hf_llrp_block_permalock_result         = -1;
-static int hf_llrp_impinj_data_profile            = -1;
-static int hf_llrp_impinj_access_range            = -1;
-static int hf_llrp_impinj_persistence             = -1;
-static int hf_llrp_set_qt_config_result           = -1;
-static int hf_llrp_get_qt_config_result           = -1;
-static int hf_llrp_impinj_serialized_tid_mode     = -1;
-static int hf_llrp_impinj_rf_phase_mode           = -1;
-static int hf_llrp_impinj_peak_rssi_mode          = -1;
-static int hf_llrp_impinj_gps_coordinates_mode    = -1;
-static int hf_llrp_impinj_tid                     = -1;
-static int hf_llrp_phase_angle                    = -1;
-static int hf_llrp_rssi                           = -1;
-static int hf_llrp_latitude                       = -1;
-static int hf_llrp_longitude                      = -1;
-static int hf_llrp_gga_sentence                   = -1;
-static int hf_llrp_rmc_sentence                   = -1;
-static int hf_llrp_impinj_optim_read_mode         = -1;
-static int hf_llrp_impinj_rf_doppler_mode         = -1;
-static int hf_llrp_retry_count                    = -1;
-static int hf_llrp_impinj_access_spec_ordering    = -1;
-static int hf_llrp_impinj_gpo_mode                = -1;
-static int hf_llrp_gpo_pulse_dur                  = -1;
-static int hf_llrp_impinj_hub_id                  = -1;
-static int hf_llrp_impinj_hub_fault_type          = -1;
-static int hf_llrp_impinj_hub_connected_type      = -1;
+static int proto_llrp;
+static int hf_llrp_version;
+static int hf_llrp_type;
+static int hf_llrp_length;
+static int hf_llrp_id;
+static int hf_llrp_cur_ver;
+static int hf_llrp_sup_ver;
+static int hf_llrp_req_cap;
+static int hf_llrp_req_conf;
+static int hf_llrp_rospec;
+static int hf_llrp_antenna_id;
+static int hf_llrp_gpi_port;
+static int hf_llrp_gpo_port;
+static int hf_llrp_rest_fact;
+static int hf_llrp_accessspec;
+static int hf_llrp_vendor;
+static int hf_llrp_impinj_msg_type;
+static int hf_llrp_tlv_type;
+static int hf_llrp_tv_type;
+static int hf_llrp_tlv_len;
+static int hf_llrp_param;
+static int hf_llrp_num_gpi;
+static int hf_llrp_num_gpo;
+static int hf_llrp_microseconds;
+static int hf_llrp_max_supported_antenna;
+static int hf_llrp_can_set_antenna_prop;
+static int hf_llrp_has_utc_clock;
+static int hf_llrp_device_manufacturer;
+static int hf_llrp_model;
+static int hf_llrp_firmware_version;
+static int hf_llrp_max_receive_sense;
+static int hf_llrp_index;
+static int hf_llrp_receive_sense;
+static int hf_llrp_receive_sense_index_min;
+static int hf_llrp_receive_sense_index_max;
+static int hf_llrp_num_protocols;
+static int hf_llrp_protocol_id;
+static int hf_llrp_can_do_survey;
+static int hf_llrp_can_report_buffer_warning;
+static int hf_llrp_support_client_opspec;
+static int hf_llrp_can_stateaware;
+static int hf_llrp_support_holding;
+static int hf_llrp_max_priority_supported;
+static int hf_llrp_client_opspec_timeout;
+static int hf_llrp_max_num_rospec;
+static int hf_llrp_max_num_spec_per_rospec;
+static int hf_llrp_max_num_inventory_per_aispec;
+static int hf_llrp_max_num_accessspec;
+static int hf_llrp_max_num_opspec_per_accressspec;
+static int hf_llrp_country_code;
+static int hf_llrp_comm_standard;
+static int hf_llrp_transmit_power;
+static int hf_llrp_hopping;
+static int hf_llrp_hop_table_id;
+static int hf_llrp_rfu;
+static int hf_llrp_num_hops;
+static int hf_llrp_frequency;
+static int hf_llrp_num_freqs;
+static int hf_llrp_min_freq;
+static int hf_llrp_max_freq;
+static int hf_llrp_rospec_id;
+static int hf_llrp_priority;
+static int hf_llrp_cur_state;
+static int hf_llrp_rospec_start_trig_type;
+static int hf_llrp_offset;
+static int hf_llrp_period;
+static int hf_llrp_gpi_event;
+static int hf_llrp_timeout;
+static int hf_llrp_rospec_stop_trig_type;
+static int hf_llrp_duration_trig;
+static int hf_llrp_antenna_count;
+static int hf_llrp_antenna;
+static int hf_llrp_aispec_stop_trig_type;
+static int hf_llrp_trig_type;
+static int hf_llrp_number_of_tags;
+static int hf_llrp_number_of_attempts;
+static int hf_llrp_t;
+static int hf_llrp_inventory_spec_id;
+static int hf_llrp_start_freq;
+static int hf_llrp_stop_freq;
+static int hf_llrp_stop_trig_type;
+static int hf_llrp_n_4;
+static int hf_llrp_duration;
+static int hf_llrp_accessspec_id;
+static int hf_llrp_access_cur_state;
+static int hf_llrp_access_stop_trig_type;
+static int hf_llrp_operation_count;
+static int hf_llrp_opspec_id;
+static int hf_llrp_conf_value;
+static int hf_llrp_id_type;
+static int hf_llrp_reader_id;
+static int hf_llrp_gpo_data;
+static int hf_llrp_keepalive_trig_type;
+static int hf_llrp_time_iterval;
+static int hf_llrp_antenna_connected;
+static int hf_llrp_antenna_gain;
+static int hf_llrp_receiver_sense;
+static int hf_llrp_channel_idx;
+static int hf_llrp_gpi_config;
+static int hf_llrp_gpi_state;
+static int hf_llrp_hold_events_and_reports;
+static int hf_llrp_ro_report_trig;
+static int hf_llrp_n_2;
+static int hf_llrp_enable_rospec_id;
+static int hf_llrp_enable_spec_idx;
+static int hf_llrp_enable_inv_spec_id;
+static int hf_llrp_enable_antenna_id;
+static int hf_llrp_enable_channel_idx;
+static int hf_llrp_enable_peak_rssi;
+static int hf_llrp_enable_first_seen;
+static int hf_llrp_enable_last_seen;
+static int hf_llrp_enable_seen_count;
+static int hf_llrp_enable_accessspec_id;
+static int hf_llrp_access_report_trig;
+static int hf_llrp_length_bits;
+static int hf_llrp_epc;
+static int hf_llrp_spec_idx;
+static int hf_llrp_peak_rssi;
+static int hf_llrp_tag_count;
+static int hf_llrp_bandwidth;
+static int hf_llrp_average_rssi;
+static int hf_llrp_notif_state;
+static int hf_llrp_event_type;
+static int hf_llrp_next_chan_idx;
+static int hf_llrp_roevent_type;
+static int hf_llrp_prem_rospec_id;
+static int hf_llrp_buffer_full_percentage;
+static int hf_llrp_message;
+static int hf_llrp_rfevent_type;
+static int hf_llrp_aievent_type;
+static int hf_llrp_antenna_event_type;
+static int hf_llrp_conn_status;
+static int hf_llrp_loop_count;
+static int hf_llrp_status_code;
+static int hf_llrp_error_desc;
+static int hf_llrp_field_num;
+static int hf_llrp_error_code;
+static int hf_llrp_parameter_type;
+static int hf_llrp_can_support_block_erase;
+static int hf_llrp_can_support_block_write;
+static int hf_llrp_can_support_block_permalock;
+static int hf_llrp_can_support_tag_recomm;
+static int hf_llrp_can_support_UMI_method2;
+static int hf_llrp_can_support_XPC;
+static int hf_llrp_max_num_filter_per_query;
+static int hf_llrp_mode_ident;
+static int hf_llrp_DR;
+static int hf_llrp_hag_conformance;
+static int hf_llrp_mod;
+static int hf_llrp_flm;
+static int hf_llrp_m;
+static int hf_llrp_bdr;
+static int hf_llrp_pie;
+static int hf_llrp_min_tari;
+static int hf_llrp_max_tari;
+static int hf_llrp_step_tari;
+static int hf_llrp_inventory_state_aware;
+static int hf_llrp_trunc;
+static int hf_llrp_mb;
+static int hf_llrp_pointer;
+static int hf_llrp_tag_mask;
+static int hf_llrp_aware_filter_target;
+static int hf_llrp_aware_filter_action;
+static int hf_llrp_unaware_filter_action;
+static int hf_llrp_mode_idx;
+static int hf_llrp_tari;
+static int hf_llrp_session;
+static int hf_llrp_tag_population;
+static int hf_llrp_tag_transit_time;
+static int hf_llrp_sing_i;
+static int hf_llrp_sing_s;
+static int hf_llrp_sing_a;
+static int hf_llrp_match;
+static int hf_llrp_tag_data;
+static int hf_llrp_access_pass;
+static int hf_llrp_word_pointer;
+static int hf_llrp_word_count;
+static int hf_llrp_write_data;
+static int hf_llrp_kill_pass;
+static int hf_llrp_kill_3;
+static int hf_llrp_kill_2;
+static int hf_llrp_kill_l;
+static int hf_llrp_privilege;
+static int hf_llrp_data_field;
+static int hf_llrp_block_pointer;
+static int hf_llrp_block_mask;
+static int hf_llrp_length_words;
+static int hf_llrp_block_range;
+static int hf_llrp_enable_crc;
+static int hf_llrp_enable_pc;
+static int hf_llrp_enable_xpc;
+static int hf_llrp_pc_bits;
+static int hf_llrp_xpc_w1;
+static int hf_llrp_xpc_w2;
+static int hf_llrp_crc;
+static int hf_llrp_num_coll;
+static int hf_llrp_num_empty;
+static int hf_llrp_access_result;
+static int hf_llrp_read_data;
+static int hf_llrp_num_words_written;
+static int hf_llrp_permlock_status;
+static int hf_llrp_vendor_id;
+static int hf_llrp_vendor_unknown;
+static int hf_llrp_impinj_param_type;
+static int hf_llrp_save_config;
+static int hf_llrp_impinj_req_data;
+static int hf_llrp_impinj_reg_region;
+static int hf_llrp_impinj_search_mode;
+static int hf_llrp_impinj_en_tag_dir;
+static int hf_llrp_impinj_antenna_conf;
+static int hf_llrp_decision_time;
+static int hf_llrp_impinj_tag_dir;
+static int hf_llrp_confidence;
+static int hf_llrp_impinj_fix_freq_mode;
+static int hf_llrp_num_channels;
+static int hf_llrp_channel;
+static int hf_llrp_impinj_reduce_power_mode;
+static int hf_llrp_impinj_low_duty_mode;
+static int hf_llrp_empty_field_timeout;
+static int hf_llrp_field_ping_interval;
+static int hf_llrp_model_name;
+static int hf_llrp_serial_number;
+static int hf_llrp_soft_ver;
+static int hf_llrp_firm_ver;
+static int hf_llrp_fpga_ver;
+static int hf_llrp_pcba_ver;
+static int hf_llrp_height_thresh;
+static int hf_llrp_zero_motion_thresh;
+static int hf_llrp_board_manufacturer;
+static int hf_llrp_fw_ver_hex;
+static int hf_llrp_hw_ver_hex;
+static int hf_llrp_gpi_debounce;
+static int hf_llrp_temperature;
+static int hf_llrp_impinj_link_monitor_mode;
+static int hf_llrp_link_down_thresh;
+static int hf_llrp_impinj_report_buff_mode;
+static int hf_llrp_permalock_result;
+static int hf_llrp_block_permalock_result;
+static int hf_llrp_impinj_data_profile;
+static int hf_llrp_impinj_access_range;
+static int hf_llrp_impinj_persistence;
+static int hf_llrp_set_qt_config_result;
+static int hf_llrp_get_qt_config_result;
+static int hf_llrp_impinj_serialized_tid_mode;
+static int hf_llrp_impinj_rf_phase_mode;
+static int hf_llrp_impinj_peak_rssi_mode;
+static int hf_llrp_impinj_gps_coordinates_mode;
+static int hf_llrp_impinj_tid;
+static int hf_llrp_phase_angle;
+static int hf_llrp_doppler_frequency;
+static int hf_llrp_rssi;
+static int hf_llrp_latitude;
+static int hf_llrp_longitude;
+static int hf_llrp_gga_sentence;
+static int hf_llrp_rmc_sentence;
+static int hf_llrp_impinj_optim_read_mode;
+static int hf_llrp_impinj_rf_doppler_mode;
+static int hf_llrp_retry_count;
+static int hf_llrp_impinj_access_spec_ordering;
+static int hf_llrp_impinj_gpo_mode;
+static int hf_llrp_gpo_pulse_dur;
+static int hf_llrp_impinj_hub_id;
+static int hf_llrp_impinj_hub_fault_type;
+static int hf_llrp_impinj_hub_connected_type;
 
 /* Initialize the subtree pointers */
-static gint ett_llrp = -1;
-static gint ett_llrp_param = -1;
+static int ett_llrp;
+static int ett_llrp_param;
 
-static expert_field ei_llrp_req_conf = EI_INIT;
-static expert_field ei_llrp_invalid_length = EI_INIT;
+static expert_field ei_llrp_req_conf;
+static expert_field ei_llrp_invalid_length;
 
 /* Message Types */
 #define LLRP_TYPE_GET_READER_CAPABILITIES           1
@@ -569,7 +575,7 @@ static const value_string tlv_type[] = {
     { LLRP_TLV_UHF_CAPABILITIES,        "UHF Capabilities"                               },
     { LLRP_TLV_XMIT_POWER_LEVEL_ENTRY,  "Transmit Power Level Entry"                     },
     { LLRP_TLV_FREQ_INFORMATION,        "Frequency Information"                          },
-    { LLRP_TLV_FREQ_HOP_TABLE,          "Frequenct Hop Table"                            },
+    { LLRP_TLV_FREQ_HOP_TABLE,          "Frequency Hop Table"                            },
     { LLRP_TLV_FIXED_FREQ_TABLE,        "Fixed Frequency Table"                          },
     { LLRP_TLV_ANTENNA_RCV_SENSE_RANGE, "Antenna RCV Sensitivity Range"                  },
     { LLRP_TLV_RO_SPEC,                 "RO Spec"                                        },
@@ -742,7 +748,7 @@ static value_string_ext tv_type_ext = VALUE_STRING_EXT_INIT(tv_type);
 static const range_string protocol_id[] = {
     { LLRP_PROT_ID_UNSPECIFIED, LLRP_PROT_ID_UNSPECIFIED, "Unspecified protocol"          },
     { LLRP_PROT_ID_EPC_C1G2, LLRP_PROT_ID_EPC_C1G2,       "EPCGlobal Class 1 Gen 2"       },
-    { LLRP_PROT_ID_EPC_C1G2 + 1, 255,                     "Reserved for furure use"       },
+    { LLRP_PROT_ID_EPC_C1G2 + 1, 255,                     "Reserved for future use"       },
     { 0, 0,                                                NULL                           }
 };
 
@@ -936,9 +942,9 @@ static const value_string status_code[] = {
 static value_string_ext status_code_ext = VALUE_STRING_EXT_INIT(status_code);
 
 /* C1G2 tag inventory state aware singulation action */
-const true_false_string tfs_state_a_b = { "State B", "State A" };
-const true_false_string tfs_sl =        { "~SL",     "SL"      };
-const true_false_string tfs_all_no =    { "All",     "No"      };
+static const true_false_string tfs_state_a_b = { "State B", "State A" };
+static const true_false_string tfs_sl =        { "~SL",     "SL"      };
+static const true_false_string tfs_all_no =    { "All",     "No"      };
 
 /* Vendors */
 #define LLRP_VENDOR_IMPINJ 25882
@@ -1013,6 +1019,7 @@ static value_string_ext impinj_msg_subtype_ext = VALUE_STRING_EXT_INIT(impinj_ms
 #define LLRP_IMPINJ_PARAM_ENABLE_OPTIM_READ                        65
 #define LLRP_IMPINJ_PARAM_ACCESS_SPEC_ORDERING                     66
 #define LLRP_IMPINJ_PARAM_ENABLE_RF_DOPPLER_FREQ                   67
+#define LLRP_IMPINJ_PARAM_RF_DOPPLER_FREQ                          68
 #define LLRP_IMPINJ_PARAM_ARRAY_VERSION                            1520
 #define LLRP_IMPINJ_PARAM_HUB_VERSIONS                             1537
 #define LLRP_IMPINJ_PARAM_HUB_CONFIGURATION                        1538
@@ -1065,6 +1072,7 @@ static const value_string impinj_param_type[] = {
     { LLRP_IMPINJ_PARAM_ENABLE_OPTIM_READ,                       "Enable optimized read"                    },
     { LLRP_IMPINJ_PARAM_ACCESS_SPEC_ORDERING,                    "AccessSpec ordering"                      },
     { LLRP_IMPINJ_PARAM_ENABLE_RF_DOPPLER_FREQ,                  "Enable RF doppler frequency"              },
+    { LLRP_IMPINJ_PARAM_RF_DOPPLER_FREQ,                         "RF Doppler frequency"                     },
     { LLRP_IMPINJ_PARAM_ARRAY_VERSION,                           "Array specific HW and version info"       },
     { LLRP_IMPINJ_PARAM_HUB_VERSIONS,                            "Hub specific HW and version info"         },
     { LLRP_IMPINJ_PARAM_HUB_CONFIGURATION,                       "Hub connection and fault state"           },
@@ -1293,7 +1301,7 @@ static const value_string impinj_access_range[] = {
 static const value_string impinj_persistence[] = {
     { LLRP_IMPINJ_PERSISTENCE_UNKNOWN,     "Unknown"    },
     { LLRP_IMPINJ_PERSISTENCE_TEMPORARY,   "Temporary"  },
-    { LLRP_IMPINJ_PERSISTENCE_PERMANENT,   "Permament"  },
+    { LLRP_IMPINJ_PERSISTENCE_PERMANENT,   "Permanent"  },
     { 0,                                   NULL         }
 };
 
@@ -1443,14 +1451,14 @@ static const value_string unique_all_gpo_ports[] = {
 };
 
 
-static guint
+static unsigned
 dissect_llrp_parameters(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-        guint offset, const guint end, const guint depth);
+        unsigned offset, const unsigned end, const unsigned depth);
 
-static guint dissect_llrp_utf8_parameter(tvbuff_t * const tvb, packet_info *pinfo,
-        proto_tree * const tree, const guint hfindex, const guint offset)
+static unsigned dissect_llrp_utf8_parameter(tvbuff_t * const tvb, packet_info *pinfo,
+        proto_tree * const tree, const unsigned hfindex, const unsigned offset)
 {
-    gint len;
+    unsigned len;
 
     len = tvb_get_ntohs(tvb, offset);
     if(tvb_reported_length_remaining(tvb, offset) < len) {
@@ -1465,10 +1473,10 @@ static guint dissect_llrp_utf8_parameter(tvbuff_t * const tvb, packet_info *pinf
     return offset + len + 2;
 }
 
-static guint dissect_llrp_bit_field(tvbuff_t * const tvb,
-        proto_tree * const tree, const guint hfindex, const guint offset)
+static unsigned dissect_llrp_bit_field(tvbuff_t * const tvb,
+        proto_tree * const tree, const unsigned hfindex, const unsigned offset)
 {
-    guint len;
+    unsigned len;
 
     len = tvb_get_ntohs(tvb, offset);
     len = (len + 7) / 8;
@@ -1479,10 +1487,10 @@ static guint dissect_llrp_bit_field(tvbuff_t * const tvb,
     return offset + len + 2;
 }
 
-static guint dissect_llrp_word_array(tvbuff_t * const tvb,
-        proto_tree * const tree, const guint hfindex, const guint offset)
+static unsigned dissect_llrp_word_array(tvbuff_t * const tvb,
+        proto_tree * const tree, const unsigned hfindex, const unsigned offset)
 {
-    guint len;
+    unsigned len;
 
     len = tvb_get_ntohs(tvb, offset);
     len *= 2;
@@ -1493,17 +1501,17 @@ static guint dissect_llrp_word_array(tvbuff_t * const tvb,
     return offset + len + 2;
 }
 
-static guint dissect_llrp_item_array(tvbuff_t * const tvb, packet_info *pinfo,
-        proto_tree * const tree, const guint hfindex_number,
-        const guint hfindex_item, const guint item_size, guint offset)
+static unsigned dissect_llrp_item_array(tvbuff_t * const tvb, packet_info *pinfo,
+        proto_tree * const tree, const unsigned hfindex_number,
+        const unsigned hfindex_item, const unsigned item_size, unsigned offset)
 {
-    guint num;
+    unsigned num;
 
     num = tvb_get_ntohs(tvb, offset);
     proto_tree_add_item(tree, hfindex_number, tvb,
             offset, 2, ENC_BIG_ENDIAN);
     offset += 2;
-    if(tvb_reported_length_remaining(tvb, offset) < ((gint)(num*item_size))) {
+    if(tvb_reported_length_remaining(tvb, offset) < (num*item_size)) {
         expert_add_info_format(pinfo, tree, &ei_llrp_invalid_length,
                 "Array longer than message");
         return offset + tvb_reported_length_remaining(tvb, offset);
@@ -1516,15 +1524,16 @@ static guint dissect_llrp_item_array(tvbuff_t * const tvb, packet_info *pinfo,
     return offset;
 }
 
-static guint
+static unsigned
+// NOLINTNEXTLINE(misc-no-recursion)
 dissect_llrp_impinj_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *param_tree,
-        guint suboffset, const guint param_end)
+        unsigned suboffset, const unsigned param_end, const unsigned depth)
 {
-    guint32 subtype;
+    uint32_t subtype;
 
     subtype = tvb_get_ntohl(tvb, suboffset);
     proto_item_append_text(param_tree, " (Impinj - %s)",
-            val_to_str_ext(subtype, &impinj_param_type_ext, "Unknown Type: %d"));
+            val_to_str_ext(pinfo->pool, subtype, &impinj_param_type_ext, "Unknown Type: %d"));
     proto_tree_add_item(param_tree, hf_llrp_impinj_param_type, tvb, suboffset, 4, ENC_BIG_ENDIAN);
     suboffset += 4;
 
@@ -1550,7 +1559,7 @@ dissect_llrp_impinj_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *par
         suboffset += 2;
         break;
     case LLRP_IMPINJ_PARAM_TAG_DIRECTION_REPORTING:
-        proto_tree_add_item(param_tree, hf_llrp_impinj_en_tag_dir, tvb, suboffset, 2, ENC_NA);
+        proto_tree_add_item(param_tree, hf_llrp_impinj_en_tag_dir, tvb, suboffset, 2, ENC_BIG_ENDIAN);
         suboffset += 2;
         proto_tree_add_item(param_tree, hf_llrp_impinj_antenna_conf, tvb, suboffset, 2, ENC_BIG_ENDIAN);
         suboffset += 2;
@@ -1738,6 +1747,10 @@ dissect_llrp_impinj_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *par
         proto_tree_add_item(param_tree, hf_llrp_phase_angle, tvb, suboffset, 2, ENC_BIG_ENDIAN);
         suboffset += 2;
         break;
+    case LLRP_IMPINJ_PARAM_RF_DOPPLER_FREQ:
+        proto_tree_add_item(param_tree, hf_llrp_doppler_frequency, tvb, suboffset, 2, ENC_BIG_ENDIAN);
+        suboffset += 2;
+        break;
     case LLRP_IMPINJ_PARAM_PEAK_RSSI:
         proto_tree_add_item(param_tree, hf_llrp_rssi, tvb, suboffset, 2, ENC_BIG_ENDIAN);
         suboffset += 2;
@@ -1797,27 +1810,27 @@ dissect_llrp_impinj_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *par
         break;
     default:
         return suboffset;
-        break;
     }
     /* Each custom parameters ends with optional custom parameter, disscect it */
-    return dissect_llrp_parameters(tvb, pinfo, param_tree, suboffset, param_end, 0);
+    return dissect_llrp_parameters(tvb, pinfo, param_tree, suboffset, param_end, depth + 1);
 }
 
-static guint
+static unsigned
+// NOLINTNEXTLINE(misc-no-recursion)
 dissect_llrp_parameters(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-        guint offset, const guint end, const guint depth)
+        unsigned offset, const unsigned end, const unsigned depth)
 {
-    guint8      has_length;
-    guint16     len, type;
-    guint       real_len, param_end;
-    guint       suboffset;
-    guint       num;
+    uint8_t     has_length;
+    uint16_t    len, type;
+    unsigned    real_len, param_end;
+    unsigned    suboffset;
+    unsigned    num;
     proto_item *ti;
     proto_tree *param_tree;
 
-    while (((gint)(end - offset)) > 0)
+    while (((int)(end - offset)) > 0)
     {
-        has_length = !(tvb_get_guint8(tvb, offset) & 0x80);
+        has_length = !(tvb_get_uint8(tvb, offset) & 0x80);
 
         if (has_length)
         {
@@ -1839,7 +1852,7 @@ dissect_llrp_parameters(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
             ti = proto_tree_add_none_format(tree, hf_llrp_param, tvb,
                     offset, real_len, "TLV Parameter: %s",
-                    val_to_str_ext(type, &tlv_type_ext, "Unknown Type: %d"));
+                    val_to_str_ext(pinfo->pool, type, &tlv_type_ext, "Unknown Type: %d"));
             param_tree = proto_item_add_subtree(ti, ett_llrp_param);
 
             proto_tree_add_item(param_tree, hf_llrp_tlv_type, tvb,
@@ -1855,6 +1868,7 @@ dissect_llrp_parameters(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
             offset += 2;
 
             suboffset = offset;
+            increment_dissection_depth(pinfo);
             switch(type) {
             case LLRP_TLV_RO_BOUND_SPEC:
             case LLRP_TLV_UHF_CAPABILITIES:
@@ -1957,7 +1971,7 @@ dissect_llrp_parameters(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                 suboffset = dissect_llrp_parameters(tvb, pinfo, param_tree, suboffset, param_end, depth+1);
                 break;
             case LLRP_TLV_FREQ_HOP_TABLE:
-                proto_tree_add_item(param_tree, hf_llrp_hop_table_id, tvb, suboffset, 1, ENC_NA);
+                proto_tree_add_item(param_tree, hf_llrp_hop_table_id, tvb, suboffset, 1, ENC_BIG_ENDIAN);
                 suboffset += 1;
                 proto_tree_add_item(param_tree, hf_llrp_rfu, tvb, suboffset, 1, ENC_NA);
                 suboffset += 1;
@@ -2088,8 +2102,8 @@ dissect_llrp_parameters(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                 suboffset += 2;
                 break;
             case LLRP_TLV_CLIENT_REQ_RESPONSE:
-                proto_tree_add_item(param_tree, hf_llrp_accessspec_id, tvb, suboffset, 2, ENC_BIG_ENDIAN);
-                suboffset += 2;
+                proto_tree_add_item(param_tree, hf_llrp_accessspec_id, tvb, suboffset, 4, ENC_BIG_ENDIAN);
+                suboffset += 4;
                 suboffset = dissect_llrp_parameters(tvb, pinfo, param_tree, suboffset, param_end, depth+1);
                 break;
             case LLRP_TLV_LLRP_CONF_STATE_VAL:
@@ -2101,7 +2115,7 @@ dissect_llrp_parameters(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                 suboffset += 1;
                 num = tvb_get_ntohs(tvb, suboffset);
                 proto_tree_add_item(param_tree, hf_llrp_reader_id, tvb, suboffset, 2, ENC_BIG_ENDIAN);
-                suboffset += num;
+                suboffset += 2 + num;
                 break;
             case LLRP_TLV_GPO_WRITE_DATA:
                 proto_tree_add_item(param_tree, hf_llrp_gpo_port, tvb, suboffset, 2, ENC_BIG_ENDIAN);
@@ -2440,9 +2454,9 @@ dissect_llrp_parameters(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                 proto_tree_add_item(param_tree, hf_llrp_opspec_id, tvb, suboffset, 2, ENC_BIG_ENDIAN);
                 suboffset += 2;
                 proto_tree_add_item(param_tree, hf_llrp_access_pass, tvb, suboffset, 4, ENC_BIG_ENDIAN);
-                suboffset += 2;
+                suboffset += 4;
                 proto_tree_add_item(param_tree, hf_llrp_mb, tvb, suboffset, 1, ENC_NA);
-                suboffset += 2;
+                suboffset += 1;
                 proto_tree_add_item(param_tree, hf_llrp_block_pointer, tvb, suboffset, 2, ENC_BIG_ENDIAN);
                 suboffset += 2;
                 proto_tree_add_item(param_tree, hf_llrp_block_range, tvb, suboffset, 2, ENC_BIG_ENDIAN);
@@ -2492,15 +2506,18 @@ dissect_llrp_parameters(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                 suboffset += 4;
                 switch(num) {
                 case LLRP_VENDOR_IMPINJ:
-                    suboffset = dissect_llrp_impinj_parameter(tvb, pinfo, param_tree, suboffset, param_end);
+                    suboffset = dissect_llrp_impinj_parameter(tvb, pinfo, param_tree, suboffset, param_end, depth);
                     break;
                 default:
-                    proto_tree_add_item(param_tree, hf_llrp_vendor_unknown, tvb, suboffset, len-4-2-2, ENC_NA);
-                    suboffset += len-4-2-2;
+                    if (suboffset < param_end) {
+                        proto_tree_add_item(param_tree, hf_llrp_vendor_unknown, tvb, suboffset, param_end - suboffset, ENC_NA);
+                        suboffset = param_end;
+                    }
                     break;
                 }
                 break;
             }
+            decrement_dissection_depth(pinfo);
             /* Have we decoded exactly the number of bytes declared in the parameter? */
             if(suboffset != param_end) {
                 /* Report problem */
@@ -2514,7 +2531,7 @@ dissect_llrp_parameters(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
         }
         else
         {
-            type = tvb_get_guint8(tvb, offset) & 0x7F;
+            type = tvb_get_uint8(tvb, offset) & 0x7F;
 
             switch (type)
             {
@@ -2564,11 +2581,11 @@ dissect_llrp_parameters(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                      * will already show up as 'unknown'. */
                     real_len = 0;
                     break;
-            };
+            }
 
             ti = proto_tree_add_none_format(tree, hf_llrp_param, tvb,
                     offset, real_len + 1, "TV Parameter : %s",
-                    val_to_str_ext(type, &tv_type_ext, "Unknown Type: %d"));
+                    val_to_str_ext(pinfo->pool, type, &tv_type_ext, "Unknown Type: %d"));
             param_tree = proto_item_add_subtree(ti, ett_llrp_param);
 
             proto_tree_add_item(param_tree, hf_llrp_tv_type, tvb,
@@ -2642,15 +2659,15 @@ dissect_llrp_parameters(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
     return offset;
 }
 
-static guint
-dissect_llrp_impinj_message(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint offset)
+static unsigned
+dissect_llrp_impinj_message(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
-    guint8 subtype;
+    uint8_t subtype;
 
-    subtype = tvb_get_guint8(tvb, offset);
+    subtype = tvb_get_uint8(tvb, offset);
 
     col_append_fstr(pinfo->cinfo, COL_INFO, " (Impinj - %s)",
-            val_to_str_ext(subtype, &impinj_msg_subtype_ext, "Unknown Type: %d"));
+            val_to_str_ext(pinfo->pool, subtype, &impinj_msg_subtype_ext, "Unknown Type: %d"));
     proto_tree_add_item(tree, hf_llrp_impinj_msg_type, tvb, offset, 1, ENC_BIG_ENDIAN);
     offset += 1;
 
@@ -2676,16 +2693,16 @@ dissect_llrp_impinj_message(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
 static void
 dissect_llrp_message(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-        guint16 type, guint offset)
+        uint16_t type, unsigned offset)
 {
-    gboolean    ends_with_parameters;
-    guint8      requested_data;
-    guint32     vendor;
+    bool        ends_with_parameters;
+    uint8_t     requested_data;
+    uint32_t    vendor;
     proto_item *request_item, *antenna_item, *gpi_item, *gpo_item;
-    guint (*dissect_custom_message)(tvbuff_t *tvb,
-            packet_info *pinfo, proto_tree *tree, guint offset) = NULL;
+    unsigned (*dissect_custom_message)(tvbuff_t *tvb,
+            packet_info *pinfo, proto_tree *tree, unsigned offset) = NULL;
 
-    ends_with_parameters = FALSE;
+    ends_with_parameters = false;
     switch (type)
     {
         /* Simple cases just have normal TLV or TV parameters */
@@ -2716,7 +2733,7 @@ dissect_llrp_message(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
         case LLRP_TYPE_GET_ACCESSSPECS_RESPONSE:
         case LLRP_TYPE_GET_REPORT:
         case LLRP_TYPE_ENABLE_EVENTS_AND_REPORTS:
-            ends_with_parameters = TRUE;
+            ends_with_parameters = true;
             break;
         /* Some just have an ROSpec ID */
         case LLRP_TYPE_START_ROSPEC:
@@ -2737,14 +2754,14 @@ dissect_llrp_message(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
         case LLRP_TYPE_GET_READER_CAPABILITIES:
             proto_tree_add_item(tree, hf_llrp_req_cap, tvb, offset, 1, ENC_BIG_ENDIAN);
             offset++;
-            ends_with_parameters = TRUE;
+            ends_with_parameters = true;
             break;
         /* GET_READER_CONFIG is more complicated */
         case LLRP_TYPE_GET_READER_CONFIG:
             antenna_item = proto_tree_add_item(tree, hf_llrp_antenna_id, tvb, offset, 2, ENC_BIG_ENDIAN);
             offset += 2;
 
-            requested_data = tvb_get_guint8(tvb, offset);
+            requested_data = tvb_get_uint8(tvb, offset);
             request_item = proto_tree_add_item(tree, hf_llrp_req_conf, tvb,
                     offset, 1, ENC_BIG_ENDIAN);
             offset++;
@@ -2802,14 +2819,14 @@ dissect_llrp_message(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                     proto_item_append_text(gpo_item, " (Ignored)");
                     break;
             };
-            ends_with_parameters = TRUE;
+            ends_with_parameters = true;
             break;
         /* END GET_READER_CONFIG */
         /* Misc */
         case LLRP_TYPE_SET_READER_CONFIG:
             proto_tree_add_item(tree, hf_llrp_rest_fact, tvb, offset, 1, ENC_NA);
             offset++;
-            ends_with_parameters = TRUE;
+            ends_with_parameters = true;
             break;
         case LLRP_TYPE_SET_PROTOCOL_VERSION:
             proto_tree_add_item(tree, hf_llrp_version, tvb, offset, 1, ENC_BIG_ENDIAN);
@@ -2819,17 +2836,16 @@ dissect_llrp_message(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
             offset++;
             proto_tree_add_item(tree, hf_llrp_sup_ver, tvb, offset, 1, ENC_BIG_ENDIAN);
             offset++;
-            ends_with_parameters = TRUE;
+            ends_with_parameters = true;
             break;
         case LLRP_TYPE_CUSTOM_MESSAGE:
-            vendor = tvb_get_ntohl(tvb, offset);
-            proto_tree_add_item(tree, hf_llrp_vendor, tvb, offset, 4, ENC_BIG_ENDIAN);
+            proto_tree_add_item_ret_uint(tree, hf_llrp_vendor, tvb, offset, 4, ENC_BIG_ENDIAN, &vendor);
             offset += 4;
             /* Do vendor specific dissection */
             switch(vendor) {
             case LLRP_VENDOR_IMPINJ:
                 dissect_custom_message = dissect_llrp_impinj_message;
-                ends_with_parameters = TRUE;
+                ends_with_parameters = true;
                 break;
             }
             if (dissect_custom_message)
@@ -2863,12 +2879,14 @@ dissect_llrp_packet(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* d
 {
     proto_item *ti;
     proto_tree *llrp_tree;
-    guint16     type;
-    guint32     len;
-    guint       offset = 0;
+    uint16_t    type;
+    uint32_t    len;
+    unsigned    offset = 0;
 
     /* Check that there's enough data */
-    DISSECTOR_ASSERT(tvb_reported_length(tvb) >= LLRP_HEADER_LENGTH);
+    if (tvb_reported_length(tvb) < LLRP_HEADER_LENGTH) {
+        return 0;
+    }
 
     /* Make entries in Protocol column and Info column on summary display */
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "LLRP");
@@ -2878,7 +2896,7 @@ dissect_llrp_packet(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* d
     type = tvb_get_ntohs(tvb, offset) & 0x03FF;
 
     col_append_fstr(pinfo->cinfo, COL_INFO, " (%s)",
-                    val_to_str_ext(type, &message_types_ext, "Unknown Type: %d"));
+                    val_to_str_ext(pinfo->pool, type, &message_types_ext, "Unknown Type: %d"));
 
     ti = proto_tree_add_item(tree, proto_llrp, tvb, offset, -1, ENC_NA);
     llrp_tree = proto_item_add_subtree(ti, ett_llrp);
@@ -2907,18 +2925,18 @@ dissect_llrp_packet(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* d
 }
 
 /* Determine length of LLRP message */
-static guint
+static unsigned
 get_llrp_message_len(packet_info *pinfo _U_, tvbuff_t *tvb, int offset, void *data _U_)
 {
     /* Peek into the header to determine the total message length */
-    return (guint)tvb_get_ntohl(tvb, offset+2);
+    return (unsigned)tvb_get_ntohl(tvb, offset+2);
 }
 
 /* The main dissecting routine */
 static int
 dissect_llrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
 {
-    tcp_dissect_pdus(tvb, pinfo, tree, TRUE, LLRP_HEADER_LENGTH,
+    tcp_dissect_pdus(tvb, pinfo, tree, true, LLRP_HEADER_LENGTH,
         get_llrp_message_len, dissect_llrp_packet, data);
     return tvb_captured_length(tvb);
 }
@@ -3138,7 +3156,7 @@ proto_register_llrp(void)
           NULL, HFILL }},
 
         { &hf_llrp_hop_table_id,
-        { "Hop table ID", "llrp.param.hop_table_id", FT_UINT8, BASE_DEC, NULL, 0,
+        { "Hop table ID", "llrp.param.hop_table_id", FT_UINT16, BASE_DEC, NULL, 0,
           NULL, HFILL }},
 
         { &hf_llrp_rfu,
@@ -3322,7 +3340,7 @@ proto_register_llrp(void)
           NULL, HFILL }},
 
         { &hf_llrp_gpi_state,
-        { "GPI state", "llrp.param.gpi_state", FT_UINT16, BASE_DEC, NULL, 0,
+        { "GPI state", "llrp.param.gpi_state", FT_UINT8, BASE_DEC, NULL, 0,
           NULL, HFILL }},
 
         { &hf_llrp_hold_events_and_reports,
@@ -3790,7 +3808,7 @@ proto_register_llrp(void)
           NULL, HFILL }},
 
         { &hf_llrp_impinj_reduce_power_mode,
-        { "Recuced power mode", "llrp.param.impinj_reduce_power_mode", FT_UINT16, BASE_DEC, VALS(impinj_boolean), 0,
+        { "Reduced power mode", "llrp.param.impinj_reduce_power_mode", FT_UINT16, BASE_DEC, VALS(impinj_boolean), 0,
           NULL, HFILL }},
 
         { &hf_llrp_impinj_low_duty_mode,
@@ -3814,7 +3832,7 @@ proto_register_llrp(void)
           NULL, HFILL }},
 
         { &hf_llrp_soft_ver,
-        { "Softwave version", "llrp.param.soft_ver", FT_UINT_STRING, BASE_NONE, NULL, 0,
+        { "Software version", "llrp.param.soft_ver", FT_UINT_STRING, BASE_NONE, NULL, 0,
           NULL, HFILL }},
 
         { &hf_llrp_firm_ver,
@@ -3850,7 +3868,7 @@ proto_register_llrp(void)
           NULL, HFILL }},
 
         { &hf_llrp_gpi_debounce,
-        { "GPI debounce timer Msec", "llrp.param.gpi_debounce", FT_UINT16, BASE_DEC, NULL, 0,
+        { "GPI debounce timer Msec", "llrp.param.gpi_debounce", FT_UINT32, BASE_DEC, NULL, 0,
           NULL, HFILL }},
 
         { &hf_llrp_temperature,
@@ -3921,6 +3939,10 @@ proto_register_llrp(void)
         { "Phase angle", "llrp.param.phase_angle", FT_UINT16, BASE_DEC, NULL, 0,
           NULL, HFILL }},
 
+        { &hf_llrp_doppler_frequency,
+        { "Doppler frequency", "llrp.param.doppler_frequency", FT_INT16, BASE_DEC, NULL, 0,
+          NULL, HFILL }},
+
         { &hf_llrp_rssi,
         { "RSSI", "llrp.param.rssi", FT_INT16, BASE_DEC, NULL, 0,
           NULL, HFILL }},
@@ -3979,35 +4001,33 @@ proto_register_llrp(void)
     };
 
     /* Setup protocol subtree array */
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_llrp,
         &ett_llrp_param
     };
 
     static ei_register_info ei[] = {
-        { &ei_llrp_invalid_length, { "llrp.invalid_length_of_string_claimed", PI_MALFORMED, PI_ERROR, "invalid length of string: claimed %u, available %u.", EXPFILL }},
-        { &ei_llrp_req_conf, { "llrp.req_conf.invalid", PI_PROTOCOL, PI_ERROR, "Unrecognized configuration request: %u", EXPFILL }},
+        { &ei_llrp_invalid_length, { "llrp.invalid_length_of_string_claimed", PI_MALFORMED, PI_ERROR, "Invalid Length", EXPFILL }},
+        { &ei_llrp_req_conf, { "llrp.req_conf.invalid", PI_PROTOCOL, PI_ERROR, "Unrecognized configuration request", EXPFILL }},
     };
 
     expert_module_t* expert_llrp;
 
     /* Register the protocol name and description */
-    proto_llrp = proto_register_protocol("Low Level Reader Protocol",
-            "LLRP", "llrp");
+    proto_llrp = proto_register_protocol("Low Level Reader Protocol", "LLRP", "llrp");
 
     /* Required function calls to register the header fields and subtrees used */
     proto_register_field_array(proto_llrp, hf, array_length(hf));
     proto_register_subtree_array(ett, array_length(ett));
     expert_llrp = expert_register_protocol(proto_llrp);
     expert_register_field_array(expert_llrp, ei, array_length(ei));
+
+    llrp_handle = register_dissector("llrp", dissect_llrp, proto_llrp);
 }
 
 void
 proto_reg_handoff_llrp(void)
 {
-    dissector_handle_t llrp_handle;
-
-    llrp_handle = create_dissector_handle(dissect_llrp, proto_llrp);
     dissector_add_uint_with_preference("tcp.port", LLRP_PORT, llrp_handle);
 }
 

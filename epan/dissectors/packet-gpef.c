@@ -13,24 +13,28 @@
 #include "config.h"
 
 #include <epan/packet.h>
+#include <epan/expert.h>
+#include <epan/exceptions.h>
 #include "packet-windows-common.h"
 #include <epan/asn1.h>
 #include "packet-x509af.h"
 
 void proto_register_gpef(void);
 
-static int proto_gpef = -1;
-static int hf_gpef_keycount = -1;
-static int hf_gpef_efskey = -1;
-static int hf_gpef_efskey_length1 = -1;
-static int hf_gpef_efskey_length2 = -1;
-static int hf_gpef_efskey_sid_offset = -1;
-static int hf_gpef_efskey_cert_offset = -1;
-static int hf_gpef_efskey_cert_length = -1;
-static int hf_gpef_efskey_certificate = -1;
+static int proto_gpef;
+static int hf_gpef_keycount;
+static int hf_gpef_efskey;
+static int hf_gpef_efskey_length1;
+static int hf_gpef_efskey_length2;
+static int hf_gpef_efskey_sid_offset;
+static int hf_gpef_efskey_cert_offset;
+static int hf_gpef_efskey_cert_length;
+static int hf_gpef_efskey_certificate;
 
-static gint ett_gpef = -1;
-static gint ett_gpef_efskey = -1;
+static int ett_gpef;
+static int ett_gpef_efskey;
+
+static expert_field ei_gpef_efskey_length;
 
 
 /* MS-GPEF section 2.2.1.2.2 EfsKey*/
@@ -38,22 +42,27 @@ static int
 dissect_gpef_efskey(tvbuff_t *tvb, int offset, packet_info *pinfo, proto_tree *parent_tree)
 {
 	proto_item *item = NULL;
+	proto_item *length_item;
 	proto_tree *tree = NULL;
 	int old_offset = offset;
-	guint32 length1, sid_offset;
-	guint32 cert_length, cert_offset;
+	uint32_t length1, sid_offset;
+	uint32_t cert_length, cert_offset;
 	tvbuff_t *next_tvb;
 	asn1_ctx_t asn1_ctx;
-	asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
+	asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
 
 	if (parent_tree) {
-		item = proto_tree_add_item(parent_tree, hf_gpef_efskey, tvb, -1, -1, ENC_NA);
+		item = proto_tree_add_item(parent_tree, hf_gpef_efskey, tvb, offset, -1, ENC_NA);
 		tree = proto_item_add_subtree(item, ett_gpef_efskey);
 	}
 
 	/* length 1 */
-	length1 = tvb_get_letohl(tvb, offset);
-	proto_tree_add_item(tree, hf_gpef_efskey_length1, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+	length_item = proto_tree_add_item_ret_uint(tree, hf_gpef_efskey_length1, tvb, offset, 4, ENC_LITTLE_ENDIAN, &length1);
+	/* The key holds at least the six fields that follow the length */
+	if (length1 < 24 || length1 > (uint32_t)tvb_reported_length_remaining(tvb, offset)) {
+		expert_add_info(pinfo, length_item, &ei_gpef_efskey_length);
+		THROW(ReportedBoundsError);
+	}
 	offset += 4;
 
 	/* length 2 */
@@ -61,32 +70,29 @@ dissect_gpef_efskey(tvbuff_t *tvb, int offset, packet_info *pinfo, proto_tree *p
 	offset += 4;
 
 	/* sid offset */
-	sid_offset = tvb_get_letohl(tvb, offset);
-	proto_tree_add_item(tree, hf_gpef_efskey_sid_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+	proto_tree_add_item_ret_uint(tree, hf_gpef_efskey_sid_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &sid_offset);
 	offset += 4;
 
 	/* reserved */
 	offset += 4;
 
 	/* cert length */
-	cert_length = tvb_get_letohl(tvb, offset);
-	proto_tree_add_item(tree, hf_gpef_efskey_cert_length, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+	proto_tree_add_item_ret_uint(tree, hf_gpef_efskey_cert_length, tvb, offset, 4, ENC_LITTLE_ENDIAN, &cert_length);
 	offset += 4;
 
 	/* cert offset */
-	cert_offset = tvb_get_letohl(tvb, offset);
-	proto_tree_add_item(tree, hf_gpef_efskey_cert_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+	proto_tree_add_item_ret_uint(tree, hf_gpef_efskey_cert_offset, tvb, offset, 4, ENC_LITTLE_ENDIAN, &cert_offset);
 	/*offset += 4;*/
 
 	/* reserved, must be 0x20 0x00 0x00 0x00 */
 	/*offset += 4;*/
 
 	/* sid */
-	dissect_nt_sid(tvb, old_offset+4+sid_offset, tree, "sid", NULL, -1);
+	dissect_nt_sid(tvb, pinfo, old_offset+4+sid_offset, tree, "sid", NULL, -1);
 
 	/* certificate */
 	next_tvb = tvb_new_subset_length(tvb, old_offset+4+cert_offset, cert_length);
-	(void)dissect_x509af_Certificate(FALSE, next_tvb, 0, &asn1_ctx, tree, hf_gpef_efskey_certificate);
+	(void)dissect_x509af_Certificate(false, next_tvb, 0, &asn1_ctx, tree, hf_gpef_efskey_certificate);
 
 
 	offset = old_offset + length1;
@@ -98,10 +104,10 @@ dissect_gpef_efskey(tvbuff_t *tvb, int offset, packet_info *pinfo, proto_tree *p
 static int
 dissect_gpef_efsblob(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void *data _U_)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	proto_tree *tree;
 	proto_item *item;
-	guint32 count;
+	uint32_t count;
 
 	item = proto_tree_add_item(parent_tree, proto_gpef, tvb, 0, -1, ENC_NA);
 	tree = proto_item_add_subtree(item, ett_gpef);
@@ -110,8 +116,7 @@ dissect_gpef_efsblob(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree,
 	offset += 4;
 
 	/* key count */
-	count = tvb_get_letohl(tvb, offset);
-	proto_tree_add_item(tree, hf_gpef_keycount, tvb, offset, 4, ENC_LITTLE_ENDIAN);
+	proto_tree_add_item_ret_uint(tree, hf_gpef_keycount, tvb, offset, 4, ENC_LITTLE_ENDIAN, &count);
 	offset += 4;
 
 	while (count--) {
@@ -159,14 +164,23 @@ proto_register_gpef(void)
 
 	};
 
-	static gint *ett[] = {
+	static int *ett[] = {
 		&ett_gpef,
 		&ett_gpef_efskey,
 	};
 
 	proto_gpef = proto_register_protocol("GPEF", "GPEF", "gpef");
 	proto_register_field_array(proto_gpef, hf, array_length(hf));
+	static ei_register_info ei[] = {
+		{ &ei_gpef_efskey_length,
+		  { "gpef.efskey.length1.invalid", PI_MALFORMED, PI_ERROR,
+		    "Key length shorter than the key header or beyond the data", EXPFILL }},
+	};
+	expert_module_t *expert_gpef;
+
 	proto_register_subtree_array(ett, array_length(ett));
+	expert_gpef = expert_register_protocol(proto_gpef);
+	expert_register_field_array(expert_gpef, ei, array_length(ei));
 
 	register_dissector("efsblob", dissect_gpef_efsblob, proto_gpef);
 }

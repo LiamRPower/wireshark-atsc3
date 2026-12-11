@@ -1,5 +1,5 @@
 /* packet-idmp.c
- * Routines for X.519 Internet Directly Mapped Procotol (IDMP) packet dissection
+ * Routines for X.519 Internet Directly Mapped Protocol (IDMP) packet dissection
  * Graeme Lunt 2010
  *
  * Wireshark - Network traffic analyzer
@@ -17,10 +17,11 @@
 #include <epan/conversation.h>
 #include <epan/oids.h>
 #include <epan/asn1.h>
-#include <epan/ipproto.h>
 #include <epan/strutil.h>
+#include <epan/iana-info.h>
 
 #include <wsutil/str_util.h>
+#include <wsutil/array.h>
 
 #include "packet-tcp.h"
 
@@ -29,48 +30,44 @@
 #include "packet-x509ce.h"
 
 
-#define PNAME  "X.519 Internet Directly Mapped Protocol"
-#define PSNAME "IDMP"
-#define PFNAME "idmp"
-
 void proto_register_idmp(void);
 void proto_reg_handoff_idm(void);
 void register_idmp_protocol_info(const char *oid, const ros_info_t *rinfo, int proto _U_, const char *name);
 
-static gboolean           idmp_desegment       = TRUE;
+static bool           idmp_desegment       = true;
 #define IDMP_TCP_PORT     1102 /* made up for now - not IANA registered */
-static gboolean           idmp_reassemble      = TRUE;
-static dissector_handle_t idmp_handle          = NULL;
+static bool           idmp_reassemble      = true;
+static dissector_handle_t idmp_handle;
 
-static proto_tree *top_tree         = NULL;
-static const char *protocolID       = NULL;
-static const char *saved_protocolID = NULL;
-static guint32     opcode           = -1;
+static proto_tree *top_tree;
+static const char *protocolID;
+static const char *saved_protocolID;
+static uint32_t    opcode           = -1;
 
 /* Initialize the protocol and registered fields */
-int proto_idmp = -1;
+static int proto_idmp;
 
-static int hf_idmp_version = -1;
-static int hf_idmp_final = -1;
-static int hf_idmp_length = -1;
-static int hf_idmp_PDU = -1;
+static int hf_idmp_version;
+static int hf_idmp_final;
+static int hf_idmp_length;
+static int hf_idmp_PDU;
 
 static reassembly_table idmp_reassembly_table;
 
-static int hf_idmp_fragments = -1;
-static int hf_idmp_fragment = -1;
-static int hf_idmp_fragment_overlap = -1;
-static int hf_idmp_fragment_overlap_conflicts = -1;
-static int hf_idmp_fragment_multiple_tails = -1;
-static int hf_idmp_fragment_too_long_fragment = -1;
-static int hf_idmp_fragment_error = -1;
-static int hf_idmp_fragment_count = -1;
-static int hf_idmp_reassembled_in = -1;
-static int hf_idmp_reassembled_length = -1;
-static int hf_idmp_segment_data = -1;
+static int hf_idmp_fragments;
+static int hf_idmp_fragment;
+static int hf_idmp_fragment_overlap;
+static int hf_idmp_fragment_overlap_conflicts;
+static int hf_idmp_fragment_multiple_tails;
+static int hf_idmp_fragment_too_long_fragment;
+static int hf_idmp_fragment_error;
+static int hf_idmp_fragment_count;
+static int hf_idmp_reassembled_in;
+static int hf_idmp_reassembled_length;
+static int hf_idmp_segment_data;
 
-static gint ett_idmp_fragment = -1;
-static gint ett_idmp_fragments = -1;
+static int ett_idmp_fragment;
+static int ett_idmp_fragments;
 
 static const fragment_items idmp_frag_items = {
     /* Fragment subtrees */
@@ -100,14 +97,14 @@ static int call_idmp_oid_callback(tvbuff_t *tvb, int offset, packet_info *pinfo,
 {
     if(session != NULL) {
 
-        if((!saved_protocolID) && (op == (ROS_OP_BIND | ROS_OP_RESULT))) {
-            /* save for subsequent operations - should be into session data */
-            saved_protocolID = wmem_strdup(wmem_file_scope(), protocolID);
+        /* XXX saved_protocolID should be part of session data */
+        if (!saved_protocolID) {
+            saved_protocolID = "[ unknown ]";
         }
 
         /* mimic ROS! */
         session->ros_op = op;
-        offset = call_ros_oid_callback(saved_protocolID ? saved_protocolID : protocolID, tvb, offset, pinfo, tree, session);
+        offset = call_ros_oid_callback(saved_protocolID, tvb, offset, pinfo, tree, session);
     }
 
     return offset;
@@ -117,7 +114,7 @@ static int call_idmp_oid_callback(tvbuff_t *tvb, int offset, packet_info *pinfo,
 #include "packet-idmp-hf.c"
 
 /* Initialize the subtree pointers */
-static gint ett_idmp = -1;
+static int ett_idmp;
 #include "packet-idmp-ett.c"
 
 #include "packet-idmp-fn.c"
@@ -126,25 +123,26 @@ void
 register_idmp_protocol_info(const char *oid, const ros_info_t *rinfo, int proto _U_, const char *name)
 {
     /* just register with ROS for now */
-    register_ros_protocol_info(oid, rinfo, proto, name, FALSE);
+    register_ros_protocol_info(oid, rinfo, proto, name, false);
 }
 
 
 static int dissect_idmp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* data _U_)
 {
-    int offset = 0;
+    unsigned offset = 0;
 
     proto_item                    *item;
     proto_tree                    *tree;
     asn1_ctx_t                     asn1_ctx;
-    struct SESSION_DATA_STRUCTURE  session;
-    gboolean                       idmp_final;
-    guint32                        idmp_length;
+    struct SESSION_DATA_STRUCTURE  session = { 0 };
+    tvbuff_t                      *next_tvb = tvb;
+    bool                           idmp_final;
+    uint32_t                       idmp_length;
     fragment_head                 *fd_head;
     conversation_t                *conv;
-    guint32                        dst_ref = 0;
+    uint32_t                       dst_ref = 0;
 
-    asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
+    asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
 
     conv = find_conversation_pinfo(pinfo, 0);
     if (conv) {
@@ -164,9 +162,9 @@ static int dissect_idmp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tr
 
     proto_tree_add_item(tree, hf_idmp_version, tvb, offset, 1, ENC_BIG_ENDIAN); offset++;
     proto_tree_add_item(tree, hf_idmp_final, tvb, offset, 1, ENC_BIG_ENDIAN);
-    idmp_final = tvb_get_guint8(tvb, offset); offset++;
-    proto_tree_add_item(tree, hf_idmp_length, tvb, offset, 4, ENC_BIG_ENDIAN);
-    idmp_length = tvb_get_ntohl(tvb, offset); offset += 4;
+    idmp_final = tvb_get_uint8(tvb, offset); offset++;
+    proto_tree_add_item_ret_uint(tree, hf_idmp_length, tvb, offset, 4, ENC_BIG_ENDIAN, &idmp_length);
+    offset += 4;
 
     asn1_ctx.private_data = &session;
 
@@ -187,8 +185,10 @@ static int dissect_idmp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tr
 
             if (idmp_final) {
                 /* This is the last segment */
-                tvb = process_reassembled_data (tvb, offset, pinfo,
+                next_tvb = process_reassembled_data (tvb, offset, pinfo,
                                                 "Reassembled IDMP", fd_head, &idmp_frag_items, NULL, tree);
+                if (!next_tvb)
+                    return tvb_captured_length(tvb);
                 offset = 0;
             } else if (pinfo->num != fd_head->reassembled_in) {
                 /* Add a "Reassembled in" link if not reassembled in this frame */
@@ -210,16 +210,16 @@ static int dissect_idmp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tr
     /* not reassembling - just dissect */
     if(idmp_final) {
         asn1_ctx.private_data = &session;
-        dissect_idmp_IDM_PDU(FALSE, tvb, offset, &asn1_ctx, tree, hf_idmp_PDU);
+        dissect_idmp_IDM_PDU(false, next_tvb, offset, &asn1_ctx, tree, hf_idmp_PDU);
     }
 
-    return tvb_captured_length(tvb);
+    return tvb_captured_length(next_tvb);
 }
 
-static guint get_idmp_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb,
+static unsigned get_idmp_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb,
                               int offset, void *data _U_)
 {
-    guint32 len;
+    uint32_t len;
 
     len = tvb_get_ntohl(tvb, offset + 2);
 
@@ -228,14 +228,14 @@ static guint get_idmp_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb,
 
 static int dissect_idmp_tcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void* data)
 {
-    tcp_dissect_pdus(tvb, pinfo, parent_tree, idmp_desegment, 0, get_idmp_pdu_len, dissect_idmp, data);
+    tcp_dissect_pdus(tvb, pinfo, parent_tree, idmp_desegment, 6, get_idmp_pdu_len, dissect_idmp, data);
 	return tvb_captured_length(tvb);
 }
 
 static void idmp_reassemble_cleanup(void)
 {
-    protocolID = NULL;
-    saved_protocolID = NULL;
+    protocolID = NULL; // packet scoped
+    saved_protocolID = NULL; // epan scoped copy of protocolID
     opcode = -1;
 }
 
@@ -254,7 +254,7 @@ void proto_register_idmp(void)
             "idmp.BOOLEAN", HFILL }},
         { &hf_idmp_length,
           { "length", "idmp.length",
-            FT_INT32, BASE_DEC, NULL, 0,
+            FT_UINT32, BASE_DEC, NULL, 0,
             "idmp.INTEGER", HFILL }},
         { &hf_idmp_PDU,
           { "IDM-PDU", "idmp.pdu",
@@ -301,7 +301,7 @@ void proto_register_idmp(void)
     };
 
     /* List of subtrees */
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_idmp,
         &ett_idmp_fragment,
         &ett_idmp_fragments,
@@ -310,7 +310,7 @@ void proto_register_idmp(void)
     module_t *idmp_module;
 
     /* Register protocol */
-    proto_idmp = proto_register_protocol(PNAME, PSNAME, PFNAME);
+    proto_idmp = proto_register_protocol("X.519 Internet Directly Mapped Protocol", "IDMP", "idmp");
 
     /* Register fields and subtrees */
     proto_register_field_array(proto_idmp, hf, array_length(hf));

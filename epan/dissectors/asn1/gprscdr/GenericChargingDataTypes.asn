@@ -1,4 +1,4 @@
--- 3GPP TS 32.298 v15.7.0 (2019-06-12)
+-- 3GPP TS 32.298 v18.2.0 (2023-06-23)
 GenericChargingDataTypes {itu-t (0) identified-organization (4) etsi(0) mobileDomain (0) charging (5) genericChargingDataTypes (0) asn1Module (0) version2 (1)}  
 
 DEFINITIONS IMPLICIT TAGS	::=
@@ -39,6 +39,10 @@ FROM ACSE-1 {joint-iso-itu-t association-control (2) modules (0) apdus (0) versi
 --  Generic Data Types
 --
 
+-- 
+-- B
+-- 
+
 BCDDirectoryNumber		::= OCTET STRING
 --
 -- This type contains the binary coded decimal representation of
@@ -54,6 +58,10 @@ BCDDirectoryNumber		::= OCTET STRING
 	-- octets 1 and 2, the element name and length, as this would be 
 -- redundant.
 --
+
+-- 
+-- C
+-- 
 
 CallDuration 			::= INTEGER
 --
@@ -223,6 +231,7 @@ CauseForRecClosing	::= INTEGER
 -- 
 {
 	normalRelease					(0),
+	partialRecord					(1),
 	abnormalRelease					(4),
 	cAMELInitCallRelease			(5),
 	volumeLimit						(16),
@@ -282,6 +291,10 @@ CNIPMulticastDistribution		::= ENUMERATED
 	iP-MULTICAST				(1)
 }
 
+-- 
+-- D
+-- 
+
 DataVolumeOctets		::= INTEGER
 --
 -- The volume of data transferred in octets.
@@ -302,38 +315,66 @@ Diagnostics						::= CHOICE
 	itu-tQ767Cause							[2] INTEGER,
 	-- See Q.767 [309]
 	networkSpecificCause						[3] ManagementExtension,
-	-- To be defined by network operator	
+	-- To be defined by network operator
 	manufacturerSpecificCause				[4] ManagementExtension,
-	-- To be defined by manufacturer	
+	-- To be defined by manufacturer
+	-- May be used for CHF generated diagnostics
 	positionMethodFailureCause				[5] PositionMethodFailure-Diagnostic,
-	-- see TS 29.002 [214]
+	-- See TS 29.002 [214]
 	unauthorizedLCSClientCause				[6] UnauthorizedLCSClient-Diagnostic,
-	-- see TS 29.002 [214] 
+	-- See TS 29.002 [214] 
 	diameterResultCodeAndExperimentalResult	[7] INTEGER
-	-- See TS 29.338 [230], TS 29.337 [231], TS 29.128 [244]	
+	-- See TS 29.338 [230], TS 29.337 [231], TS 29.128 [244]
+-- May be used for Nchf received diagnostics
 }
 
 DiameterIdentity		::= OCTET STRING
+
+-- 
+-- E
+-- 
+
+Ecgi	::= SEQUENCE
+{
+	plmnId					[0] PLMN-Id,
+	eutraCellId			[1] EutraCellId,
+	nid						[2] Nid OPTIONAL
+}
 
 EnhancedDiagnostics					::= SEQUENCE
 {
 	rANNASCause						[0] SEQUENCE OF RANNASCause
 }
 
+EutraCellId		::= UTF8String
+-- 
+-- See 3GPP TS 29.571 [249] for details
+-- 
+
+-- 
+-- G
+-- 
+
 GSNAddress	::= IPAddress
+
+-- 
+-- I
+-- 
 
 InvolvedParty ::= CHOICE 
 {
 	sIP-URI		[0] GraphicString, -- refer to rfc3261 [401]
 	tEL-URI		[1] GraphicString,	-- refer to rfc3966 [402]
 	uRN			[2] GraphicString,	-- refer to rfc5031 [407]
-	iSDN-E164 	[3] GraphicString	-- refer to ITU-T Recommendation E.164[308]
+	iSDN-E164 	[3] GraphicString,	-- refer to ITU-T Recommendation E.164[308]
+	externalId 	[4] UTF8String		-- refer to clause 19.7.2 TS 23.003 [200]
+
 }
 
 IPAddress	::= CHOICE
 {
-	iPBinaryAddress	 IPBinaryAddress,
-	iPTextRepresentedAddress	 IPTextRepresentedAddress
+	iPBinaryAddress				IPBinaryAddress,
+	iPTextRepresentedAddress	IPTextRepresentedAddress
 }
 
 IPBinaryAddress	::= CHOICE
@@ -347,24 +388,32 @@ IPBinV4Address	::= OCTET STRING (SIZE(4))
 IPBinV6Address	::= OCTET STRING (SIZE(16))
 
 IPBinV6AddressWithOrWithoutPrefixLength ::= CHOICE
-{      
-       iPBinV6Address             [1] IPBinV6Address,
-       iPBinV6AddressWithPrefix   [4] IPBinV6AddressWithPrefixLength
+{ 
+	iPBinV6Address				[1] IPBinV6Address,
+	iPBinV6AddressWithPrefix	[4] IPBinV6AddressWithPrefixLength
 }
 
 IPBinV6AddressWithPrefixLength ::= SEQUENCE
 {
-       iPBinV6Address                    IPBinV6Address,
-       pDPAddressPrefixLength            PDPAddressPrefixLength DEFAULT 64
+	iPBinV6Address				IPBinV6Address,
+	pDPAddressPrefixLength		PDPAddressPrefixLength DEFAULT 64
 }
 
 IPTextRepresentedAddress	::= CHOICE
 {	--
-	-- IP address in the familiar "dot" notation
+	-- IPv4 address are formatted in the "dotted decimal" notation according to IETF RFC 1166 [411].
+	-- IPv6 address are formatted according to clause 4 of IETF RFC 5952 [412]. The mixed IPv4 IPv6
+	-- notation according to clause 5 of IETF RFC 5952 [412] is not used.
+	-- IPv6 address prefix are formatted in the "/" notation and according to clause 4 of 
+	-- IETF RFC 5952 [412].
 	--
 	iPTextV4Address		[2] IA5String (SIZE(7..15)),
 	iPTextV6Address		[3] IA5String (SIZE(15..45))
 }
+
+-- 
+-- L
+-- 
 
 LCSCause				::= OCTET STRING (SIZE(1))
 --
@@ -407,6 +456,11 @@ LocationAreaCode		::= OCTET STRING (SIZE(2))
 --
 -- See TS 24.008 [208]
 --
+
+-- 
+-- M
+-- 
+
 
 ManagementExtensions	::= SET OF ManagementExtension
 
@@ -477,6 +531,9 @@ MessageClass		::= ENUMERATED
 }
 
 MessageReference		::= OCTET STRING
+--
+-- The default value shall be one octet set to 0
+--
 
 MSCAddress		::= AddressString
 
@@ -492,8 +549,23 @@ MSISDN					::= ISDN-AddressString
 
 MSTimeZone	::= OCTET STRING (SIZE (2))
 --
--- 1.Octet: Time Zone and 2. Octet: Daylight saving time, see TS 29.060 [215]
+-- 1. Octet: Time Zone and 2. Octet: Daylight saving time, see TS 29.060 [215]
 --
+
+-- 
+-- N
+-- 
+
+Ncgi	::= SEQUENCE
+{
+	plmnId					[0] PLMN-Id,
+	nrCellId			[1] NrCellId,
+	nid						[2] Nid OPTIONAL
+}
+
+Nid		::= UTF8String--
+-- See 3GPP TS 29.571 [249] for details.
+-- 
 
 NodeID		::= IA5String (SIZE(1..20))
 
@@ -503,9 +575,19 @@ NodeAddress ::= CHOICE
 	domainName	[1] GraphicString
 }
 
+NrCellId		::= UTF8String
+--
+-- See 3GPP TS 29.571 [249] for details.
+-- 
+
+
+-- 
+-- P
+-- 
+
 PDPAddressPrefixLength		::=INTEGER (1..64)
 --
--- This is an interger indicating the leght of the PDP/PDN IPv6 address prefix
+-- This is an integer indicating the length of the PDP/PDN IPv6 address prefix
 -- and the default value is 64 bits.
 --
 
@@ -518,8 +600,8 @@ PDPAddress		::= CHOICE
 
 PLMN-Id		::= OCTET STRING (SIZE (3))
 --
---	This is in the same format as octets 2,3,and 4 of the Routing Area Identity (RAI) IE specified
---	in TS 29.060 [215]
+-- This is in the same format as octets 2, 3 and 4 of the Routing Area Identity (RAI) IE specified
+-- in TS 29.060 [215]
 --
 
 PositioningData	::= OCTET STRING (SIZE(1..33))
@@ -533,6 +615,17 @@ PriorityType	::= ENUMERATED
 	normal		(1),
 	high		(2)
 }
+
+PSCellInformation	::= SEQUENCE
+{
+	nRcgi					[0] Ncgi OPTIONAL,
+	ecgi					[1] Ecgi OPTIONAL 
+
+}
+
+-- 
+-- R
+-- 
 
 RANNASCause				::=	OCTET STRING
 -- This octet string is a 1:1 copy of the contents (i.e. starting with octet 5)
@@ -552,100 +645,100 @@ RecordType 	::= INTEGER
 {
 	moCallRecord			(0),
 	mtCallRecord			(1),
-	roamingRecord		(2),
+	roamingRecord			(2),
 	incGatewayRecord		(3),
 	outGatewayRecord		(4),
-	transitCallRecord	(5),
-	moSMSRecord			(6),
-	mtSMSRecord			(7),
-	moSMSIWRecord		(8),
-	mtSMSGWRecord		(9),
-	ssActionRecord		(10),
+	transitCallRecord		(5),
+	moSMSRecord				(6),
+	mtSMSRecord				(7),
+	moSMSIWRecord			(8),
+	mtSMSGWRecord			(9),
+	ssActionRecord			(10),
 	hlrIntRecord			(11),
-	locUpdateHLRRecord	(12),
-	locUpdateVLRRecord	(13),
-	commonEquipRecord	(14),
-	moTraceRecord		(15),	-- used in earlier releases
-	mtTraceRecord		(16),	-- used in earlier releases
-	termCAMELRecord	    (17),
+	locUpdateHLRRecord		(12),
+	locUpdateVLRRecord		(13),
+	commonEquipRecord		(14),
+	moTraceRecord			(15),	-- used in earlier releases
+	mtTraceRecord			(16),	-- used in earlier releases
+	termCAMELRecord			(17),
 --
 --	Record values 18..22 are GPRS specific. The contents are defined in TS 32.251 [11]
 --
-	sgsnPDPRecord		(18),
+	sgsnPDPRecord			(18),
 	sgsnMMRecord			(20),
-	sgsnSMORecord		(21),	-- also MME UE originated SMS record
-	sgsnSMTRecord		(22),	-- also MME UE terminated SMS record
+	sgsnSMORecord			(21),	-- also MME UE originated SMS record
+	sgsnSMTRecord			(22),	-- also MME UE terminated SMS record
 -- 
 --  Record values 23..25 are CS-LCS specific. The contents are defined in TS 32.250 [10]
 --
-	mtLCSRecord			(23),
-	moLCSRecord			(24),
-	niLCSRecord			(25),
+	mtLCSRecord				(23),
+	moLCSRecord				(24),
+	niLCSRecord				(25),
 -- 
 --  Record values 26..28 are GPRS-LCS specific. The contents are defined in TS 32.251 [11]
 --
-	sgsnMTLCSRecord		(26),
-	sgsnMOLCSRecord		(27),
-	sgsnNILCSRecord		(28),
+	sgsnMTLCSRecord			(26),
+	sgsnMOLCSRecord			(27),
+	sgsnNILCSRecord			(28),
 --
 --  Record values 30..62 are MMS specific. The contents are defined in TS 32.270 [30]
 --
-	mMO1SRecord			(30),
-	mMO4FRqRecord		(31),
-	mMO4FRsRecord		(32),
-	mMO4DRecord			(33),
-	mMO1DRecord			(34),
-	mMO4RRecord			(35),
-	mMO1RRecord			(36),
-	mMOMDRecord			(37),
-	mMR4FRecord			(38),
-	mMR1NRqRecord		(39),
-	mMR1NRsRecord		(40),
+	mMO1SRecord				(30),
+	mMO4FRqRecord			(31),
+	mMO4FRsRecord			(32),
+	mMO4DRecord				(33),
+	mMO1DRecord				(34),
+	mMO4RRecord				(35),
+	mMO1RRecord				(36),
+	mMOMDRecord				(37),
+	mMR4FRecord				(38),
+	mMR1NRqRecord			(39),
+	mMR1NRsRecord			(40),
 	mMR1RtRecord			(41),
 	mMR1AFRecord			(42),
-	mMR4DRqRecord		(43),
-	mMR4DRsRecord		(44),
+	mMR4DRqRecord			(43),
+	mMR4DRsRecord			(44),
 	mMR1RRRecord			(45),
-	mMR4RRqRecord		(46),
-	mMR4RRsRecord		(47),
-	mMRMDRecord			(48),
-	mMFRecord			(49),
+	mMR4RRqRecord			(46),
+	mMR4RRsRecord			(47),
+	mMRMDRecord				(48),
+	mMFRecord				(49),
 	mMBx1SRecord			(50),
 	mMBx1VRecord			(51),
 	mMBx1URecord			(52),
 	mMBx1DRecord			(53),
-	mM7SRecord			(54),
+	mM7SRecord				(54),
 	mM7DRqRecord			(55),
 	mM7DRsRecord			(56),
-	mM7CRecord			(57),
-	mM7RRecord			(58),
-	mM7DRRqRecord		(59),
-	mM7DRRsRecord		(60),
+	mM7CRecord				(57),
+	mM7RRecord				(58),
+	mM7DRRqRecord			(59),
+	mM7DRRsRecord			(60),
 	mM7RRqRecord			(61),
 	mM7RRsRecord			(62),
 --
 --  Record values 63..70, 82, 89..91 are IMS specific.
 --  The contents are defined in TS 32.260 [20]
 --
-	sCSCFRecord			(63),
-	pCSCFRecord			(64),
-	iCSCFRecord			(65),
-	mRFCRecord			(66),
-	mGCFRecord			(67),
-	bGCFRecord			(68),
+	sCSCFRecord				(63),
+	pCSCFRecord				(64),
+	iCSCFRecord				(65),
+	mRFCRecord				(66),
+	mGCFRecord				(67),
+	bGCFRecord				(68),
 	aSRecord				(69),
-	eCSCFRecord			(70),
-	iBCFRecord			(82),
-	tRFRecord			(89),
+	eCSCFRecord				(70),
+	iBCFRecord				(82),
+	tRFRecord				(89),
 	tFRecord				(90),
-aTCFRecord			(91),
+aTCFRecord				(91),
 --
 --  Record values 71..75 are LCS specific. The contents are defined in TS 32.271 [31]
 --
 	lCSGMORecord			(71),
-	lCSRGMTRecord		(72),
-	lCSHGMTRecord		(73),
-	lCSVGMTRecord		(74),
+	lCSRGMTRecord			(72),
+	lCSHGMTRecord			(73),
+	lCSVGMTRecord			(74),
 	lCSGNIRecord			(75),
 --
 --  Record values 76..79,86 are MBMS specific.
@@ -653,56 +746,56 @@ aTCFRecord			(91),
 --
 --  Record values 76,77 and 86 are MBMS bearer context specific
 --
-	sgsnMBMSRecord		(76),
-	ggsnMBMSRecord		(77), 
-	gwMBMSRecord		(86),
+	sgsnMBMSRecord			(76),
+	ggsnMBMSRecord			(77), 
+	gwMBMSRecord			(86),
 --
 --  Record values 78 and 79 are MBMS service specific and defined in TS 32.273 [33]
 --
-	sUBBMSCRecord		(78),
-	cONTENTBMSCRecord	(79),
+	sUBBMSCRecord			(78),
+	cONTENTBMSCRecord		(79),
 --
 --  Record Values 80..81 are PoC specific. The contents are defined in TS 32.272 [32]
 --
-	pPFRecord			(80),
-	cPFRecord			(81),
+	pPFRecord				(80),
+	cPFRecord				(81),
 --  
 --	Record values 84,85 and 92,95,96, 97 are EPC specific.
 --  The contents are defined in TS 32.251 [11]
 --
-	sGWRecord			(84),
-	pGWRecord			(85),
-	tDFRecord			(92),
-	iPERecord			(95),
-	ePDGRecord			(96),
-	tWAGRecord			(97),
+	sGWRecord				(84),
+	pGWRecord				(85),
+	tDFRecord				(92),
+	iPERecord				(95),
+	ePDGRecord				(96),
+	tWAGRecord				(97),
 --
 --  Record Value 83 is MMTel specific. The contents are defined in TS 32.275 [35]
 --
-	mMTelRecord			(83),
+	mMTelRecord				(83),
 --
 --  Record value  87,88 and 89 are CS specific. The contents are defined in TS 32.250 [10]
 --
-	mSCsRVCCRecord		(87),
-	mMTRFRecord			(88),
-	iCSRegisterRecord	(99),
+	mSCsRVCCRecord			(87),
+	mMTRFRecord				(88),
+	iCSRegisterRecord		(99),
 --
 --  Record values 93 and 94 are SMS specific. The contents are defined in TS 32.274 [34]
 --
-	sCSMORecord			(93),
-	sCSMTRecord			(94),
+	sCSMORecord				(93),
+	sCSMTRecord				(94),
 --
 --  Record values 100, 101 and 102 are ProSe specific. The contents are defined in TS 32.277 [36]
 --
-	pFDDRecord			(100),
-	pFEDRecord			(101),
-	pFDCRecord			(102),
+	pFDDRecord				(100),
+	pFEDRecord				(101),
+	pFDCRecord				(102),
 --
 --  Record values103 and 104 are Monitoring Event specific. The contents are defined in TS 
 --	32.278 [38]
 --
-	mECORecord			(103),
-	mERERecord			(104),
+	mECORecord				(103),
+	mERERecord				(104),
 --
 --  Record values 105 to 106 are CP data transfer specific. The contents are defined in TS 
 --	32.253 [13]
@@ -720,7 +813,7 @@ aTCFRecord			(91),
 --  Record values 120 are Exposure Function API specific. The contents are defined in TS 
 --	32.254 [14]
 --
-	eASCERecord			(120),
+	eASCERecord				(120),
 --
 --  Record values from 200 are specific to Charging Function domain 
 --
@@ -732,7 +825,7 @@ aTCFRecord			(91),
 
 RequiredMBMSBearerCapabilities		::= OCTET STRING (SIZE (3..14))
 --
--- This  octet string is a 1:1 copy of the contents (i.e. starting with octet 5) of the 
+-- This octet string is a 1:1 copy of the contents (i.e. starting with octet 5) of the 
 -- "Quality of service Profile" information element specified in TS 29.060 [75].
 --
 
@@ -741,12 +834,16 @@ RoutingAreaCode	::= OCTET STRING (SIZE(1))
 -- See TS 24.008 [208]	
 --
 
+-- 
+-- S
+-- 
+
 SCSASAddress		::= SET
 --
 -- 
 --
 {
-	sCSAddress	[1] IPAddress,
+	sCSAddress		[1] IPAddress,
 	sCSRealm		[2] DiameterIdentity
 }
 
@@ -787,7 +884,12 @@ SubscriberEquipmentType	::= ENUMERATED
 --
 -- It should be noted that depending on the services, not all equipment types are applicable.
 -- For IMS equipment types 0 and 3 are applicable.
---
+-- In 5GS, for PEI defined as: 
+--        - IMEI or IMEISV, iMEISV type is used and the data is per TS 23.003 [200] format.
+--        - MAC address, mAC type is used, and the data is converted from JSON format of the PEI 
+--          described in TS 29.571 [249].
+--        - EUI-64, uEI64 type is used, and the data is converted from JSON format of the PEI 
+--          described in TS 29.571 [249].
 {
 	iMEISV			(0),
 	mAC				(1),
@@ -797,7 +899,7 @@ SubscriberEquipmentType	::= ENUMERATED
 
 SubscriptionID	::= SET
 --
--- used for ExternalIdentifier with SubscriptionIdType = END-User-NAI. See TS 23.003 [200]
+-- See TS 23.003 [200] and TS 29.571 [249]
 --
 {
 	subscriptionIDType	[0]	SubscriptionIDType,
@@ -811,6 +913,14 @@ SubscriptionIDType	::= ENUMERATED
 	eND-USER-SIP-URI		(2),
 	eND-USER-NAI			(3),
 	eND-USER-PRIVATE		(4)
+
+--
+-- eND-USER-NAI can be used for externalIdentifier.
+-- eND-USER-IMSI can be used for 5G BRG or 5G CRG.
+-- eND-USER-NAI can be used for GLI or GCI for wireline access network scenarios
+-- NAI format for GCI and GLI is specified in 28.15.5 and 28.15.6 of TS 23.003 [200]. 
+--
+
 }
 
 SystemType	::= ENUMERATED
@@ -822,6 +932,10 @@ SystemType	::= ENUMERATED
 	iuUTRAN				(1),
 	gERAN				(2)
 }
+
+-- 
+-- T
+-- 
 
 ThreeGPPPSDataOffStatus		::= ENUMERATED
 {

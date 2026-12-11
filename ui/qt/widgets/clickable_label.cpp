@@ -18,12 +18,6 @@ ClickableLabel::ClickableLabel(QWidget* parent)
 {
     setMinimumWidth(0);
     setText(QString());
-
-    setStyleSheet(QString(
-                      "QLabel {"
-                      "  margin-left: 0.5em;"
-                      " }"
-                      ));
 }
 
 void ClickableLabel::mouseReleaseEvent(QMouseEvent * event)
@@ -42,24 +36,10 @@ void ClickableLabel::mouseReleaseEvent(QMouseEvent * event)
 void ClickableLabel::mousePressEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton)
-        emit clickedAt(QPoint(event->globalPos()), Qt::LeftButton);
+        emit clickedAt(event->globalPosition().toPoint(), Qt::LeftButton);
 }
 
 void ClickableLabel::contextMenuEvent(QContextMenuEvent *event)
 {
     emit clickedAt(QPoint(event->globalPos()), Qt::RightButton);
 }
-
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

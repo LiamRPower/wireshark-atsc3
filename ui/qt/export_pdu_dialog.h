@@ -1,4 +1,4 @@
-/* export_pdu_dialog.h
+/** @file
  *
  * Wireshark - Network traffic analyzer
  * By Gerald Combs <gerald@wireshark.org>
@@ -17,32 +17,39 @@ namespace Ui {
 class ExportPDUDialog;
 }
 
+/**
+ * @brief A dialog for exporting Protocol Data Units (PDUs) to a file.
+ */
 class ExportPDUDialog : public QDialog
 {
     Q_OBJECT
 
 public:
+    /**
+     * @brief Constructs a new ExportPDUDialog.
+     * @param parent The parent widget, defaults to 0.
+     */
     explicit ExportPDUDialog(QWidget *parent = 0);
+
+    /**
+     * @brief Destroys the ExportPDUDialog.
+     */
     ~ExportPDUDialog();
 
 private:
+    /** Pointer to the generated UI elements. */
     Ui::ExportPDUDialog *ui;
 
 private slots:
+    /**
+     * @brief Slot triggered when the dialog is accepted.
+     */
     void on_buttonBox_accepted();
+
+    /**
+     * @brief Slot triggered when help is requested from the button box.
+     */
+    void on_buttonBox_helpRequested();
 };
 
 #endif // EXPORT_PDU_DIALOG_H
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

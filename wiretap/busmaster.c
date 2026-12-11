@@ -6,185 +6,131 @@
  * Support for Busmaster log file format
  * Copyright (c) 2019 by Maksim Salau <maksim.salau@gmail.com>
  *
+ * See https://rbei-etas.github.io/busmaster/ for the BUSMASTER software.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
 #include "config.h"
-#include <wtap-int.h>
-#include <file_wrappers.h>
-#include <epan/exported_pdu.h>
-#include <epan/dissectors/packet-socketcan.h>
+#define WS_LOG_DOMAIN "busmaster"
+#include <wireshark.h>
 #include "busmaster.h"
+
+#include <socketcan.h>
+#include <file_wrappers.h>
+#include <epan/dissectors/packet-socketcan.h>
+#include <wsutil/exported_pdu_tlvs.h>
 #include "busmaster_priv.h"
 #include <inttypes.h>
 #include <string.h>
 #include <errno.h>
 
+//Private data for the wiretap
+typedef struct {
+    GSList* list;    //List of private entries
+} busmaster_data_t;
+
 static void
-busmaster_close(wtap *wth);
+busmaster_close(void* tap_data);
 
-static gboolean
-busmaster_read(wtap   *wth, wtap_rec *rec, Buffer *buf,
-               int    *err, gchar **err_info,
-               gint64 *data_offset);
+static bool
+busmaster_read(wtap   *wth, wtap_rec *rec,
+               int    *err, char **err_info,
+               int64_t *data_offset);
 
-static gboolean
-busmaster_seek_read(wtap     *wth, gint64 seek_off,
-                    wtap_rec *rec, Buffer *buf,
-                    int      *err, gchar **err_info);
+static bool
+busmaster_seek_read(wtap     *wth, int64_t seek_off,
+                    wtap_rec *rec,
+                    int      *err, char **err_info);
 
-static gboolean
-busmaster_gen_packet(wtap_rec               *rec, Buffer *buf,
-                     const busmaster_priv_t *priv_entry, const msg_t *msg,
-                     int                    *err, gchar **err_info)
+static int busmaster_file_type_subtype = -1;
+
+void register_busmaster(void);
+
+
+static bool
+busmaster_gen_packet(wtap* wth,
+    wtap_rec* rec,
+    const busmaster_priv_t* priv_entry, const msg_t* msg,
+    int* err, char** err_info)
 {
-    time_t secs     = 0;
-    guint32  nsecs  = 0;
-    gboolean has_ts = FALSE;
-    gboolean is_fd  = (msg->type == MSG_TYPE_STD_FD)
-        || (msg->type == MSG_TYPE_EXT_FD);
-    gboolean is_eff = (msg->type == MSG_TYPE_EXT)
-        || (msg->type == MSG_TYPE_EXT_RTR)
-        || (msg->type == MSG_TYPE_EXT_FD);
-    gboolean is_rtr = (msg->type == MSG_TYPE_STD_RTR)
-        || (msg->type == MSG_TYPE_EXT_RTR);
-    gboolean is_err = (msg->type == MSG_TYPE_ERR);
+    wtap_can_msg_t     can_msg;
+    bool has_ts = false;
 
-    static const char *const can_proto_name   = "can-hostendian";
-    static const char *const canfd_proto_name = "canfd";
+    can_msg.id = msg->id;
+    can_msg.type = msg->type;
+    can_msg.flags = 0;     //Not used by BUSMASTER
+    can_msg.interface_id = WTAP_SOCKETCAN_INVALID_INTERFACE_ID;     //Not (yet) used by BUSMASTER
+    can_msg.data = msg->data;
 
-    const char        *proto_name  = is_fd ? canfd_proto_name : can_proto_name;
-    guint              proto_name_length = (guint)strlen(proto_name) + 1;
-    guint              header_length;
-    guint              packet_length;
-    guint              frame_length;
-    guint8            *buf_data;
-
-    /* Adjust proto name length to be aligned on 4 byte boundary */
-    proto_name_length += (proto_name_length % 4) ? (4 - (proto_name_length % 4)) : 0;
-
-    header_length = 4 + proto_name_length + 4;
-    frame_length  = is_fd ? sizeof(canfd_frame_t) : sizeof(can_frame_t);
-    packet_length = header_length + frame_length;
-
-    ws_buffer_clean(buf);
-    ws_buffer_assure_space(buf, packet_length);
-    buf_data = ws_buffer_start_ptr(buf);
-
-    memset(buf_data, 0, packet_length);
-
-    buf_data[1] = EXP_PDU_TAG_PROTO_NAME;
-    buf_data[3] = proto_name_length;
-    memcpy(buf_data + 4, proto_name, strlen(proto_name));
-
-    if (!priv_entry)
-    {
-        *err      = WTAP_ERR_BAD_FILE;
-        *err_info = g_strdup("Header is missing");
-        return FALSE;
-    }
-
-    if (is_fd)
-    {
-        canfd_frame_t canfd_frame = {0};
-
-        canfd_frame.can_id = (msg->id & (is_eff ? CAN_EFF_MASK : CAN_SFF_MASK)) |
-            (is_eff ? CAN_EFF_FLAG : 0) |
-            (is_err ? CAN_ERR_FLAG : 0);
-        canfd_frame.flags  = 0;
-        canfd_frame.len    = msg->data.length;
-
-        memcpy(canfd_frame.data,
-               msg->data.data,
-               MIN(msg->data.length, sizeof(canfd_frame.data)));
-
-        memcpy(buf_data + header_length,
-               (guint8 *)&canfd_frame,
-               sizeof(canfd_frame));
-    }
-    else
-    {
-        can_frame_t can_frame = {0};
-
-        can_frame.can_id  = (msg->id & (is_eff ? CAN_EFF_MASK : CAN_SFF_MASK)) |
-            (is_rtr ? CAN_RTR_FLAG : 0) |
-            (is_eff ? CAN_EFF_FLAG : 0) |
-            (is_err ? CAN_ERR_FLAG : 0);
-        can_frame.can_dlc = msg->data.length;
-
-        memcpy(can_frame.data,
-               msg->data.data,
-               MIN(msg->data.length, sizeof(can_frame.data)));
-
-        memcpy(buf_data + header_length,
-               (guint8 *)&can_frame,
-               sizeof(can_frame));
-    }
-
+    //Need to convert the timestamp
     if (priv_entry->time_mode == TIME_MODE_SYSTEM)
     {
         struct tm tm;
 
-        tm.tm_year  = priv_entry->start_date.year - 1900;
-        tm.tm_mon   = priv_entry->start_date.month - 1;
-        tm.tm_mday  = priv_entry->start_date.day;
-        tm.tm_hour  = msg->timestamp.hours;
-        tm.tm_min   = msg->timestamp.minutes;
-        tm.tm_sec   = msg->timestamp.seconds;
+        tm.tm_year = priv_entry->start.d.year - 1900;
+        tm.tm_mon = priv_entry->start.d.month - 1;
+        tm.tm_mday = priv_entry->start.d.day;
+        tm.tm_hour = msg->timestamp.hours;
+        tm.tm_min = msg->timestamp.minutes;
+        tm.tm_sec = msg->timestamp.seconds;
         tm.tm_isdst = -1;
 
-        secs   = mktime(&tm);
-        nsecs  = msg->timestamp.micros * 1000u;
-        has_ts = TRUE;
+        can_msg.ts.secs = mktime(&tm);
+        can_msg.ts.nsecs = msg->timestamp.micros * 1000u;
+        has_ts = true;
     }
     else if (priv_entry->time_mode == TIME_MODE_ABSOLUTE)
     {
         struct tm tm;
-        guint32   micros;
+        uint32_t  micros;
 
-        tm.tm_year  = priv_entry->start_date.year - 1900;
-        tm.tm_mon   = priv_entry->start_date.month - 1;
-        tm.tm_mday  = priv_entry->start_date.day;
-        tm.tm_hour  = priv_entry->start_time.hours;
-        tm.tm_min   = priv_entry->start_time.minutes;
-        tm.tm_sec   = priv_entry->start_time.seconds;
+        tm.tm_year = priv_entry->start.d.year - 1900;
+        tm.tm_mon = priv_entry->start.d.month - 1;
+        tm.tm_mday = priv_entry->start.d.day;
+        tm.tm_hour = priv_entry->start.t.hours;
+        tm.tm_min = priv_entry->start.t.minutes;
+        tm.tm_sec = priv_entry->start.t.seconds;
         tm.tm_isdst = -1;
 
-        secs = mktime(&tm);
+        can_msg.ts.secs = mktime(&tm);
 
-        secs += msg->timestamp.hours * 3600;
-        secs += msg->timestamp.minutes * 60;
-        secs += msg->timestamp.seconds;
+        can_msg.ts.secs += msg->timestamp.hours * 3600;
+        can_msg.ts.secs += msg->timestamp.minutes * 60;
+        can_msg.ts.secs += msg->timestamp.seconds;
 
-        micros = priv_entry->start_time.micros + msg->timestamp.micros;
+        micros = priv_entry->start.t.micros + msg->timestamp.micros;
         if (micros >= 1000000u)
         {
             micros -= 1000000u;
-            secs   += 1;
+            can_msg.ts.secs += 1;
         }
 
-        nsecs  = micros * 1000u;
-        has_ts = TRUE;
+        can_msg.ts.nsecs = micros * 1000u;
+        has_ts = true;
+    }
+    else
+    {
+        can_msg.ts.secs = 0;
+        can_msg.ts.nsecs = 0;
     }
 
-    rec->rec_type       = REC_TYPE_PACKET;
-    rec->presence_flags = has_ts ? WTAP_HAS_TS : 0;
-    rec->ts.secs        = secs;
-    rec->ts.nsecs       = nsecs;
+    if (!wtap_socketcan_gen_packet(wth, rec, &can_msg, "busmaster", err, err_info))
+        return false;
 
-    rec->rec_header.packet_header.caplen = packet_length;
-    rec->rec_header.packet_header.len    = packet_length;
-
-    return TRUE;
+    //Packet may not have timestamp
+    if (!has_ts)
+        rec->presence_flags &= (~WTAP_HAS_TS);
+    return true;
 }
 
 static log_entry_type_t
 busmaster_parse(FILE_T fh, busmaster_state_t *state, int *err, char **err_info)
 {
-    gboolean ok;
-    gint64   seek_off;
+    bool ok;
+    int64_t  seek_off;
 
-    busmaster_debug_printf("%s: Running busmaster file decoder\n", G_STRFUNC);
+    ws_debug("%s: Running busmaster file decoder\n", G_STRFUNC);
 
     state->fh = fh;
 
@@ -194,13 +140,13 @@ busmaster_parse(FILE_T fh, busmaster_state_t *state, int *err, char **err_info)
             return LOG_ENTRY_EOF;
 
         seek_off               = file_tell(fh);
-        busmaster_debug_printf("%s: Starting parser at offset %" PRIi64 "\n",
+        ws_debug("%s: Starting parser at offset %" PRIi64 "\n",
                                G_STRFUNC, seek_off);
         state->file_bytes_read = 0;
         ok                     = run_busmaster_parser(state, err, err_info);
 
         /* Rewind the file to the offset we have finished parsing */
-        busmaster_debug_printf("%s: Rewinding to offset %" PRIi64 "\n",
+        ws_debug("%s: Rewinding to offset %" PRIi64 "\n",
                                G_STRFUNC, seek_off + state->file_bytes_read);
         if (file_seek(fh, seek_off + state->file_bytes_read, SEEK_SET, err) == -1)
         {
@@ -215,7 +161,7 @@ busmaster_parse(FILE_T fh, busmaster_state_t *state, int *err, char **err_info)
     if (!ok)
         return LOG_ENTRY_ERROR;
 
-    busmaster_debug_printf("%s: Success\n", G_STRFUNC);
+    ws_debug("%s: Success\n", G_STRFUNC);
 
     return state->entry_type;
 }
@@ -226,7 +172,7 @@ busmaster_open(wtap *wth, int *err, char **err_info)
     busmaster_state_t state = {0};
     log_entry_type_t  entry;
 
-    busmaster_debug_printf("%s: Trying to open with busmaster log reader\n",
+    ws_debug("%s: Trying to open with busmaster log reader\n",
                            G_STRFUNC);
 
     /* Rewind to the beginning */
@@ -246,34 +192,32 @@ busmaster_open(wtap *wth, int *err, char **err_info)
     if (file_seek(wth->fh, 0, SEEK_SET, err) == -1)
         return WTAP_OPEN_ERROR;
 
-    busmaster_debug_printf("%s: That's a busmaster log\n", G_STRFUNC);
+    ws_debug("%s: That's a busmaster log\n", G_STRFUNC);
 
-    wth->priv              = NULL;
-    wth->subtype_close     = busmaster_close;
     wth->subtype_read      = busmaster_read;
     wth->subtype_seek_read = busmaster_seek_read;
-    wth->file_type_subtype = WTAP_FILE_TYPE_SUBTYPE_UNKNOWN;
-    wth->file_encap        = WTAP_ENCAP_WIRESHARK_UPPER_PDU;
-    wth->file_tsprec       = WTAP_TSPREC_USEC;
+    wtap_set_as_socketcan(wth, busmaster_file_type_subtype, WTAP_TSPREC_USEC, g_new0(busmaster_data_t, 1), busmaster_close);
 
     return WTAP_OPEN_MINE;
 }
 
 static void
-busmaster_close(wtap *wth)
+busmaster_close(void* tap_data)
 {
-    busmaster_debug_printf("%s\n", G_STRFUNC);
+    busmaster_data_t* data = (busmaster_data_t*)tap_data;
 
-    g_slist_free_full((GSList *)wth->priv, g_free);
-    wth->priv = NULL;
+    ws_debug("%s\n", G_STRFUNC);
+
+    g_slist_free_full(data->list, g_free);
+    g_free(data);
 }
 
 static busmaster_priv_t *
-busmaster_find_priv_entry(void *priv, gint64 offset)
+busmaster_find_priv_entry(GSList* priv_list, int64_t offset)
 {
     GSList *list;
 
-    for (list = (GSList *)priv; list; list = g_slist_next(list))
+    for (list = priv_list; list; list = g_slist_next(list))
     {
         busmaster_priv_t *entry = (busmaster_priv_t *)list->data;
 
@@ -289,51 +233,52 @@ busmaster_find_priv_entry(void *priv, gint64 offset)
     return NULL;
 }
 
-static gboolean
-busmaster_read(wtap   *wth, wtap_rec *rec, Buffer *buf, int *err, gchar **err_info,
-               gint64 *data_offset)
+static bool
+busmaster_read(wtap   *wth, wtap_rec *rec, int *err, char **err_info,
+               int64_t *data_offset)
 {
-    log_entry_type_t   entry;
+    log_entry_type_t   entry = LOG_ENTRY_NONE;
     busmaster_state_t  state;
     busmaster_priv_t  *priv_entry;
-    gboolean           is_msg = FALSE;
-    gboolean          is_ok = TRUE;
+    bool               is_msg = false;
+    bool               is_ok = true;
+    busmaster_data_t*  priv_data = (busmaster_data_t*)wtap_socketcan_get_private_data(wth);
 
     while (!is_msg && is_ok)
     {
-        busmaster_debug_printf("%s: offset = %" PRIi64 "\n",
+        ws_debug("%s: offset = %" PRIi64 "\n",
                                G_STRFUNC, file_tell(wth->fh));
 
         if (file_eof(wth->fh))
         {
-            busmaster_debug_printf("%s: End of file detected, nothing to do here\n",
+            ws_debug("%s: End of file detected, nothing to do here\n",
                                    G_STRFUNC);
             *err      = 0;
             *err_info = NULL;
-            return FALSE;
+            return false;
         }
 
         *data_offset = file_tell(wth->fh);
-        priv_entry   = busmaster_find_priv_entry(wth->priv, *data_offset);
+        priv_entry   = busmaster_find_priv_entry(priv_data->list, *data_offset);
 
         memset(&state, 0, sizeof(state));
         if (priv_entry)
             state.header = *priv_entry;
         entry = busmaster_parse(wth->fh, &state, err, err_info);
 
-        busmaster_debug_printf("%s: analyzing output\n", G_STRFUNC);
+        ws_debug("%s: analyzing output\n", G_STRFUNC);
         switch (entry)
         {
         case LOG_ENTRY_EMPTY:
             break;
         case LOG_ENTRY_FOOTER_AND_HEADER:
         case LOG_ENTRY_FOOTER:
-            priv_entry = (busmaster_priv_t *)g_slist_last((GSList *)wth->priv)->data;
+            priv_entry = (busmaster_priv_t *)g_slist_last(priv_data->list)->data;
             if (!priv_entry)
             {
                 *err      = WTAP_ERR_BAD_FILE;
                 *err_info = g_strdup("Header is missing");
-                return FALSE;
+                return false;
             }
             priv_entry->file_end_offset  = *data_offset;
             if (entry == LOG_ENTRY_FOOTER)
@@ -345,19 +290,19 @@ busmaster_read(wtap   *wth, wtap_rec *rec, Buffer *buf, int *err, gchar **err_in
             {
                 *err      = WTAP_ERR_UNSUPPORTED;
                 *err_info = g_strdup("Unsupported protocol type");
-                return FALSE;
+                return false;
             }
 
-            if (wth->priv)
+            if (priv_data->list)
             {
                 /* Check that the previous section has a footer */
-                priv_entry = (busmaster_priv_t *)g_slist_last((GSList *)wth->priv)->data;
+                priv_entry = (busmaster_priv_t *)g_slist_last(priv_data->list)->data;
 
                 if (priv_entry && priv_entry->file_end_offset == -1)
                 {
                     *err      = WTAP_ERR_BAD_FILE;
                     *err_info = g_strdup("Footer is missing");
-                    return FALSE;
+                    return false;
                 }
             }
 
@@ -368,66 +313,85 @@ busmaster_read(wtap   *wth, wtap_rec *rec, Buffer *buf, int *err, gchar **err_in
             priv_entry->file_start_offset = file_tell(wth->fh);
             priv_entry->file_end_offset   = -1;
 
-            wth->priv = g_slist_append((GSList *)wth->priv, priv_entry);
+            priv_data->list = g_slist_append(priv_data->list, priv_entry);
             break;
         case LOG_ENTRY_MSG:
-            is_msg     = TRUE;
-            priv_entry = busmaster_find_priv_entry(wth->priv, *data_offset);
-            is_ok      = busmaster_gen_packet(rec, buf, priv_entry, &state.msg, err, err_info);
+            is_msg     = true;
+            priv_entry = busmaster_find_priv_entry(priv_data->list, *data_offset);
+            is_ok  = busmaster_gen_packet(wth, rec, priv_entry, &state.msg, err, err_info);
             break;
         case LOG_ENTRY_EOF:
         case LOG_ENTRY_ERROR:
         case LOG_ENTRY_NONE:
         default:
-            is_ok = FALSE;
+            is_ok = false;
             break;
         }
     }
 
-    busmaster_debug_printf("%s: stopped at offset %" PRIi64 " with entry %d\n",
+    ws_debug("%s: stopped at offset %" PRIi64 " with entry %d\n",
                            G_STRFUNC, file_tell(wth->fh), entry);
 
     return is_ok;
 }
 
-static gboolean
-busmaster_seek_read(wtap   *wth, gint64 seek_off, wtap_rec *rec,
-                    Buffer *buf, int *err, gchar **err_info)
+static bool
+busmaster_seek_read(wtap   *wth, int64_t seek_off, wtap_rec *rec,
+                    int *err, char **err_info)
 {
     busmaster_priv_t  *priv_entry;
     busmaster_state_t  state = {0};
     log_entry_type_t   entry;
+    busmaster_data_t* priv_data = (busmaster_data_t*)wtap_socketcan_get_private_data(wth);
 
-    busmaster_debug_printf("%s: offset = %" PRIi64 "\n", G_STRFUNC, seek_off);
+    ws_debug("%s: offset = %" PRIi64 "\n", G_STRFUNC, seek_off);
 
-    priv_entry = busmaster_find_priv_entry(wth->priv, seek_off);
+    priv_entry = busmaster_find_priv_entry(priv_data->list, seek_off);
     if (!priv_entry)
     {
-        busmaster_debug_printf("%s: analyzing output\n", G_STRFUNC);
+        ws_debug("%s: analyzing output\n", G_STRFUNC);
         *err = WTAP_ERR_BAD_FILE;
         *err_info = g_strdup("Malformed header");
-        return FALSE;
+        return false;
     }
 
     if (file_seek(wth->random_fh, seek_off, SEEK_SET, err) == -1)
-        return FALSE;
+        return false;
 
     state.header = *priv_entry;
     entry = busmaster_parse(wth->random_fh, &state, err, err_info);
 
-    busmaster_debug_printf("%s: analyzing output\n", G_STRFUNC);
+    ws_debug("%s: analyzing output\n", G_STRFUNC);
 
     if (entry == LOG_ENTRY_ERROR || entry == LOG_ENTRY_NONE)
-        return FALSE;
+        return false;
 
     if (entry != LOG_ENTRY_MSG)
     {
         *err = WTAP_ERR_BAD_FILE;
         *err_info = g_strdup("Failed to read a frame");
-        return FALSE;
+        return false;
     }
 
-    return busmaster_gen_packet(rec, buf, priv_entry, &state.msg, err, err_info);
+    return busmaster_gen_packet(wth, rec, priv_entry, &state.msg, err, err_info);
+}
+
+static const struct supported_block_type busmaster_blocks_supported[] = {
+    /*
+     * We support packet blocks, with no comments or other options.
+     */
+    { WTAP_BLOCK_PACKET, MULTIPLE_BLOCKS_SUPPORTED, NO_OPTIONS_SUPPORTED }
+};
+
+static const struct file_type_subtype_info busmaster_info = {
+    "BUSMASTER log file", "busmaster", "log", NULL,
+    false, BLOCKS_SUPPORTED(busmaster_blocks_supported),
+    NULL, NULL, NULL
+};
+
+void register_busmaster(void)
+{
+    busmaster_file_type_subtype = wtap_register_file_type_subtype(&busmaster_info);
 }
 
 /*

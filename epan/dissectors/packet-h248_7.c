@@ -18,30 +18,26 @@
 
 void proto_register_h248_7(void);
 
-#define PNAME  "H.248.7"
-#define PSNAME "H248AN"
-#define PFNAME "h248.an"
+static int proto_h248_an;
 
-static int proto_h248_an = -1;
+static int hf_h248_an_apf;
+static int hf_h248_an_apf_an;
+static int hf_h248_an_apf_noc;
+static int hf_h248_an_apf_av;
+static int hf_h248_an_apf_di;
 
-static int hf_h248_an_apf = -1;
-static int hf_h248_an_apf_an = -1;
-static int hf_h248_an_apf_noc = -1;
-static int hf_h248_an_apf_av = -1;
-static int hf_h248_an_apf_di = -1;
+static int hf_h248_an_apv;
+static int hf_h248_an_apv_an;
+static int hf_h248_an_apv_noc;
+static int hf_h248_an_apv_av;
+static int hf_h248_an_apv_num;
+static int hf_h248_an_apv_spi;
+static int hf_h248_an_apv_sp;
+static int hf_h248_an_apv_di;
 
-static int hf_h248_an_apv = -1;
-static int hf_h248_an_apv_an = -1;
-static int hf_h248_an_apv_noc = -1;
-static int hf_h248_an_apv_av = -1;
-static int hf_h248_an_apv_num = -1;
-static int hf_h248_an_apv_spi = -1;
-static int hf_h248_an_apv_sp = -1;
-static int hf_h248_an_apv_di = -1;
-
-static gint ett_h248_an = -1;
-static gint ett_h248_an_apf = -1;
-static gint ett_h248_an_apv = -1;
+static int ett_h248_an;
+static int ett_h248_an_apf;
+static int ett_h248_an_apv;
 
 static const value_string h248_an_prop_vals[] = {
 	{ 0, "Generic Announcement Package (an) (H.248.7)" },
@@ -49,7 +45,7 @@ static const value_string h248_an_prop_vals[] = {
 };
 
 static const value_string  h248_an_signals_vals[] = {
-	{ 0x0001, "Annoumcement Play Fixed (apf)"},
+	{ 0x0001, "Announcement Play Fixed (apf)"},
 	{ 0x0002, "Announcement Play Variable (apv)"},
 	{0,NULL}
 };
@@ -98,7 +94,7 @@ static const h248_pkg_param_t  h248_an_apv_params[] = {
 	{ 0x0003, &hf_h248_an_apv_av, h248_param_ber_octetstring, NULL },
 	{ 0x0004, &hf_h248_an_apv_num, h248_param_ber_integer, NULL },
 	{ 0x0005, &hf_h248_an_apv_spi, h248_param_ber_integer, NULL },
-	{ 0x0006, &hf_h248_an_apv_sp, h248_param_ber_integer, NULL },
+	{ 0x0006, &hf_h248_an_apv_sp, h248_param_ber_octetstring, NULL },
 	{ 0x0007, &hf_h248_an_apv_di, h248_param_ber_integer, NULL },
 	{ 0, NULL, NULL, NULL}
 };
@@ -147,13 +143,13 @@ void proto_register_h248_7(void) {
 
 		};
 
-	static gint *ett[] = {
+	static int *ett[] = {
 		&ett_h248_an,
 		&ett_h248_an_apf,
 		&ett_h248_an_apv
 	};
 
-	proto_h248_an = proto_register_protocol(PNAME, PSNAME, PFNAME);
+	proto_h248_an = proto_register_protocol("H.248.7", "H248AN", "h248.an");
 
 	proto_register_field_array(proto_h248_an, hf, array_length(hf));
 

@@ -20,11 +20,11 @@
 #include <wiretap/wtap.h>
 #include "packet-bluetooth.h"
 
-static int proto_hci_h4 = -1;
-static int hf_hci_h4_type = -1;
-static int hf_hci_h4_direction = -1;
+static int proto_hci_h4;
+static int hf_hci_h4_type;
+static int hf_hci_h4_direction;
 
-static gint ett_hci_h4 = -1;
+static int ett_hci_h4;
 
 static dissector_handle_t hci_h4_handle;
 
@@ -35,6 +35,7 @@ static const value_string hci_h4_type_vals[] = {
     {HCI_H4_TYPE_ACL, "ACL Data"},
     {HCI_H4_TYPE_SCO, "SCO Data"},
     {HCI_H4_TYPE_EVT, "HCI Event"},
+    {HCI_H4_TYPE_ISO, "ISO Data"},
     {0, NULL }
 };
 static const value_string hci_h4_direction_vals[] = {
@@ -47,10 +48,10 @@ static const value_string hci_h4_direction_vals[] = {
 void proto_register_hci_h4(void);
 void proto_reg_handoff_hci_h4(void);
 
-static gint
+static int
 dissect_hci_h4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
-    guint8             type;
+    uint8_t            type;
     tvbuff_t          *next_tvb;
     proto_item        *main_item;
     proto_tree        *main_tree;
@@ -63,11 +64,11 @@ dissect_hci_h4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
     switch (pinfo->p2p_dir) {
 
     case P2P_DIR_SENT:
-        col_add_fstr(pinfo->cinfo, COL_INFO, "Sent ");
+        col_set_str(pinfo->cinfo, COL_INFO, "Sent ");
         break;
 
     case P2P_DIR_RECV:
-        col_add_fstr(pinfo->cinfo, COL_INFO, "Rcvd ");
+        col_set_str(pinfo->cinfo, COL_INFO, "Rcvd ");
         break;
 
     case P2P_DIR_UNKNOWN:
@@ -79,7 +80,7 @@ dissect_hci_h4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
         break;
     }
 
-    type = tvb_get_guint8(tvb, 0);
+    type = tvb_get_uint8(tvb, 0);
 
     main_item = proto_tree_add_item(tree, proto_hci_h4, tvb, 0, 1, ENC_NA);
     main_tree = proto_item_add_subtree(main_item, ett_hci_h4);
@@ -90,10 +91,10 @@ dissect_hci_h4(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
     proto_tree_add_item(main_tree, hf_hci_h4_type,
         tvb, 0, 1, ENC_LITTLE_ENDIAN);
     col_append_str(pinfo->cinfo, COL_INFO,
-            val_to_str(type, hci_h4_type_vals, "Unknown HCI packet type 0x%02x"));
+            val_to_str(pinfo->pool, type, hci_h4_type_vals, "Unknown HCI packet type 0x%02x"));
 
     next_tvb = tvb_new_subset_remaining(tvb, 1);
-    if (!dissector_try_uint_new(hci_h4_table, type, next_tvb, pinfo, tree, TRUE, bluetooth_data)) {
+    if (!dissector_try_uint_with_data(hci_h4_table, type, next_tvb, pinfo, tree, true, bluetooth_data)) {
         call_data_dissector(next_tvb, pinfo, tree);
     }
 
@@ -117,12 +118,11 @@ proto_register_hci_h4(void)
         }
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_hci_h4,
     };
 
-    proto_hci_h4 = proto_register_protocol("Bluetooth HCI H4",
-            "HCI_H4", "hci_h4");
+    proto_hci_h4 = proto_register_protocol("Bluetooth HCI H4", "HCI_H4", "hci_h4");
 
     hci_h4_handle = register_dissector("hci_h4", dissect_hci_h4, proto_hci_h4);
 

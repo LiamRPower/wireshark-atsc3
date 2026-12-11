@@ -31,10 +31,9 @@
 
     To-do:
     - make it use Struct.tohex/fromhex now that we have the Struct library in Wireshark
-    - make it use a linux cooked-mode pseudo-header (see https://wiki.wireshark.org/SLL)
+    - make it use a linux cooked-mode pseudo-header (see https://gitlab.com/wireshark/wireshark/-/wikis/SLL)
     - make it use preferences, once I write C-code for Wireshark to do that :)
-    - rewrite some of the pattern searches to use real regex/PCRE instead? It's not in Wireshark yet,
-        but it's coming (see https://code.wireshark.org/review/#/c/332/)
+    - rewrite some of the pattern searches to use real regex/PCRE instead?
 
 Example SIP over UDP message:
 Aug 26 19:25:10.685 On [5:0]2.1.1.1:5060 received from 2.1.2.115:5060
@@ -439,7 +438,9 @@ function State:get_timestamp(line, file_position, seeking)
     self.nstime = NSTime(timet, milli * 1000000)
     self.packets[file_position][TTIME] = self.nstime
 
-    timet = timet + (milli/1000)
+    -- For Lua 5.3 and later, make sure we have an integer via a method
+    -- that also works on Lua 5.1. (os.date doesn't handle fractional seconds.)
+    timet = timet + math.floor(milli/1000)
     dprint2("found time of ", os.date("%c",timet), " with value=",timet)
 
     return self.nstime, line_pos
@@ -661,13 +662,12 @@ function Packet:set_comment(comment)
     self["comment"] = comment
 end
 
-function Packet:set_wslua_fields(frame)
+function Packet:set_wslua_fields(frame, capture)
+    frame:setup_packet_rec(capture.encap)
     frame.time = self.timestamp
-    frame.rec_type = wtap_rec_types.PACKET
     frame.flags = wtap_presence_flags.TS  -- for timestamp
     if self.comment then
         frame.comment = self.comment
-        frame.flags = frame.flags + wtap_presence_flags.COMMENTS  -- comment flag
     end
     return true
 end
@@ -1375,7 +1375,7 @@ local function read_common(funcname, file, capture, frame, position, seeking)
     dprint2(funcname,": calling class object's read_data()")
     phdr:read_data(file, frame, line, seeking)
 
-    if not phdr:set_wslua_fields(frame) then
+    if not phdr:set_wslua_fields(frame, capture) then
         dprint(funcname, "failed to set Wireshark packet header info")
         return
     end

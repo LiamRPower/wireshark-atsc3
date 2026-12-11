@@ -1,4 +1,4 @@
-/* ngsniffer.h
+/** @file
  *
  * Wiretap Library
  * Copyright (c) 1998 by Gilbert Ramirez <gram@alumni.rice.edu>
@@ -9,11 +9,16 @@
 #ifndef __NGSNIFFER_H__
 #define __NGSNIFFER_H__
 
-#include <glib.h>
 #include "wtap.h"
 
-wtap_open_return_val ngsniffer_open(wtap *wth, int *err, gchar **err_info);
-gboolean ngsniffer_dump_open(wtap_dumper *wdh, int *err);
-int ngsniffer_dump_can_write_encap(int encap);
+/**
+ * @brief Open a file using the NGSniffer format.
+ *
+ * @param wth Pointer to the wtap structure.
+ * @param err Error code if an error occurs.
+ * @param err_info Error information if an error occurs.
+ * @return wtap_open_return_val The result of opening the file.
+ */
+wtap_open_return_val ngsniffer_open(wtap *wth, int *err, char **err_info);
 
 #endif

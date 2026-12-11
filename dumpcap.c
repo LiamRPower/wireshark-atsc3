@@ -7,13 +7,16 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include <config.h>
+#include "config.h"
+#define WS_LOG_DOMAIN LOG_DOMAIN_CAPCHILD
+#include "vcs_version.h"
 
 #include <stdio.h>
-#include <stdlib.h> /* for exit() */
 #include <glib.h>
 
 #include <string.h>
+
+#include <ws_exit_codes.h>
 
 #include <sys/types.h>
 
@@ -21,27 +24,21 @@
 #include <netinet/in.h>
 #endif
 
-#ifdef HAVE_GETOPT_H
-#include <getopt.h>
-#endif
-
-#if defined(__APPLE__) && defined(__LP64__)
-#include <sys/utsname.h>
-#endif
+#include <wsutil/ws_getopt.h>
 
 #include <signal.h>
 #include <errno.h>
 
-#include <ui/cmdarg_err.h>
+#include <wsutil/array.h>
+#include <wsutil/cmdarg_err.h>
+#include <wsutil/report_message.h>
+#include <wsutil/failure_message_simple.h>
 #include <wsutil/strtoi.h>
-#include <cli_main.h>
-#include <version_info.h>
+#include <wsutil/version_info.h>
 
 #include <wsutil/socket.h>
-
-#ifndef HAVE_GETOPT_LONG
-#include "wsutil/wsgetopt.h"
-#endif
+#include <wsutil/wslog.h>
+#include <wsutil/file_util.h>
 
 #ifdef HAVE_LIBCAP
 # include <sys/prctl.h>
@@ -50,11 +47,12 @@
 
 #include "ringbuffer.h"
 
-#include "caputils/capture_ifinfo.h"
-#include "caputils/capture-pcap-util.h"
-#include "caputils/capture-pcap-util-int.h"
+#include "capture/capture_ifinfo.h"
+#include "capture/capture-pcap-util.h"
+#include "capture/capture_process_info.h"
+#include "capture/capture-pcap-util-int.h"
 #ifdef _WIN32
-#include "caputils/capture-wpcap.h"
+#include "capture/capture-wpcap.h"
 #endif /* _WIN32 */
 
 #include "writecap/pcapio.h"
@@ -63,17 +61,15 @@
 #include <sys/un.h>
 #endif
 
-#include <ui/clopts_common.h>
+#include <wsutil/clopts_common.h>
 #include <wsutil/privileges.h>
 
-#include "sync_pipe.h"
-
-#include "capture_opts.h"
-#include <capchild/capture_session.h>
-#include <capchild/capture_sync.h>
+#include "ui/capture_opts.h"
+#include <capture/capture_session.h>
+#include <capture/capture_sync.h>
+#include <capture/sync_pipe.h>
 
 #include "wsutil/tempfile.h"
-#include "log.h"
 #include "wsutil/file_util.h"
 #include "wsutil/cpu_info.h"
 #include "wsutil/os_version_info.h"
@@ -81,8 +77,11 @@
 #include "wsutil/inet_addr.h"
 #include "wsutil/time_util.h"
 #include "wsutil/please_report_bug.h"
+#include "wsutil/glib-compat.h"
+#include <wsutil/json_dumper.h>
+#include <wsutil/ws_assert.h>
 
-#include "caputils/ws80211_utils.h"
+#include "capture/ws80211_utils.h"
 
 #include "extcap.h"
 
@@ -95,11 +94,19 @@
 #include "wiretap/pcapng_module.h"
 #include "wiretap/pcapng.h"
 
-/**#define DEBUG_DUMPCAP**/
-/**#define DEBUG_CHILD_DUMPCAP**/
+/*
+ * Define these for extra logging. Note that when dumpcap is spawned as
+ * a child process, logs are sent to the parent via the sync pipe.
+ * The parent will pass along the Capchild domain log level settings,
+ * so "--log-debug Capchild" or "--log-level debug" can be used to get
+ * debugging from dumpcap sent to the parent.
+ */
+//#define DEBUG_DUMPCAP       /* Waits for keypress on quitting on Windows */
+//#define DEBUG_CHILD_DUMPCAP /* Writes logs to file */
 
 #ifdef _WIN32
 #include "wsutil/win32-utils.h"
+#include "wsutil/console_win32.h"
 #ifdef DEBUG_DUMPCAP
 #include <conio.h>          /* _getch() */
 #endif
@@ -109,39 +116,184 @@
 FILE *debug_log;   /* for logging debug messages to  */
                    /*  a file if DEBUG_CHILD_DUMPCAP */
                    /*  is defined                    */
+#include <stdarg.h> /* va_copy */
 #endif
 
 static GAsyncQueue *pcap_queue;
-static gint64 pcap_queue_bytes;
-static gint64 pcap_queue_packets;
-static gint64 pcap_queue_byte_limit = 0;
-static gint64 pcap_queue_packet_limit = 0;
+static int64_t pcap_queue_bytes;
+static int64_t pcap_queue_packets;
+static int64_t pcap_queue_byte_limit;
+static int64_t pcap_queue_packet_limit;
 
-static gboolean capture_child = FALSE; /* FALSE: standalone call, TRUE: this is an Wireshark capture child */
+static bool capture_child; /* false: standalone call, true: this is an Wireshark capture child */
+static const char *report_capture_filename; /* capture child file name */
+static char* app_flavor_name = "wireshark";
 #ifdef _WIN32
-static gchar *sig_pipe_name = NULL;
-static HANDLE sig_pipe_handle = NULL;
-static gboolean signal_pipe_check_running(void);
+static char *sig_pipe_name;
+static HANDLE sig_pipe_handle;
+static bool signal_pipe_check_running(void);
+#endif
+static int sync_pipe_fd = 2;
+
+#if defined (ENABLE_ASAN) || defined (ENABLE_LSAN)
+/* This has public visibility so that if compiled with shared libasan (the
+ * gcc default) function interposition occurs.
+ */
+WS_DLL_PUBLIC int
+__lsan_is_turned_off(void)
+{
+    /* If we're in capture child mode, don't run a LSan report and
+     * send it to stderr, because it isn't properly formatted for
+     * the sync pipe.
+     * We could, if debugging variables are set, send the reports
+     * elsewhere instead, by calling __sanitizer_set_report_path()
+     * or __sanitizer_set_report_fd()
+     */
+    if (capture_child) {
+        return 1;
+    }
+#ifdef HAVE_LIBCAP
+    /* LSan dies with a fatal error without explanation if it can't ptrace.
+     * Normally, the "dumpable" attribute (which also controls ptracing)
+     * is set to 1 (SUID_DUMP_USER, process is dumpable.) However, it is
+     * reset to the current value in /proc/sys/fs/suid_dumpable in the
+     * following circumstances: euid/egid changes, fsuid/fsgid changes,
+     * execve of a setuid or setgid program that changes the euid or egid,
+     * execve of a program with capabilities exceeding those already
+     * permitted for the process.
+     *
+     * Unless we're running as root, one of those applies to dumpcap.
+     *
+     * The default value of /proc/sys/fs/suid_dumpable is 0, SUID_DUMP_DISABLE.
+     * In such a case, LeakSanitizer temporarily sets the value to 1 to
+     * allow ptracing, and then sets it back to 0.
+     *
+     * Another possible value, used by Ubuntu, Fedora, etc., is 2,
+     * which creates dumps readable by root only. For security reasons,
+     * unprivileged programs are not allowed to change the value to 2.
+     * (See https://nvd.nist.gov/vuln/detail/CVE-2006-2451 )
+     *
+     * LSan does not check for the value 2 and change dumpable to 1 in that
+     * case, possibly because if it did it could not change it back to 2
+     * and would have to either leave the process dumpable or change it to 0.
+     *
+     * The usual way to control the family of sanitizers is through environment
+     * variables. However, complicating things, changing the dumpable attribute
+     * to 0 or 2 changes the ownership of files in /proc/[pid] (including
+     * /proc/self ) to root:root, in particular /proc/[pid]/environ, and so
+     * ASAN_OPTIONS=detect_leaks=0 has no effect. (Unless the process has
+     * CAP_SYS_PTRACE, which allows tracing of any process, but that's also
+     * a security risk and we'll have dropped that with other privileges.)
+     *
+     * So if prctl(PR_GET_DUMPABLE) returns 2, we know that the process will
+     * die with a fatal error if it attempts to run LSan, so don't.
+     *
+     * See proc(5), prctl(2), ptrace(2), and
+     * https://github.com/google/sanitizers/issues/1306
+     * https://github.com/llvm/llvm-project/issues/55944
+     */
+    if (prctl(PR_GET_DUMPABLE) == 2) {
+        ws_debug("Not running LeakSanitizer because /proc/sys/fs/suid_dumpable is 2");
+        return 1;
+    }
+#endif
+    return 0;
+}
+
+WS_DLL_PUBLIC const char*
+__asan_default_options(void)
+{
+    /* By default don't override our exit code if there's a leak or error.
+     * We particularly don't want to do this if running as a capture child,
+     * because capture/capture_sync doesn't expect the ASan exit codes.
+     */
+    return "exitcode=0";
+}
+
+WS_DLL_PUBLIC const char*
+__lsan_default_options(void)
+{
+    /* By default don't override our exit code if there's a leak or error.
+     * We particularly don't want to do this if running as a capture child,
+     * because capture/capture_sync doesn't expect the LSan exit codes.
+     */
+    return "exitcode=0";
+}
 #endif
 
 #ifdef SIGINFO
-static gboolean infodelay;      /* if TRUE, don't print capture info in SIGINFO handler */
-static gboolean infoprint;      /* if TRUE, print capture info after clearing infodelay */
+static bool infodelay;      /* if true, don't print capture info in SIGINFO handler */
+static bool infoprint;      /* if true, print capture info after clearing infodelay */
 #endif /* SIGINFO */
 
 /** Stop a low-level capture (stops the capture child). */
 static void capture_loop_stop(void);
-/** Close a pipe, or socket if \a from_socket is TRUE */
-static void cap_pipe_close(int pipe_fd, gboolean from_socket);
 
 #if defined (__linux__)
-/* whatever the deal with pcap_breakloop, linux doesn't support timeouts
- * in pcap_dispatch(); on the other hand, select() works just fine there.
- * Hence we use a select for that come what may.
+/* To quote the pcap(3pcap) man page - note the next-to-last paragraph:
  *
- * XXX - with TPACKET_V1 and TPACKET_V2, it currently uses select()
- * internally, and, with TPACKET_V3, once that's supported, it'll
- * support timeouts, at least as I understand the way the code works.
+ * packet buffer timeout
+ *        If, when capturing, packets are delivered as soon as they
+ *        arrive, the application capturing the packets will be woken up
+ *        for each packet as it arrives, and might have to make one or
+ *        more calls to the operating system to fetch each packet.
+ *
+ *        If, instead, packets are not delivered as soon as they arrive,
+ *        but are delivered after a short delay (called a "packet buffer
+ *        timeout"), more than one packet can be accumulated before the
+ *        packets are delivered, so that a single wakeup would be done for
+ *        multiple packets, and each set of calls made to the operating
+ *        system would supply multiple packets, rather than a single
+ *        packet.  This reduces the per-packet CPU overhead if packets are
+ *        arriving at a high rate, increasing the number of packets per
+ *        second that can be captured.
+ *
+ *        The packet buffer timeout is required so that an application
+ *        won't wait for the operating system's capture buffer to fill up
+ *        before packets are delivered; if packets are arriving slowly,
+ *        that wait could take an arbitrarily long period of time.
+ *
+ *        Not all platforms support a packet buffer timeout; on platforms
+ *        that don't, the packet buffer timeout is ignored.  A zero value
+ *        for the timeout, on platforms that support a packet buffer
+ *        timeout, will cause a read to wait forever to allow enough
+ *        packets to arrive, with no timeout.  A negative value is
+ *        invalid; the result of setting the timeout to a negative value
+ *        is unpredictable.
+ *
+ *        NOTE: the packet buffer timeout cannot be used to cause calls
+ *        that read packets to return within a limited period of time,
+ *        because, on some platforms, the packet buffer timeout isn't
+ *        supported, and, on other platforms, the timer doesn't start
+ *        until at least one packet arrives.  This means that the packet
+ *        buffer timeout should NOT be used, for example, in an
+ *        interactive application to allow the packet capture loop to
+ *        ``poll'' for user input periodically, as there's no guarantee
+ *        that a call reading packets will return after the timeout
+ *        expires even if no packets have arrived.
+ *
+ *        The packet buffer timeout is set with pcap_set_timeout().
+ *
+ * In particular, this means you can't rely on the timer expiring if
+ * no packets have arrived.
+ *
+ * It does not, in fact, do so with Linux TPACKET_V3. (It also didn't
+ * do so with pre-memory-mapped capture on Linux.)
+ *
+ * On the other hand, select() works just fine there.
+ * Hence we use a select for that come what may, so that switching
+ * capture files after a certain amount of time works.
+ *
+ * select() doesn't work on all platforms that use BPF capture devices,
+ * however, so we don't use it on all platforms; timeouts do happen to
+ * occur even if no packets have arrived with BPF capture devices.
+ *
+ * Note also that pcap_breakloop() does not break out of the system
+ * calls that block waiting for packets to arrive except on Windows;
+ * it does so with newer versions of libpcap on Linux, by having
+ * an event FD on which libpcap blocks, along with the PF_PACKET FD.
+ *
+ * Yes, this is a mess.
  */
 #define MUST_DO_SELECT
 #endif
@@ -168,7 +320,7 @@ typedef enum {
 } cap_pipe_err_t;
 
 typedef struct _pcap_pipe_info {
-    gboolean                     byte_swapped; /**< TRUE if data in the pipe is byte swapped. */
+    bool                         byte_swapped; /**< true if data in the pipe is byte swapped. */
     struct pcap_hdr              hdr;          /**< Pcap header when capturing from a pipe */
     struct pcaprec_modified_hdr  rechdr;       /**< Pcap record header when capturing from a pipe */
 } pcap_pipe_info_t;
@@ -176,6 +328,7 @@ typedef struct _pcap_pipe_info {
 typedef struct _pcapng_pipe_info {
     pcapng_block_header_t bh;                  /**< Pcapng general block header when capturing from a pipe */
     GArray *src_iface_to_global;               /**< Int array mapping local IDB numbers to global_ld.interface_data */
+    bool byte_swapped;                         /**< true if data in the pipe is byte swapped. */
 } pcapng_pipe_info_t;
 
 struct _loop_data; /* forward declaration so we can use it in the cap_pipe_dispatch function pointer */
@@ -184,23 +337,23 @@ struct _loop_data; /* forward declaration so we can use it in the cap_pipe_dispa
  * A source of packets from which we're capturing.
  */
 typedef struct _capture_src {
-    guint32                      received;
-    guint32                      dropped;
-    guint32                      flushed;
+    uint32_t                     received;
+    uint32_t                     dropped;
+    uint32_t                     flushed;
     pcap_t                      *pcap_h;
 #ifdef MUST_DO_SELECT
     int                          pcap_fd;                /**< pcap file descriptor */
 #endif
-    gboolean                     pcap_err;
-    guint                        interface_id;
+    bool                         pcap_err;
+    unsigned                     interface_id;
+    unsigned                     idb_id;                 /**< If from_pcapng is false, the output IDB interface ID. Otherwise the mapping in src_iface_to_global is used. */
     GThread                     *tid;
     int                          snaplen;
     int                          linktype;
-    gboolean                     ts_nsec;                /**< TRUE if we're using nanosecond precision. */
+    bool                         ts_nsec;                /**< true if we're using nanosecond precision. */
                                                          /**< capture pipe (unix only "input file") */
-    gboolean                     from_cap_pipe;          /**< TRUE if we are capturing data from a capture pipe */
-    gboolean                     from_cap_socket;        /**< TRUE if we're capturing from socket */
-    gboolean                     from_pcapng;            /**< TRUE if we're capturing from pcapng format */
+    bool                         from_cap_pipe;          /**< true if we are capturing data from a capture pipe */
+    bool                         from_pcapng;            /**< true if we're capturing from pcapng format */
     union {
         pcap_pipe_info_t         pcap;                   /**< Pcap info when capturing from a pipe */
         pcapng_pipe_info_t       pcapng;                 /**< Pcapng info when capturing from a pipe */
@@ -209,19 +362,19 @@ typedef struct _capture_src {
     HANDLE                       cap_pipe_h;             /**< The handle of the capture pipe */
 #endif
     int                          cap_pipe_fd;            /**< the file descriptor of the capture pipe */
-    gboolean                     cap_pipe_modified;      /**< TRUE if data in the pipe uses modified pcap headers */
-    char *                       cap_pipe_databuf;       /**< Pointer to the data buffer we've allocated */
+    bool                         cap_pipe_modified;      /**< true if data in the pipe uses modified pcap headers */
+    uint8_t*                     cap_pipe_databuf;       /**< Pointer to the data buffer we've allocated */
     size_t                       cap_pipe_databuf_size;  /**< Current size of the data buffer */
-    guint                        cap_pipe_max_pkt_size;  /**< Maximum packet size allowed */
+    unsigned                     cap_pipe_max_pkt_size;  /**< Maximum packet size allowed */
 #if defined(_WIN32)
-    char *                       cap_pipe_buf;           /**< Pointer to the buffer we read into */
+    uint8_t*                     cap_pipe_buf;           /**< Pointer to the buffer we read into */
     DWORD                        cap_pipe_bytes_to_read; /**< Used by cap_pipe_dispatch */
     DWORD                        cap_pipe_bytes_read;    /**< Used by cap_pipe_dispatch */
 #else
     size_t                       cap_pipe_bytes_to_read; /**< Used by cap_pipe_dispatch */
     size_t                       cap_pipe_bytes_read;    /**< Used by cap_pipe_dispatch */
 #endif
-    int (*cap_pipe_dispatch)(struct _loop_data *, struct _capture_src *, char *, size_t);
+    int (*cap_pipe_dispatch)(struct _capture_src *, char *, size_t);
     cap_pipe_state_t cap_pipe_state;
     cap_pipe_err_t cap_pipe_err;
 
@@ -232,10 +385,10 @@ typedef struct _capture_src {
 } capture_src;
 
 typedef struct _saved_idb {
-    gboolean deleted;
-    guint interface_id; /* capture_src->interface_id for the associated SHB */
-    guint8 *idb;        /* If non-NULL, IDB read from capture_src. This is an interface specified on the command line otherwise. */
-    guint idb_len;
+    bool deleted;
+    unsigned interface_id; /* capture_src->interface_id for the associated SHB */
+    uint8_t *idb;        /* If non-NULL, IDB read from capture_src. This is an interface specified on the command line otherwise. */
+    unsigned idb_len;
 } saved_idb_t;
 
 /*
@@ -243,23 +396,22 @@ typedef struct _saved_idb {
  */
 typedef struct _loop_data {
     /* common */
-    gboolean  go;                  /**< TRUE as long as we're supposed to keep capturing */
+    bool      go;                  /**< true as long as we're supposed to keep capturing */
     int       err;                 /**< if non-zero, error seen while capturing */
-    gint      packets_captured;    /**< Number of packets we have already captured */
-    guint     inpkts_to_sync_pipe; /**< Packets not already send out to the sync_pipe */
+    int       packets_captured;    /**< Number of packets we have already captured */
+    unsigned  inpkts_to_sync_pipe; /**< Packets not already send out to the sync_pipe */
 #ifdef SIGINFO
-    gboolean  report_packet_count; /**< Set by SIGINFO handler; print packet count */
+    bool      report_packet_count; /**< Set by SIGINFO handler; print packet count */
 #endif
     GArray   *pcaps;               /**< Array of capture_src's on which we're capturing */
-    gboolean  pcapng_passthrough;  /**< We have one source and it's pcapng. Pass its SHB and IDBs through. */
-    guint8   *saved_shb;           /**< SHB to write when we have one pcapng input */
+    bool      pcapng_passthrough;  /**< We have one source and it's pcapng. Pass its SHB and IDBs through. */
+    uint8_t  *saved_shb;           /**< SHB to write when we have one pcapng input */
     GArray   *saved_idbs;          /**< Array of saved_idb_t, written when we have a new section or output file. */
     GRWLock   saved_shb_idb_lock;  /**< Saved IDB RW mutex */
     /* output file(s) */
-    FILE     *pdh;
+    ws_cwstream* pdh;
     int       save_file_fd;
-    char     *io_buffer;           /**< Our IO buffer if we increase the size from the standard size */
-    guint64   bytes_written;       /**< Bytes written for the current file. */
+    uint64_t  bytes_written;       /**< Bytes written for the current file. */
     /* autostop conditions */
     int       packets_written;     /**< Packets written for the current file. */
     int       file_count;
@@ -267,6 +419,10 @@ typedef struct _loop_data {
     GTimer  *file_duration_timer;
     time_t   next_interval_time;
     int      interval_s;
+    /* process information */
+    capture_process_info_t *process_info;  /**< Attributes packets to processes; NULL if not doing that */
+    GPtrArray *packet_processes;           /**< The processes of the packet being written */
+    GArray    *packet_process_ids;         /**< Their IDs, for the packet block */
 } loop_data;
 
 typedef struct _pcap_queue_element {
@@ -275,7 +431,7 @@ typedef struct _pcap_queue_element {
         struct pcap_pkthdr  phdr;
         pcapng_block_header_t  bh;
     } u;
-    u_char             *pd;
+    uint8_t             *pd;
 } pcap_queue_element;
 
 /*
@@ -287,67 +443,65 @@ static loop_data   global_ld;
 /*
  * Timeout, in milliseconds, for reads from the stream of captured packets
  * from a capture device.
- *
- * A bug in Mac OS X 10.6 and 10.6.1 causes calls to pcap_open_live(), in
- * 64-bit applications, with sub-second timeouts not to work.  The bug is
- * fixed in 10.6.2, re-broken in 10.6.3, and again fixed in 10.6.5.
  */
-#if defined(__APPLE__) && defined(__LP64__)
-static gboolean need_timeout_workaround;
-
-#define CAP_READ_TIMEOUT        (need_timeout_workaround ? 1000 : 250)
-#else
 #define CAP_READ_TIMEOUT        250
-#endif
 
-/*
- * Timeout, in microseconds, for reads from the stream of captured packets
- * from a pipe.  Pipes don't have the same problem that BPF devices do
- * in Mac OS X 10.6, 10.6.1, 10.6.3, and 10.6.4, so we always use a timeout
- * of 250ms, i.e. the same value as CAP_READ_TIMEOUT when not on one
- * of the offending versions of Snow Leopard.
- *
- * On Windows this value is converted to milliseconds and passed to
- * WaitForSingleObject. If it's less than 1000 WaitForSingleObject
- * will return immediately.
- */
 #if defined(_WIN32)
-#define PIPE_READ_TIMEOUT   100000
+/*
+ * Windows. This value is used as the timeout for g_async_queue_timeout_pop()
+ * on pipes.
+ */
+#define PIPE_READ_TIMEOUT   100000 /* .1 s */
 #else
-#define PIPE_READ_TIMEOUT   250000
+/*
+ * UNIX-like systems (UN*Xes and Haiku). This value is used as the timeout,
+ * in microseconds, for reads from the stream of captured packets from a pipe.
+ *
+ * Pipes don't have the same problem that BPF devices do in Mac OS X 10.6,
+ * 10.6.1, 10.6.3, and 10.6.4, so we always use a timeout of 250ms, i.e.
+ * the same value as CAP_READ_TIMEOUT when not on one of the offending
+ * versions of Snow Leopard.
+ */
+#define PIPE_READ_TIMEOUT   250000 /* .25 s */
 #endif
 
 #define WRITER_THREAD_TIMEOUT 100000 /* usecs */
 
 static void
-console_log_handler(const char *log_domain, GLogLevelFlags log_level,
-                    const char *message, gpointer user_data _U_);
+dumpcap_log_writer(const char *domain, enum ws_log_level level,
+                                   const char *file, long line, const char *func,
+                                   const char *fatal_msg, ws_log_manifest_t *mft,
+                                   const char *user_format, va_list user_ap,
+                                   void *user_data);
 
 /* capture related options */
 static capture_options global_capture_opts;
-static gboolean quiet = FALSE;
-static gboolean use_threads = FALSE;
-static guint64 start_time;
+static GPtrArray *capture_comments;
+static bool quiet;
+static bool really_quiet;
+static bool use_threads;
+static uint64_t start_time;
 
-static void capture_loop_write_packet_cb(u_char *pcap_src_p, const struct pcap_pkthdr *phdr,
-                                         const u_char *pd);
-static void capture_loop_queue_packet_cb(u_char *pcap_src_p, const struct pcap_pkthdr *phdr,
-                                         const u_char *pd);
-static void capture_loop_write_pcapng_cb(capture_src *pcap_src, const pcapng_block_header_t *bh, u_char *pd);
-static void capture_loop_queue_pcapng_cb(capture_src *pcap_src, const pcapng_block_header_t *bh, u_char *pd);
+static void capture_loop_write_packet_cb(uint8_t *pcap_src_p, const struct pcap_pkthdr *phdr,
+                                         const uint8_t *pd);
+static void capture_loop_queue_packet_cb(uint8_t *pcap_src_p, const struct pcap_pkthdr *phdr,
+                                         const uint8_t *pd);
+static void capture_loop_write_pcapng_cb(capture_src *pcap_src, const pcapng_block_header_t *bh, uint8_t *pd);
+static void capture_loop_queue_pcapng_cb(capture_src *pcap_src, const pcapng_block_header_t *bh, uint8_t *pd);
 static void capture_loop_get_errmsg(char *errmsg, size_t errmsglen,
                                     char *secondary_errmsg,
                                     size_t secondary_errmsglen,
                                     const char *fname, int err,
-                                    gboolean is_close);
+                                    bool is_close);
 
-static void WS_NORETURN exit_main(int err);
+static const char* get_vcs_version_info(void);
 
 static void report_new_capture_file(const char *filename);
 static void report_packet_count(unsigned int packet_count);
-static void report_packet_drops(guint32 received, guint32 pcap_drops, guint32 drops, guint32 flushed, guint32 ps_ifdrop, gchar *name);
+static void report_packet_drops(uint32_t received, uint32_t pcap_drops, uint32_t drops, uint32_t flushed, uint32_t ps_ifdrop, char *name);
 static void report_capture_error(const char *error_msg, const char *secondary_error_msg);
-static void report_cfilter_error(capture_options *capture_opts, guint i, const char *errmsg);
+static void report_cfilter_error(capture_options *capture_opts, unsigned i, const char *errmsg);
+static void report_capture_warning(const char *warning_msg, const char *secondary_warning_msg);
 
 #define MSG_MAX_LENGTH 4096
 
@@ -358,26 +512,25 @@ print_usage(FILE *output)
     fprintf(output, "\n");
     fprintf(output, "Capture interface:\n");
     fprintf(output, "  -i <interface>, --interface <interface>\n");
-    fprintf(output, "                           name or idx of interface (def: first non-loopback),\n"
-                    "                           or for remote capturing, use one of these formats:\n"
+    fprintf(output, "                           name or idx of interface (def: first non-loopback)\n"
+#ifdef HAVE_PCAP_REMOTE
+                    "                           or for remote capturing, use this formats:\n"
                     "                               rpcap://<host>/<interface>\n"
-                    "                               TCP@<host>:<port>\n");
+#endif
+                                                );
+    fprintf(output, "  --ifname <name>          name to use in the capture file for a pipe from which\n");
+    fprintf(output, "                           we're capturing\n");
+    fprintf(output, "  --ifdescr <description>\n");
+    fprintf(output, "                           description to use in the capture file for a pipe\n");
+    fprintf(output, "                           from which we're capturing\n");
     fprintf(output, "  -f <capture filter>      packet filter in libpcap filter syntax\n");
     fprintf(output, "  -s <snaplen>, --snapshot-length <snaplen>\n");
-#ifdef HAVE_PCAP_CREATE
     fprintf(output, "                           packet snapshot length (def: appropriate maximum)\n");
-#else
-    fprintf(output, "                           packet snapshot length (def: %u)\n", WTAP_MAX_PACKET_SIZE_STANDARD);
-#endif
     fprintf(output, "  -p, --no-promiscuous-mode\n");
     fprintf(output, "                           don't capture in promiscuous mode\n");
-#ifdef HAVE_PCAP_CREATE
     fprintf(output, "  -I, --monitor-mode       capture in monitor mode, if available\n");
-#endif
-#ifdef CAN_SET_CAPTURE_BUFFER_SIZE
     fprintf(output, "  -B <buffer size>, --buffer-size <buffer size>\n");
     fprintf(output, "                           size of kernel buffer in MiB (def: %dMiB)\n", DEFAULT_CAPTURE_BUFFER_SIZE);
-#endif
     fprintf(output, "  -y <link type>, --linktype <link type>\n");
     fprintf(output, "                           link layer type (def: first appropriate)\n");
     fprintf(output, "  --time-stamp-type <type> timestamp method for interface\n");
@@ -385,6 +538,12 @@ print_usage(FILE *output)
     fprintf(output, "  -L, --list-data-link-types\n");
     fprintf(output, "                           print list of link-layer types of iface and exit\n");
     fprintf(output, "  --list-time-stamp-types  print list of timestamp types for iface and exit\n");
+    fprintf(output, "  --no-optimize            do not optimize capture filter\n");
+    fprintf(output, "  --process-info[=basic|full]\n");
+    fprintf(output, "                           record the processes that sent or received each packet:\n");
+    fprintf(output, "                           their ID and name (basic, the default), or their path,\n");
+    fprintf(output, "                           command line and user as well (full)\n");
+    fprintf(output, "  --update-interval        interval between updates with new packets, in milliseconds (def: %dms)\n", DEFAULT_UPDATE_INTERVAL);
     fprintf(output, "  -d                       print generated BPF code for capture filter\n");
     fprintf(output, "  -k <freq>,[<type>],[<center_freq1>],[<center_freq2>]\n");
     fprintf(output, "                           set channel on wifi interface\n");
@@ -420,18 +579,32 @@ print_usage(FILE *output)
     fprintf(output, "                            packets:NUM - ringbuffer: replace after NUM packets\n");
     fprintf(output, "                           interval:NUM - switch to next file when the time is\n");
     fprintf(output, "                                          an exact multiple of NUM secs\n");
+    fprintf(output, "                          printname:FILE - print filename to FILE when written\n");
+    fprintf(output, "                                           (can use 'stdout' or 'stderr')\n");
+    fprintf(output, "  -F                       output file type (default: pcapng)\n");
+    fprintf(output, "                           an empty \"-F\" option will list the file types\n");
     fprintf(output, "  -n                       use pcapng format instead of pcap (default)\n");
     fprintf(output, "  -P                       use libpcap format instead of pcapng\n");
+
     fprintf(output, "  --capture-comment <comment>\n");
     fprintf(output, "                           add a capture comment to the output file\n");
     fprintf(output, "                           (only for pcapng)\n");
+    fprintf(output, "  --temp-dir <directory>   write temporary files to this directory\n");
+    fprintf(output, "                           (default: %s)\n", g_get_tmp_dir());
     fprintf(output, "\n");
+
+    ws_log_print_usage(output);
+    fprintf(output, "\n");
+
     fprintf(output, "Miscellaneous:\n");
     fprintf(output, "  -N <packet_limit>        maximum number of packets buffered within dumpcap\n");
     fprintf(output, "  -C <byte_limit>          maximum number of bytes used for buffering packets\n");
     fprintf(output, "                           within dumpcap\n");
     fprintf(output, "  -t                       use a separate thread per interface\n");
     fprintf(output, "  -q                       don't report packet capture counts\n");
+    fprintf(output, "  -Q                       suppress all non-error status messages to stderr\n");
+    fprintf(output, "  --application-flavor <flavor>\n");
+    fprintf(output, "                           set the application flavor\n");
     fprintf(output, "  -v, --version            print version information and exit\n");
     fprintf(output, "  -h, --help               display this help and exit\n");
     fprintf(output, "\n");
@@ -456,11 +629,11 @@ print_usage(FILE *output)
 static void
 dumpcap_cmdarg_err(const char *fmt, va_list ap)
 {
-    if (capture_child) {
-        gchar *msg;
+    if ((capture_child) && (sync_pipe_fd > 0)) {
+        char *msg;
         /* Generate a 'special format' message back to parent */
-        msg = g_strdup_vprintf(fmt, ap);
-        sync_pipe_errmsg_to_parent(2, msg, "");
+        msg = ws_strdup_vprintf(fmt, ap);
+        sync_pipe_write_errmsgs_to_parent(sync_pipe_fd, msg, "");
         g_free(msg);
     } else {
         fprintf(stderr, "dumpcap: ");
@@ -477,10 +650,10 @@ dumpcap_cmdarg_err(const char *fmt, va_list ap)
 static void
 dumpcap_cmdarg_err_cont(const char *fmt, va_list ap)
 {
-    if (capture_child) {
-        gchar *msg;
-        msg = g_strdup_vprintf(fmt, ap);
-        sync_pipe_errmsg_to_parent(2, msg, "");
+    if ((capture_child) && (sync_pipe_fd > 0)) {
+        char *msg;
+        msg = ws_strdup_vprintf(fmt, ap);
+        sync_pipe_write_errmsgs_to_parent(sync_pipe_fd, msg, "");
         g_free(msg);
     } else {
         vfprintf(stderr, fmt, ap);
@@ -490,22 +663,37 @@ dumpcap_cmdarg_err_cont(const char *fmt, va_list ap)
 
 #ifdef HAVE_LIBCAP
 static void
-#if 0 /* Set to enable capability debugging */
 /* see 'man cap_to_text()' for explanation of output                         */
 /* '='   means 'all= '  ie: no capabilities                                  */
 /* '=ip' means 'all=ip' ie: all capabilities are permissible and inheritable */
 /* ....                                                                      */
 print_caps(const char *pfx) {
+    if (ws_log_msg_is_active(WS_LOG_DOMAIN, LOG_LEVEL_NOISY)) {
+        cap_t caps = cap_get_proc();
+        char *caps_text = cap_to_text(caps, NULL);
+        ws_noisy("%s: EUID: %d  Capabilities: %s", pfx, geteuid(), caps_text);
+        cap_free(caps_text);
+        cap_free(caps);
+    }
+}
+
+/*
+ * Whether CAP_SYS_PTRACE is in our permitted set.  Recording process
+ * information uses it to find out which processes, other than the user's
+ * own, have which sockets open.
+ */
+static bool
+have_ptrace_capability(void)
+{
     cap_t caps = cap_get_proc();
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG,
-          "%s: EUID: %d  Capabilities: %s", pfx,
-          geteuid(), cap_to_text(caps, NULL));
+    cap_flag_value_t value = CAP_CLEAR;
+
+    if (caps == NULL)
+        return false;
+    cap_get_flag(caps, CAP_SYS_PTRACE, CAP_PERMITTED, &value);
     cap_free(caps);
+    return value == CAP_SET;
 }
-#else
-print_caps(const char *pfx _U_) {
-}
-#endif
 
 static void
 relinquish_all_capabilities(void)
@@ -514,6 +702,17 @@ relinquish_all_capabilities(void)
     /* Allowed whether or not process has any privileges.              */
     cap_t caps = cap_init();    /* all capabilities initialized to off */
     print_caps("Pre-clear");
+    if (global_capture_opts.process_info != PROCESS_INFO_NONE && have_ptrace_capability()) {
+        /*
+         * Keep CAP_SYS_PTRACE, and only that, while we record process
+         * information: without it we can only see the sockets of the
+         * user's own processes.
+         */
+        cap_value_t cap_list[1] = { CAP_SYS_PTRACE };
+
+        cap_set_flag(caps, CAP_PERMITTED, 1, cap_list, CAP_SET);
+        cap_set_flag(caps, CAP_EFFECTIVE, 1, cap_list, CAP_SET);
+    }
     if (cap_set_proc(caps)) {
         cmdarg_err("cap_set_proc() fail return: %s", g_strerror(errno));
     }
@@ -522,107 +721,97 @@ relinquish_all_capabilities(void)
 }
 #endif
 
-/*
- * Platform-dependent suggestions for fixing permissions.
- */
-#if defined(__linux__)
-  #define PLATFORM_PERMISSIONS_SUGGESTION \
-    "\n\n" \
-    "On Debian and Debian derivatives such as Ubuntu, if you have " \
-    "installed Wireshark from a package, try running" \
-    "\n\n" \
-    "    sudo dpkg-reconfigure wireshark-common" \
-    "\n\n" \
-    "selecting \"<Yes>\" in response to the question" \
-    "\n\n" \
-    "    Should non-superusers be able to capture packets?" \
-    "\n\n" \
-    "adding yourself to the \"wireshark\" group by running" \
-    "\n\n" \
-    "    sudo usermod -a -G wireshark {your username}" \
-    "\n\n" \
-    "and then logging out and logging back in again."
-#elif defined(__APPLE__)
-  #define PLATFORM_PERMISSIONS_SUGGESTION \
-    "\n\n" \
-    "If you installed Wireshark using the package from wireshark.org, "\
-    "Try re-installing it and checking the box for the \"Set capture " \
-    "permissions on startup\" item."
-#else
-  #define PLATFORM_PERMISSIONS_SUGGESTION
-#endif
-
-static const char *
-get_pcap_failure_secondary_error_message(cap_device_open_err open_err)
-{
-#ifdef _WIN32
-    /*
-     * On Windows, first make sure they *have* Npcap installed.
-     */
-    if (!has_wpcap) {
-        return
-            "In order to capture packets, Npcap or WinPcap must be installed. See\n"
-            "\n"
-            "        https://nmap.org/npcap/\n"
-            "\n"
-            "for a downloadable version of Npcap and for instructions on how to\n"
-            "install it.";
-    }
-#endif
-
-    /*
-     * OK, now just return a largely platform-independent error that might
-     * have platform-specific suggestions at the end (for example, suggestions
-     * for how to get permission to capture).
-     */
-    if (open_err == CAP_DEVICE_OPEN_ERR_GENERIC) {
-        /*
-         * We don't know what kind of error it is, so throw all the
-         * suggestions at the user.
-         */
-        return
-               "Please check to make sure you have sufficient permissions, and that you have "
-               "the proper interface or pipe specified."
-               PLATFORM_PERMISSIONS_SUGGESTION;
-    } else if (open_err == CAP_DEVICE_OPEN_ERR_PERMISSIONS) {
-        /*
-         * This is a permissions error, so no need to specify any other
-         * warnings.
-         */
-        return
-               "Please check to make sure you have sufficient permissions."
-               PLATFORM_PERMISSIONS_SUGGESTION;
-    } else {
-        /*
-         * This is not a permissons error, so no need to suggest
-         * checking permissions.
-         */
-        return
-            "Please check that you have the proper interface or pipe specified.";
-    }
-}
-
 static void
-get_capture_device_open_failure_messages(cap_device_open_err open_err,
-                                         const char *open_err_str,
+get_capture_device_open_failure_messages(cap_device_open_status open_status,
+                                         const char *open_status_str,
                                          const char *iface,
                                          char *errmsg, size_t errmsg_len,
                                          char *secondary_errmsg,
                                          size_t secondary_errmsg_len)
 {
-    g_snprintf(errmsg, (gulong) errmsg_len,
-               "The capture session could not be initiated on interface '%s' (%s).",
-               iface, open_err_str);
-    g_snprintf(secondary_errmsg, (gulong) secondary_errmsg_len, "%s",
-               get_pcap_failure_secondary_error_message(open_err));
+    switch (open_status) {
+
+    case CAP_DEVICE_OPEN_ERROR_NO_SUCH_DEVICE:
+        snprintf(errmsg, errmsg_len,
+                 "There is no device named \"%s\".\n(%s)",
+                 iface, open_status_str);
+        break;
+
+    case CAP_DEVICE_OPEN_ERROR_RFMON_NOTSUP:
+        snprintf(errmsg, errmsg_len,
+                 "Capturing in monitor mode is not supported on device \"%s\".\n(%s)",
+                 iface, open_status_str);
+        break;
+
+    case CAP_DEVICE_OPEN_ERROR_PERM_DENIED:
+        snprintf(errmsg, errmsg_len,
+                 "You do not have permission to capture on device \"%s\".\n(%s)",
+                 iface, open_status_str);
+        break;
+
+    case CAP_DEVICE_OPEN_ERROR_IFACE_NOT_UP:
+        snprintf(errmsg, errmsg_len,
+                 "Device \"%s\" is not up.\n(%s)",
+                 iface, open_status_str);
+        break;
+
+    case CAP_DEVICE_OPEN_ERROR_PROMISC_PERM_DENIED:
+        snprintf(errmsg, errmsg_len,
+                 "You do not have permission to capture in promiscuous mode on device \"%s\".\n(%s)",
+                 iface, open_status_str);
+        break;
+
+    case CAP_DEVICE_OPEN_ERROR_OTHER:
+    default:
+        snprintf(errmsg, errmsg_len,
+                 "The capture session could not be initiated on capture device \"%s\".\n(%s)",
+                 iface, open_status_str);
+        break;
+    }
+    snprintf(secondary_errmsg, secondary_errmsg_len, "%s",
+               get_pcap_failure_secondary_error_message(open_status, open_status_str));
 }
 
-static gboolean
+static void
+get_capture_device_open_warning_messages(cap_device_open_status open_status,
+                                         const char *open_status_str,
+                                         const char *iface,
+                                         char *errmsg, size_t errmsg_len,
+                                         char *secondary_errmsg,
+                                         size_t secondary_errmsg_len)
+{
+    switch (open_status) {
+
+    case CAP_DEVICE_OPEN_WARNING_PROMISC_NOTSUP:
+        snprintf(errmsg, errmsg_len,
+                 "Capturing in promiscuous mode is not supported on device \"%s\".\n(%s)",
+                 iface, open_status_str);
+        break;
+
+    case CAP_DEVICE_OPEN_WARNING_TSTAMP_TYPE_NOTSUP:
+        snprintf(errmsg, errmsg_len,
+                 "That timestamp type is not supported on device \"%s\".\n(%s)",
+                 iface, open_status_str);
+        break;
+
+    case CAP_DEVICE_OPEN_WARNING_OTHER:
+    default:
+        snprintf(errmsg, errmsg_len,
+                 "Capturing was initiated on capture device \"%s\", but with an issue.\n(%s)",
+                 iface, open_status_str);
+        break;
+    }
+    snprintf(secondary_errmsg, secondary_errmsg_len, "%s",
+               get_pcap_failure_secondary_error_message(open_status, open_status_str));
+}
+
+static bool
 compile_capture_filter(const char *iface, pcap_t *pcap_h,
-                       struct bpf_program *fcode, const char *cfilter)
+                       struct bpf_program *fcode, const char *cfilter,
+                       int optimize)
 {
     bpf_u_int32 netnum, netmask;
-    gchar       lookup_net_err_str[PCAP_ERRBUF_SIZE];
+    char        lookup_net_err_str[PCAP_ERRBUF_SIZE];
 
     if (pcap_lookupnet(iface, &netnum, &netmask, lookup_net_err_str) < 0) {
         /*
@@ -645,40 +834,40 @@ compile_capture_filter(const char *iface, pcap_t *pcap_h,
      * away the warning.
      */
 DIAG_OFF(cast-qual)
-    if (pcap_compile(pcap_h, fcode, (char *)cfilter, 1, netmask) < 0)
-        return FALSE;
+    if (pcap_compile(pcap_h, fcode, (char *)cfilter, optimize, g_ntohl(netmask)) < 0)
+        return false;
 DIAG_ON(cast-qual)
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 show_filter_code(capture_options *capture_opts)
 {
     interface_options *interface_opts;
     pcap_t *pcap_h;
-    cap_device_open_err open_err;
-    gchar open_err_str[PCAP_ERRBUF_SIZE];
+    cap_device_open_status open_status;
+    char open_status_str[PCAP_ERRBUF_SIZE];
     char errmsg[MSG_MAX_LENGTH+1];
     char secondary_errmsg[MSG_MAX_LENGTH+1];
     struct bpf_program fcode;
     struct bpf_insn *insn;
     u_int i;
-    guint j;
+    unsigned j;
 
     for (j = 0; j < capture_opts->ifaces->len; j++) {
         interface_opts = &g_array_index(capture_opts->ifaces, interface_options, j);
         pcap_h = open_capture_device(capture_opts, interface_opts,
-            CAP_READ_TIMEOUT, &open_err, &open_err_str);
+            CAP_READ_TIMEOUT, &open_status, &open_status_str);
         if (pcap_h == NULL) {
             /* Open failed; get messages */
-            get_capture_device_open_failure_messages(open_err, open_err_str,
+            get_capture_device_open_failure_messages(open_status, open_status_str,
                                                      interface_opts->name,
                                                      errmsg, sizeof errmsg,
                                                      secondary_errmsg,
                                                      sizeof secondary_errmsg);
             /* And report them */
             report_capture_error(errmsg, secondary_errmsg);
-            return FALSE;
+            return false;
         }
 
         /* Set the link-layer type. */
@@ -687,16 +876,17 @@ show_filter_code(capture_options *capture_opts)
                                secondary_errmsg, sizeof secondary_errmsg)) {
             pcap_close(pcap_h);
             report_capture_error(errmsg, secondary_errmsg);
-            return FALSE;
+            return false;
         }
 
         /* OK, try to compile the capture filter. */
         if (!compile_capture_filter(interface_opts->name, pcap_h, &fcode,
-                                    interface_opts->cfilter)) {
-            g_snprintf(errmsg, sizeof(errmsg), "%s", pcap_geterr(pcap_h));
+                                    interface_opts->cfilter,
+                                    interface_opts->optimize)) {
+            snprintf(errmsg, sizeof(errmsg), "%s", pcap_geterr(pcap_h));
             pcap_close(pcap_h);
             report_cfilter_error(capture_opts, j, errmsg);
-            return FALSE;
+            return false;
         }
         pcap_close(pcap_h);
 
@@ -711,6 +901,10 @@ show_filter_code(capture_options *capture_opts)
     /* If using libcap: we can now remove NET_RAW and NET_ADMIN capabilities  */
     /*  (euid/egid have already previously been set to ruid/rgid.             */
     /* (See comment in main() for details)                                    */
+    /* XXX - On Linux, if we're capturing on a mac80211 device and enabling   */
+    /* rfmon via libpcap with libnl support, that creates a new monitor mode  */
+    /* device that libpcap will attempt to delete when capture is done. That  */
+    /* will fail with EPERM because we dropped privileges.                    */
 #ifndef HAVE_LIBCAP
     relinquish_special_privs_perm();
 #else
@@ -718,100 +912,116 @@ show_filter_code(capture_options *capture_opts)
 #endif
     if (capture_child) {
         /* Let our parent know we succeeded. */
-        pipe_write_block(2, SP_SUCCESS, NULL);
+        sync_pipe_write_string_msg(sync_pipe_fd, SP_SUCCESS, NULL);
     }
-    return TRUE;
+    return true;
 }
 
-/*
- * capture_interface_list() is expected to do the right thing to get
- * a list of interfaces.
- *
- * In most of the programs in the Wireshark suite, "the right thing"
- * is to run dumpcap and ask it for the list, because dumpcap may
- * be the only program in the suite with enough privileges to get
- * the list.
- *
- * In dumpcap itself, however, we obviously can't run dumpcap to
- * ask for the list.  Therefore, our capture_interface_list() should
- * just call get_interface_list().
- */
-GList *
-capture_interface_list(int *err, char **err_str, void(*update_cb)(void) _U_)
-{
-    return get_interface_list(err, err_str);
-}
+static void
+print_machine_readable_if_capabilities(json_dumper *dumper, if_capabilities_t *caps, int queries);
 
 /*
  * Output a machine readable list of the interfaces
  * This list is retrieved by the sync_interface_list_open() function
  * The actual output of this function can be viewed with the command "dumpcap -D -Z none"
  */
-static void
-print_machine_readable_interfaces(GList *if_list)
+static int
+print_machine_readable_interfaces(GList *if_list, int caps_queries, bool print_statistics)
 {
-    int         i;
     GList       *if_entry;
     if_info_t   *if_info;
     GSList      *addr;
     if_addr_t   *if_addr;
     char        addr_str[WS_INET6_ADDRSTRLEN];
+    int         status;
 
-    if (capture_child) {
-        /* Let our parent know we succeeded. */
-        pipe_write_block(2, SP_SUCCESS, NULL);
-    }
+    json_dumper dumper = {
+        .output_string = g_string_new(NULL),
+        .flags = JSON_DUMPER_FLAGS_NO_DEBUG,
+        // Don't abort on failure
+    };
+    json_dumper_begin_array(&dumper);
 
-    i = 1;  /* Interface id number */
+    /*
+     * Print the contents of the if_entry struct in a parseable format (JSON)
+     */
     for (if_entry = g_list_first(if_list); if_entry != NULL;
          if_entry = g_list_next(if_entry)) {
         if_info = (if_info_t *)if_entry->data;
-        printf("%d. %s\t", i++, if_info->name);
 
-        /*
-         * Print the contents of the if_entry struct in a parseable format.
-         * Each if_entry element is tab-separated.  Addresses are comma-
-         * separated.
-         */
-        /* XXX - Make sure our description doesn't contain a tab */
-        if (if_info->vendor_description != NULL)
-            printf("%s\t", if_info->vendor_description);
-        else
-            printf("\t");
+        json_dumper_begin_object(&dumper);
+        json_dumper_set_member_name(&dumper, if_info->name);
 
-        /* XXX - Make sure our friendly name doesn't contain a tab */
-        if (if_info->friendly_name != NULL)
-            printf("%s\t", if_info->friendly_name);
-        else
-            printf("\t");
+        json_dumper_begin_object(&dumper);
 
-        printf("%i\t", if_info->type);
+        json_dumper_set_member_name(&dumper, "friendly_name");
+        json_dumper_value_string(&dumper, if_info->friendly_name);
 
+        json_dumper_set_member_name(&dumper, "vendor_description");
+        json_dumper_value_string(&dumper, if_info->vendor_description);
+
+        json_dumper_set_member_name(&dumper, "type");
+        json_dumper_value_anyf(&dumper, "%i", if_info->type);
+
+        json_dumper_set_member_name(&dumper, "addrs");
+
+        json_dumper_begin_array(&dumper);
         for (addr = g_slist_nth(if_info->addrs, 0); addr != NULL;
                     addr = g_slist_next(addr)) {
-            if (addr != g_slist_nth(if_info->addrs, 0))
-                printf(",");
 
             if_addr = (if_addr_t *)addr->data;
             switch(if_addr->ifat_type) {
             case IF_AT_IPv4:
-                printf("%s", ws_inet_ntop4(&if_addr->addr.ip4_addr, addr_str, sizeof(addr_str)));
+                json_dumper_value_string(&dumper, ws_inet_ntop4(&if_addr->addr.ip4_addr, addr_str, sizeof(addr_str)));
                 break;
             case IF_AT_IPv6:
-                printf("%s", ws_inet_ntop6(&if_addr->addr.ip6_addr, addr_str, sizeof(addr_str)));
+                json_dumper_value_string(&dumper, ws_inet_ntop6(&if_addr->addr.ip6_addr, addr_str, sizeof(addr_str)));
                 break;
             default:
-                printf("<type unknown %i>", if_addr->ifat_type);
+                json_dumper_value_anyf(&dumper, "<type unknown %i>", if_addr->ifat_type);
             }
         }
+        json_dumper_end_array(&dumper);
 
-        if (if_info->loopback)
-            printf("\tloopback");
-        else
-            printf("\tnetwork");
-        printf("\t%s", if_info->extcap);
-        printf("\n");
+        json_dumper_set_member_name(&dumper, "loopback");
+        json_dumper_value_anyf(&dumper, "%s", if_info->loopback ? "true" : "false");
+
+        json_dumper_set_member_name(&dumper, "extcap");
+        json_dumper_value_string(&dumper, if_info->extcap);
+
+        if (if_info->caps && caps_queries) {
+            json_dumper_set_member_name(&dumper, "caps");
+            json_dumper_begin_object(&dumper);
+            print_machine_readable_if_capabilities(&dumper, if_info->caps, caps_queries);
+            json_dumper_end_object(&dumper);
+        }
+        json_dumper_end_object(&dumper);
+        json_dumper_end_object(&dumper);
     }
+    json_dumper_end_array(&dumper);
+    if (json_dumper_finish(&dumper)) {
+        status = 0;
+        if (capture_child) {
+            if (print_statistics) {
+                sync_pipe_write_string_msg(sync_pipe_fd, SP_IFACE_LIST, dumper.output_string->str);
+            } else {
+                /* Let our parent know we succeeded. */
+                sync_pipe_write_string_msg(sync_pipe_fd, SP_SUCCESS, NULL);
+                printf("%s", dumper.output_string->str);
+            }
+        } else {
+            printf("%s", dumper.output_string->str);
+        }
+    } else {
+        status = 2;
+        if (capture_child) {
+            sync_pipe_write_errmsgs_to_parent(sync_pipe_fd, "Unexpected JSON error", "");
+        } else {
+            cmdarg_err("Unexpected JSON error");
+        }
+    }
+    g_string_free(dumper.output_string, TRUE);
+    return status;
 }
 
 /*
@@ -819,21 +1029,23 @@ print_machine_readable_interfaces(GList *if_list)
  * you MUST update capture_ifinfo.c:capture_get_if_capabilities() accordingly!
  */
 static void
-print_machine_readable_if_capabilities(if_capabilities_t *caps, int queries)
+print_machine_readable_if_capabilities(json_dumper *dumper, if_capabilities_t *caps, int queries)
 {
     GList *lt_entry, *ts_entry;
-    const gchar *desc_str;
+    const char *desc_str;
 
-    if (capture_child) {
-        /* Let our parent know we succeeded. */
-        pipe_write_block(2, SP_SUCCESS, NULL);
+    json_dumper_set_member_name(dumper, "status");
+    json_dumper_value_anyf(dumper, "%i", caps->status);
+    if (caps->primary_msg) {
+        json_dumper_set_member_name(dumper, "primary_msg");
+        json_dumper_value_string(dumper, caps->primary_msg);
     }
 
     if (queries & CAPS_QUERY_LINK_TYPES) {
-        if (caps->can_set_rfmon)
-            printf("1\n");
-        else
-            printf("0\n");
+        json_dumper_set_member_name(dumper, "rfmon");
+        json_dumper_value_anyf(dumper, "%s", caps->can_set_rfmon ? "true" : "false");
+        json_dumper_set_member_name(dumper, "data_link_types");
+        json_dumper_begin_array(dumper);
         for (lt_entry = caps->data_link_types; lt_entry != NULL;
              lt_entry = g_list_next(lt_entry)) {
           data_link_info_t *data_link_info = (data_link_info_t *)lt_entry->data;
@@ -841,12 +1053,40 @@ print_machine_readable_if_capabilities(if_capabilities_t *caps, int queries)
             desc_str = data_link_info->description;
           else
             desc_str = "(not supported)";
-          printf("%d\t%s\t%s\n", data_link_info->dlt, data_link_info->name,
-                 desc_str);
+          json_dumper_begin_object(dumper);
+          json_dumper_set_member_name(dumper, "dlt");
+          json_dumper_value_anyf(dumper, "%d", data_link_info->dlt);
+          json_dumper_set_member_name(dumper, "name");
+          json_dumper_value_string(dumper, data_link_info->name);
+          json_dumper_set_member_name(dumper, "description");
+          json_dumper_value_string(dumper, desc_str);
+          json_dumper_end_object(dumper);
         }
+        json_dumper_end_array(dumper);
+
+        json_dumper_set_member_name(dumper, "data_link_types_rfmon");
+        json_dumper_begin_array(dumper);
+        for (lt_entry = caps->data_link_types_rfmon; lt_entry != NULL;
+             lt_entry = g_list_next(lt_entry)) {
+          data_link_info_t *data_link_info = (data_link_info_t *)lt_entry->data;
+          if (data_link_info->description != NULL)
+            desc_str = data_link_info->description;
+          else
+            desc_str = "(not supported)";
+          json_dumper_begin_object(dumper);
+          json_dumper_set_member_name(dumper, "dlt");
+          json_dumper_value_anyf(dumper, "%d", data_link_info->dlt);
+          json_dumper_set_member_name(dumper, "name");
+          json_dumper_value_string(dumper, data_link_info->name);
+          json_dumper_set_member_name(dumper, "description");
+          json_dumper_value_string(dumper, desc_str);
+          json_dumper_end_object(dumper);
+        }
+        json_dumper_end_array(dumper);
     }
-    printf("\n");
     if (queries & CAPS_QUERY_TIMESTAMP_TYPES) {
+        json_dumper_set_member_name(dumper, "timestamp_types");
+        json_dumper_begin_array(dumper);
         for (ts_entry = caps->timestamp_types; ts_entry != NULL;
              ts_entry = g_list_next(ts_entry)) {
           timestamp_info_t *timestamp = (timestamp_info_t *)ts_entry->data;
@@ -854,8 +1094,14 @@ print_machine_readable_if_capabilities(if_capabilities_t *caps, int queries)
             desc_str = timestamp->description;
           else
             desc_str = "(none)";
-          printf("%s\t%s\n", timestamp->name, desc_str);
+          json_dumper_begin_object(dumper);
+          json_dumper_set_member_name(dumper, "name");
+          json_dumper_value_string(dumper, timestamp->name);
+          json_dumper_set_member_name(dumper, "description");
+          json_dumper_value_string(dumper, desc_str);
+          json_dumper_end_object(dumper);
         }
+        json_dumper_end_array(dumper);
     }
 }
 
@@ -866,21 +1112,23 @@ typedef struct {
 
 /* Print the number of packets captured for each interface until we're killed. */
 static int
-print_statistics_loop(gboolean machine_readable)
+print_statistics_loop(bool machine_readable)
 {
     GList       *if_list, *if_entry, *stat_list = NULL, *stat_entry;
     if_info_t   *if_info;
     if_stat_t   *if_stat;
     int         err;
-    gchar       *err_str;
+    char        *err_str;
     pcap_t      *pch;
     char        errbuf[PCAP_ERRBUF_SIZE];
     struct pcap_stat ps;
 
-    if_list = get_interface_list(&err, &err_str);
+    if_list = global_capture_opts.get_iface_list(&err, &err_str);
     if (if_list == NULL) {
-       if (err == 0)
+        if (err == 0) {
             cmdarg_err("There are no interfaces on which a capture can be done");
+            err = WS_EXIT_NO_INTERFACES;
+        }
         else {
             cmdarg_err("%s", err_str);
             g_free(err_str);
@@ -896,20 +1144,36 @@ print_statistics_loop(gboolean machine_readable)
          * connections. We avoid collecting stats on them.
          */
         if (!strncmp(if_info->name, "nf", 2)) {
-            g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "Skipping interface %s for stats",
-                if_info->name);
+            ws_debug("Skipping interface %s for stats", if_info->name);
             continue;
         }
 #endif
 
+        /* Opening a D-Bus "interface" (dbus-system, dbus-session or
+         * dbus://<address>) subscribes to all traffic on the bus. We never
+         * read packets here, so that traffic queues up in the bus daemon
+         * and its clients, which can stall the whole system bus. libpcap
+         * only counts the D-Bus messages it has read, so the statistics
+         * would be zero anyway. We avoid collecting stats on them.
+         */
+        if (!strncmp(if_info->name, "dbus", 4)) {
+            ws_debug("Skipping interface %s for stats", if_info->name);
+            continue;
+        }
+
 #ifdef HAVE_PCAP_OPEN
-        pch = pcap_open(if_info->name, MIN_PACKET_SIZE, 0, 0, NULL, errbuf);
-#else
-        pch = pcap_open_live(if_info->name, MIN_PACKET_SIZE, 0, 0, errbuf);
+	/*
+	 * If we're opening a remote device, use pcap_open(); that's currently
+	 * the only open routine that supports remote devices.
+	 */
+        if (strncmp(if_info->name, "rpcap://", 8) == 0)
+            pch = pcap_open(if_info->name, MIN_PACKET_SIZE, 0, 0, NULL, errbuf);
+        else
 #endif
+        pch = pcap_open_live(if_info->name, MIN_PACKET_SIZE, 0, 0, errbuf);
 
         if (pch) {
-            if_stat = (if_stat_t *)g_malloc(sizeof(if_stat_t));
+            if_stat = g_new(if_stat_t, 1);
             if_stat->name = g_strdup(if_info->name);
             if_stat->pch = pch;
             stat_list = g_list_append(stat_list, if_stat);
@@ -917,13 +1181,13 @@ print_statistics_loop(gboolean machine_readable)
     }
 
     if (!stat_list) {
-        cmdarg_err("There are no interfaces on which a capture can be done");
-        return 2;
+        cmdarg_err("There are no interfaces on which statistics can be collected");
+        return WS_EXIT_NO_INTERFACES;
     }
 
     if (capture_child) {
         /* Let our parent know we succeeded. */
-        pipe_write_block(2, SP_SUCCESS, NULL);
+        sync_pipe_write_string_msg(sync_pipe_fd, SP_SUCCESS, NULL);
     }
 
     if (!machine_readable) {
@@ -931,25 +1195,26 @@ print_statistics_loop(gboolean machine_readable)
             "Dropped");
     }
 
-    global_ld.go = TRUE;
+    global_ld.go = true;
     while (global_ld.go) {
         for (stat_entry = g_list_first(stat_list); stat_entry != NULL; stat_entry = g_list_next(stat_entry)) {
             if_stat = (if_stat_t *)stat_entry->data;
-            pcap_stats(if_stat->pch, &ps);
-
-            if (!machine_readable) {
-                printf("%-15s  %10u  %10u\n", if_stat->name,
-                    ps.ps_recv, ps.ps_drop);
-            } else {
-                printf("%s\t%u\t%u\n", if_stat->name,
-                    ps.ps_recv, ps.ps_drop);
-                fflush(stdout);
+            /* XXX - what if this fails? */
+            if (pcap_stats(if_stat->pch, &ps) == 0) {
+                if (!machine_readable) {
+                    printf("%-15s  %10u  %10u\n", if_stat->name,
+                           ps.ps_recv, ps.ps_drop);
+                } else {
+                    printf("%s\t%u\t%u\n", if_stat->name,
+                           ps.ps_recv, ps.ps_drop);
+                    fflush(stdout);
+                }
             }
         }
 #ifdef _WIN32
         /* If we have a dummy signal pipe check it */
         if (!signal_pipe_check_running()) {
-            global_ld.go = FALSE;
+            global_ld.go = false;
         }
         Sleep(1 * 1000);
 #else
@@ -990,17 +1255,15 @@ capture_cleanup_handler(DWORD dwCtrlType)
        user logs out.  (XXX - can we explicitly check whether we're
        running as a service?) */
 
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO,
-        "Console: Control signal");
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG,
-        "Console: Control signal, CtrlType: %lu", dwCtrlType);
+    ws_info("Console: Control signal");
+    ws_debug("Console: Control signal, CtrlType: %lu", dwCtrlType);
 
     /* Keep capture running if we're a service and a user logs off */
     if (capture_child || (dwCtrlType != CTRL_LOGOFF_EVENT)) {
         capture_loop_stop();
-        return TRUE;
+        return true;
     } else {
-        return FALSE;
+        return false;
     }
 }
 #else
@@ -1011,18 +1274,13 @@ capture_cleanup_handler(int signum _U_)
        SIGTERM.  We assume that if the user wanted it to keep running
        after they logged out, they'd have nohupped it. */
 
-    /* Note: don't call g_log() in the signal handler: if we happened to be in
-     * g_log() in process context when the signal came in, g_log will detect
-     * the "recursion" and abort.
-     */
-
     capture_loop_stop();
 }
 #endif
 
 
 static void
-report_capture_count(gboolean reportit)
+report_capture_count(bool reportit)
 {
     /* Don't print this if we're a capture child. */
     if (!capture_child && reportit) {
@@ -1038,7 +1296,7 @@ static void
 report_counts_for_siginfo(void)
 {
     report_capture_count(quiet);
-    infoprint = FALSE; /* we just reported it */
+    infoprint = false; /* we just reported it */
 }
 
 static void
@@ -1050,7 +1308,7 @@ report_counts_siginfo(int signum _U_)
        that we print counts (if we're supposed to), otherwise print
        the count of packets captured (if we're supposed to). */
     if (infodelay)
-        infoprint = TRUE;
+        infoprint = true;
     else
         report_counts_for_siginfo();
     errno = sav_errno;
@@ -1058,7 +1316,7 @@ report_counts_siginfo(int signum _U_)
 #endif /* SIGINFO */
 
 static void
-exit_main(int status)
+do_cleanup(void)
 {
     ws_cleanup_sockets();
 
@@ -1079,7 +1337,6 @@ exit_main(int status)
     }
 
     capture_opts_cleanup(&global_capture_opts);
-    exit(status);
 }
 
 #ifdef HAVE_LIBCAP
@@ -1089,56 +1346,317 @@ exit_main(int status)
  * (See comment in main() for details)
  */
 static void
-relinquish_privs_except_capture(void)
+relinquish_privs_except_capture(bool keep_ptrace)
 {
-    /* If 'started_with_special_privs' (ie: suid) then enable for
-     *  ourself the  NET_ADMIN and NET_RAW capabilities and then
-     *  drop our suid privileges.
+    /*
+     * Drop any capabilities other than NET_ADMIN and NET_RAW:
      *
      * CAP_NET_ADMIN: Promiscuous mode and a truckload of other
      *                stuff we don't need (and shouldn't have).
      * CAP_NET_RAW:   Packet capture (raw sockets).
+     *
+     * and, if we're going to record process information and have it,
+     *
+     * CAP_SYS_PTRACE: Seeing which sockets processes other than the
+     *                 user's own have open.
+     *
+     * If 'started_with_special_privs' (ie: suid) then drop our
+     * suid privileges.
      */
 
-    if (started_with_special_privs()) {
-        cap_value_t cap_list[2] = { CAP_NET_ADMIN, CAP_NET_RAW };
-        int cl_len = sizeof(cap_list) / sizeof(cap_value_t);
+    cap_t current_caps = cap_get_proc();
+    print_caps("Pre set");
 
-        cap_t caps = cap_init();    /* all capabilities initialized to off */
+    cap_t caps = cap_init();    /* all capabilities initialized to off */
 
-        print_caps("Pre drop, pre set");
-
-        if (prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0) == -1) {
-            cmdarg_err("prctl() fail return: %s", g_strerror(errno));
-        }
-
-        cap_set_flag(caps, CAP_PERMITTED,   cl_len, cap_list, CAP_SET);
-        cap_set_flag(caps, CAP_INHERITABLE, cl_len, cap_list, CAP_SET);
-
-        if (cap_set_proc(caps)) {
-            cmdarg_err("cap_set_proc() fail return: %s", g_strerror(errno));
-        }
-        print_caps("Pre drop, post set");
-
-        relinquish_special_privs_perm();
-
-        print_caps("Post drop, pre set");
-        cap_set_flag(caps, CAP_EFFECTIVE,   cl_len, cap_list, CAP_SET);
-        if (cap_set_proc(caps)) {
-            cmdarg_err("cap_set_proc() fail return: %s", g_strerror(errno));
-        }
-        print_caps("Post drop, post set");
-
-        cap_free(caps);
+    /*
+     * We can only set capabilities that are in the permitted set.
+     * If the real or effective user ID is 0 (root), then the file
+     * inherited and permitted sets are ignored, and our permitted
+     * set should be all ones - unless the effective ID is 0, the
+     * real ID is not zero, and the binary has file capabilities,
+     * in which case the permitted set is only that of the file.
+     * (E.g., set-user-ID-root + file capabilities.)
+     *
+     * If one or more of the euid, ruid, and saved set user ID are
+     * all zero and all change to nonzero, then all capabilities are
+     * cleared from the permitted, effective, and ambient sets.
+     * PR_SET_KEEPCAPS causes the permitted set to be retained, so
+     * we can relinquish our changed user ID.
+     *
+     * All capabilities are always cleared from the effective set
+     * when the euid is changed from 0 to nonzero.
+     *
+     * See capabilities(7).
+     */
+    if (prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0) == -1) {
+        cmdarg_err("prctl() fail return: %s", g_strerror(errno));
     }
+
+    if (started_with_special_privs()) {
+        relinquish_special_privs_perm();
+    }
+
+    /*
+     * If cap_set_proc() fails, it leaves the capabilities unchanged.
+     * So the only way to guarantee that we've dropped all other
+     * capabilities is to ensure that cap_set_proc() succeeds.
+     * One option might be to exit if cap_set_proc() fails - but some
+     * captures will work with CAP_NET_RAW but not CAP_NET_ADMIN.
+     */
+
+    cap_value_t cap_list[1] = { CAP_NET_ADMIN };
+    int cl_len = array_length(cap_list);
+    cap_flag_value_t value;
+
+    cap_get_flag(current_caps, cap_list[0], CAP_PERMITTED, &value);
+
+    if (value != CAP_SET) {
+        // XXX - Should we warn here? Some captures will still work.
+    }
+    cap_set_flag(caps, CAP_PERMITTED, cl_len, cap_list, value);
+    // XXX - Do we really need CAP_INHERITABLE?
+    cap_set_flag(caps, CAP_INHERITABLE, cl_len, cap_list, value);
+    cap_set_flag(caps, CAP_EFFECTIVE, cl_len, cap_list, value);
+
+    cap_list[0] = CAP_NET_RAW;
+    cap_get_flag(current_caps, cap_list[0], CAP_PERMITTED, &value);
+
+    if (value != CAP_SET) {
+        // XXX - Should we warn here?
+    }
+    cap_set_flag(caps, CAP_PERMITTED, cl_len, cap_list, value);
+    // XXX - Do we really need CAP_INHERITABLE?
+    cap_set_flag(caps, CAP_INHERITABLE, cl_len, cap_list, value);
+    cap_set_flag(caps, CAP_EFFECTIVE, cl_len, cap_list, value);
+
+    if (keep_ptrace) {
+        cap_list[0] = CAP_SYS_PTRACE;
+        cap_get_flag(current_caps, cap_list[0], CAP_PERMITTED, &value);
+        cap_set_flag(caps, CAP_PERMITTED, cl_len, cap_list, value);
+        cap_set_flag(caps, CAP_EFFECTIVE, cl_len, cap_list, value);
+    }
+
+    if (cap_set_proc(caps)) {
+        /*
+         * This shouldn't happen, we're only trying to set capabilities
+         * already in the permitted set.
+         */
+        cmdarg_err("cap_set_proc() fail return: %s", g_strerror(errno));
+    }
+
+    print_caps("Post set");
+
+    cap_free(current_caps);
+    cap_free(caps);
 }
 
 #endif /* HAVE_LIBCAP */
 
+/* Map DLT_ values, as returned by pcap_datalink(), to LINKTYPE_ values,
+   as are written to capture files.
+
+   Most of the time, a DLT_ value and the corresponding LINKYPE_ value
+   are the same, but there are some cases, where a numeric value as
+   a DLT_ doesn't uniquely identify a particular link-layer header type,
+   where they differ, so that the values in files *do* identify
+   particular link-layer header types. */
+
+/* LINKTYPE_ values that don't match corresponding DLT_ values on
+    all platforms. */
+#define LINKTYPE_ATM_RFC1483	100
+#define LINKTYPE_RAW		101
+#define LINKTYPE_SLIP_BSDOS	102
+#define LINKTYPE_PPP_BSDOS	103
+#define LINKTYPE_C_HDLC		104
+#define LINKTYPE_IEEE802_11	105
+#define LINKTYPE_ATM_CLIP	106
+#define LINKTYPE_FRELAY		107
+#define LINKTYPE_LOOP		108
+#define LINKTYPE_ENC		109
+#define LINKTYPE_NETBSD_HDLC	112
+#define LINKTYPE_PFSYNC		246
+#define LINKTYPE_PKTAP		258
+
+static int
+dlt_to_linktype(int dlt)
+{
+	/* DLT_NULL through DLT_FDDI have the same numeric value on
+	   all platforms, so the corresponding LINKTYPE_s have the
+	   same numeric values. */
+	if (dlt >= DLT_NULL && dlt <= DLT_FDDI)
+		return (dlt);
+
+#if defined(DLT_PFSYNC) && DLT_PFSYNC != LINKTYPE_PFSYNC
+	/* DLT_PFSYNC has a value on several platforms that's in the
+	   non-matching range, a value on FreeBSD that's in the high
+	   matching range and that's *not* equal to LINKTYPE_PFSYNC,
+	   and has a value on the remaining platforms that's equal
+	   to LINKTYPE_PFSYNC, which is in the high matching range.
+
+	   Map it to LINKTYPE_PFSYNC if it's not equal to LINKTYPE_PFSYNC. */
+	if (dlt == DLT_PFSYNC)
+		return (LINKTYPE_PFSYNC);
+#endif
+
+	/* DLT_PKTAP is defined as DLT_USER2 - which is in the high
+	   matching range - on Darwin because Apple used DLT_USER2
+	   on systems that users ran, not just as an internal thing.
+
+	   We map it to LINKTYPE_PKTAP if it's not equal to LINKTYPE_PKTAP
+	   so that DLT_PKTAP captures from Apple machines can be read by
+	   software that either doesn't handle DLT_USER2 or that handles it
+	   as something other than Apple PKTAP. */
+#if defined(DLT_PKTAP) && DLT_PKTAP != LINKTYPE_PKTAP
+	if (dlt == DLT_PKTAP)
+		return (LINKTYPE_PKTAP);
+#endif
+
+	/* For all other DLT_s with values beyond 104, the value
+	   of the corresponding LINKTYPE_ is the same. */
+	if (dlt >= 104)
+		return (dlt);
+
+	/* These DLT_ values have different values on different
+	   platforms, so we assigned them LINKTYPE_ values just
+	   below the lower bound of the high matching range;
+	   those values should never be equal to any DLT_
+	   values, so that should avoid collisions.
+
+	   That way, for example, "raw IP" packets will have
+	   LINKTYPE_RAW as the code in all savefiles for
+	   which the code that writes them maps to that
+	   value, regardless of the platform on which they
+	   were written, so they should be readable on all
+	   platforms without having to determine on which
+	   platform they were written.
+
+	   We map the DLT_ values on this platform, whatever
+	   it might be, to the corresponding LINKTYPE_ values. */
+#ifdef DLT_ATM_RFC1483
+	if (dlt == DLT_ATM_RFC1483)
+		return (LINKTYPE_ATM_RFC1483);
+#endif
+#ifdef DLT_RAW
+	if (dlt == DLT_RAW)
+		return (LINKTYPE_RAW);
+#endif
+#ifdef DLT_SLIP_BSDOS
+	if (dlt == DLT_SLIP_BSDOS)
+		return (LINKTYPE_SLIP_BSDOS);
+#endif
+#ifdef DLT_PPP_BSDOS
+	if (dlt == DLT_PPP_BSDOS)
+		return (LINKTYPE_PPP_BSDOS);
+#endif
+
+	/* These DLT_ values were originally defined on some platform,
+	   and weren't defined on other platforms.
+
+	   At least some of those values, on at least one platform,
+	   collide with the values of other DLT_s on other platforms,
+	   e.g. DLT_LOOP, so we don't just define them, on all
+	   platforms, as having the same value as on the original
+	   platform.
+
+	   Therefore, we assigned new LINKTYPE_ values to them, and,
+	   on the platforms where they weren't originally defined,
+	   define the DLT_s to have the same value as the corresponding
+	   LINKTYPE_.
+
+	   This means that, for capture files with the original
+	   platform's DLT_ value rather than the LINKTYPE_ value
+	   as a link-layer type, we will recognize those types
+	   on that platform, but not on other platforms. */
+#ifdef DLT_FR
+	/* BSD/OS Frame Relay */
+	if (dlt == DLT_FR)
+		return (LINKTYPE_FRELAY);
+#endif
+#if defined(DLT_HDLC) && DLT_HDLC != LINKTYPE_NETBSD_HDLC
+	/* NetBSD HDLC */
+	if (dlt == DLT_HDLC)
+		return (LINKTYPE_NETBSD_HDLC);
+#endif
+#if defined(DLT_C_HDLC) && DLT_C_HDLC != LINKTYPE_C_HDLC
+	/* BSD/OS Cisco HDLC */
+	if (dlt == DLT_C_HDLC)
+		return (LINKTYPE_C_HDLC);
+#endif
+#if defined(DLT_LOOP) && DLT_LOOP != LINKTYPE_LOOP
+	/* OpenBSD DLT_LOOP */
+	if (dlt == DLT_LOOP)
+		return (LINKTYPE_LOOP);
+#endif
+#if defined(DLT_ENC) && DLT_ENC != LINKTYPE_ENC
+	/* OpenBSD DLT_ENC */
+	if (dlt == DLT_ENC)
+		return (LINKTYPE_ENC);
+#endif
+
+	/* These DLT_ values are not on all platforms, but, so far,
+	   there don't appear to be any platforms that define
+	   other DLT_s with those values; we map them to
+	   different LINKTYPE_ values anyway, just in case. */
+#ifdef DLT_ATM_CLIP
+	/* Linux ATM Classical IP */
+	if (dlt == DLT_ATM_CLIP)
+		return (LINKTYPE_ATM_CLIP);
+#endif
+
+	/* Treat all other DLT_s as having the same value as the
+	   corresponding LINKTYPE_. */
+	return (dlt);
+}
+
+static void
+cap_pipe_ensure_databuf_size(capture_src *pcap_src, uint32_t block_length) {
+
+    size_t new_bufsize = block_length;
+    if (new_bufsize > pcap_src->cap_pipe_databuf_size) {
+        /*
+        * Grow the buffer to the packet size, rounded up to a power of
+        * 2.
+        *
+        * Caveats: This can "round up" to 0 if new_bufsize is 0 or, on
+        * platforms where size_t is 32 bits, larger than 2^31, which is
+        * not very useful. We shouldn't have to worry about 0, because
+        * pcap_src->cap_pipe_databuf_size is initialized to a nonzero
+        * value.
+        *
+        * All the various values of WTAP_MAX_PACKET_SIZE_*, and thus
+        * pcap_src->cap_pipe_max_pkt_size, are smaller than 2^31, but
+        * we don't check all blocks against the max pkt size since
+        * db9ed8844c48326a3a8e3823d1d9f152e6667542. Either we should, or
+        * we should probably have some fixed maximum and report failure
+        * in those cases.
+        */
+        /*
+        * https://graphics.stanford.edu/~seander/bithacks.html#RoundUpPowerOf2
+        */
+        /* XXX - Should this be added to wsutil/ws_roundup.h? */
+        new_bufsize--;
+        new_bufsize |= new_bufsize >> 1;
+        new_bufsize |= new_bufsize >> 2;
+        new_bufsize |= new_bufsize >> 4;
+        new_bufsize |= new_bufsize >> 8;
+        new_bufsize |= new_bufsize >> 16;
+        new_bufsize++;
+        if (new_bufsize == 0) {
+            /* Should only happen on platforms where SIZE_WIDTH is 32, which
+             * is new in C23 (or we could add a size check to CMake.)
+             */
+            new_bufsize = UINT32_MAX;
+        }
+        pcap_src->cap_pipe_databuf = (uint8_t*)g_realloc(pcap_src->cap_pipe_databuf, new_bufsize);
+        pcap_src->cap_pipe_databuf_size = new_bufsize;
+    }
+}
+
 /* Take care of byte order in the libpcap headers read from pipes.
  * (function taken from wiretap/libpcap.c) */
 static void
-cap_pipe_adjust_pcap_header(gboolean byte_swapped, struct pcap_hdr *hdr, struct pcaprec_hdr *rechdr)
+cap_pipe_adjust_pcap_header(bool byte_swapped, struct pcap_hdr *hdr, struct pcaprec_hdr *rechdr)
 {
     if (byte_swapped) {
         /* Byte-swap the record header fields. */
@@ -1158,29 +1676,12 @@ cap_pipe_adjust_pcap_header(gboolean byte_swapped, struct pcap_hdr *hdr, struct 
     if (hdr->version_major == 2 &&
         (hdr->version_minor < 3 ||
          (hdr->version_minor == 3 && rechdr->incl_len > rechdr->orig_len))) {
-        guint32 temp;
+        uint32_t temp;
 
         temp = rechdr->orig_len;
         rechdr->orig_len = rechdr->incl_len;
         rechdr->incl_len = temp;
     }
-}
-
-/* Wrapper: distinguish between recv/read if we're reading on Windows,
- * or just read().
- */
-static ssize_t
-cap_pipe_read(int pipe_fd, char *buf, size_t sz, gboolean from_socket _U_)
-{
-#ifdef _WIN32
-    if (from_socket) {
-        return recv(pipe_fd, buf, (int)sz, 0);
-    } else {
-        return -1;
-    }
-#else
-    return ws_read(pipe_fd, buf, sz);
-#endif
 }
 
 #if defined(_WIN32)
@@ -1203,12 +1704,8 @@ cap_pipe_read(int pipe_fd, char *buf, size_t sz, gboolean from_socket _U_)
 static void *cap_thread_read(void *arg)
 {
     capture_src *pcap_src;
-#ifdef _WIN32
     BOOL res;
     DWORD last_err, bytes_read;
-#else /* _WIN32 */
-    size_t bytes_read;
-#endif /* _WIN32 */
 
     pcap_src = (capture_src *)arg;
     while (pcap_src->cap_pipe_err == PIPOK) {
@@ -1216,60 +1713,32 @@ static void *cap_thread_read(void *arg)
         g_mutex_lock(pcap_src->cap_pipe_read_mtx);
         bytes_read = 0;
         while (bytes_read < pcap_src->cap_pipe_bytes_to_read) {
-           if ((pcap_src->from_cap_socket)
-#ifndef _WIN32
-              || 1
-#endif
-              )
-           {
-               ssize_t b;
-               b = cap_pipe_read(pcap_src->cap_pipe_fd, pcap_src->cap_pipe_buf+bytes_read,
-                        pcap_src->cap_pipe_bytes_to_read - bytes_read, pcap_src->from_cap_socket);
-               if (b <= 0) {
-                   if (b == 0) {
-                       pcap_src->cap_pipe_err = PIPEOF;
-                       bytes_read = 0;
-                       break;
-                   } else {
-                       pcap_src->cap_pipe_err = PIPERR;
-                       bytes_read = -1;
-                       break;
-                   }
-               } else {
-                   bytes_read += b;
-               }
-           }
-#ifdef _WIN32
-           else
-           {
-               /* If we try to use read() on a named pipe on Windows with partial
-                * data it appears to return EOF.
-                */
-               DWORD b;
-               res = ReadFile(pcap_src->cap_pipe_h, pcap_src->cap_pipe_buf+bytes_read,
-                              pcap_src->cap_pipe_bytes_to_read - bytes_read,
-                              &b, NULL);
+            /* If we try to use read() on a named pipe on Windows with partial
+            * data it appears to return EOF.
+            */
+            DWORD b;
+            res = ReadFile(pcap_src->cap_pipe_h, pcap_src->cap_pipe_buf+bytes_read,
+                            pcap_src->cap_pipe_bytes_to_read - bytes_read,
+                            &b, NULL);
 
-               bytes_read += b;
-               if (!res) {
-                   last_err = GetLastError();
-                   if (last_err == ERROR_MORE_DATA) {
-                       continue;
-                   } else if (last_err == ERROR_HANDLE_EOF || last_err == ERROR_BROKEN_PIPE || last_err == ERROR_PIPE_NOT_CONNECTED) {
-                       pcap_src->cap_pipe_err = PIPEOF;
-                       bytes_read = 0;
-                       break;
-                   }
-                   pcap_src->cap_pipe_err = PIPERR;
-                   bytes_read = -1;
-                   break;
-               } else if (b == 0 && pcap_src->cap_pipe_bytes_to_read > 0) {
-                   pcap_src->cap_pipe_err = PIPEOF;
-                   bytes_read = 0;
-                   break;
-               }
-           }
-#endif /*_WIN32 */
+            bytes_read += b;
+            if (!res) {
+                last_err = GetLastError();
+                if (last_err == ERROR_MORE_DATA) {
+                    continue;
+                } else if (last_err == ERROR_HANDLE_EOF || last_err == ERROR_BROKEN_PIPE || last_err == ERROR_PIPE_NOT_CONNECTED) {
+                    pcap_src->cap_pipe_err = PIPEOF;
+                    bytes_read = 0;
+                    break;
+                }
+                pcap_src->cap_pipe_err = PIPERR;
+                bytes_read = -1;
+                break;
+            } else if (b == 0 && pcap_src->cap_pipe_bytes_to_read > 0) {
+                pcap_src->cap_pipe_err = PIPEOF;
+                bytes_read = 0;
+                break;
+            }
         }
         pcap_src->cap_pipe_bytes_read = bytes_read;
         if (pcap_src->cap_pipe_bytes_read >= pcap_src->cap_pipe_bytes_to_read) {
@@ -1280,15 +1749,42 @@ static void *cap_thread_read(void *arg)
     /* Post to queue if we didn't read enough data as the main thread waits for the message */
     g_mutex_lock(pcap_src->cap_pipe_read_mtx);
     if (pcap_src->cap_pipe_bytes_read < pcap_src->cap_pipe_bytes_to_read) {
+        /* There's still more of the record to read. */
         g_async_queue_push(pcap_src->cap_pipe_done_q, pcap_src->cap_pipe_buf); /* Any non-NULL value will do */
     }
     g_mutex_unlock(pcap_src->cap_pipe_read_mtx);
     return NULL;
 }
-#endif
+
+/*
+ * Do a blocking read from a pipe within the main thread, by pushing
+ * the read onto the pipe queue and then popping it off that queue;
+ * the pipe will block until the pushed read completes.
+ *
+ * We do it with another thread because we can't use select() on
+ * pipes on Windows, as we can on UN*Xes, we can only use it on
+ * sockets.
+ */
+void
+pipe_read_sync(capture_src *pcap_src, void *buf, DWORD nbytes)
+{
+    pcap_src->cap_pipe_buf = (uint8_t *) buf;
+    pcap_src->cap_pipe_bytes_read = 0;
+    pcap_src->cap_pipe_bytes_to_read = nbytes;
+    /* We don't have to worry about cap_pipe_read_mtx here */
+    g_async_queue_push(pcap_src->cap_pipe_pending_q, pcap_src->cap_pipe_buf);
+    g_async_queue_pop(pcap_src->cap_pipe_done_q);
+}
+#else
+
+static ssize_t
+cap_pipe_read(int pipe_fd _U_, uint8_t *buf _U_, size_t sz _U_)
+{
+    return ws_read(pipe_fd, buf, sz);
+}
 
 /* Provide select() functionality for a single file descriptor
- * on UNIX/POSIX. Windows uses cap_pipe_read via a thread.
+ * on UNIX/POSIX. Windows uses ReadFile via cap_thread_read.
  *
  * Returns the same values as select.
  */
@@ -1307,60 +1803,8 @@ cap_pipe_select(int pipe_fd)
     return select(pipe_fd+1, &rfds, NULL, NULL, &timeout);
 }
 
-#define DEF_TCP_PORT 19000
-
-static int
-cap_open_socket(char *pipename, capture_src *pcap_src, char *errmsg, size_t errmsgl)
-{
-    struct sockaddr_storage sa;
-    int fd;
-
-    /* Skip the initial "TCP@" in the pipename. */
-    if (ws_socket_ptoa(&sa, pipename + 4, DEF_TCP_PORT) < 0) {
-        g_snprintf(errmsg, (gulong)errmsgl,
-                "The capture session could not be initiated because"
-                "\"%s\" is not a valid socket specification", pipename);
-        pcap_src->cap_pipe_err = PIPERR;
-        return -1;
-    }
-
-    if ((fd = (int)socket(sa.ss_family, SOCK_STREAM, 0)) < 0 ||
-                connect(fd, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
-        g_snprintf(errmsg, (gulong)errmsgl,
-            "The capture session could not be initiated due to the socket error: \n"
-#ifdef _WIN32
-            "         %s", win32strerror(WSAGetLastError()));
-#else
-            "         %d: %s", errno, g_strerror(errno));
-#endif
-        pcap_src->cap_pipe_err = PIPERR;
-
-        if (fd >= 0)
-            cap_pipe_close(fd, TRUE);
-        return -1;
-    }
-
-    pcap_src->from_cap_socket = TRUE;
-    return fd;
-}
-
-/* Wrapper: distinguish between closesocket on Windows; use ws_close
- * otherwise.
- */
-static void
-cap_pipe_close(int pipe_fd, gboolean from_socket)
-{
-#ifdef _WIN32
-    if (from_socket) {
-        closesocket(pipe_fd);
-    }
-#else
-    (void) from_socket; /* Mark unused, similar to Q_UNUSED */
-    ws_close(pipe_fd);
-#endif
-}
-
-/** Read bytes from a capture source, which is assumed to be a pipe.
+/** Read bytes from a capture source, which is assumed to be a pipe or
+ * socket.
  *
  * Returns -1, or the number of bytes read similar to read(2).
  * Sets pcap_src->cap_pipe_err on error or EOF.
@@ -1370,51 +1814,38 @@ cap_pipe_read_data_bytes(capture_src *pcap_src, char *errmsg, size_t errmsgl)
 {
     int sel_ret;
     int fd = pcap_src->cap_pipe_fd;
-#ifdef _WIN32
-    DWORD sz, bytes_read = 0;
-#else /* _WIN32 */
     ssize_t sz, bytes_read = 0;
-#endif /* _WIN32 */
     ssize_t b;
 
 #ifdef LOG_CAPTURE_VERBOSE
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "cap_pipe_read_data_bytes read %lu of %lu",
+    ws_debug("cap_pipe_read_data_bytes read %lu of %lu",
           pcap_src->cap_pipe_bytes_read, pcap_src->cap_pipe_bytes_to_read);
 #endif
     sz = pcap_src->cap_pipe_bytes_to_read - pcap_src->cap_pipe_bytes_read;
     while (bytes_read < sz) {
         if (fd == -1) {
-            g_snprintf(errmsg, (gulong)errmsgl, "Invalid file descriptor.");
+            snprintf(errmsg, errmsgl, "Invalid file descriptor.");
             pcap_src->cap_pipe_err = PIPNEXIST;
             return -1;
         }
 
         sel_ret = cap_pipe_select(fd);
         if (sel_ret < 0) {
-            g_snprintf(errmsg, (gulong)errmsgl,
+            snprintf(errmsg, errmsgl,
                        "Unexpected error from select: %s.", g_strerror(errno));
             pcap_src->cap_pipe_err = PIPERR;
             return -1;
         } else if (sel_ret > 0) {
-            b = cap_pipe_read(fd, pcap_src->cap_pipe_databuf+pcap_src->cap_pipe_bytes_read+bytes_read,
-                              sz-bytes_read, pcap_src->from_cap_socket);
+            b = cap_pipe_read(fd, pcap_src->cap_pipe_databuf+pcap_src->cap_pipe_bytes_read+bytes_read, sz-bytes_read);
             if (b <= 0) {
                 if (b == 0) {
-                    g_snprintf(errmsg, (gulong)errmsgl,
-                               "End of file on pipe during cap_pipe_read.");
+                    snprintf(errmsg, errmsgl,
+                               "End of file reading from pipe or socket.");
                     pcap_src->cap_pipe_err = PIPEOF;
                 } else {
-#ifdef _WIN32
-                    DWORD lastError = WSAGetLastError();
-                    errno = lastError;
-                    g_snprintf(errmsg, (gulong)errmsgl,
-                               "Error on pipe data during cap_pipe_read: %s.",
-                               win32strerror(lastError));
-#else
-                    g_snprintf(errmsg, (gulong)errmsgl,
-                               "Error on pipe data during cap_pipe_read: %s.",
+                    snprintf(errmsg, errmsgl,
+                               "Error reading from pipe or socket: %s.",
                                g_strerror(errno));
-#endif
                     pcap_src->cap_pipe_err = PIPERR;
                 }
                 return -1;
@@ -1424,58 +1855,177 @@ cap_pipe_read_data_bytes(capture_src *pcap_src, char *errmsg, size_t errmsgl)
     }
     pcap_src->cap_pipe_bytes_read += bytes_read;
 #ifdef LOG_CAPTURE_VERBOSE
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "cap_pipe_read_data_bytes read %lu of %lu",
+    ws_debug("cap_pipe_read_data_bytes read %lu of %lu",
           pcap_src->cap_pipe_bytes_read, pcap_src->cap_pipe_bytes_to_read);
 #endif
     return bytes_read;
 }
+#endif /* _WIN32 */
 
-/* Some forward declarations for breaking up cap_pipe_open_live for pcap and pcapng formats */
-static void pcap_pipe_open_live(int fd, capture_src *pcap_src,
-                                struct pcap_hdr *hdr,
-                                char *errmsg, size_t errmsgl,
-                                char *secondary_errmsg, size_t secondary_errmsgl);
-static void pcapng_pipe_open_live(int fd, capture_src *pcap_src,
-                                  char *errmsg, size_t errmsgl);
-static int pcapng_pipe_dispatch(loop_data *ld, capture_src *pcap_src,
+/* Wrapper: distinguish between closesocket on Windows; use ws_close
+ * otherwise.
+ */
+static void
+cap_pipe_close(int pipe_fd _U_)
+{
+#ifndef _WIN32
+    ws_close(pipe_fd);
+#endif
+}
+
+/* Open a capture device.
+
+   Return true on success. If any warnings occur, report them.
+
+   Return false on failure. Don't report an error, as we might handle
+   the error by attempting to open it as a pipe. */
+static bool
+cap_device_open(capture_options *capture_opts, interface_options *interface_opts, capture_src *pcap_src,
+                cap_device_open_status *open_status,
+                char *errmsg, size_t errmsgl,
+                char *secondary_errmsg, size_t secondary_errmsgl)
+{
+    char open_status_str[PCAP_ERRBUF_SIZE];
+
+    pcap_src->pcap_h = open_capture_device(capture_opts, interface_opts,
+        CAP_READ_TIMEOUT, open_status, &open_status_str);
+
+    if (pcap_src->pcap_h == NULL) {
+        /* open failed; get the error message and report the error. */
+        get_capture_device_open_failure_messages(*open_status,
+                                                 open_status_str,
+                                                 interface_opts->name,
+                                                 errmsg,
+                                                 errmsgl,
+                                                 secondary_errmsg,
+                                                 secondary_errmsgl);
+        return false;
+    }
+
+    /* We've opened the interface as a network device.
+
+       Is "open_status" something other than CAP_DEVICE_OPEN_NO_ERR?
+       If so, "open_capture_device()" returned a warning; fill in
+       the warning message, and report it. */
+    if (*open_status != CAP_DEVICE_OPEN_NO_ERR) {
+        get_capture_device_open_warning_messages(*open_status,
+                                                 open_status_str,
+                                                 interface_opts->name,
+                                                 errmsg,
+                                                 errmsgl,
+                                                 secondary_errmsg,
+                                                 secondary_errmsgl);
+        report_capture_warning(errmsg, secondary_errmsg);
+    }
+
+    /* setting the data link type only works on real interfaces */
+    if (!set_pcap_datalink(pcap_src->pcap_h, interface_opts->linktype,
+                           interface_opts->name,
+                           errmsg, errmsgl,
+                           secondary_errmsg, secondary_errmsgl)) {
+        /* This is an error; close the pcap_t.
+           Don't report it now, as, if it's an error that could
+           occur if the device doesn't exist, we want to see
+           if there's a named pipe with that name and open it
+           instead,  */
+        pcap_close(pcap_src->pcap_h);
+        pcap_src->pcap_h = NULL;
+        *open_status = CAP_DEVICE_OPEN_ERROR_OTHER;
+        return false;
+    }
+
+#if defined(HAVE_PCAP_SETSAMPLING)
+    if (interface_opts->sampling_method != CAPTURE_SAMP_NONE) {
+        struct pcap_samp *samp;
+
+        if ((samp = pcap_setsampling(pcap_src->pcap_h)) != NULL) {
+            char               *sync_msg_str;
+
+            switch (interface_opts->sampling_method) {
+            case CAPTURE_SAMP_BY_COUNT:
+                samp->method = PCAP_SAMP_1_EVERY_N;
+                break;
+
+            case CAPTURE_SAMP_BY_TIMER:
+                samp->method = PCAP_SAMP_FIRST_AFTER_N_MS;
+                break;
+
+            default:
+                /* Do non-sampling capture. */
+                sync_msg_str = ws_strdup_printf("Couldn't set the packet sampling: uUnknown sampling method %d specified,\n"
+                                                "continue without packet sampling",
+                                                interface_opts->sampling_method);
+                report_capture_warning(sync_msg_str, please_report_bug());
+                g_free(sync_msg_str);
+                *open_status = CAP_DEVICE_OPEN_WARNING_OTHER;
+                break;
+            }
+            samp->value = interface_opts->sampling_param;
+        } else {
+            /* Warn and do non-sampling capture. */
+            report_capture_warning("Couldn't set the packet sampling: cannot get packet sampling data structure.",
+                                   please_report_bug());
+            *open_status = CAP_DEVICE_OPEN_WARNING_OTHER;
+        }
+    }
+#endif
+
+    /* Find out if we're getting nanosecond-precision time stamps */
+    pcap_src->ts_nsec = have_high_resolution_timestamp(pcap_src->pcap_h);
+
+    pcap_src->linktype = dlt_to_linktype(get_pcap_datalink(pcap_src->pcap_h, interface_opts->name));
+    pcap_src->snaplen = pcap_snapshot(pcap_src->pcap_h);
+    return true;
+}
+
+/* Some forward declarations for breaking up cap_pipe_open for pcap and pcapng formats */
+static bool pcap_pipe_finish_reading_header(int fd, capture_src *pcap_src,
+                                            struct pcap_hdr *hdr,
+                                            char *errmsg, size_t errmsgl,
+                                            char *secondary_errmsg, size_t secondary_errmsgl);
+static bool pcapng_pipe_finish_reading_shb(int fd, capture_src *pcap_src,
+                                           char *errmsg, size_t errmsgl);
+static int pcapng_pipe_dispatch(capture_src *pcap_src,
                                 char *errmsg, size_t errmsgl);
 
 /* For problems that are probably Not Our Fault. */
 static char not_our_bug[] =
     "Please report this to the developers of the program writing to the pipe.";
 
-/* Mimic pcap_open_live() for pipe captures
-
+/* Mimic the capture device open process for pipe captures
+ *
  * We check if "pipename" is "-" (stdin), a AF_UNIX socket, or a FIFO,
  * open it, and read the header.
  *
  * N.B. : we can't read the libpcap formats used in RedHat 6.1 or SuSE 6.3
- * because we can't seek on pipes (see wiretap/libpcap.c for details) */
-static void
-cap_pipe_open_live(char *pipename,
-                   capture_src *pcap_src,
-                   void *hdr,
-                   char *errmsg, size_t errmsgl,
-                   char *secondary_errmsg, size_t secondary_errmsgl)
+ * because we can't seek on pipes (see wiretap/libpcap.c for details)
+ *
+ * Returns true on success, false on failure. */
+static bool
+cap_pipe_open(char *pipename,
+              capture_src *pcap_src,
+              void *hdr,
+              char *errmsg, size_t errmsgl,
+              char *secondary_errmsg, size_t secondary_errmsgl)
 {
 #ifndef _WIN32
     ws_statb64         pipe_stat;
     struct sockaddr_un sa;
-#else /* _WIN32 */
-    char    *pncopy, *pos;
-    guintptr extcap_pipe_handle;
-#endif
-    gboolean extcap_pipe = FALSE;
     ssize_t  b;
-    int      fd = -1, sel_ret;
+    int      sel_ret;
     size_t   bytes_read;
-    guint32  magic = 0;
+#else /* _WIN32 */
+    uintptr_t extcap_pipe_handle;
+#endif
+    bool extcap_pipe = false;
+    int      fd = -1;
+    uint32_t magic = 0;
     pcap_src->cap_pipe_fd = -1;
 #ifdef _WIN32
     pcap_src->cap_pipe_h = INVALID_HANDLE_VALUE;
 #endif
 
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "cap_pipe_open_live: %s", pipename);
+    ws_debug("cap_pipe_open: %s", pipename);
 
     /*
      * XXX - this blocks until a pcap per-file header has been written to
@@ -1487,43 +2037,58 @@ cap_pipe_open_live(char *pipename,
 #else /* _WIN32 */
         pcap_src->cap_pipe_h = GetStdHandle(STD_INPUT_HANDLE);
 #endif  /* _WIN32 */
-    } else if (!strncmp(pipename, "TCP@", 4)) {
-       if ((fd = cap_open_socket(pipename, pcap_src, errmsg, errmsgl)) < 0) {
-          return;
-       }
     } else {
 #ifndef _WIN32
+        /*
+         * We're on a UNIX-like system (a category that here includes
+         * Haiku).
+         */
         if ( g_strrstr(pipename, EXTCAP_PIPE_PREFIX) != NULL )
-            extcap_pipe = TRUE;
+            extcap_pipe = true;
 
         if (ws_stat64(pipename, &pipe_stat) < 0) {
-            if (errno == ENOENT || errno == ENOTDIR)
+            if (errno == ENOENT || errno == ENOTDIR) {
+                /* The pipe doesn't exist.
+
+                   Either the device we tried to open doesn't exist
+                   or we don't have permission to open capture devices
+                   of that sort, otherwise we wouldn't have been
+                   called to try to open the device as a pipe.
+
+                   The error message has already been filled in by
+                   cap_device_open(); don't overwrite it, under
+                   the assumption that the user intended to open
+                   a capture device rather than a pipe. */
                 pcap_src->cap_pipe_err = PIPNEXIST;
-            else {
-                g_snprintf(errmsg, (gulong)errmsgl,
+            } else {
+                /* Some other error occurred. */
+                snprintf(errmsg, errmsgl,
                            "The capture session could not be initiated "
-                           "due to error getting information on pipe/socket: %s.", g_strerror(errno));
+                           "due to error getting information on pipe or socket: %s.", g_strerror(errno));
+                *secondary_errmsg = '\0'; /* no secondary message */
                 pcap_src->cap_pipe_err = PIPERR;
             }
-            return;
+            return false;
         }
         if (S_ISFIFO(pipe_stat.st_mode)) {
             fd = ws_open(pipename, O_RDONLY | O_NONBLOCK, 0000 /* no creation so don't matter */);
             if (fd == -1) {
-                g_snprintf(errmsg, (gulong)errmsgl,
+                snprintf(errmsg, errmsgl,
                            "The capture session could not be initiated "
                            "due to error on pipe open: %s.", g_strerror(errno));
+                *secondary_errmsg = '\0'; /* no secondary message */
                 pcap_src->cap_pipe_err = PIPERR;
-                return;
+                return false;
             }
         } else if (S_ISSOCK(pipe_stat.st_mode)) {
             fd = socket(AF_UNIX, SOCK_STREAM, 0);
             if (fd == -1) {
-                g_snprintf(errmsg, (gulong)errmsgl,
+                snprintf(errmsg, errmsgl,
                            "The capture session could not be initiated "
                            "due to error on socket create: %s.", g_strerror(errno));
+                *secondary_errmsg = '\0'; /* no secondary message */
                 pcap_src->cap_pipe_err = PIPERR;
-                return;
+                return false;
             }
             sa.sun_family = AF_UNIX;
             /*
@@ -1551,70 +2116,76 @@ cap_pipe_open_live(char *pipename,
              */
             if (g_strlcpy(sa.sun_path, pipename, sizeof sa.sun_path) > sizeof sa.sun_path) {
                 /* Path name too long */
-                g_snprintf(errmsg, (gulong)errmsgl,
-                           "The capture session coud not be initiated "
+                snprintf(errmsg, errmsgl,
+                           "The capture session could not be initiated "
                            "due to error on socket connect: Path name too long.");
+                *secondary_errmsg = '\0'; /* no secondary message */
                 pcap_src->cap_pipe_err = PIPERR;
                 ws_close(fd);
-                return;
+                return false;
             }
             b = connect(fd, (struct sockaddr *)&sa, sizeof sa);
             if (b == -1) {
-                g_snprintf(errmsg, (gulong)errmsgl,
-                           "The capture session coud not be initiated "
+                snprintf(errmsg, errmsgl,
+                           "The capture session could not be initiated "
                            "due to error on socket connect: %s.", g_strerror(errno));
+                *secondary_errmsg = '\0'; /* no secondary message */
                 pcap_src->cap_pipe_err = PIPERR;
                 ws_close(fd);
-                return;
+                return false;
             }
         } else {
             if (S_ISCHR(pipe_stat.st_mode)) {
                 /*
+                 * This is a path to a character device, not a pipe.
+                 *
                  * Assume the user specified an interface on a system where
-                 * interfaces are in /dev.  Pretend we haven't seen it.
+                 * interfaces are in /dev, and the interface name included
+                 * /dev, which is where most if not all character device
+                 * files exist.
+                 *
+                 * Either the capture device we tried to open doesn't exist
+                 * or we don't have permission to open capture devices
+                 * of that sort, otherwise we wouldn't have been
+                 * called to try to open the device as a pipe.
+                 *
+                 * The error message has already been filled in by
+                 * cap_device_open(); don't overwrite it, under
+                 * the assumption that the user intended to open
+                 * a capture device rather than a pipe.
                  */
                 pcap_src->cap_pipe_err = PIPNEXIST;
             } else {
-                g_snprintf(errmsg, (gulong)errmsgl,
+                snprintf(errmsg, errmsgl,
                            "The capture session could not be initiated because\n"
                            "\"%s\" is neither an interface nor a socket nor a pipe.", pipename);
+                *secondary_errmsg = '\0'; /* no secondary message */
                 pcap_src->cap_pipe_err = PIPERR;
             }
-            return;
+            return false;
         }
-
 #else /* _WIN32 */
-        if (sscanf(pipename, EXTCAP_PIPE_PREFIX "%" G_GUINTPTR_FORMAT, &extcap_pipe_handle) == 1)
+        /*
+         * We're on Windows.
+         */
+        if (sscanf(pipename, EXTCAP_PIPE_PREFIX "%" SCNuPTR, &extcap_pipe_handle) == 1)
         {
             /* The client is already connected to extcap pipe.
              * We have inherited the handle from parent process.
              */
-            extcap_pipe = TRUE;
+            extcap_pipe = true;
             pcap_src->cap_pipe_h = (HANDLE)extcap_pipe_handle;
         }
         else
         {
-#define PIPE_STR "\\pipe\\"
-            /* Under Windows, named pipes _must_ have the form
-             * "\\<server>\pipe\<pipename>".  <server> may be "." for localhost.
-             */
-            pncopy = g_strdup(pipename);
-            if ((pos = strstr(pncopy, "\\\\")) == pncopy) {
-                pos = strchr(pncopy + 3, '\\');
-                if (pos && g_ascii_strncasecmp(pos, PIPE_STR, strlen(PIPE_STR)) != 0)
-                    pos = NULL;
-            }
-
-            g_free(pncopy);
-
-            if (!pos) {
-                g_snprintf(errmsg, (gulong)errmsgl,
+            if (!win32_is_pipe_name(pipename)) {
+                snprintf(errmsg, errmsgl,
                     "The capture session could not be initiated because\n"
                     "\"%s\" is neither an interface nor a pipe.", pipename);
+                *secondary_errmsg = '\0'; /* no secondary message */
                 pcap_src->cap_pipe_err = PIPNEXIST;
-                return;
+                return false;
             }
-
 
             /* Wait for the pipe to appear */
             while (1) {
@@ -1625,223 +2196,251 @@ cap_pipe_open_live(char *pipename,
                     break;
 
                 if (GetLastError() != ERROR_PIPE_BUSY) {
-                    g_snprintf(errmsg, (gulong)errmsgl,
+                    snprintf(errmsg, errmsgl,
                         "The capture session on \"%s\" could not be started "
                         "due to error on pipe open: %s.",
                         pipename, win32strerror(GetLastError()));
+                    *secondary_errmsg = '\0'; /* no secondary message */
                     pcap_src->cap_pipe_err = PIPERR;
-                    return;
+                    return false;
                 }
 
                 if (!WaitNamedPipe(utf_8to16(pipename), 30 * 1000)) {
-                    g_snprintf(errmsg, (gulong)errmsgl,
+                    snprintf(errmsg, errmsgl,
                         "The capture session on \"%s\" timed out during "
                         "pipe open: %s.",
                         pipename, win32strerror(GetLastError()));
+                    *secondary_errmsg = '\0'; /* no secondary message */
                     pcap_src->cap_pipe_err = PIPERR;
-                    return;
+                    return false;
                 }
             }
         }
 #endif /* _WIN32 */
     }
 
-    pcap_src->from_cap_pipe = TRUE;
+    pcap_src->from_cap_pipe = true;
 
     /*
      * We start with a 2KB buffer for packet data, which should be
      * large enough for most regular network packets.  We increase it,
      * up to the maximum size we allow, as necessary.
      */
-    pcap_src->cap_pipe_databuf = (char*)g_malloc(2048);
+    pcap_src->cap_pipe_databuf = (uint8_t*)g_malloc(2048);
     pcap_src->cap_pipe_databuf_size = 2048;
 
-#ifdef _WIN32
-    if (pcap_src->from_cap_socket)
-#endif
-    {
-        /* read the pcap header */
-        bytes_read = 0;
-        while (bytes_read < sizeof magic) {
-            sel_ret = cap_pipe_select(fd);
-            if (sel_ret < 0) {
-                g_snprintf(errmsg, (gulong)errmsgl,
-                           "Unexpected error from select: %s.",
-                           g_strerror(errno));
+    /*
+     * Read the first 4 bytes of data from the pipe.
+     *
+     * If a pcap file is being written to it, that will be
+     * the pcap magic number.
+     *
+     * If a pcapng file is being written to it, that will be
+     * the block type of the initial SHB.
+     */
+#ifndef _WIN32
+    /*
+     * On UN*X, we can use select() on pipes or sockets.
+     *
+     * XXX - we use multiple threads for capturing, in part because
+     * select() isn't guaranteed to work on capture devices; should
+     * we use multiple threas if use_threads is set, which it will be
+     * if we have more than one capture device?
+     */
+    bytes_read = 0;
+    while (bytes_read < sizeof magic) {
+        sel_ret = cap_pipe_select(fd);
+        if (sel_ret < 0) {
+            snprintf(errmsg, errmsgl,
+                        "Unexpected error from select: %s.",
+                        g_strerror(errno));
+            *secondary_errmsg = '\0'; /* no secondary message */
+            goto error;
+        } else if (sel_ret > 0) {
+            b = cap_pipe_read(fd, ((uint8_t*)&magic)+bytes_read,
+                                sizeof magic-bytes_read);
+            /* jump messaging, if extcap had an error, stderr will provide the correct message */
+            if (extcap_pipe && b <= 0)
                 goto error;
-            } else if (sel_ret > 0) {
-                b = cap_pipe_read(fd, ((char *)&magic)+bytes_read,
-                                  sizeof magic-bytes_read,
-                                  pcap_src->from_cap_socket);
-                /* jump messaging, if extcap had an error, stderr will provide the correct message */
-                if (extcap_pipe && b <= 0)
-                    goto error;
 
-                if (b <= 0) {
-                    if (b == 0)
-                        g_snprintf(errmsg, (gulong)errmsgl,
-                                   "End of file on pipe magic during open.");
-                    else
-                        g_snprintf(errmsg, (gulong)errmsgl,
-                                   "Error on pipe magic during open: %s.",
-                                   g_strerror(errno));
-                    goto error;
-                }
-                bytes_read += b;
+            if (b <= 0) {
+                if (b == 0)
+                    snprintf(errmsg, errmsgl,
+                                "End of file on pipe magic during open.");
+                else
+                    snprintf(errmsg, errmsgl,
+                                "Error on pipe magic during open: %s.",
+                                g_strerror(errno));
+                *secondary_errmsg = '\0'; /* no secondary message */
+                goto error;
             }
+            bytes_read += b;
         }
     }
-#ifdef _WIN32
-    else {
-        g_thread_new("cap_pipe_open_live", &cap_thread_read, pcap_src);
+#else
+    /*
+     * On Windows, we can only use select() on sockets; to do non-blocking
+     * reads from pipes, we currently do reads in a separate thread
+     * and use GLib asynchronous queues from the main thread to start
+     * read operations and to wait for them to complete.
+     *
+     * Create a thread to read from this pipe.
+     */
+    g_thread_new("cap_pipe_open", &cap_thread_read, pcap_src);
 
-        pcap_src->cap_pipe_buf = (char *) &magic;
-        pcap_src->cap_pipe_bytes_read = 0;
-        pcap_src->cap_pipe_bytes_to_read = sizeof(magic);
-        /* We don't have to worry about cap_pipe_read_mtx here */
-        g_async_queue_push(pcap_src->cap_pipe_pending_q, pcap_src->cap_pipe_buf);
-        g_async_queue_pop(pcap_src->cap_pipe_done_q);
-        /* jump messaging, if extcap had an error, stderr will provide the correct message */
-        if (pcap_src->cap_pipe_bytes_read <= 0 && extcap_pipe)
-            goto error;
+    pipe_read_sync(pcap_src, &magic, sizeof(magic));
+    /* jump messaging, if extcap had an error, stderr will provide the correct message */
+    if (pcap_src->cap_pipe_bytes_read <= 0 && extcap_pipe)
+        goto error;
 
-        if (pcap_src->cap_pipe_bytes_read <= 0) {
-            if (pcap_src->cap_pipe_bytes_read == 0)
-                g_snprintf(errmsg, (gulong)errmsgl,
-                           "End of file on pipe magic during open.");
-            else
-                g_snprintf(errmsg, (gulong)errmsgl,
-                           "Error on pipe magic during open: %s.",
-                           g_strerror(errno));
-            goto error;
-        }
+    if (pcap_src->cap_pipe_bytes_read <= 0) {
+        if (pcap_src->cap_pipe_bytes_read == 0)
+            snprintf(errmsg, errmsgl,
+                        "End of file on pipe magic during open.");
+        else
+            snprintf(errmsg, errmsgl,
+                        "Error on pipe magic during open: %s.",
+                        g_strerror(errno));
+        *secondary_errmsg = '\0'; /* no secondary message */
+        goto error;
     }
 #endif
 
     switch (magic) {
     case PCAP_MAGIC:
     case PCAP_NSEC_MAGIC:
-        /* Host that wrote it has our byte order, and was running
+        /* This is a pcap file.
+           The host that wrote it has our byte order, and was running
            a program using either standard or ss990417 libpcap. */
-        pcap_src->cap_pipe_info.pcap.byte_swapped = FALSE;
-        pcap_src->cap_pipe_modified = FALSE;
+        pcap_src->cap_pipe_info.pcap.byte_swapped = false;
+        pcap_src->cap_pipe_modified = false;
         pcap_src->ts_nsec = magic == PCAP_NSEC_MAGIC;
         break;
     case PCAP_MODIFIED_MAGIC:
-        /* Host that wrote it has our byte order, but was running
+        /* This is a pcap file.
+           The host that wrote it has our byte order, but was running
            a program using either ss990915 or ss991029 libpcap. */
-        pcap_src->cap_pipe_info.pcap.byte_swapped = FALSE;
-        pcap_src->cap_pipe_modified = TRUE;
+        pcap_src->cap_pipe_info.pcap.byte_swapped = false;
+        pcap_src->cap_pipe_modified = true;
         break;
     case PCAP_SWAPPED_MAGIC:
     case PCAP_SWAPPED_NSEC_MAGIC:
-        /* Host that wrote it has a byte order opposite to ours,
+        /* This is a pcap file.
+           The host that wrote it has a byte order opposite to ours,
            and was running a program using either standard or
            ss990417 libpcap. */
-        pcap_src->cap_pipe_info.pcap.byte_swapped = TRUE;
-        pcap_src->cap_pipe_modified = FALSE;
+        pcap_src->cap_pipe_info.pcap.byte_swapped = true;
+        pcap_src->cap_pipe_modified = false;
         pcap_src->ts_nsec = magic == PCAP_SWAPPED_NSEC_MAGIC;
         break;
     case PCAP_SWAPPED_MODIFIED_MAGIC:
-        /* Host that wrote it out has a byte order opposite to
+        /* This is a pcap file.
+           The host that wrote it out has a byte order opposite to
            ours, and was running a program using either ss990915
            or ss991029 libpcap. */
-        pcap_src->cap_pipe_info.pcap.byte_swapped = TRUE;
-        pcap_src->cap_pipe_modified = TRUE;
+        pcap_src->cap_pipe_info.pcap.byte_swapped = true;
+        pcap_src->cap_pipe_modified = true;
         break;
     case BLOCK_TYPE_SHB:
-        /* This isn't pcap, it's pcapng. */
-        pcap_src->from_pcapng = TRUE;
+        /* This is a pcapng file. */
+        pcap_src->from_pcapng = true;
         pcap_src->cap_pipe_dispatch = pcapng_pipe_dispatch;
-        pcap_src->cap_pipe_info.pcapng.src_iface_to_global = g_array_new(FALSE, FALSE, sizeof(guint32));
-        global_capture_opts.use_pcapng = TRUE;      /* we can only output in pcapng format */
-        pcapng_pipe_open_live(fd, pcap_src, errmsg, errmsgl);
-        return;
+        pcap_src->cap_pipe_info.pcapng.src_iface_to_global = g_array_new(FALSE, FALSE, sizeof(uint32_t));
+        global_capture_opts.use_pcapng = true;      /* we can only output in pcapng format */
+        break;
     default:
-        /* Not a pcap type we know about, or not pcap at all. */
-        g_snprintf(errmsg, (gulong)errmsgl,
-                   "Data written to the pipe is neither in a supported pcap format nor in pcapng format.");
-        g_snprintf(secondary_errmsg, (gulong)secondary_errmsgl, "%s",
+        /* Not a pcapng file, and either not a pcap type we know about
+           or not a pcap file, either. */
+        snprintf(errmsg, errmsgl,
+                   "File type is neither a supported pcap nor pcapng format. (magic = 0x%08x)", magic);
+        snprintf(secondary_errmsg, secondary_errmsgl, "%s",
                    not_our_bug);
         goto error;
     }
 
-    pcap_pipe_open_live(fd, pcap_src, (struct pcap_hdr *) hdr, errmsg, errmsgl,
-                        secondary_errmsg, secondary_errmsgl);
-    return;
+    if (pcap_src->from_pcapng)
+        return pcapng_pipe_finish_reading_shb(fd, pcap_src, errmsg, errmsgl);
+    else
+        return pcap_pipe_finish_reading_header(fd, pcap_src,
+                                               (struct pcap_hdr *) hdr,
+                                               errmsg, errmsgl,
+                                               secondary_errmsg, secondary_errmsgl);
 
 error:
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "cap_pipe_open_live: error %s", errmsg);
+    ws_debug("cap_pipe_open: error %s", errmsg);
     pcap_src->cap_pipe_err = PIPERR;
-    cap_pipe_close(fd, pcap_src->from_cap_socket);
+    cap_pipe_close(fd);
     pcap_src->cap_pipe_fd = -1;
 #ifdef _WIN32
     pcap_src->cap_pipe_h = INVALID_HANDLE_VALUE;
 #endif
+    return false;
 }
 
-static void
-pcap_pipe_open_live(int fd,
-                    capture_src *pcap_src,
-                    struct pcap_hdr *hdr,
-                    char *errmsg, size_t errmsgl,
-                    char *secondary_errmsg, size_t secondary_errmsgl)
+/*
+ * Read the part of the pcap file header that follows the magic
+ * number (we've already read the magic number).
+ */
+static bool
+pcap_pipe_finish_reading_header(int fd, capture_src *pcap_src,
+                                struct pcap_hdr *hdr,
+                                char *errmsg, size_t errmsgl,
+                                char *secondary_errmsg, size_t secondary_errmsgl)
 {
+#ifndef _WIN32
     size_t   bytes_read;
     ssize_t  b;
     int      sel_ret;
-#ifdef _WIN32
-    if (pcap_src->from_cap_socket)
-#endif
-    {
-        /* Read the rest of the header */
-        bytes_read = 0;
-        while (bytes_read < sizeof(struct pcap_hdr)) {
-            sel_ret = cap_pipe_select(fd);
-            if (sel_ret < 0) {
-                g_snprintf(errmsg, (gulong)errmsgl,
-                           "Unexpected error from select: %s.",
-                           g_strerror(errno));
+
+    /*
+     * We're reading from a pcap file.  We've already read the magic
+     * number; read the rest of the header.
+     *
+     * (Note that struct pcap_hdr is a structure for the part of a
+     * pcap file header *following the magic number*; it does not
+     * include the magic number itself.)
+     */
+
+    /* Keep reading until we get the rest of the header. */
+    bytes_read = 0;
+    while (bytes_read < sizeof(struct pcap_hdr)) {
+        sel_ret = cap_pipe_select(fd);
+        if (sel_ret < 0) {
+            snprintf(errmsg, errmsgl,
+                        "Unexpected error from select: %s.",
+                        g_strerror(errno));
+            goto error;
+        } else if (sel_ret > 0) {
+            b = cap_pipe_read(fd, ((uint8_t*)hdr)+bytes_read,
+                                sizeof(struct pcap_hdr) - bytes_read);
+            if (b <= 0) {
+                if (b == 0)
+                    snprintf(errmsg, errmsgl,
+                                "End of file on pipe header during open.");
+                else
+                    snprintf(errmsg, errmsgl,
+                                "Error on pipe header during open: %s.",
+                                g_strerror(errno));
+                snprintf(secondary_errmsg, secondary_errmsgl,
+                            "%s", not_our_bug);
                 goto error;
-            } else if (sel_ret > 0) {
-                b = cap_pipe_read(fd, ((char *)hdr)+bytes_read,
-                                  sizeof(struct pcap_hdr) - bytes_read,
-                                  pcap_src->from_cap_socket);
-                if (b <= 0) {
-                    if (b == 0)
-                        g_snprintf(errmsg, (gulong)errmsgl,
-                                   "End of file on pipe header during open.");
-                    else
-                        g_snprintf(errmsg, (gulong)errmsgl,
-                                   "Error on pipe header during open: %s.",
-                                   g_strerror(errno));
-                    g_snprintf(secondary_errmsg, (gulong)secondary_errmsgl,
-                               "%s", not_our_bug);
-                    goto error;
-                }
-                bytes_read += b;
             }
+            bytes_read += b;
         }
     }
-#ifdef _WIN32
-    else {
-        pcap_src->cap_pipe_buf = (char *) hdr;
-        pcap_src->cap_pipe_bytes_read = 0;
-        pcap_src->cap_pipe_bytes_to_read = sizeof(struct pcap_hdr);
-        g_async_queue_push(pcap_src->cap_pipe_pending_q, pcap_src->cap_pipe_buf);
-        g_async_queue_pop(pcap_src->cap_pipe_done_q);
-        if (pcap_src->cap_pipe_bytes_read <= 0) {
-            if (pcap_src->cap_pipe_bytes_read == 0)
-                g_snprintf(errmsg, (gulong)errmsgl,
-                           "End of file on pipe header during open.");
-            else
-                g_snprintf(errmsg, (gulong)errmsgl,
-                           "Error on pipe header header during open: %s.",
-                           g_strerror(errno));
-            g_snprintf(secondary_errmsg, (gulong)secondary_errmsgl, "%s",
-                       not_our_bug);
-            goto error;
-        }
+#else
+    pipe_read_sync(pcap_src, hdr, sizeof(struct pcap_hdr));
+    if (pcap_src->cap_pipe_bytes_read <= 0) {
+        if (pcap_src->cap_pipe_bytes_read == 0)
+            snprintf(errmsg, errmsgl,
+                        "End of file on pipe header during open.");
+        else
+            snprintf(errmsg, errmsgl,
+                        "Error on pipe header header during open: %s.",
+                        g_strerror(errno));
+        snprintf(secondary_errmsg, secondary_errmsgl, "%s",
+                    not_our_bug);
+        goto error;
     }
 #endif
 
@@ -1851,8 +2450,38 @@ pcap_pipe_open_live(int fd,
         hdr->version_minor = GUINT16_SWAP_LE_BE(hdr->version_minor);
         hdr->snaplen = GUINT32_SWAP_LE_BE(hdr->snaplen);
         hdr->network = GUINT32_SWAP_LE_BE(hdr->network);
+
+        /* XXX - There are some link-layer types, like Linux USB or Linux SLL
+         * carrying CAN bus, that have metadata fields in host byte order in
+         * the packet data. We don't byte-swap those currently, but should.
+         * Fail with an error on those link-layer types?
+         */
     }
-    pcap_src->linktype = hdr->network;
+
+    /* We only support pcap format 2.x and later.*/
+    if (hdr->version_major < 2) {
+        snprintf(errmsg, errmsgl,
+                   "The old pcap format version %d.%d is not supported.",
+                   hdr->version_major, hdr->version_minor);
+        snprintf(secondary_errmsg, secondary_errmsgl, "%s",
+                   not_our_bug);
+        goto error;
+    }
+
+    /*
+     * The link-layer header type field of the pcap header is
+     * probably a LINKTYPE_ value, as the vast majority of
+     * LINKTYPE_ values and their corresponding DLT_ values
+     * are the same.
+     *
+     * However, in case the file was written by a program
+     * that used a DLT_ value, rather than a LINKTYPE_ value,
+     * in one of the cases where the two differ, use dlt_to_linktype()
+     * to map to a LINKTYPE_ value, just as we use it to map
+     * the result of pcap_datalink() to a LINKTYPE_ value.
+     */
+    pcap_src->linktype = dlt_to_linktype(hdr->network);
+
     /* Pick the appropriate maximum packet size for the link type */
     switch (pcap_src->linktype) {
 
@@ -1873,100 +2502,65 @@ pcap_pipe_open_live(int fd,
         break;
     }
 
-    if (hdr->version_major < 2) {
-        g_snprintf(errmsg, (gulong)errmsgl,
-                   "The old pcap format version %d.%d is not supported.",
-                   hdr->version_major, hdr->version_minor);
-        g_snprintf(secondary_errmsg, (gulong)secondary_errmsgl, "%s",
-                   not_our_bug);
-        goto error;
-    }
+    /* Set the snapshot lengt from the value in the file headerh. */
+    pcap_src->snaplen = pcap_src->cap_pipe_info.pcap.hdr.snaplen;
 
     pcap_src->cap_pipe_fd = fd;
-    return;
+    return true;
 
 error:
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "pcap_pipe_open_live: error %s", errmsg);
+    ws_debug("pcap_pipe_finish_reading_header: error %s", errmsg);
     pcap_src->cap_pipe_err = PIPERR;
-    cap_pipe_close(fd, pcap_src->from_cap_socket);
+    cap_pipe_close(fd);
     pcap_src->cap_pipe_fd = -1;
 #ifdef _WIN32
     pcap_src->cap_pipe_h = INVALID_HANDLE_VALUE;
 #endif
+    return false;
 }
 
-/* Read the pcapng section header block */
+/*
+ * Synchronously read the fixed portion of the pcapng section header block
+ * (we've already read the pcapng block header).
+ */
 static int
 pcapng_read_shb(capture_src *pcap_src,
                 char *errmsg,
                 size_t errmsgl)
 {
     pcapng_section_header_block_t shb;
+    pcapng_block_header_t *bh = &pcap_src->cap_pipe_info.pcapng.bh;
 
-#ifdef _WIN32
-    if (pcap_src->from_cap_socket)
-#endif
-    {
-        pcap_src->cap_pipe_bytes_to_read = sizeof(pcapng_block_header_t) + sizeof(pcapng_section_header_block_t);
-        if (cap_pipe_read_data_bytes(pcap_src, errmsg, errmsgl) < 0) {
-            return -1;
-        }
+#ifndef _WIN32
+    pcap_src->cap_pipe_bytes_to_read = sizeof(pcapng_block_header_t) + sizeof(pcapng_section_header_block_t);
+    if (cap_pipe_read_data_bytes(pcap_src, errmsg, errmsgl) < 0) {
+        return -1;
     }
-#ifdef _WIN32
-    else {
-        pcap_src->cap_pipe_buf = pcap_src->cap_pipe_databuf + sizeof(pcapng_block_header_t);
-        pcap_src->cap_pipe_bytes_read = 0;
-        pcap_src->cap_pipe_bytes_to_read = sizeof(pcapng_section_header_block_t);
-        g_async_queue_push(pcap_src->cap_pipe_pending_q, pcap_src->cap_pipe_buf);
-        g_async_queue_pop(pcap_src->cap_pipe_done_q);
-        if (pcap_src->cap_pipe_bytes_read <= 0) {
-            if (pcap_src->cap_pipe_bytes_read == 0)
-                g_snprintf(errmsg, (gulong)errmsgl,
-                           "End of file on pipe section header during open.");
-            else
-                g_snprintf(errmsg, (gulong)errmsgl,
-                           "Error on pipe section header during open: %s.",
-                           g_strerror(errno));
-            return -1;
-        }
-        /* Continuing with STATE_EXPECT_DATA requires reading into cap_pipe_databuf at offset cap_pipe_bytes_read */
-        pcap_src->cap_pipe_bytes_read = sizeof(pcapng_block_header_t) + sizeof(pcapng_section_header_block_t);
+#else
+    pipe_read_sync(pcap_src, pcap_src->cap_pipe_databuf + sizeof(pcapng_block_header_t),
+        sizeof(pcapng_section_header_block_t));
+    if (pcap_src->cap_pipe_bytes_read <= 0) {
+        if (pcap_src->cap_pipe_bytes_read == 0)
+            snprintf(errmsg, errmsgl,
+                        "End of file reading from pipe or socket.");
+        else
+            snprintf(errmsg, errmsgl,
+                        "Error reading from pipe or socket: %s.",
+                        g_strerror(errno));
+        return -1;
     }
+    /* Continuing with STATE_EXPECT_DATA requires reading into cap_pipe_databuf at offset cap_pipe_bytes_read */
+    pcap_src->cap_pipe_bytes_read = sizeof(pcapng_block_header_t) + sizeof(pcapng_section_header_block_t);
 #endif
     memcpy(&shb, pcap_src->cap_pipe_databuf + sizeof(pcapng_block_header_t), sizeof(pcapng_section_header_block_t));
     switch (shb.magic)
     {
     case PCAPNG_MAGIC:
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "pcapng SHB MAGIC");
+        ws_debug("pcapng SHB MAGIC");
+        pcap_src->cap_pipe_info.pcapng.byte_swapped = false;
         break;
     case PCAPNG_SWAPPED_MAGIC:
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "pcapng SHB SWAPPED MAGIC");
-        /*
-         * pcapng sources can contain all sorts of block types.
-         * Rather than add a bunch of complexity to this code (which is
-         * often privileged), punt and tell the user to swap bytes
-         * elsewhere.
-         *
-         * XXX - punting means that the Wireshark test suite must be
-         * modified to:
-         *
-         *  1) have both little-endian and big-endian versions of
-         *     all pcapng files piped to dumpcap;
-         *
-         *  2) pipe the appropriate file to dumpcap, depending on
-         *     the byte order of the host on which the tests are
-         *     being run;
-         *
-         * as per comments in bug 15772 and 15754.
-         *
-         * Are we *really* certain that the complexity added would be
-         * significant enough to make adding it a security risk?  And
-         * why would this code even be running with any elevated
-         * privileges if you're capturing from a pipe?  We should not
-         * only have given up all additional privileges if we're reading
-         * from a pipe, we should give them up in such a fashion that
-         * we can't reclaim them.
-         */
+        ws_debug("pcapng SHB SWAPPED MAGIC");
 #if G_BYTE_ORDER == G_BIG_ENDIAN
 #define OUR_ENDIAN "big"
 #define IFACE_ENDIAN "little"
@@ -1974,18 +2568,57 @@ pcapng_read_shb(capture_src *pcap_src,
 #define OUR_ENDIAN "little"
 #define IFACE_ENDIAN "big"
 #endif
-        g_snprintf(errmsg, (gulong)errmsgl,
-                   "Interface %u is " IFACE_ENDIAN " endian but we're " OUR_ENDIAN " endian.",
-                   pcap_src->interface_id);
-        return -1;
+        if (!global_ld.pcapng_passthrough) {
+            /* Dumpcap is generating its own SHB and IDBs, which will have the
+             * opposite endianness of this source SHB. To handle this, we'd have
+             * to byte swap various elements (including in other block types);
+             * we don't do that for pcapng yet.
+             *
+             * We also might have to byte-swap some fields in the packet data,
+             * at least for link-layer types like Linux USB or Linux SLL
+             * carrying CAN bus that have metadata fields in host byte order.
+             *
+             * XXX - If *all* the input pcapng SHBs are the opposite byte order
+             * of the host, we could generate an opposite byte order SHB and
+             * IDBs. It still wouldn't handle the mixed case.
+             */
+            snprintf(errmsg, errmsgl,
+                       "Interface %u is " IFACE_ENDIAN " endian but we're " OUR_ENDIAN " endian.",
+                       pcap_src->interface_id);
+            return -1;
+        }
+        /* Remember that this pipe's current section is byte swapped; we're
+         * passing everything through, but still need to swap the block total
+         * length and, for other block types, the block type, to read correctly.
+         */
+        pcap_src->cap_pipe_info.pcapng.byte_swapped = true;
+        bh->block_total_length = GUINT32_SWAP_LE_BE(bh->block_total_length);
+        break;
     default:
         /* Not a pcapng type we know about, or not pcapng at all. */
-        g_snprintf(errmsg, (gulong)errmsgl,
+        snprintf(errmsg, errmsgl,
                    "Unrecognized pcapng format or not pcapng data.");
         return -1;
     }
 
+    if ((bh->block_total_length & 0x03) != 0) {
+        snprintf(errmsg, errmsgl,
+                   "block_total_length read from pipe is %u, which is not a multiple of 4.",
+                   bh->block_total_length);
+        return -1;
+    }
+
     pcap_src->cap_pipe_max_pkt_size = WTAP_MAX_PACKET_SIZE_STANDARD;
+
+    cap_pipe_ensure_databuf_size(pcap_src, bh->block_total_length);
+
+    /* Make sure the total length is sane */
+    if (bh->block_total_length < sizeof(pcapng_block_header_t)+sizeof(pcapng_section_header_block_t)+sizeof(uint32_t)) {
+        snprintf(errmsg, errmsgl,
+                   "malformed pcapng SHB block_total_length < minimum");
+        pcap_src->cap_pipe_err = PIPEOF;
+        return -1;
+    }
 
     /* Setup state to capture any options following the section header block */
     pcap_src->cap_pipe_state = STATE_EXPECT_DATA;
@@ -1994,11 +2627,12 @@ pcapng_read_shb(capture_src *pcap_src,
 }
 
 /*
- * Save IDB blocks for playback whenever we change output files.
+ * Save IDB blocks for playback whenever we change output files, and
+ * fix LINKTYPE_ values that are really platform-dependent DLT_ values.
  * Rewrite EPB and ISB interface IDs.
  */
-static gboolean
-pcapng_adjust_block(capture_src *pcap_src, const pcapng_block_header_t *bh, u_char *pd)
+static bool
+pcapng_adjust_block(capture_src *pcap_src, const pcapng_block_header_t *bh, uint8_t *pd)
 {
     switch(bh->block_type) {
     case BLOCK_TYPE_SHB:
@@ -2011,7 +2645,7 @@ pcapng_adjust_block(capture_src *pcap_src, const pcapng_block_header_t *bh, u_ch
              * buffer files.
              */
             g_free(global_ld.saved_shb);
-            global_ld.saved_shb = (guint8 *) g_memdup(pd, bh->block_total_length);
+            global_ld.saved_shb = (uint8_t *) g_memdup2(pd, bh->block_total_length);
 
             /*
              * We're dealing with one section at a time, so we can (and must)
@@ -2029,13 +2663,13 @@ pcapng_adjust_block(capture_src *pcap_src, const pcapng_block_header_t *bh, u_ch
              * collected from this source as deleted.
              */
             for (unsigned i = 0; i < pcap_src->cap_pipe_info.pcapng.src_iface_to_global->len; i++) {
-                guint32 iface_id = g_array_index(pcap_src->cap_pipe_info.pcapng.src_iface_to_global, guint32, i);
+                uint32_t iface_id = g_array_index(pcap_src->cap_pipe_info.pcapng.src_iface_to_global, uint32_t, i);
                 saved_idb_t *idb_source = &g_array_index(global_ld.saved_idbs, saved_idb_t, iface_id);
-                g_assert(idb_source->interface_id == pcap_src->interface_id);
+                ws_assert(idb_source->interface_id == pcap_src->interface_id);
                 g_free(idb_source->idb);
                 memset(idb_source, 0, sizeof(saved_idb_t));
-                idb_source->deleted = TRUE;
-                g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "%s: deleted pcapng IDB %u", G_STRFUNC, iface_id);
+                idb_source->deleted = true;
+                ws_debug("%s: deleted pcapng IDB %u", G_STRFUNC, iface_id);
             }
         }
         g_array_set_size(pcap_src->cap_pipe_info.pcapng.src_iface_to_global, 0);
@@ -2050,11 +2684,11 @@ pcapng_adjust_block(capture_src *pcap_src, const pcapng_block_header_t *bh, u_ch
         saved_idb_t idb_source = { 0 };
         idb_source.interface_id = pcap_src->interface_id;
         idb_source.idb_len = bh->block_total_length;
-        idb_source.idb = (guint8 *) g_memdup(pd, idb_source.idb_len);
+        idb_source.idb = (uint8_t *) g_memdup2(pd, idb_source.idb_len);
         g_array_append_val(global_ld.saved_idbs, idb_source);
-        guint32 iface_id = global_ld.saved_idbs->len - 1;
+        uint32_t iface_id = global_ld.saved_idbs->len - 1;
         g_array_append_val(pcap_src->cap_pipe_info.pcapng.src_iface_to_global, iface_id);
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "%s: mapped pcapng IDB %u -> %u from source %u",
+        ws_debug("%s: mapped pcapng IDB %u -> %u from source %u",
               G_STRFUNC, pcap_src->cap_pipe_info.pcapng.src_iface_to_global->len - 1, iface_id, pcap_src->interface_id);
     }
         break;
@@ -2066,14 +2700,14 @@ pcapng_adjust_block(capture_src *pcap_src, const pcapng_block_header_t *bh, u_ch
             break;
         }
         /* The interface ID is the first 32-bit field after the BH for both EPBs and ISBs. */
-        guint32 iface_id;
+        uint32_t iface_id;
         memcpy(&iface_id, pd + sizeof(pcapng_block_header_t), 4);
         if (iface_id < pcap_src->cap_pipe_info.pcapng.src_iface_to_global->len) {
             memcpy(pd + sizeof(pcapng_block_header_t),
-                   &g_array_index(pcap_src->cap_pipe_info.pcapng.src_iface_to_global, guint32, iface_id), 4);
+                   &g_array_index(pcap_src->cap_pipe_info.pcapng.src_iface_to_global, uint32_t, iface_id), 4);
         } else {
-            g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "%s: pcapng EPB or ISB interface id %u > max %u", G_STRFUNC, iface_id, pcap_src->cap_pipe_info.pcapng.src_iface_to_global->len);
-            return FALSE;
+            ws_debug("%s: pcapng EPB or ISB interface id %u > max %u", G_STRFUNC, iface_id, pcap_src->cap_pipe_info.pcapng.src_iface_to_global->len);
+            return false;
         }
     }
         break;
@@ -2081,92 +2715,136 @@ pcapng_adjust_block(capture_src *pcap_src, const pcapng_block_header_t *bh, u_ch
         break;
     }
 
-    return TRUE;
+    return true;
 }
 
-static void
-pcapng_pipe_open_live(int fd,
-                      capture_src *pcap_src,
-                      char *errmsg,
-                      size_t errmsgl)
+/*
+ * Return true if the block contains packet, event, or log data. Return false otherwise.
+ */
+static bool is_data_block(uint32_t block_type)
 {
-    guint32 type = BLOCK_TYPE_SHB;
+    /* This should be the negation of get_block_type_internal in
+     * wiretap/pcapng.c, but dumpcap doesn't link with wiretap, and
+     * wouldn't know about blocks registered by plugins without running
+     * the registration routines.
+     *
+     * This is used for reporting packet counts. It affects autostop
+     * and file switching conditions, and is also reported via the
+     * sync pipe in capture child mode. In capture child mode, if the
+     * count reported is too small (i.e., false is returned for blocks
+     * that pcapng_read returns to the caller), then the parent process
+     * lags behind (and can report a "No packets captured error."). If
+     * the count reported is too large, then some parents (e.g. tshark)
+     * abort the capture because wtap_read will return an error.
+     *
+     * This errs on the side of returning false for unknown block types.
+     */
+    switch (block_type) {
+        case BLOCK_TYPE_PB:
+        case BLOCK_TYPE_EPB:
+        case BLOCK_TYPE_SPB:
+        case BLOCK_TYPE_CB_COPY:
+        case BLOCK_TYPE_CB_NO_COPY:
+        case BLOCK_TYPE_SYSTEMD_JOURNAL_EXPORT:
+        case BLOCK_TYPE_SYSDIG_EVENT:
+        case BLOCK_TYPE_SYSDIG_EVENT_V2:
+        case BLOCK_TYPE_SYSDIG_EVENT_V2_LARGE:
+            return true;
+        default:
+            break;
+    }
+    return false;
+}
+
+/*
+ * Read the part of the initial pcapng SHB following the block type
+ * (we've already read the block type).
+ */
+static bool
+pcapng_pipe_finish_reading_shb(int fd, capture_src *pcap_src,
+                               char *errmsg, size_t errmsgl)
+{
+    uint32_t type = BLOCK_TYPE_SHB;
     pcapng_block_header_t *bh = &pcap_src->cap_pipe_info.pcapng.bh;
 
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "pcapng_pipe_open_live: fd %d", fd);
-#ifdef _WIN32
-    if (pcap_src->from_cap_socket)
-#endif
-    {
-        memcpy(pcap_src->cap_pipe_databuf, &type, sizeof(guint32));
-        /* read the rest of the pcapng general block header */
-        pcap_src->cap_pipe_bytes_read = sizeof(guint32);
-        pcap_src->cap_pipe_bytes_to_read = sizeof(pcapng_block_header_t);
-        pcap_src->cap_pipe_fd = fd;
-        if (cap_pipe_read_data_bytes(pcap_src, errmsg, errmsgl) < 0) {
-            goto error;
-        }
-        memcpy(bh, pcap_src->cap_pipe_databuf, sizeof(pcapng_block_header_t));
-    }
-#ifdef _WIN32
-    else {
-        g_thread_new("cap_pipe_open_live", &cap_thread_read, pcap_src);
+    ws_debug("pcapng_pipe_finish_reading_shb: fd %d", fd);
 
-        bh->block_type = type;
-        pcap_src->cap_pipe_buf = (char *) &bh->block_total_length;
-        pcap_src->cap_pipe_bytes_read = 0;
-        pcap_src->cap_pipe_bytes_to_read = sizeof(bh->block_total_length);
-        /* We don't have to worry about cap_pipe_read_mtx here */
-        g_async_queue_push(pcap_src->cap_pipe_pending_q, pcap_src->cap_pipe_buf);
-        g_async_queue_pop(pcap_src->cap_pipe_done_q);
-        if (pcap_src->cap_pipe_bytes_read <= 0) {
-            if (pcap_src->cap_pipe_bytes_read == 0)
-                g_snprintf(errmsg, (gulong)errmsgl,
-                           "End of file on pipe block_total_length during open.");
-            else
-                g_snprintf(errmsg, (gulong)errmsgl,
-                           "Error on pipe block_total_length during open: %s.",
-                           g_strerror(errno));
-            goto error;
-        }
-        pcap_src->cap_pipe_bytes_read = sizeof(pcapng_block_header_t);
-        memcpy(pcap_src->cap_pipe_databuf, bh, sizeof(pcapng_block_header_t));
-        pcap_src->cap_pipe_fd = fd;
+    /*
+     * A pcapng block begins with the block type followed by the block
+     * total length; we've already read the block type, now read the
+     * block length.
+     */
+#ifndef _WIN32
+    /*
+     * On UN*X, we can use select() on pipes or sockets.
+     *
+     * On Windows, we can only use it on sockets; to do non-blocking
+     * reads from pipes, we currently do reads in a separate thread
+     * and use GLib asynchronous queues from the main thread to start
+     * read operations and to wait for them to complete.
+     */
+    memcpy(pcap_src->cap_pipe_databuf, &type, sizeof(uint32_t));
+    pcap_src->cap_pipe_bytes_read = sizeof(uint32_t);
+    pcap_src->cap_pipe_bytes_to_read = sizeof(pcapng_block_header_t);
+    pcap_src->cap_pipe_fd = fd;
+    if (cap_pipe_read_data_bytes(pcap_src, errmsg, errmsgl) < 0) {
+        goto error;
     }
+    memcpy(bh, pcap_src->cap_pipe_databuf, sizeof(pcapng_block_header_t));
+#else
+    g_thread_new("cap_pipe_open", &cap_thread_read, pcap_src);
+
+    bh->block_type = type;
+    pipe_read_sync(pcap_src, &bh->block_total_length,
+        sizeof(bh->block_total_length));
+    if (pcap_src->cap_pipe_bytes_read <= 0) {
+        if (pcap_src->cap_pipe_bytes_read == 0)
+            snprintf(errmsg, errmsgl,
+                        "End of file reading from pipe or socket.");
+        else
+            snprintf(errmsg, errmsgl,
+                        "Error reading from pipe or socket: %s.",
+                        g_strerror(errno));
+        goto error;
+    }
+    pcap_src->cap_pipe_bytes_read = sizeof(pcapng_block_header_t);
+    memcpy(pcap_src->cap_pipe_databuf, bh, sizeof(pcapng_block_header_t));
+    pcap_src->cap_pipe_fd = fd;
 #endif
     if (pcapng_read_shb(pcap_src, errmsg, errmsgl)) {
         goto error;
     }
 
-    return;
+    return true;
 
 error:
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "pcapng_pipe_open_live: error %s", errmsg);
+    ws_debug("pcapng_pipe_finish_reading_shb: error %s", errmsg);
     pcap_src->cap_pipe_err = PIPERR;
-    cap_pipe_close(fd, pcap_src->from_cap_socket);
+    cap_pipe_close(fd);
     pcap_src->cap_pipe_fd = -1;
 #ifdef _WIN32
     pcap_src->cap_pipe_h = INVALID_HANDLE_VALUE;
 #endif
+    return false;
 }
 
 /* We read one record from the pipe, take care of byte order in the record
  * header, write the record to the capture file, and update capture statistics. */
 static int
-pcap_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t errmsgl)
+pcap_pipe_dispatch(capture_src *pcap_src, char *errmsg, size_t errmsgl)
 {
     struct pcap_pkthdr  phdr;
     enum { PD_REC_HDR_READ, PD_DATA_READ, PD_PIPE_EOF, PD_PIPE_ERR,
            PD_ERR } result;
 #ifdef _WIN32
-    gpointer  q_status;
-#endif
+    void *    q_status;
+#else
     ssize_t   b;
-    guint new_bufsize;
+#endif
     pcap_pipe_info_t *pcap_info = &pcap_src->cap_pipe_info.pcap;
 
 #ifdef LOG_CAPTURE_VERBOSE
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "pcap_pipe_dispatch");
+    ws_debug("pcap_pipe_dispatch");
 #endif
 
     switch (pcap_src->cap_pipe_state) {
@@ -2182,7 +2860,7 @@ pcap_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t er
             pcap_src->cap_pipe_bytes_read = 0;
 
 #ifdef _WIN32
-            pcap_src->cap_pipe_buf = (char *) &pcap_info->rechdr;
+            pcap_src->cap_pipe_buf = (uint8_t *) &pcap_info->rechdr;
             g_async_queue_push(pcap_src->cap_pipe_pending_q, pcap_src->cap_pipe_buf);
             g_mutex_unlock(pcap_src->cap_pipe_read_mtx);
         }
@@ -2190,38 +2868,34 @@ pcap_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t er
         /* Fall through */
 
     case STATE_READ_REC_HDR:
-#ifdef _WIN32
-        if (pcap_src->from_cap_socket)
-#endif
-        {
-            b = cap_pipe_read(pcap_src->cap_pipe_fd, ((char *)&pcap_info->rechdr)+pcap_src->cap_pipe_bytes_read,
-                 pcap_src->cap_pipe_bytes_to_read - pcap_src->cap_pipe_bytes_read, pcap_src->from_cap_socket);
-            if (b <= 0) {
-                if (b == 0)
-                    result = PD_PIPE_EOF;
-                else
-                    result = PD_PIPE_ERR;
-                break;
-            }
-            pcap_src->cap_pipe_bytes_read += b;
-        }
-#ifdef _WIN32
-        else {
-            q_status = g_async_queue_timeout_pop(pcap_src->cap_pipe_done_q, PIPE_READ_TIMEOUT);
-            if (pcap_src->cap_pipe_err == PIPEOF) {
+#ifndef _WIN32
+        b = cap_pipe_read(pcap_src->cap_pipe_fd, ((uint8_t*)&pcap_info->rechdr)+pcap_src->cap_pipe_bytes_read,
+                pcap_src->cap_pipe_bytes_to_read - pcap_src->cap_pipe_bytes_read);
+        if (b <= 0) {
+            if (b == 0)
                 result = PD_PIPE_EOF;
-                break;
-            } else if (pcap_src->cap_pipe_err == PIPERR) {
+            else
                 result = PD_PIPE_ERR;
-                break;
-            }
-            if (!q_status) {
-                return 0;
-            }
+            break;
+        }
+        pcap_src->cap_pipe_bytes_read += b;
+#else
+        q_status = g_async_queue_timeout_pop(pcap_src->cap_pipe_done_q, PIPE_READ_TIMEOUT);
+        if (pcap_src->cap_pipe_err == PIPEOF) {
+            result = PD_PIPE_EOF;
+            break;
+        } else if (pcap_src->cap_pipe_err == PIPERR) {
+            result = PD_PIPE_ERR;
+            break;
+        }
+        if (!q_status) {
+            return 0;
         }
 #endif
-        if (pcap_src->cap_pipe_bytes_read < pcap_src->cap_pipe_bytes_to_read)
+        if (pcap_src->cap_pipe_bytes_read < pcap_src->cap_pipe_bytes_to_read) {
+            /* There's still more of the pcap packet header to read. */
             return 0;
+        }
         result = PD_REC_HDR_READ;
         break;
 
@@ -2243,46 +2917,40 @@ pcap_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t er
         /* Fall through */
 
     case STATE_READ_DATA:
-#ifdef _WIN32
-        if (pcap_src->from_cap_socket)
-#endif
-        {
-            b = cap_pipe_read(pcap_src->cap_pipe_fd,
-                              pcap_src->cap_pipe_databuf+pcap_src->cap_pipe_bytes_read,
-                              pcap_src->cap_pipe_bytes_to_read - pcap_src->cap_pipe_bytes_read,
-                              pcap_src->from_cap_socket);
-            if (b <= 0) {
-                if (b == 0)
-                    result = PD_PIPE_EOF;
-                else
-                    result = PD_PIPE_ERR;
-                break;
-            }
-            pcap_src->cap_pipe_bytes_read += b;
-        }
-#ifdef _WIN32
-        else {
-
-            q_status = g_async_queue_timeout_pop(pcap_src->cap_pipe_done_q, PIPE_READ_TIMEOUT);
-            if (pcap_src->cap_pipe_err == PIPEOF) {
+#ifndef _WIN32
+        b = cap_pipe_read(pcap_src->cap_pipe_fd,
+                            pcap_src->cap_pipe_databuf+pcap_src->cap_pipe_bytes_read,
+                            pcap_src->cap_pipe_bytes_to_read - pcap_src->cap_pipe_bytes_read);
+        if (b <= 0) {
+            if (b == 0)
                 result = PD_PIPE_EOF;
-                break;
-            } else if (pcap_src->cap_pipe_err == PIPERR) {
+            else
                 result = PD_PIPE_ERR;
-                break;
-            }
-            if (!q_status) {
-                return 0;
-            }
+            break;
+        }
+        pcap_src->cap_pipe_bytes_read += b;
+#else
+        q_status = g_async_queue_timeout_pop(pcap_src->cap_pipe_done_q, PIPE_READ_TIMEOUT);
+        if (pcap_src->cap_pipe_err == PIPEOF) {
+            result = PD_PIPE_EOF;
+            break;
+        } else if (pcap_src->cap_pipe_err == PIPERR) {
+            result = PD_PIPE_ERR;
+            break;
+        }
+        if (!q_status) {
+            return 0;
         }
 #endif /* _WIN32 */
-        if (pcap_src->cap_pipe_bytes_read < pcap_src->cap_pipe_bytes_to_read)
+        if (pcap_src->cap_pipe_bytes_read < pcap_src->cap_pipe_bytes_to_read) {
+            /* There's still more of the pcap packet data to read. */
             return 0;
+        }
         result = PD_DATA_READ;
         break;
 
     default:
-        g_snprintf(errmsg, (gulong)errmsgl,
+        snprintf(errmsg, errmsgl,
                    "pcap_pipe_dispatch: invalid state");
         result = PD_ERR;
 
@@ -2294,7 +2962,10 @@ pcap_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t er
     switch (result) {
 
     case PD_REC_HDR_READ:
-        /* We've read the header. Take care of byte order. */
+        /*
+         * We've read the packet header, so we know the captured length,
+         * and thus the number of packet data bytes. Take care of byte order.
+         */
         cap_pipe_adjust_pcap_header(pcap_src->cap_pipe_info.pcap.byte_swapped, &pcap_info->hdr,
                                &pcap_info->rechdr.hdr);
         if (pcap_info->rechdr.hdr.incl_len > pcap_src->cap_pipe_max_pkt_size) {
@@ -2304,36 +2975,18 @@ pcap_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t er
              * STATE_EXPECT_DATA) as that would not fit in the buffer and
              * instead stop with an error.
              */
-            g_snprintf(errmsg, (gulong)errmsgl, "Frame %u too long (%d bytes)",
-                       ld->packets_captured+1, pcap_info->rechdr.hdr.incl_len);
+            snprintf(errmsg, errmsgl, "Frame %u too long (%d bytes)",
+                       global_ld.packets_captured+1, pcap_info->rechdr.hdr.incl_len);
             break;
         }
 
-        if (pcap_info->rechdr.hdr.incl_len > pcap_src->cap_pipe_databuf_size) {
-            /*
-             * Grow the buffer to the packet size, rounded up to a power of
-             * 2.
-             */
-            new_bufsize = pcap_info->rechdr.hdr.incl_len;
-            /*
-             * https://graphics.stanford.edu/~seander/bithacks.html#RoundUpPowerOf2
-             */
-            new_bufsize--;
-            new_bufsize |= new_bufsize >> 1;
-            new_bufsize |= new_bufsize >> 2;
-            new_bufsize |= new_bufsize >> 4;
-            new_bufsize |= new_bufsize >> 8;
-            new_bufsize |= new_bufsize >> 16;
-            new_bufsize++;
-            pcap_src->cap_pipe_databuf = (char*)g_realloc(pcap_src->cap_pipe_databuf, new_bufsize);
-            pcap_src->cap_pipe_databuf_size = new_bufsize;
-        }
+        cap_pipe_ensure_databuf_size(pcap_src, pcap_info->rechdr.hdr.incl_len);
 
-        /*
-         * The record has some data following the header, try to read it next
-         * time.
-         */
         if (pcap_info->rechdr.hdr.incl_len) {
+            /*
+             * The record has some data following the header, try
+             * to read it next time.
+             */
             pcap_src->cap_pipe_state = STATE_EXPECT_DATA;
             return 0;
         }
@@ -2343,18 +2996,26 @@ pcap_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t er
          * read and we will fallthrough and emit an empty packet.
          */
         /* FALLTHROUGH */
+
     case PD_DATA_READ:
-        /* Fill in a "struct pcap_pkthdr", and process the packet. */
+        /*
+         * We've read the full contents of the packet record.
+         * Fill in a "struct pcap_pkthdr", and process the packet.
+         */
         phdr.ts.tv_sec = pcap_info->rechdr.hdr.ts_sec;
         phdr.ts.tv_usec = pcap_info->rechdr.hdr.ts_usec;
         phdr.caplen = pcap_info->rechdr.hdr.incl_len;
         phdr.len = pcap_info->rechdr.hdr.orig_len;
 
         if (use_threads) {
-            capture_loop_queue_packet_cb((u_char *)pcap_src, &phdr, pcap_src->cap_pipe_databuf);
+            capture_loop_queue_packet_cb((uint8_t *)pcap_src, &phdr, pcap_src->cap_pipe_databuf);
         } else {
-            capture_loop_write_packet_cb((u_char *)pcap_src, &phdr, pcap_src->cap_pipe_databuf);
+            capture_loop_write_packet_cb((uint8_t *)pcap_src, &phdr, pcap_src->cap_pipe_databuf);
         }
+
+        /*
+         * Now we want to read the next packet's header.
+         */
         pcap_src->cap_pipe_state = STATE_EXPECT_REC_HDR;
         return 1;
 
@@ -2363,7 +3024,7 @@ pcap_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t er
         return -1;
 
     case PD_PIPE_ERR:
-        g_snprintf(errmsg, (gulong)errmsgl, "Error reading from pipe: %s",
+        snprintf(errmsg, errmsgl, "Error reading from pipe: %s",
 #ifdef _WIN32
                    win32strerror(GetLastError()));
 #else
@@ -2380,25 +3041,24 @@ pcap_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t er
 }
 
 static int
-pcapng_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t errmsgl)
+pcapng_pipe_dispatch(capture_src *pcap_src, char *errmsg, size_t errmsgl)
 {
     enum { PD_REC_HDR_READ, PD_DATA_READ, PD_PIPE_EOF, PD_PIPE_ERR,
            PD_ERR } result;
 #ifdef _WIN32
-    gpointer  q_status;
+    void *    q_status;
 #endif
-    guint new_bufsize;
     pcapng_block_header_t *bh = &pcap_src->cap_pipe_info.pcapng.bh;
 
 #ifdef LOG_CAPTURE_VERBOSE
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "pcapng_pipe_dispatch");
+    ws_debug("pcapng_pipe_dispatch");
 #endif
 
     switch (pcap_src->cap_pipe_state) {
 
     case STATE_EXPECT_REC_HDR:
 #ifdef LOG_CAPTURE_VERBOSE
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "pcapng_pipe_dispatch STATE_EXPECT_REC_HDR");
+        ws_debug("pcapng_pipe_dispatch STATE_EXPECT_REC_HDR");
 #endif
 #ifdef _WIN32
         if (g_mutex_trylock(pcap_src->cap_pipe_read_mtx)) {
@@ -2409,10 +3069,8 @@ pcapng_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t 
             pcap_src->cap_pipe_bytes_read = 0;
 
 #ifdef _WIN32
-            if (!pcap_src->from_cap_socket) {
-                pcap_src->cap_pipe_buf = pcap_src->cap_pipe_databuf;
-                g_async_queue_push(pcap_src->cap_pipe_pending_q, pcap_src->cap_pipe_buf);
-            }
+            pcap_src->cap_pipe_buf = pcap_src->cap_pipe_databuf;
+            g_async_queue_push(pcap_src->cap_pipe_pending_q, pcap_src->cap_pipe_buf);
             g_mutex_unlock(pcap_src->cap_pipe_read_mtx);
         }
 #endif
@@ -2420,30 +3078,27 @@ pcapng_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t 
 
     case STATE_READ_REC_HDR:
 #ifdef LOG_CAPTURE_VERBOSE
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "pcapng_pipe_dispatch STATE_READ_REC_HDR");
+        ws_debug("pcapng_pipe_dispatch STATE_READ_REC_HDR");
 #endif
-#ifdef _WIN32
-        if (pcap_src->from_cap_socket) {
-#endif
-            if (cap_pipe_read_data_bytes(pcap_src, errmsg, errmsgl) < 0) {
-                return -1;
-            }
-#ifdef _WIN32
-        } else {
-            q_status = g_async_queue_timeout_pop(pcap_src->cap_pipe_done_q, PIPE_READ_TIMEOUT);
-            if (pcap_src->cap_pipe_err == PIPEOF) {
-                result = PD_PIPE_EOF;
-                break;
-            } else if (pcap_src->cap_pipe_err == PIPERR) {
-                result = PD_PIPE_ERR;
-                break;
-            }
-            if (!q_status) {
-                return 0;
-            }
+#ifndef _WIN32
+        if (cap_pipe_read_data_bytes(pcap_src, errmsg, errmsgl) < 0) {
+            return -1;
+        }
+#else
+        q_status = g_async_queue_timeout_pop(pcap_src->cap_pipe_done_q, PIPE_READ_TIMEOUT);
+        if (pcap_src->cap_pipe_err == PIPEOF) {
+            result = PD_PIPE_EOF;
+            break;
+        } else if (pcap_src->cap_pipe_err == PIPERR) {
+            result = PD_PIPE_ERR;
+            break;
+        }
+        if (!q_status) {
+            return 0;
         }
 #endif
         if (pcap_src->cap_pipe_bytes_read < pcap_src->cap_pipe_bytes_to_read) {
+            /* There's still more of the pcapng block header to read. */
             return 0;
         }
         memcpy(bh, pcap_src->cap_pipe_databuf, sizeof(pcapng_block_header_t));
@@ -2452,7 +3107,7 @@ pcapng_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t 
 
     case STATE_EXPECT_DATA:
 #ifdef LOG_CAPTURE_VERBOSE
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "pcapng_pipe_dispatch STATE_EXPECT_DATA");
+        ws_debug("pcapng_pipe_dispatch STATE_EXPECT_DATA");
 #endif
 #ifdef _WIN32
         if (g_mutex_trylock(pcap_src->cap_pipe_read_mtx)) {
@@ -2461,12 +3116,10 @@ pcapng_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t 
             pcap_src->cap_pipe_bytes_to_read = bh->block_total_length;
 
 #ifdef _WIN32
-            if (!pcap_src->from_cap_socket) {
-                pcap_src->cap_pipe_bytes_to_read -= pcap_src->cap_pipe_bytes_read;
-                pcap_src->cap_pipe_buf = pcap_src->cap_pipe_databuf + pcap_src->cap_pipe_bytes_read;
-                pcap_src->cap_pipe_bytes_read = 0;
-                g_async_queue_push(pcap_src->cap_pipe_pending_q, pcap_src->cap_pipe_buf);
-            }
+            pcap_src->cap_pipe_bytes_to_read -= pcap_src->cap_pipe_bytes_read;
+            pcap_src->cap_pipe_buf = pcap_src->cap_pipe_databuf + pcap_src->cap_pipe_bytes_read;
+            pcap_src->cap_pipe_bytes_read = 0;
+            g_async_queue_push(pcap_src->cap_pipe_pending_q, pcap_src->cap_pipe_buf);
             g_mutex_unlock(pcap_src->cap_pipe_read_mtx);
         }
 #endif
@@ -2474,38 +3127,34 @@ pcapng_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t 
 
     case STATE_READ_DATA:
 #ifdef LOG_CAPTURE_VERBOSE
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "pcapng_pipe_dispatch STATE_READ_DATA");
+        ws_debug("pcapng_pipe_dispatch STATE_READ_DATA");
 #endif
-#ifdef _WIN32
-        if (pcap_src->from_cap_socket) {
-#endif
-            if (cap_pipe_read_data_bytes(pcap_src, errmsg, errmsgl) < 0) {
-                return -1;
-            }
-#ifdef _WIN32
-        } else {
-
-            q_status = g_async_queue_timeout_pop(pcap_src->cap_pipe_done_q, PIPE_READ_TIMEOUT);
-            if (pcap_src->cap_pipe_err == PIPEOF) {
-                result = PD_PIPE_EOF;
-                break;
-            } else if (pcap_src->cap_pipe_err == PIPERR) {
-                result = PD_PIPE_ERR;
-                break;
-            }
-            if (!q_status) {
-                return 0;
-            }
+#ifndef _WIN32
+        if (cap_pipe_read_data_bytes(pcap_src, errmsg, errmsgl) < 0) {
+            return -1;
+        }
+#else
+        q_status = g_async_queue_timeout_pop(pcap_src->cap_pipe_done_q, PIPE_READ_TIMEOUT);
+        if (pcap_src->cap_pipe_err == PIPEOF) {
+            result = PD_PIPE_EOF;
+            break;
+        } else if (pcap_src->cap_pipe_err == PIPERR) {
+            result = PD_PIPE_ERR;
+            break;
+        }
+        if (!q_status) {
+            return 0;
         }
 #endif /* _WIN32 */
         if (pcap_src->cap_pipe_bytes_read < pcap_src->cap_pipe_bytes_to_read) {
+            /* There's still more of the pcap block contents to read. */
             return 0;
         }
         result = PD_DATA_READ;
         break;
 
     default:
-        g_snprintf(errmsg, (gulong)errmsgl,
+        snprintf(errmsg, errmsgl,
                    "pcapng_pipe_dispatch: invalid state");
         result = PD_ERR;
 
@@ -2517,60 +3166,78 @@ pcapng_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t 
     switch (result) {
 
     case PD_REC_HDR_READ:
+        /*
+         * We've read the pcapng block header, so we know the block type
+         * and length.
+         */
         if (bh->block_type == BLOCK_TYPE_SHB) {
-            /* we need to read ahead to get the endianess before getting the block type and length */
-            pcapng_read_shb(pcap_src, errmsg, errmsgl);
+            /*
+             * We need to read the fixed portion of the SHB before to
+             * get the endianness before we can interpret the block length.
+             * (The block type of the SHB is byte-order-independent, so that
+             * an SHB can be recognized before we know the endianness of
+             * the section.)
+             *
+             * Continue the read process.
+             */
+            if (pcapng_read_shb(pcap_src, errmsg, errmsgl)) {
+                break;
+            }
             return 1;
         }
 
-        if (bh->block_total_length > pcap_src->cap_pipe_max_pkt_size) {
+        if (pcap_src->cap_pipe_info.pcapng.byte_swapped) {
+            bh->block_type = GUINT32_SWAP_LE_BE(bh->block_type);
+            bh->block_total_length = GUINT32_SWAP_LE_BE(bh->block_total_length);
+        }
+        if ((bh->block_total_length & 0x03) != 0) {
+            snprintf(errmsg, errmsgl,
+                       "Total length of pcapng block read from pipe is %u, which is not a multiple of 4.",
+                       bh->block_total_length);
+            break;
+        }
+        if (is_data_block(bh->block_type) && bh->block_total_length > pcap_src->cap_pipe_max_pkt_size) {
             /*
             * The record contains more data than the advertised/allowed in the
             * pcapng header, do not try to read more data (do not change to
             * STATE_EXPECT_DATA) as that would not fit in the buffer and
             * instead stop with an error.
             */
-            g_snprintf(errmsg, (gulong)errmsgl, "Frame %u too long (%d bytes)",
-                    ld->packets_captured+1, bh->block_total_length);
+            snprintf(errmsg, errmsgl, "Block %u type 0x%08x too long (%d bytes)",
+                    global_ld.packets_captured+1, bh->block_type, bh->block_total_length);
             break;
         }
 
-        if (bh->block_total_length > pcap_src->cap_pipe_databuf_size) {
-            /*
-            * Grow the buffer to the packet size, rounded up to a power of
-            * 2.
-            */
-            new_bufsize = bh->block_total_length;
-            /*
-            * https://graphics.stanford.edu/~seander/bithacks.html#RoundUpPowerOf2
-            */
-            new_bufsize--;
-            new_bufsize |= new_bufsize >> 1;
-            new_bufsize |= new_bufsize >> 2;
-            new_bufsize |= new_bufsize >> 4;
-            new_bufsize |= new_bufsize >> 8;
-            new_bufsize |= new_bufsize >> 16;
-            new_bufsize++;
-            pcap_src->cap_pipe_databuf = (guchar*)g_realloc(pcap_src->cap_pipe_databuf, new_bufsize);
-            pcap_src->cap_pipe_databuf_size = new_bufsize;
-        }
+        cap_pipe_ensure_databuf_size(pcap_src, bh->block_total_length);
 
         /* The record always has at least the block total length following the header */
-        if (bh->block_total_length < sizeof(pcapng_block_header_t)+sizeof(guint32)) {
-            g_snprintf(errmsg, (gulong)errmsgl,
+        if (bh->block_total_length < sizeof(pcapng_block_header_t)+sizeof(uint32_t)) {
+            snprintf(errmsg, errmsgl,
                        "malformed pcapng block_total_length < minimum");
             pcap_src->cap_pipe_err = PIPEOF;
             return -1;
         }
+
+        /*
+         * Now we want to read the block contents.
+         */
         pcap_src->cap_pipe_state = STATE_EXPECT_DATA;
         return 0;
 
     case PD_DATA_READ:
+        /*
+         * We've read the full contents of the block.
+         * Process the block.
+         */
         if (use_threads) {
             capture_loop_queue_pcapng_cb(pcap_src, bh, pcap_src->cap_pipe_databuf);
         } else {
             capture_loop_write_pcapng_cb(pcap_src, bh, pcap_src->cap_pipe_databuf);
         }
+
+        /*
+         * Now we want to read the next block's header.
+         */
         pcap_src->cap_pipe_state = STATE_EXPECT_REC_HDR;
         return 1;
 
@@ -2579,7 +3246,7 @@ pcapng_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t 
         return -1;
 
     case PD_PIPE_ERR:
-        g_snprintf(errmsg, (gulong)errmsgl, "Error reading from pipe: %s",
+        snprintf(errmsg, errmsgl, "Error reading from pipe: %s",
 #ifdef _WIN32
                    win32strerror(GetLastError()));
 #else
@@ -2595,48 +3262,45 @@ pcapng_pipe_dispatch(loop_data *ld, capture_src *pcap_src, char *errmsg, size_t 
     return -1;
 }
 
-/** Open the capture input file (pcap or capture pipe).
- *  Returns TRUE if it succeeds, FALSE otherwise. */
-static gboolean
-capture_loop_open_input(capture_options *capture_opts, loop_data *ld,
+/** Open the capture input sources; each one is either a pcap device,
+ *  a capture pipe, or a capture socket.
+ *  Returns true if it succeeds, false otherwise. */
+static bool
+capture_loop_open_input(capture_options *capture_opts,
                         char *errmsg, size_t errmsg_len,
                         char *secondary_errmsg, size_t secondary_errmsg_len)
 {
-    cap_device_open_err open_err;
-    gchar               open_err_str[PCAP_ERRBUF_SIZE];
-    gchar              *sync_msg_str;
+    cap_device_open_status open_status;
     interface_options  *interface_opts;
     capture_src        *pcap_src;
-    guint               i;
+    unsigned            i;
 
-    if ((use_threads == FALSE) &&
-        (capture_opts->ifaces->len > 1)) {
-        g_snprintf(errmsg, (gulong) errmsg_len,
-                   "Using threads is required for capturing on multiple interfaces.");
-        return FALSE;
+    if (capture_opts->ifaces->len > 1) {
+        /* If we have more than one input, then we're definitely not passing
+         * blocks through. Setting it here will cause pcapng_read_shb to fail
+         * on a SHB of endianness opposite our host, since we don't handle
+         * byte swapping the data in each block.
+         */
+        global_ld.pcapng_passthrough = false;
+
+        /* XXX - should we just force use_threads to true here, or is it
+           too late to do that? */
+        if (use_threads == false) {
+            snprintf(errmsg, errmsg_len,
+                       "Using threads is required for capturing on multiple interfaces.");
+            return false;
+        }
     }
 
-    int pcapng_src_count = 0;
+    unsigned pcapng_src_count = 0;
     for (i = 0; i < capture_opts->ifaces->len; i++) {
         interface_opts = &g_array_index(capture_opts->ifaces, interface_options, i);
-        pcap_src = (capture_src *)g_malloc0(sizeof (capture_src));
+        pcap_src = g_new0(capture_src, 1);
         if (pcap_src == NULL) {
-            g_snprintf(errmsg, (gulong) errmsg_len,
+            snprintf(errmsg, errmsg_len,
                    "Could not allocate memory.");
-            return FALSE;
+            return false;
         }
-
-        /*
-         * Add our pcapng interface entry. This will be deleted further
-         * down if pcapng_passthrough == TRUE.
-         */
-        saved_idb_t idb_source = { 0 };
-        idb_source.interface_id = i;
-        g_rw_lock_writer_lock (&ld->saved_shb_idb_lock);
-        g_array_append_val(global_ld.saved_idbs, idb_source);
-        g_rw_lock_writer_unlock (&ld->saved_shb_idb_lock);
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "%s: saved capture_opts IDB %u",
-              G_STRFUNC, i);
 
 #ifdef MUST_DO_SELECT
         pcap_src->pcap_fd = -1;
@@ -2651,113 +3315,49 @@ capture_loop_open_input(capture_options *capture_opts, loop_data *ld,
         pcap_src->cap_pipe_state = STATE_EXPECT_REC_HDR;
         pcap_src->cap_pipe_err = PIPOK;
 #ifdef _WIN32
-        pcap_src->cap_pipe_read_mtx = g_malloc(sizeof(GMutex));
+        pcap_src->cap_pipe_read_mtx = g_new(GMutex, 1);
         g_mutex_init(pcap_src->cap_pipe_read_mtx);
         pcap_src->cap_pipe_pending_q = g_async_queue_new();
         pcap_src->cap_pipe_done_q = g_async_queue_new();
 #endif
-        g_array_append_val(ld->pcaps, pcap_src);
+        g_array_append_val(global_ld.pcaps, pcap_src);
 
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "capture_loop_open_input : %s", interface_opts->name);
-        pcap_src->pcap_h = open_capture_device(capture_opts, interface_opts,
-            CAP_READ_TIMEOUT, &open_err, &open_err_str);
+        ws_debug("capture_loop_open_input : %s", interface_opts->name);
 
-        if (pcap_src->pcap_h != NULL) {
-            /* we've opened "iface" as a network device */
+        if (!cap_device_open(capture_opts, interface_opts, pcap_src,
+                             &open_status,
+                             errmsg, errmsg_len,
+                             secondary_errmsg, secondary_errmsg_len)) {
+            /* We couldn't open the interface as a network device.
+               Unfortunately, making Npcap calls will fail if
+               Npcap can't be loaded, and the ones that return a
+               pointer rather than a return status have no way
+               (other than by looking at the error message string)
+               to determine *why* the call failed, so we can't easily
+               figure out which errors mean that the device doesn't
+               exist and only fall back on trying to open the device
+               for those errors.
 
-#ifdef HAVE_PCAP_SET_TSTAMP_PRECISION
-            /* Find out if we're getting nanosecond-precision time stamps */
-            pcap_src->ts_nsec = have_high_resolution_timestamp(pcap_src->pcap_h);
-#endif
+               (There's also the separate problem that current version of
+               libpcap may return "no permission to open the device" even
+               if the device doesn't exist.)
 
-#if defined(HAVE_PCAP_SETSAMPLING)
-            if (interface_opts->sampling_method != CAPTURE_SAMP_NONE) {
-                struct pcap_samp *samp;
-
-                if ((samp = pcap_setsampling(pcap_src->pcap_h)) != NULL) {
-                    switch (interface_opts->sampling_method) {
-                    case CAPTURE_SAMP_BY_COUNT:
-                        samp->method = PCAP_SAMP_1_EVERY_N;
-                        break;
-
-                    case CAPTURE_SAMP_BY_TIMER:
-                        samp->method = PCAP_SAMP_FIRST_AFTER_N_MS;
-                        break;
-
-                    default:
-                        sync_msg_str = g_strdup_printf(
-                            "Unknown sampling method %d specified,\n"
-                            "continue without packet sampling",
-                            interface_opts->sampling_method);
-                        report_capture_error("Couldn't set the capture "
-                                             "sampling", sync_msg_str);
-                        g_free(sync_msg_str);
-                    }
-                    samp->value = interface_opts->sampling_param;
-                } else {
-                    report_capture_error("Couldn't set the capture sampling",
-                                         "Cannot get packet sampling data structure");
-                }
+               Therefore, we always try to open it as a pipe if opening
+               it as a capture device failed. */
+            if (!cap_pipe_open(interface_opts->name, pcap_src,
+                                &pcap_src->cap_pipe_info.pcap.hdr,
+                                errmsg, errmsg_len,
+                                secondary_errmsg, secondary_errmsg_len)) {
+                 /* That didn't work, either. cap_pipe_open() has
+                    filled in errmsg and secpmdaru_errmsg. */
+                 return false;
             }
-#endif
 
-            /* setting the data link type only works on real interfaces */
-            if (!set_pcap_datalink(pcap_src->pcap_h, interface_opts->linktype,
-                                   interface_opts->name,
-                                   errmsg, errmsg_len,
-                                   secondary_errmsg, secondary_errmsg_len)) {
-                return FALSE;
-            }
-            pcap_src->linktype = get_pcap_datalink(pcap_src->pcap_h, interface_opts->name);
-        } else {
-            /* We couldn't open "iface" as a network device. */
-            /* Try to open it as a pipe */
-            gboolean pipe_err = FALSE;
-            cap_pipe_open_live(interface_opts->name, pcap_src,
-                               &pcap_src->cap_pipe_info.pcap.hdr,
-                               errmsg, errmsg_len,
-                               secondary_errmsg, secondary_errmsg_len);
-
-#ifdef _WIN32
-            if (pcap_src->from_cap_socket) {
-#endif
-                if (pcap_src->cap_pipe_fd == -1) {
-                    pipe_err = TRUE;
-                }
-#ifdef _WIN32
-            } else {
-                if (pcap_src->cap_pipe_h == INVALID_HANDLE_VALUE) {
-                    pipe_err = TRUE;
-                }
-            }
-#endif
-
-            if (pipe_err) {
-                if (pcap_src->cap_pipe_err == PIPNEXIST) {
-                    /*
-                     * We tried opening as an interface, and that failed,
-                     * so we tried to open it as a pipe, but the pipe
-                     * doesn't exist.  Report the error message for
-                     * the interface.
-                     */
-                    get_capture_device_open_failure_messages(open_err,
-                                                             open_err_str,
-                                                             interface_opts->name,
-                                                             errmsg,
-                                                             errmsg_len,
-                                                             secondary_errmsg,
-                                                             secondary_errmsg_len);
-                }
-                /*
-                 * Else pipe (or file) does exist and cap_pipe_open_live() has
-                 * filled in errmsg
-                 */
-                return FALSE;
-            } else {
-                /* cap_pipe_open_live() succeeded; don't want
-                   error message from pcap_open_live() */
-                open_err_str[0] = '\0';
-            }
+            /*
+             * We tried opening as an interface, and that failed,
+             * so we tried to open it as a pipe, and that succeeded.
+             */
+            open_status = CAP_DEVICE_OPEN_NO_ERR;
         }
 
 /* XXX - will this work for tshark? */
@@ -2767,24 +3367,49 @@ capture_loop_open_input(capture_options *capture_opts, loop_data *ld,
         }
 #endif
 
-        /* Does "open_err_str" contain a non-empty string?  If so, "pcap_open_live()"
-           returned a warning; print it, but keep capturing. */
-        if (open_err_str[0] != '\0') {
-            sync_msg_str = g_strdup_printf("%s.", open_err_str);
-            report_capture_error(sync_msg_str, "");
-            g_free(sync_msg_str);
-        }
         if (pcap_src->from_pcapng) {
+            /*
+             * We will use the IDBs from the source (but rewrite the
+             * interface IDs if there's more than one source.)
+             */
             pcapng_src_count++;
+        } else {
+            /*
+             * Add our pcapng interface entry.
+             */
+            global_ld.pcapng_passthrough = false;
+            saved_idb_t idb_source = { 0 };
+            idb_source.interface_id = i;
+            g_rw_lock_writer_lock (&global_ld.saved_shb_idb_lock);
+            pcap_src->idb_id = global_ld.saved_idbs->len;
+            g_array_append_val(global_ld.saved_idbs, idb_source);
+            g_rw_lock_writer_unlock (&global_ld.saved_shb_idb_lock);
+            ws_debug("%s: saved capture_opts %u to IDB %u",
+                  G_STRFUNC, i, pcap_src->idb_id);
         }
     }
+
+    /*
+     * Are we capturing from one source that is providing pcapng
+     * information?
+     */
     if (capture_opts->ifaces->len == 1 && pcapng_src_count == 1) {
-        ld->pcapng_passthrough = TRUE;
-        g_rw_lock_writer_lock (&ld->saved_shb_idb_lock);
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "%s: Clearing %u interfaces for passthrough",
-              G_STRFUNC, global_ld.saved_idbs->len);
-        g_array_set_size(global_ld.saved_idbs, 0);
-        g_rw_lock_writer_unlock (&ld->saved_shb_idb_lock);
+        /*
+         * Yes; pass through SHBs and IDBs from the source, rather
+         * than generating our own.
+         */
+        g_rw_lock_writer_lock (&global_ld.saved_shb_idb_lock);
+        ws_assert(global_ld.pcapng_passthrough == true);
+        ws_assert(global_ld.saved_idbs->len == 0);
+        ws_debug("%s: Pass through SHBs and IDBs directly", G_STRFUNC);
+        g_rw_lock_writer_unlock (&global_ld.saved_shb_idb_lock);
+    } else {
+        /*
+         * No; that means we'll generate our own SHB and IDBs. If the source
+         * is a pipe with byte order different than our own, we'll have to
+         * byte swap various elements; we don't do that for pcapng yet.
+         */
+        ws_assert(global_ld.pcapng_passthrough == false);
     }
 
     /* If not using libcap: we now can now set euid/egid to ruid/rgid         */
@@ -2797,24 +3422,38 @@ capture_loop_open_input(capture_options *capture_opts, loop_data *ld,
 #else
     relinquish_all_capabilities();
 #endif
-    return TRUE;
+    return true;
+}
+
+/* stop attributing packets to processes */
+static void
+capture_loop_free_process_info(void)
+{
+    if (global_ld.process_info != NULL) {
+        capture_process_info_free(global_ld.process_info);
+        global_ld.process_info = NULL;
+        g_ptr_array_free(global_ld.packet_processes, TRUE);
+        global_ld.packet_processes = NULL;
+        g_array_free(global_ld.packet_process_ids, TRUE);
+        global_ld.packet_process_ids = NULL;
+    }
 }
 
 /* close the capture input file (pcap or capture pipe) */
-static void capture_loop_close_input(loop_data *ld)
+static void capture_loop_close_input(void)
 {
-    guint        i;
+    unsigned     i;
     capture_src *pcap_src;
 
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "capture_loop_close_input");
+    ws_debug("capture_loop_close_input");
 
-    for (i = 0; i < ld->pcaps->len; i++) {
-        pcap_src = g_array_index(ld->pcaps, capture_src *, i);
+    for (i = 0; i < global_ld.pcaps->len; i++) {
+        pcap_src = g_array_index(global_ld.pcaps, capture_src *, i);
         /* Pipe, or capture device? */
         if (pcap_src->from_cap_pipe) {
             /* Pipe. If open, close the capture pipe "input file". */
             if (pcap_src->cap_pipe_fd >= 0) {
-                cap_pipe_close(pcap_src->cap_pipe_fd, pcap_src->from_cap_socket);
+                cap_pipe_close(pcap_src->cap_pipe_fd);
                 pcap_src->cap_pipe_fd = -1;
             }
 #ifdef _WIN32
@@ -2835,99 +3474,106 @@ static void capture_loop_close_input(loop_data *ld)
         } else {
             /* Capture device.  If open, close the pcap_t. */
             if (pcap_src->pcap_h != NULL) {
-                g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "capture_loop_close_input: closing %p", (void *)pcap_src->pcap_h);
+                ws_debug("capture_loop_close_input: closing %p", (void *)pcap_src->pcap_h);
                 pcap_close(pcap_src->pcap_h);
                 pcap_src->pcap_h = NULL;
             }
         }
     }
 
-    ld->go = FALSE;
+    global_ld.go = false;
 }
 
 
 /* init the capture filter */
 static initfilter_status_t
-capture_loop_init_filter(pcap_t *pcap_h, gboolean from_cap_pipe,
-                         const gchar * name, const gchar * cfilter)
+capture_loop_init_filter(pcap_t *pcap_h, bool from_cap_pipe,
+                         const char * name, const char * cfilter, int optimize)
 {
     struct bpf_program fcode;
 
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "capture_loop_init_filter: %s", cfilter);
+    ws_debug("capture_loop_init_filter: %s", cfilter);
 
     /* capture filters only work on real interfaces */
     if (cfilter && !from_cap_pipe) {
         /* A capture filter was specified; set it up. */
-        if (!compile_capture_filter(name, pcap_h, &fcode, cfilter)) {
+        if (!compile_capture_filter(name, pcap_h, &fcode, cfilter, optimize)) {
             /* Treat this specially - our caller might try to compile this
                as a display filter and, if that succeeds, warn the user that
                the display and capture filter syntaxes are different. */
             return INITFILTER_BAD_FILTER;
         }
         if (pcap_setfilter(pcap_h, &fcode) < 0) {
-#ifdef HAVE_PCAP_FREECODE
             pcap_freecode(&fcode);
-#endif
             return INITFILTER_OTHER_ERROR;
         }
-#ifdef HAVE_PCAP_FREECODE
         pcap_freecode(&fcode);
-#endif
     }
 
     return INITFILTER_NO_ERROR;
 }
 
 /*
- * Write the dumpcap pcapng SHB and IDBs if needed.
- * Called from capture_loop_init_output and do_file_switch_or_stop.
+ * Write a pcapng SHB and IDBs if needed.
  */
-static gboolean
-capture_loop_init_pcapng_output(capture_options *capture_opts, loop_data *ld)
+static bool
+capture_file_start_output_pcapng(capture_options *capture_opts)
 {
-    g_rw_lock_reader_lock (&ld->saved_shb_idb_lock);
+    /* A new file: every process has to be described in it again. */
+    if (global_ld.process_info != NULL)
+        capture_process_info_new_file(global_ld.process_info);
 
-    if (ld->pcapng_passthrough && !ld->saved_shb) {
+    g_rw_lock_reader_lock (&global_ld.saved_shb_idb_lock);
+
+    if (global_ld.pcapng_passthrough && !global_ld.saved_shb) {
         /* We have a single pcapng capture interface and this is the first or only output file. */
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "%s: skipping dumpcap SHB and IDBs in favor of source", G_STRFUNC);
-        g_rw_lock_reader_unlock (&ld->saved_shb_idb_lock);
-        return TRUE;
+        ws_debug("%s: skipping dumpcap SHB and IDBs in favor of source", G_STRFUNC);
+        g_rw_lock_reader_unlock (&global_ld.saved_shb_idb_lock);
+        return true;
     }
 
-    gboolean successful = TRUE;
-    int      err;
+    bool successful = true;
     GString *os_info_str = g_string_new("");
 
     get_os_version_info(os_info_str);
 
-    if (ld->saved_shb) {
+    if (global_ld.saved_shb) {
         /* We have a single pcapng capture interface and multiple output files. */
 
         pcapng_block_header_t bh;
 
-        memcpy(&bh, ld->saved_shb, sizeof(pcapng_block_header_t));
+        memcpy(&bh, global_ld.saved_shb, sizeof(pcapng_block_header_t));
 
-        successful = pcapng_write_block(ld->pdh, ld->saved_shb, bh.block_total_length, &ld->bytes_written, &err);
+        ws_assert(global_ld.pcapng_passthrough);
+        capture_src *pcap_src = g_array_index(global_ld.pcaps, capture_src *, 0);
+        if (pcap_src->cap_pipe_info.pcapng.byte_swapped) {
+            bh.block_total_length = GUINT32_SWAP_LE_BE(bh.block_total_length);
+        }
 
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "%s: wrote saved passthrough SHB %d", G_STRFUNC, successful);
+        successful = pcapng_write_block(global_ld.pdh, global_ld.saved_shb,
+                                        bh.block_total_length,
+                                        &global_ld.bytes_written,
+                                        &global_ld.err);
+
+        ws_debug("%s: wrote saved passthrough SHB %d", G_STRFUNC, successful);
     } else {
         GString *cpu_info_str = g_string_new("");
         get_cpu_info(cpu_info_str);
 
-        successful = pcapng_write_section_header_block(ld->pdh,
-                                                       (const char *)capture_opts->capture_comment,   /* Comment */
+        successful = pcapng_write_section_header_block(global_ld.pdh,
+                                                       capture_comments,   /* Comments */
                                                        cpu_info_str->str,           /* HW */
                                                        os_info_str->str,            /* OS */
                                                        get_appname_and_version(),
                                                        -1,                          /* section_length */
-                                                       &ld->bytes_written,
-                                                       &err);
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "%s: wrote dumpcap SHB %d", G_STRFUNC, successful);
+                                                       &global_ld.bytes_written,
+                                                       &global_ld.err);
+        ws_debug("%s: wrote dumpcap SHB %d", G_STRFUNC, successful);
         g_string_free(cpu_info_str, TRUE);
     }
 
-    for (unsigned i = 0; successful && (i < ld->saved_idbs->len); i++) {
-        saved_idb_t idb_source = g_array_index(ld->saved_idbs, saved_idb_t, i);
+    for (unsigned i = 0; successful && (i < global_ld.saved_idbs->len); i++) {
+        saved_idb_t idb_source = g_array_index(global_ld.saved_idbs, saved_idb_t, i);
         if (idb_source.deleted) {
             /*
              * Our interface is out of scope. Suppose we're writing multiple
@@ -2955,22 +3601,20 @@ capture_loop_init_pcapng_output(capture_options *capture_opts, loop_data *ld)
                                                                   0,                                /* IDB_IF_SPEED      8 */
                                                                   6,                                /* IDB_TSRESOL       9 */
                                                                   &global_ld.err);
-            g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "%s: skipping deleted pcapng IDB %u", G_STRFUNC, i);
+            ws_debug("%s: skipping deleted pcapng IDB %u", G_STRFUNC, i);
         } else if (idb_source.idb && idb_source.idb_len) {
-            successful = pcapng_write_block(global_ld.pdh, idb_source.idb, idb_source.idb_len, &ld->bytes_written, &err);
-            g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "%s: wrote pcapng IDB %d", G_STRFUNC, successful);
+            successful = pcapng_write_block(global_ld.pdh, idb_source.idb,
+                                            idb_source.idb_len,
+                                            &global_ld.bytes_written,
+                                            &global_ld.err);
+            ws_debug("%s: wrote pcapng IDB %d", G_STRFUNC, successful);
         } else if (idb_source.interface_id < capture_opts->ifaces->len) {
             unsigned if_id = idb_source.interface_id;
             interface_options *interface_opts = &g_array_index(capture_opts->ifaces, interface_options, if_id);
-            capture_src *pcap_src = g_array_index(ld->pcaps, capture_src *, if_id);
-            if (pcap_src->from_cap_pipe) {
-                pcap_src->snaplen = pcap_src->cap_pipe_info.pcap.hdr.snaplen;
-            } else {
-                pcap_src->snaplen = pcap_snapshot(pcap_src->pcap_h);
-            }
+            capture_src *pcap_src = g_array_index(global_ld.pcaps, capture_src *, if_id);
             successful = pcapng_write_interface_description_block(global_ld.pdh,
-                                                                  NULL,                       /* OPT_COMMENT       1 */
-                                                                  interface_opts->name,       /* IDB_NAME          2 */
+                                                                   NULL,                       /* OPT_COMMENT       1 */
+                                                                  (interface_opts->ifname != NULL) ? interface_opts->ifname : interface_opts->name, /* IDB_NAME          2 */
                                                                   interface_opts->descr,      /* IDB_DESCRIPTION   3 */
                                                                   interface_opts->cfilter,    /* IDB_FILTER       11 */
                                                                   os_info_str->str,           /* IDB_OS           12 */
@@ -2981,149 +3625,160 @@ capture_loop_init_pcapng_output(capture_options *capture_opts, loop_data *ld)
                                                                   0,                          /* IDB_IF_SPEED      8 */
                                                                   pcap_src->ts_nsec ? 9 : 6,  /* IDB_TSRESOL       9 */
                                                                   &global_ld.err);
-            g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "%s: wrote capture_opts IDB %d: %d", G_STRFUNC, if_id, successful);
+            ws_debug("%s: wrote capture_opts IDB %d: %d", G_STRFUNC, if_id, successful);
         }
     }
-    g_rw_lock_reader_unlock (&ld->saved_shb_idb_lock);
+    g_rw_lock_reader_unlock (&global_ld.saved_shb_idb_lock);
 
     g_string_free(os_info_str, TRUE);
 
     return successful;
 }
 
-/* set up to write to the already-opened capture output file/files */
-static gboolean
-capture_loop_init_output(capture_options *capture_opts, loop_data *ld, char *errmsg, int errmsg_len)
+/*
+ * Write a pcap file header.
+ */
+static bool
+capture_file_start_output_pcap(void)
 {
-    int               err;
-    gboolean          successful;
+    capture_src *pcap_src;
 
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "capture_loop_init_output");
+    pcap_src = g_array_index(global_ld.pcaps, capture_src *, 0);
+    return libpcap_write_file_header(global_ld.pdh, pcap_src->linktype,
+                                     pcap_src->snaplen, pcap_src->ts_nsec,
+                                     &global_ld.bytes_written,
+                                     &global_ld.err);
+}
 
-    if ((capture_opts->use_pcapng == FALSE) &&
-        (capture_opts->ifaces->len > 1)) {
-        g_snprintf(errmsg, errmsg_len,
-                   "Using PCAPNG is required for capturing on multiple interfaces. Use the -n option.");
-        return FALSE;
+/*
+ * Write the first part of an output file.
+ * Called from capture_loop_init_output and do_file_switch_or_stop.
+ */
+static bool
+capture_file_start_output(capture_options *capture_opts)
+{
+    if (capture_opts->use_pcapng) {
+        return capture_file_start_output_pcapng(capture_opts);
+    } else {
+        return capture_file_start_output_pcap();
     }
+}
+
+/* set up to write to the already-opened capture output file/files */
+static bool
+capture_loop_init_output(capture_options *capture_opts, char *errmsg, int errmsg_len)
+{
+    ws_debug("capture_loop_init_output");
+
+    if ((capture_opts->use_pcapng == false) &&
+        (capture_opts->ifaces->len > 1)) {
+        snprintf(errmsg, errmsg_len,
+                   "Using PCAPNG is required for capturing on multiple interfaces. Use the -n option.");
+        return false;
+    }
+
+    global_ld.err = 0;
 
     /* Set up to write to the capture file. */
     if (capture_opts->multi_files_on) {
-        ld->pdh = ringbuf_init_libpcap_fdopen(&err);
+        global_ld.pdh = ringbuf_init_fdopen(&global_ld.err);
     } else {
-        ld->pdh = ws_fdopen(ld->save_file_fd, "wb");
-        if (ld->pdh == NULL) {
-            err = errno;
-        } else {
-            size_t buffsize = IO_BUF_SIZE;
-#ifdef HAVE_STRUCT_STAT_ST_BLKSIZE
-            ws_statb64 statb;
-
-            if (ws_fstat64(ld->save_file_fd, &statb) == 0) {
-                if (statb.st_blksize > IO_BUF_SIZE) {
-                    buffsize = statb.st_blksize;
-                }
-            }
-#endif
-            /* Increase the size of the IO buffer */
-            ld->io_buffer = (char *)g_malloc(buffsize);
-            setvbuf(ld->pdh, ld->io_buffer, _IOFBF, buffsize);
-            g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "capture_loop_init_output: buffsize %zu", buffsize);
-        }
+        global_ld.pdh = ws_cwstream_fdopen(global_ld.save_file_fd,
+                                           ws_name_to_compression_type(capture_opts->compress_type),
+                                           &global_ld.err);
     }
-    if (ld->pdh) {
-        if (capture_opts->use_pcapng) {
-            successful = capture_loop_init_pcapng_output(capture_opts, ld);
-        } else {
-            capture_src *pcap_src;
-            pcap_src = g_array_index(ld->pcaps, capture_src *, 0);
-            if (pcap_src->from_cap_pipe) {
-                pcap_src->snaplen = pcap_src->cap_pipe_info.pcap.hdr.snaplen;
-            } else {
-                pcap_src->snaplen = pcap_snapshot(pcap_src->pcap_h);
-            }
-            successful = libpcap_write_file_header(ld->pdh, pcap_src->linktype, pcap_src->snaplen,
-                                                pcap_src->ts_nsec, &ld->bytes_written, &err);
-        }
-        if (!successful) {
-            fclose(ld->pdh);
-            ld->pdh = NULL;
-            g_free(ld->io_buffer);
-            ld->io_buffer = NULL;
-        }
-    }
-
-    if (ld->pdh == NULL) {
+    if (global_ld.pdh == NULL) {
         /* We couldn't set up to write to the capture file. */
-        /* XXX - use cf_open_error_message from tshark instead? */
-        if (err < 0) {
-            g_snprintf(errmsg, errmsg_len,
+        /* XXX - use cf_open_error_message from ui/capture.c instead? */
+        if (global_ld.err < 0) {
+            snprintf(errmsg, errmsg_len,
                        "The file to which the capture would be"
                        " saved (\"%s\") could not be opened: Error %d.",
-                       capture_opts->save_file, err);
+                       capture_opts->save_file, global_ld.err);
         } else {
-            g_snprintf(errmsg, errmsg_len,
+            snprintf(errmsg, errmsg_len,
                        "The file to which the capture would be"
                        " saved (\"%s\") could not be opened: %s.",
-                       capture_opts->save_file, g_strerror(err));
+                       capture_opts->save_file, g_strerror(global_ld.err));
         }
-        return FALSE;
+        return false;
     }
 
-    return TRUE;
+    if (!capture_file_start_output(capture_opts)) {
+        /* We couldn't write to the capture file. */
+        if (global_ld.err < 0) {
+            snprintf(errmsg, errmsg_len,
+                     "The file to which the capture would be"
+                     " saved (\"%s\") could not be written to: Error %d.",
+                     capture_opts->save_file, global_ld.err);
+        } else {
+            snprintf(errmsg, errmsg_len,
+                     "The file to which the capture would be"
+                     " saved (\"%s\") could not be written to: %s.",
+                     capture_opts->save_file, g_strerror(global_ld.err));
+        }
+        ws_cwstream_close_after_error(global_ld.pdh);
+        global_ld.pdh = NULL;
+        return false;
+    }
+
+    return true;
 }
 
-static gboolean
-capture_loop_close_output(capture_options *capture_opts, loop_data *ld, int *err_close)
+static bool
+capture_loop_finish_output(capture_options *capture_opts)
 {
-
-    unsigned int i;
-    capture_src *pcap_src;
-    guint64      end_time = create_timestamp();
-    gboolean success;
-
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "capture_loop_close_output");
-
-    if (capture_opts->multi_files_on) {
-        return ringbuf_libpcap_dump_close(&capture_opts->save_file, err_close);
-    } else {
+    /*
+     * Write out statistics if we're writing to a single pcapng file.
+     *
+     * XXX - if we're writing to multiple files, should we write out
+     * statistics showing counts since we started writing this file?
+     */
+    if (!capture_opts->multi_files_on) {
         if (capture_opts->use_pcapng) {
-            for (i = 0; i < global_ld.pcaps->len; i++) {
+            uint64_t     end_time = create_timestamp();
+
+            for (unsigned i = 0; i < global_ld.pcaps->len; i++) {
+                capture_src *pcap_src;
+
                 pcap_src = g_array_index(global_ld.pcaps, capture_src *, i);
                 if (!pcap_src->from_cap_pipe) {
-                    guint64 isb_ifrecv, isb_ifdrop;
+                    uint64_t isb_ifrecv, isb_ifdrop;
                     struct pcap_stat stats;
 
                     if (pcap_stats(pcap_src->pcap_h, &stats) >= 0) {
                         isb_ifrecv = pcap_src->received;
                         isb_ifdrop = stats.ps_drop + pcap_src->dropped + pcap_src->flushed;
-                   } else {
-                        isb_ifrecv = G_MAXUINT64;
-                        isb_ifdrop = G_MAXUINT64;
+                    } else {
+                        isb_ifrecv = UINT64_MAX;
+                        isb_ifdrop = UINT64_MAX;
                     }
-                    pcapng_write_interface_statistics_block(ld->pdh,
-                                                            i,
-                                                            &ld->bytes_written,
-                                                            "Counters provided by dumpcap",
-                                                            start_time,
-                                                            end_time,
-                                                            isb_ifrecv,
-                                                            isb_ifdrop,
-                                                            err_close);
+                    if (!pcapng_write_interface_statistics_block(global_ld.pdh,
+                                                                 i,
+                                                                 &global_ld.bytes_written,
+                                                                 "Counters provided by dumpcap",
+                                                                 start_time,
+                                                                 end_time,
+                                                                 isb_ifrecv,
+                                                                 isb_ifdrop,
+                                                                 &global_ld.err))
+                        return false;
                 }
             }
         }
-        if (fclose(ld->pdh) == EOF) {
-            if (err_close != NULL) {
-                *err_close = errno;
-            }
-            success = FALSE;
-        } else {
-            success = TRUE;
-        }
-        g_free(ld->io_buffer);
-        ld->io_buffer = NULL;
-        return success;
+    }
+    return true;
+}
+
+static bool
+capture_loop_close_output(capture_options *capture_opts, int *err_close)
+{
+    ws_debug("capture_loop_close_output");
+
+    if (capture_opts->multi_files_on) {
+        return ringbuf_dump_close(&capture_opts->save_file, err_close);
+    } else {
+        return ws_cwstream_close(global_ld.pdh, err_close);
     }
 }
 
@@ -3139,49 +3794,44 @@ capture_loop_close_output(capture_options *capture_opts, loop_data *ld, int *err
  * indefinitely.
  */
 static int
-capture_loop_dispatch(loop_data *ld,
-                      char *errmsg, int errmsg_len, capture_src *pcap_src)
+capture_loop_dispatch(char *errmsg, int errmsg_len, capture_src *pcap_src)
 {
     int    inpkts = 0;
-    gint   packet_count_before;
+    int    packet_count_before;
     int    sel_ret;
 
-    packet_count_before = ld->packets_captured;
+    packet_count_before = global_ld.packets_captured;
     if (pcap_src->from_cap_pipe) {
         /* dispatch from capture pipe */
 #ifdef LOG_CAPTURE_VERBOSE
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "capture_loop_dispatch: from capture pipe");
+        ws_debug("capture_loop_dispatch: from capture pipe");
 #endif
-#ifdef _WIN32
-        if (pcap_src->from_cap_socket) {
-#endif
-            sel_ret = cap_pipe_select(pcap_src->cap_pipe_fd);
-            if (sel_ret <= 0) {
-                if (sel_ret < 0 && errno != EINTR) {
-                    g_snprintf(errmsg, errmsg_len,
-                            "Unexpected error from select: %s", g_strerror(errno));
-                    report_capture_error(errmsg, please_report_bug());
-                    ld->go = FALSE;
-                }
+#ifndef _WIN32
+        sel_ret = cap_pipe_select(pcap_src->cap_pipe_fd);
+        if (sel_ret <= 0) {
+            if (sel_ret < 0 && errno != EINTR) {
+                snprintf(errmsg, errmsg_len,
+                        "Unexpected error from select: %s", g_strerror(errno));
+                report_capture_error(errmsg, please_report_bug());
+                global_ld.go = false;
             }
-#ifdef _WIN32
-        } else {
-            /* Windows does not have select() for pipes. */
-            /* Proceed with _dispatch() which waits for cap_pipe_done_q
-             * notification from cap_thread_read() when ReadFile() on
-             * the pipe has read enough bytes. */
-            sel_ret = 1;
         }
+#else
+        /* Windows does not have select() for pipes. */
+        /* Proceed with _dispatch() which waits for cap_pipe_done_q
+            * notification from cap_thread_read() when ReadFile() on
+            * the pipe has read enough bytes. */
+        sel_ret = 1;
 #endif
         if (sel_ret > 0) {
             /*
              * "select()" says we can read from the pipe without blocking
              */
-            inpkts = pcap_src->cap_pipe_dispatch(ld, pcap_src, errmsg, errmsg_len);
+            inpkts = pcap_src->cap_pipe_dispatch(pcap_src, errmsg, errmsg_len);
             if (inpkts < 0) {
-                g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "%s: src %u pipe reached EOF or err, rcv: %u drop: %u flush: %u",
+                ws_debug("%s: src %u pipe reached EOF or err, rcv: %u drop: %u flush: %u",
                       G_STRFUNC, pcap_src->interface_id, pcap_src->received, pcap_src->dropped, pcap_src->flushed);
-                g_assert(pcap_src->cap_pipe_err != PIPOK);
+                ws_assert(pcap_src->cap_pipe_err != PIPOK);
             }
         }
     }
@@ -3203,7 +3853,7 @@ capture_loop_dispatch(loop_data *ld,
          * later, so it can use pcap_breakloop().
          */
 #ifdef LOG_CAPTURE_VERBOSE
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "capture_loop_dispatch: from pcap_dispatch with select");
+        ws_debug("capture_loop_dispatch: from pcap_dispatch with select");
 #endif
         if (pcap_src->pcap_fd != -1) {
             sel_ret = cap_pipe_select(pcap_src->pcap_fd);
@@ -3216,25 +3866,27 @@ capture_loop_dispatch(loop_data *ld,
                  * per pcap_dispatch() call, to allow a signal to stop the
                  * processing immediately, rather than processing all packets
                  * in a batch before quitting.
+                 *
+                 * XXX - we *do* have pcap_breakloop().
                  */
                 if (use_threads) {
-                    inpkts = pcap_dispatch(pcap_src->pcap_h, 1, capture_loop_queue_packet_cb, (u_char *)pcap_src);
+                    inpkts = pcap_dispatch(pcap_src->pcap_h, 1, capture_loop_queue_packet_cb, (uint8_t *)pcap_src);
                 } else {
-                    inpkts = pcap_dispatch(pcap_src->pcap_h, 1, capture_loop_write_packet_cb, (u_char *)pcap_src);
+                    inpkts = pcap_dispatch(pcap_src->pcap_h, 1, capture_loop_write_packet_cb, (uint8_t *)pcap_src);
                 }
                 if (inpkts < 0) {
-                    if (inpkts == -1) {
-                        /* Error, rather than pcap_breakloop(). */
-                        pcap_src->pcap_err = TRUE;
+                    if (inpkts != PCAP_ERROR_BREAK) {
+                        /* An error, rather than a pcap_breakloop() call. */
+                        pcap_src->pcap_err = true;
                     }
-                    ld->go = FALSE; /* error or pcap_breakloop() - stop capturing */
+                    global_ld.go = false; /* error or pcap_breakloop() - stop capturing */
                 }
             } else {
                 if (sel_ret < 0 && errno != EINTR) {
-                    g_snprintf(errmsg, errmsg_len,
+                    snprintf(errmsg, errmsg_len,
                                "Unexpected error from select: %s", g_strerror(errno));
                     report_capture_error(errmsg, please_report_bug());
-                    ld->go = FALSE;
+                    global_ld.go = false;
                 }
             }
         }
@@ -3242,9 +3894,8 @@ capture_loop_dispatch(loop_data *ld,
 #endif /* MUST_DO_SELECT */
         {
             /* dispatch from pcap without select */
-#if 1
 #ifdef LOG_CAPTURE_VERBOSE
-            g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "capture_loop_dispatch: from pcap_dispatch");
+            ws_debug("capture_loop_dispatch: from pcap_dispatch");
 #endif
 #ifdef _WIN32
             /*
@@ -3254,69 +3905,32 @@ capture_loop_dispatch(loop_data *ld,
              * at a time, so that we can check the pipe after every packet.
              */
             if (use_threads) {
-                inpkts = pcap_dispatch(pcap_src->pcap_h, 1, capture_loop_queue_packet_cb, (u_char *)pcap_src);
+                inpkts = pcap_dispatch(pcap_src->pcap_h, 1, capture_loop_queue_packet_cb, (uint8_t *)pcap_src);
             } else {
-                inpkts = pcap_dispatch(pcap_src->pcap_h, 1, capture_loop_write_packet_cb, (u_char *)pcap_src);
+                inpkts = pcap_dispatch(pcap_src->pcap_h, 1, capture_loop_write_packet_cb, (uint8_t *)pcap_src);
             }
 #else
             if (use_threads) {
-                inpkts = pcap_dispatch(pcap_src->pcap_h, -1, capture_loop_queue_packet_cb, (u_char *)pcap_src);
+                inpkts = pcap_dispatch(pcap_src->pcap_h, -1, capture_loop_queue_packet_cb, (uint8_t *)pcap_src);
             } else {
-                inpkts = pcap_dispatch(pcap_src->pcap_h, -1, capture_loop_write_packet_cb, (u_char *)pcap_src);
+                inpkts = pcap_dispatch(pcap_src->pcap_h, -1, capture_loop_write_packet_cb, (uint8_t *)pcap_src);
             }
 #endif
             if (inpkts < 0) {
-                if (inpkts == -1) {
-                    /* Error, rather than pcap_breakloop(). */
-                    pcap_src->pcap_err = TRUE;
+                if (inpkts != PCAP_ERROR_BREAK) {
+                    /* An error, rather than a pcap_breakloop() call. */
+                    pcap_src->pcap_err = true;
                 }
-                ld->go = FALSE; /* error or pcap_breakloop() - stop capturing */
+                global_ld.go = false; /* error or pcap_breakloop() - stop capturing */
             }
-#else /* pcap_next_ex */
-#ifdef LOG_CAPTURE_VERBOSE
-            g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "capture_loop_dispatch: from pcap_next_ex");
-#endif
-            /* XXX - this is currently unused, as there is some confusion with pcap_next_ex() vs. pcap_dispatch() */
-
-            /*
-             * WinPcap's remote capturing feature doesn't work with pcap_dispatch(),
-             * see https://wiki.wireshark.org/CaptureSetup/WinPcapRemote
-             * This should be fixed in the WinPcap 4.0 alpha release.
-             *
-             * For reference, an example remote interface:
-             * rpcap://[1.2.3.4]/\Device\NPF_{39993D68-7C9B-4439-A329-F2D888DA7C5C}
-             */
-
-            /* emulate dispatch from pcap */
-            {
-                int in;
-                struct pcap_pkthdr *pkt_header;
-                u_char *pkt_data;
-
-                in = 0;
-                while(ld->go &&
-                      (in = pcap_next_ex(pcap_src->pcap_h, &pkt_header, &pkt_data)) == 1) {
-                    if (use_threads) {
-                        capture_loop_queue_packet_cb((u_char *)pcap_src, pkt_header, pkt_data);
-                    } else {
-                        capture_loop_write_packet_cb((u_char *)pcap_src, pkt_header, pkt_data);
-                    }
-                }
-
-                if (in < 0) {
-                    pcap_src->pcap_err = TRUE;
-                    ld->go = FALSE;
-                }
-            }
-#endif /* pcap_next_ex */
         }
     }
 
 #ifdef LOG_CAPTURE_VERBOSE
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "capture_loop_dispatch: %d new packet%s", inpkts, plurality(inpkts, "", "s"));
+    ws_debug("capture_loop_dispatch: %d new packet%s", inpkts, plurality(inpkts, "", "s"));
 #endif
 
-    return ld->packets_captured - packet_count_before;
+    return global_ld.packets_captured - packet_count_before;
 }
 
 #ifdef _WIN32
@@ -3327,7 +3941,7 @@ capture_loop_dispatch(loop_data *ld,
 static GString *
 isolate_uuid(const char *iface)
 {
-    gchar   *ptr;
+    char    *ptr;
     GString *gstr;
 
     ptr = strchr(iface, '{');
@@ -3345,17 +3959,17 @@ isolate_uuid(const char *iface)
 #endif
 
 /* open the output file (temporary/specified name/ringbuffer/named pipe/stdout) */
-/* Returns TRUE if the file opened successfully, FALSE otherwise. */
-static gboolean
+/* Returns true if the file opened successfully, false otherwise. */
+static bool
 capture_loop_open_output(capture_options *capture_opts, int *save_file_fd,
                          char *errmsg, int errmsg_len)
 {
-    gchar    *capfile_name;
-    gchar    *prefix, *suffix;
-    gboolean  is_tempfile;
+    char     *capfile_name = NULL;
+    char     *prefix, *suffix;
+    bool      is_tempfile;
     GError   *err_tempfile = NULL;
 
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "capture_loop_open_output: %s",
+    ws_debug("capture_loop_open_output: %s",
           (capture_opts->save_file) ? capture_opts->save_file : "(not specified)");
 
     if (capture_opts->save_file != NULL) {
@@ -3365,13 +3979,13 @@ capture_loop_open_output(capture_options *capture_opts, int *save_file_fd,
          */
         capfile_name = g_strdup(capture_opts->save_file);
 
-        if (capture_opts->output_to_pipe == TRUE) { /* either "-" or named pipe */
+        if (capture_opts->output_to_pipe == true) { /* either "-" or named pipe */
             if (capture_opts->multi_files_on) {
                 /* ringbuffer is enabled; that doesn't work with standard output or a named pipe */
-                g_snprintf(errmsg, errmsg_len,
+                snprintf(errmsg, errmsg_len,
                            "Ring buffer requested, but capture is being written to standard output or to a named pipe.");
                 g_free(capfile_name);
-                return FALSE;
+                return false;
             }
             if (strcmp(capfile_name, "-") == 0) {
                 /* write to stdout */
@@ -3393,12 +4007,24 @@ capture_loop_open_output(capture_options *capture_opts, int *save_file_fd,
                 /* ringbuffer is enabled */
                 *save_file_fd = ringbuf_init(capfile_name,
                                              (capture_opts->has_ring_num_files) ? capture_opts->ring_num_files : 0,
-                                             capture_opts->group_read_access);
+                                             capture_opts->group_read_access,
+                                             capture_opts->compress_type,
+                                             capture_opts->has_nametimenum);
 
                 /* capfile_name is unused as the ringbuffer provides its own filename. */
                 if (*save_file_fd != -1) {
                     g_free(capfile_name);
                     capfile_name = NULL;
+                }
+                if (capture_opts->print_file_names) {
+                    if (!ringbuf_set_print_name(capture_opts->print_name_to, NULL)) {
+                        snprintf(errmsg, errmsg_len, "Could not write filenames to %s: %s.\n",
+                                   capture_opts->print_name_to,
+                                   g_strerror(errno));
+                        g_free(capfile_name);
+                        ringbuf_error_cleanup();
+                        return false;
+                    }
                 }
             } else {
                 /* Try to open/create the specified file for use as a capture buffer. */
@@ -3406,7 +4032,7 @@ capture_loop_open_output(capture_options *capture_opts, int *save_file_fd,
                                         (capture_opts->group_read_access) ? 0640 : 0600);
             }
         }
-        is_tempfile = FALSE;
+        is_tempfile = false;
     } else {
         /* Choose a random name for the temporary capture buffer */
         if (global_capture_opts.ifaces->len > 1) {
@@ -3414,13 +4040,13 @@ capture_loop_open_output(capture_options *capture_opts, int *save_file_fd,
              * More than one interface; just use the number of interfaces
              * to generate the temporary file name prefix.
              */
-            prefix = g_strdup_printf("wireshark_%d_interfaces", global_capture_opts.ifaces->len);
+            prefix = ws_strdup_printf("wireshark_%d_interfaces", global_capture_opts.ifaces->len);
         } else {
             /*
              * One interface; use its description, if it has one, to generate
              * the temporary file name, otherwise use its name.
              */
-            gchar *basename;
+            char *basename;
             const interface_options *interface_opts;
 
             interface_opts = &g_array_index(global_capture_opts.ifaces, interface_options, 0);
@@ -3478,17 +4104,23 @@ capture_loop_open_output(capture_options *capture_opts, int *save_file_fd,
         } else {
             suffix = ".pcap";
         }
-        *save_file_fd = create_tempfile(&capfile_name, prefix, suffix, &err_tempfile);
+        const char* compression_suffix = ws_compression_type_extension(ws_name_to_compression_type(capture_opts->compress_type));
+        /* If not compressed, compression_suffix is NULL and g_strjoin
+         * handles the string list terminating early correctly.
+         */
+        suffix = g_strjoin(".", suffix, compression_suffix, NULL);
+        *save_file_fd = create_tempfile(capture_opts->temp_dir, &capfile_name, prefix, suffix, &err_tempfile);
         g_free(prefix);
-        is_tempfile = TRUE;
+        g_free(suffix);
+        is_tempfile = true;
     }
 
     /* did we fail to open the output file? */
     if (*save_file_fd == -1) {
         if (is_tempfile) {
-            g_snprintf(errmsg, errmsg_len,
-                       "The temporary file to which the capture would be saved (\"%s\") "
-                       "could not be opened: %s.", capfile_name, err_tempfile->message);
+            snprintf(errmsg, errmsg_len,
+                       "The temporary file to which the capture would be saved "
+                       "could not be opened: %s.", err_tempfile->message);
             g_error_free(err_tempfile);
         } else {
             if (capture_opts->multi_files_on) {
@@ -3498,13 +4130,13 @@ capture_loop_open_output(capture_options *capture_opts, int *save_file_fd,
                 ringbuf_error_cleanup();
             }
 
-            g_snprintf(errmsg, errmsg_len,
+            snprintf(errmsg, errmsg_len,
                        "The file to which the capture would be saved (\"%s\") "
                        "could not be opened: %s.", capfile_name,
                        g_strerror(errno));
         }
         g_free(capfile_name);
-        return FALSE;
+        return false;
     }
 
     g_free(capture_opts->save_file);
@@ -3517,7 +4149,7 @@ capture_loop_open_output(capture_options *capture_opts, int *save_file_fd,
         capture_opts->save_file = capfile_name;
     }
 
-    return TRUE;
+    return true;
 }
 
 static time_t get_next_time_interval(int interval_s) {
@@ -3529,17 +4161,15 @@ static time_t get_next_time_interval(int interval_s) {
 
 /* Do the work of handling either the file size or file duration capture
    conditions being reached, and switching files or stopping. */
-static gboolean
+static bool
 do_file_switch_or_stop(capture_options *capture_opts)
 {
-    gboolean          successful;
-
     if (capture_opts->multi_files_on) {
         if (capture_opts->has_autostop_files &&
             ++global_ld.file_count >= capture_opts->autostop_files) {
             /* no files left: stop here */
-            global_ld.go = FALSE;
-            return FALSE;
+            global_ld.go = false;
+            return false;
         }
 
         /* Switch to the next ringbuffer file */
@@ -3549,22 +4179,12 @@ do_file_switch_or_stop(capture_options *capture_opts)
             /* File switch succeeded: reset the conditions */
             global_ld.bytes_written = 0;
             global_ld.packets_written = 0;
-            if (capture_opts->use_pcapng) {
-                successful = capture_loop_init_pcapng_output(capture_opts, &global_ld);
-            } else {
-                capture_src *pcap_src;
-                pcap_src = g_array_index(global_ld.pcaps, capture_src *, 0);
-                successful = libpcap_write_file_header(global_ld.pdh, pcap_src->linktype, pcap_src->snaplen,
-                                                       pcap_src->ts_nsec, &global_ld.bytes_written, &global_ld.err);
-            }
 
-            if (!successful) {
-                fclose(global_ld.pdh);
+            if (!capture_file_start_output(capture_opts)) {
+                ws_cwstream_close_after_error(global_ld.pdh);
                 global_ld.pdh = NULL;
-                global_ld.go = FALSE;
-                g_free(global_ld.io_buffer);
-                global_ld.io_buffer = NULL;
-                return FALSE;
+                global_ld.go = false;
+                return false;
             }
             if (global_ld.file_duration_timer) {
                 g_timer_reset(global_ld.file_duration_timer);
@@ -3572,47 +4192,50 @@ do_file_switch_or_stop(capture_options *capture_opts)
             if (global_ld.next_interval_time) {
                 global_ld.next_interval_time = get_next_time_interval(global_ld.interval_s);
             }
-            fflush(global_ld.pdh);
-            if (!quiet)
-                report_packet_count(global_ld.inpkts_to_sync_pipe);
-            global_ld.inpkts_to_sync_pipe = 0;
+            ws_cwstream_flush(global_ld.pdh, NULL);
+            if (global_ld.inpkts_to_sync_pipe) {
+                if (!quiet)
+                    report_packet_count(global_ld.inpkts_to_sync_pipe);
+                global_ld.inpkts_to_sync_pipe = 0;
+            }
             report_new_capture_file(capture_opts->save_file);
         } else {
             /* File switch failed: stop here */
-            global_ld.go = FALSE;
-            return FALSE;
+            global_ld.go = false;
+            return false;
         }
     } else {
         /* single file, stop now */
-        global_ld.go = FALSE;
-        return FALSE;
+        global_ld.go = false;
+        return false;
     }
-    return TRUE;
+    return true;
 }
 
+/* Runs in a per-capture-source thread, receiving packets from the
+   capture source and pushing them onto the end of the packet queue. */
 static void *
 pcap_read_handler(void* arg)
 {
     capture_src *pcap_src = (capture_src *)arg;
     char         errmsg[MSG_MAX_LENGTH+1];
 
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO, "Started thread for interface %d.",
-          pcap_src->interface_id);
+    ws_info("Started thread for interface %d.", pcap_src->interface_id);
 
     /* If this is a pipe input it might finish early. */
     while (global_ld.go && pcap_src->cap_pipe_err == PIPOK) {
         /* dispatch incoming packets */
-        capture_loop_dispatch(&global_ld, errmsg, sizeof(errmsg), pcap_src);
+        capture_loop_dispatch(errmsg, sizeof(errmsg), pcap_src);
     }
 
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO, "Stopped thread for interface %d.",
-          pcap_src->interface_id);
+    ws_info("Stopped thread for interface %d.", pcap_src->interface_id);
     g_thread_exit(NULL);
     return (NULL);
 }
 
-/* Try to pop an item off the packet queue and if it exists, write it */
-static gboolean
+/* Try to pop an item off the head of the packet queue and if it exists,
+   write it */
+static bool
 capture_loop_dequeue_packet(void) {
     pcap_queue_element *queue_element;
 
@@ -3629,8 +4252,7 @@ capture_loop_dequeue_packet(void) {
     g_async_queue_unlock(pcap_queue);
     if (queue_element) {
         if (queue_element->pcap_src->from_pcapng) {
-            g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO,
-                  "Dequeued a block of type 0x%08x of length %d captured on interface %d.",
+            ws_info("Dequeued a block of type 0x%08x of length %d captured on interface %d.",
                   queue_element->u.bh.block_type, queue_element->u.bh.block_total_length,
                   queue_element->pcap_src->interface_id);
 
@@ -3638,70 +4260,99 @@ capture_loop_dequeue_packet(void) {
                                         &queue_element->u.bh,
                                         queue_element->pd);
         } else {
-            g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO,
-                "Dequeued a packet of length %d captured on interface %d.",
+            ws_info("Dequeued a packet of length %d captured on interface %d.",
                 queue_element->u.phdr.caplen, queue_element->pcap_src->interface_id);
 
-            capture_loop_write_packet_cb((u_char *) queue_element->pcap_src,
+            capture_loop_write_packet_cb((uint8_t *) queue_element->pcap_src,
                                         &queue_element->u.phdr,
                                         queue_element->pd);
         }
         g_free(queue_element->pd);
         g_free(queue_element);
-        return TRUE;
+        return true;
     }
-    return FALSE;
+    return false;
+}
+
+/*
+ * Note: this code will never be run on any OS other than Windows.
+ *
+ * We keep the arguments in case there's something in the future
+ * that needs to be reported as an NPCAP bug.
+ */
+static char *
+handle_npcap_bug(char *adapter_name _U_, char *cap_err_str _U_)
+{
+    bool have_npcap = false;
+
+#ifdef _WIN32
+    have_npcap = caplibs_have_npcap();
+#endif
+
+    if (!have_npcap) {
+        /*
+         * We're not using Npcap, so don't recommend a user
+         * file a bug against Npcap.
+         */
+        return g_strdup("");
+    }
+
+    return ws_strdup_printf("If you have not removed that adapter, this "
+                          "is probably a known issue in Npcap resulting from "
+                          "the behavior of the Windows networking stack. "
+                          "Work is being done in Npcap to improve the "
+                          "handling of this issue; it does not need to "
+                          "be reported as a Wireshark or Npcap bug.");
 }
 
 /* Do the low-level work of a capture.
-   Returns TRUE if it succeeds, FALSE otherwise. */
-static gboolean
-capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct pcap_stat *stats)
+   Returns true if it succeeds, false otherwise. */
+static bool
+capture_loop_start(capture_options *capture_opts, bool *stats_known, struct pcap_stat *stats)
 {
 #ifdef _WIN32
-    DWORD             upd_time, cur_time; /* GetTickCount() returns a "DWORD" (which is 'unsigned long') */
+    ULONGLONG         upd_time, cur_time; /* GetTickCount64() returns a "ULONGLONG" */
 #else
     struct timeval    upd_time, cur_time;
 #endif
     int               err_close;
     int               inpkts;
     GTimer           *autostop_duration_timer = NULL;
-    gboolean          write_ok;
-    gboolean          close_ok;
-    gboolean          cfilter_error         = FALSE;
+    bool              write_ok;
+    bool              close_ok;
+    bool              cfilter_error         = false;
     char              errmsg[MSG_MAX_LENGTH+1];
     char              secondary_errmsg[MSG_MAX_LENGTH+1];
     capture_src      *pcap_src;
     interface_options *interface_opts;
-    guint             i, error_index        = 0;
+    unsigned          i, error_index        = 0;
 
     *errmsg           = '\0';
     *secondary_errmsg = '\0';
 
     /* init the loop data */
-    global_ld.go                  = TRUE;
+    global_ld.go                  = true;
     global_ld.packets_captured    = 0;
 #ifdef SIGINFO
-    global_ld.report_packet_count = FALSE;
+    global_ld.report_packet_count = false;
 #endif
     global_ld.inpkts_to_sync_pipe = 0;
     global_ld.err                 = 0;  /* no error seen yet */
     global_ld.pdh                 = NULL;
     global_ld.save_file_fd        = -1;
-    global_ld.io_buffer           = NULL;
     global_ld.file_count          = 0;
     global_ld.file_duration_timer = NULL;
     global_ld.next_interval_time  = 0;
     global_ld.interval_s          = 0;
 
     /* We haven't yet gotten the capture statistics. */
-    *stats_known      = FALSE;
+    *stats_known      = false;
 
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO, "Capture loop starting ...");
-    capture_opts_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, capture_opts);
+    ws_info("Capture loop starting ...");
+    capture_opts_log(LOG_DOMAIN_CAPCHILD, LOG_LEVEL_DEBUG, capture_opts);
 
     /* open the "input file" from network interface or capture pipe */
-    if (!capture_loop_open_input(capture_opts, &global_ld, errmsg, sizeof(errmsg),
+    if (!capture_loop_open_input(capture_opts, errmsg, sizeof(errmsg),
                                  secondary_errmsg, sizeof(secondary_errmsg))) {
         goto error;
     }
@@ -3716,22 +4367,51 @@ capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct 
          */
         switch (capture_loop_init_filter(pcap_src->pcap_h, pcap_src->from_cap_pipe,
                                          interface_opts->name,
-                                         interface_opts->cfilter?interface_opts->cfilter:"")) {
+                                         interface_opts->cfilter?interface_opts->cfilter:"",
+                                         interface_opts->optimize)) {
 
         case INITFILTER_NO_ERROR:
             break;
 
         case INITFILTER_BAD_FILTER:
-            cfilter_error = TRUE;
+            cfilter_error = true;
             error_index = i;
-            g_snprintf(errmsg, sizeof(errmsg), "%s", pcap_geterr(pcap_src->pcap_h));
+            snprintf(errmsg, sizeof(errmsg), "%s", pcap_geterr(pcap_src->pcap_h));
             goto error;
 
         case INITFILTER_OTHER_ERROR:
-            g_snprintf(errmsg, sizeof(errmsg), "Can't install filter (%s).",
+            snprintf(errmsg, sizeof(errmsg), "Can't install filter (%s).",
                        pcap_geterr(pcap_src->pcap_h));
-            g_snprintf(secondary_errmsg, sizeof(secondary_errmsg), "%s", please_report_bug());
+            snprintf(secondary_errmsg, sizeof(secondary_errmsg), "%s", please_report_bug());
             goto error;
+        }
+    }
+
+    /* If we're supposed to record which processes the packets belong to,
+       set up to do so, now that we've dropped the privileges we opened the
+       interfaces with: what's left decides which processes we can see. */
+    if (capture_opts->process_info != PROCESS_INFO_NONE) {
+        char *err_msg = NULL;
+
+        global_ld.process_info = capture_process_info_new(capture_opts->get_iface_list,
+            capture_opts->process_info == PROCESS_INFO_FULL ? WS_PROCESS_DETAIL_FULL : WS_PROCESS_DETAIL_BASIC,
+            &err_msg);
+        if (global_ld.process_info == NULL) {
+            snprintf(errmsg, sizeof(errmsg), "Can't record process information: %s", err_msg);
+            g_free(err_msg);
+            goto error;
+        }
+        global_ld.packet_processes = g_ptr_array_new();
+        global_ld.packet_process_ids = g_array_new(FALSE, FALSE, sizeof(uint32_t));
+        for (unsigned n = 0; n < global_ld.pcaps->len; n++) {
+            pcap_src = g_array_index(global_ld.pcaps, capture_src *, n);
+            interface_opts = &g_array_index(capture_opts->ifaces, interface_options, n);
+
+            if (pcap_src->linktype >= 0 &&
+                !capture_process_info_linktype_supported(pcap_src->linktype)) {
+                ws_warning("Process information won't be recorded for packets on %s: link-layer header type %d isn't handled",
+                           interface_opts->name, pcap_src->linktype);
+            }
         }
     }
 
@@ -3744,8 +4424,7 @@ capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct 
         }
 
         /* set up to write to the already-opened capture output file/files */
-        if (!capture_loop_init_output(capture_opts, &global_ld, errmsg,
-                                      sizeof(errmsg))) {
+        if (!capture_loop_init_output(capture_opts, errmsg, sizeof(errmsg))) {
             goto error;
         }
 
@@ -3762,8 +4441,13 @@ capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct 
            message to our parent so that they'll open the capture file and
            update its windows to indicate that we have a live capture in
            progress. */
-        fflush(global_ld.pdh);
+        ws_cwstream_flush(global_ld.pdh, NULL);
         report_new_capture_file(capture_opts->save_file);
+    } else {
+        /* If we're not writing to a file, we're not writing to a pipe.
+         * This is a programming error with the caller, and would lead
+         * to NULL pointer dereferences. */
+        ws_assert(!capture_opts->output_to_pipe);
     }
 
     if (capture_opts->has_file_interval) {
@@ -3772,8 +4456,8 @@ capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct 
     }
     /* create stop conditions */
     if (capture_opts->has_autostop_filesize) {
-        if (capture_opts->autostop_filesize > (((guint32)INT_MAX + 1) / 1000)) {
-            capture_opts->autostop_filesize = ((guint32)INT_MAX + 1) / 1000;
+        if (capture_opts->autostop_filesize > UINT32_C(2000000000)) {
+            capture_opts->autostop_filesize = UINT32_C(2000000000);
         }
     }
     if (capture_opts->has_autostop_duration) {
@@ -3788,17 +4472,19 @@ capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct 
 
     /* init the time values */
 #ifdef _WIN32
-    upd_time = GetTickCount();
+    upd_time = GetTickCount64();
 #else
     gettimeofday(&upd_time, NULL);
 #endif
     start_time = create_timestamp();
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO, "Capture loop running.");
-    capture_opts_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, capture_opts);
+    ws_info("Capture loop running.");
+    capture_opts_log(LOG_DOMAIN_CAPCHILD, LOG_LEVEL_DEBUG, capture_opts);
 
     /* WOW, everything is prepared! */
     /* please fasten your seat belts, we will enter now the actual capture loop */
     if (use_threads) {
+        /* Start threads, one per capture device, to queue incoming packets
+           for writing. */
         pcap_queue = g_async_queue_new();
         pcap_queue_bytes = 0;
         pcap_queue_packets = 0;
@@ -3809,9 +4495,10 @@ capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct 
         }
     }
     while (global_ld.go) {
-        /* dispatch incoming packets */
         if (use_threads) {
-            gboolean dequeued = capture_loop_dequeue_packet();
+            /* Write out the packet at the head of the queue of received
+               packets. */
+            bool dequeued = capture_loop_dequeue_packet();
 
             if (dequeued) {
                 inpkts = 1;
@@ -3819,22 +4506,23 @@ capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct 
                 inpkts = 0;
             }
         } else {
+            /* Dispatch incoming packets and write them out. */
             pcap_src = g_array_index(global_ld.pcaps, capture_src *, 0);
-            inpkts = capture_loop_dispatch(&global_ld, errmsg,
-                                           sizeof(errmsg), pcap_src);
+            inpkts = capture_loop_dispatch(errmsg, sizeof(errmsg),
+                                           pcap_src);
         }
         if (inpkts == 0) {
             /* Stop capturing if all of our sources are pipes and none of them are open. */
-            gboolean open_interfaces = FALSE;
+            bool open_interfaces = false;
             for (i = 0; i < global_ld.pcaps->len; i++) {
                 pcap_src = g_array_index(global_ld.pcaps, capture_src *, i);
                 if (pcap_src->cap_pipe_err == PIPOK) {
                     /* True for both non-pipes and open pipes. */
-                    open_interfaces = TRUE;
+                    open_interfaces = true;
                 }
             }
             if (!open_interfaces) {
-                global_ld.go = FALSE;
+                global_ld.go = false;
             }
         }
 #ifdef SIGINFO
@@ -3842,38 +4530,36 @@ capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct 
         if (global_ld.report_packet_count) {
             fprintf(stderr, "%u packet%s captured\n", global_ld.packets_captured,
                     plurality(global_ld.packets_captured, "", "s"));
-            global_ld.report_packet_count = FALSE;
+            global_ld.report_packet_count = false;
         }
 #endif
 
 #ifdef _WIN32
         /* any news from our parent (signal pipe)? -> just stop the capture */
         if (!signal_pipe_check_running()) {
-            global_ld.go = FALSE;
+            global_ld.go = false;
         }
 #endif
 
         if (inpkts > 0) {
-            global_ld.inpkts_to_sync_pipe += inpkts;
-
             if (capture_opts->output_to_pipe) {
-                fflush(global_ld.pdh);
+                ws_cwstream_flush(global_ld.pdh, NULL);
             }
         } /* inpkts */
 
-        /* Only update once every 500ms so as not to overload slow displays.
+        /* Only update after an interval so as not to overload slow displays.
          * This also prevents too much context-switching between the dumpcap
          * and wireshark processes.
+         * XXX: Should we send updates sooner if there have been lots of
+         * packets we haven't notified the parent about, such as on fast links?
          */
-#define DUMPCAP_UPD_TIME 500
-
 #ifdef _WIN32
-        cur_time = GetTickCount();  /* Note: wraps to 0 if sys runs for 49.7 days */
-        if ((cur_time - upd_time) > DUMPCAP_UPD_TIME) /* wrap just causes an extra update */
+        cur_time = GetTickCount64();
+        if ((cur_time - upd_time) > capture_opts->update_interval)
 #else
         gettimeofday(&cur_time, NULL);
-        if (((guint64)cur_time.tv_sec * 1000000 + cur_time.tv_usec) >
-            ((guint64)upd_time.tv_sec * 1000000 + upd_time.tv_usec + DUMPCAP_UPD_TIME*1000))
+        if (((uint64_t)cur_time.tv_sec * 1000000 + cur_time.tv_usec) >
+            ((uint64_t)upd_time.tv_sec * 1000000 + upd_time.tv_usec + capture_opts->update_interval*1000))
 #endif
         {
 
@@ -3881,13 +4567,13 @@ capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct 
 
 #if 0
             if (pcap_stats(pch, stats) >= 0) {
-                *stats_known = TRUE;
+                *stats_known = true;
             }
 #endif
             /* Let the parent process know. */
             if (global_ld.inpkts_to_sync_pipe) {
                 /* do sync here */
-                fflush(global_ld.pdh);
+                ws_cwstream_flush(global_ld.pdh, NULL);
 
                 /* Send our parent a message saying we've written out
                    "global_ld.inpkts_to_sync_pipe" packets to the capture file. */
@@ -3900,7 +4586,7 @@ capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct 
             /* check capture duration condition */
             if (autostop_duration_timer != NULL && g_timer_elapsed(autostop_duration_timer, NULL) >= capture_opts->autostop_duration) {
                 /* The maximum capture time has elapsed; stop the capture. */
-                global_ld.go = FALSE;
+                global_ld.go = false;
                 continue;
             }
 
@@ -3920,25 +4606,22 @@ capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct 
         }
     }
 
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO, "Capture loop stopping ...");
+    ws_info("Capture loop stopping ...");
     if (use_threads) {
 
         for (i = 0; i < global_ld.pcaps->len; i++) {
             pcap_src = g_array_index(global_ld.pcaps, capture_src *, i);
-            g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO, "Waiting for thread of interface %u...",
-                  pcap_src->interface_id);
+            ws_info("Waiting for thread of interface %u...", pcap_src->interface_id);
             g_thread_join(pcap_src->tid);
-            g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO, "Thread of interface %u terminated.",
-                  pcap_src->interface_id);
+            ws_info("Thread of interface %u terminated.", pcap_src->interface_id);
         }
         while (1) {
-            gboolean dequeued = capture_loop_dequeue_packet();
+            bool dequeued = capture_loop_dequeue_packet();
             if (!dequeued) {
                 break;
             }
-            global_ld.inpkts_to_sync_pipe += 1;
             if (capture_opts->output_to_pipe) {
-                fflush(global_ld.pdh);
+                ws_cwstream_flush(global_ld.pdh, NULL);
             }
         }
     }
@@ -3970,32 +4653,97 @@ capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct 
                On OpenBSD, you get "read: I/O error" (EIO) in the same case.
 
                With WinPcap and Npcap, you'll get
-               "read error: PacketReceivePacket failed".
+               "read error: PacketReceivePacket failed" or
+               "PacketReceivePacket error: The device has been removed. (1617)".
 
                Newer versions of libpcap map some or all of those to just
+               "The interface disappeared" or something beginning with
                "The interface disappeared".
 
-               These should *not* be reported to the Wireshark developers. */
+               These should *not* be reported to the Wireshark developers,
+               although, with Npcap, "The interface disappeared" messages
+               should perhaps be reported to the Npcap developers, at least
+               until errors of that sort that shouldn't happen are fixed,
+               if that's possible. */
             char *cap_err_str;
+            char *primary_msg;
+            char *secondary_msg;
 
+            interface_opts = &g_array_index(capture_opts->ifaces, interface_options, i);
             cap_err_str = pcap_geterr(pcap_src->pcap_h);
             if (strcmp(cap_err_str, "The interface went down") == 0 ||
                 strcmp(cap_err_str, "recvfrom: Network is down") == 0) {
-                report_capture_error("The network adapter on which the capture was being done "
-                                     "is no longer running; the capture has stopped.",
-                                     "");
+                primary_msg = ws_strdup_printf("The network adapter \"%s\" "
+                                              "is no longer running; the "
+                                              "capture has stopped.",
+                                              interface_opts->display_name);
+                secondary_msg = g_strdup("");
             } else if (strcmp(cap_err_str, "The interface disappeared") == 0 ||
                        strcmp(cap_err_str, "read: Device not configured") == 0 ||
                        strcmp(cap_err_str, "read: I/O error") == 0 ||
                        strcmp(cap_err_str, "read error: PacketReceivePacket failed") == 0) {
-                report_capture_error("The network adapter on which the capture was being done "
-                                     "is no longer attached; the capture has stopped.",
-                                     "");
+                primary_msg = ws_strdup_printf("The network adapter \"%s\" "
+                                              "is no longer attached; the "
+                                              "capture has stopped.",
+                                              interface_opts->display_name);
+                secondary_msg = g_strdup("");
+            } else if (g_str_has_prefix(cap_err_str, "The interface disappeared ")) {
+                /*
+                 * Npcap, if it picks up a recent commit to libpcap, will
+                 * report an error *beginning* with "The interface
+                 * disappeared", with the name of the Windows status code,
+                 * and the corresponding NT status code, after it.
+                 *
+                 * Those should be reported as Npcap issues.
+                 */
+                primary_msg = ws_strdup_printf("The network adapter \"%s\" "
+                                              "is no longer attached; the "
+                                              "capture has stopped.",
+                                              interface_opts->display_name);
+                secondary_msg = handle_npcap_bug(interface_opts->display_name,
+                                                 cap_err_str);
+            } else if (g_str_has_prefix(cap_err_str, "PacketReceivePacket error:") &&
+                       g_str_has_suffix(cap_err_str, "(1617)")) {
+                /*
+                 * "PacketReceivePacket error: {message in arbitrary language} (1617)",
+                 * which is ERROR_DEVICE_REMOVED.
+                 *
+                 * Current libpcap/Npcap treat ERROR_GEN_FAILURE as
+                 * "the device is no longer attached"; users are also
+                 * getting ERROR_DEVICE_REMOVED.
+                 *
+                 * For now, some users appear to be getg ERROR_DEVICE_REMOVED
+                 * in cases where the device *wasn't* removed, so tell
+                 * them to report this as an Npcap issue; I seem to
+                 * remember some discussion between Daniel and somebody
+                 * at Microsoft about the Windows 10 network stack setup/
+                 * teardown code being modified to try to prevent those
+                 * sort of problems popping up, but I can't find that
+                 * discussion.
+                 */
+                primary_msg = ws_strdup_printf("The network adapter \"%s\" "
+                                              "is no longer attached; the "
+                                              "capture has stopped.",
+                                              interface_opts->display_name);
+                secondary_msg = handle_npcap_bug(interface_opts->display_name,
+                                                 "The interface disappeared (error code ERROR_DEVICE_REMOVED/STATUS_DEVICE_REMOVED)");
+            } else if (strcmp(cap_err_str, "The other host terminated the connection.") == 0 ||
+                       g_str_has_prefix(cap_err_str, "Is the server properly installed?")) {
+                /*
+                 * Networking error for a remote capture.
+                 */
+                primary_msg = g_strdup(cap_err_str);
+                secondary_msg = g_strdup("This may be a problem with the "
+                                         "remote host on which you are "
+                                         "capturing packets.");
             } else {
-                g_snprintf(errmsg, sizeof(errmsg), "Error while capturing packets: %s",
-                           cap_err_str);
-                report_capture_error(errmsg, please_report_bug());
+                primary_msg = ws_strdup_printf("Error while capturing packets: %s",
+                                              cap_err_str);
+                secondary_msg = g_strdup(please_report_bug());
             }
+            report_capture_error(primary_msg, secondary_msg);
+            g_free(primary_msg);
+            g_free(secondary_msg);
             break;
         } else if (pcap_src->from_cap_pipe && pcap_src->cap_pipe_err == PIPERR) {
             report_capture_error(errmsg, "");
@@ -4004,20 +4752,23 @@ capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct 
     }
     /* did we have an output error while capturing? */
     if (global_ld.err == 0) {
-        write_ok = TRUE;
-    } else {
+        /* finish writing the output file */
+        write_ok = capture_loop_finish_output(capture_opts);
+    } else
+        write_ok = false;
+    if (!write_ok) {
         capture_loop_get_errmsg(errmsg, sizeof(errmsg), secondary_errmsg,
                                 sizeof(secondary_errmsg),
-                                capture_opts->save_file, global_ld.err, FALSE);
+                                capture_opts->save_file, global_ld.err, false);
         report_capture_error(errmsg, secondary_errmsg);
-        write_ok = FALSE;
+        write_ok = false;
     }
 
     if (capture_opts->saving_to_file) {
         /* close the output file */
-        close_ok = capture_loop_close_output(capture_opts, &global_ld, &err_close);
+        close_ok = capture_loop_close_output(capture_opts, &err_close);
     } else
-        close_ok = TRUE;
+        close_ok = true;
 
     /* there might be packets not yet notified to the parent */
     /* (do this after closing the file, so all packets are already flushed) */
@@ -4032,7 +4783,7 @@ capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct 
     if (!close_ok && write_ok) {
         capture_loop_get_errmsg(errmsg, sizeof(errmsg), secondary_errmsg,
                                 sizeof(secondary_errmsg),
-                                capture_opts->save_file, err_close, TRUE);
+                                capture_opts->save_file, err_close, true);
         report_capture_error(errmsg, secondary_errmsg);
     }
 
@@ -4040,30 +4791,30 @@ capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct 
      * XXX We exhibit different behaviour between normal mode and sync mode
      * when the pipe is stdin and not already at EOF.  If we're a child, the
      * parent's stdin isn't closed, so if the user starts another capture,
-     * cap_pipe_open_live() will very likely not see the expected magic bytes and
+     * cap_pipe_open() will very likely not see the expected magic bytes and
      * will say "Unrecognized libpcap format".  On the other hand, in normal
-     * mode, cap_pipe_open_live() will say "End of file on pipe during open".
+     * mode, cap_pipe_open() will say "End of file on pipe during open".
      */
 
-    report_capture_count(TRUE);
+    report_capture_count(!really_quiet);
 
     /* get packet drop statistics from pcap */
     for (i = 0; i < capture_opts->ifaces->len; i++) {
-        guint32 received;
-        guint32 pcap_dropped = 0;
+        uint32_t received;
+        uint32_t pcap_dropped = 0;
 
         pcap_src = g_array_index(global_ld.pcaps, capture_src *, i);
         interface_opts = &g_array_index(capture_opts->ifaces, interface_options, i);
         received = pcap_src->received;
         if (pcap_src->pcap_h != NULL) {
-            g_assert(!pcap_src->from_cap_pipe);
+            ws_assert(!pcap_src->from_cap_pipe);
             /* Get the capture statistics, so we know how many packets were dropped. */
             if (pcap_stats(pcap_src->pcap_h, stats) >= 0) {
-                *stats_known = TRUE;
+                *stats_known = true;
                 /* Let the parent process know. */
                 pcap_dropped += stats->ps_drop;
             } else {
-                g_snprintf(errmsg, sizeof(errmsg),
+                snprintf(errmsg, sizeof(errmsg),
                            "Can't get packet-drop statistics: %s",
                            pcap_geterr(pcap_src->pcap_h));
                 report_capture_error(errmsg, please_report_bug());
@@ -4073,9 +4824,10 @@ capture_loop_start(capture_options *capture_opts, gboolean *stats_known, struct 
     }
 
     /* close the input file (pcap or capture pipe) */
-    capture_loop_close_input(&global_ld);
+    capture_loop_close_input();
+    capture_loop_free_process_info();
 
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO, "Capture loop stopped.");
+    ws_info("Capture loop stopped.");
 
     /* ok, if the write and the close were successful. */
     return write_ok && close_ok;
@@ -4103,18 +4855,19 @@ error:
         report_capture_error(errmsg, secondary_errmsg);
 
     /* close the input file (pcap or cap_pipe) */
-    capture_loop_close_input(&global_ld);
+    capture_loop_close_input();
+    capture_loop_free_process_info();
 
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO, "Capture loop stopped with error");
+    ws_info("Capture loop stopped with error");
 
-    return FALSE;
+    return false;
 }
 
 
 static void
 capture_loop_stop(void)
 {
-    guint        i;
+    unsigned     i;
     capture_src *pcap_src;
 
     for (i = 0; i < global_ld.pcaps->len; i++) {
@@ -4122,14 +4875,14 @@ capture_loop_stop(void)
         if (pcap_src->pcap_h != NULL)
             pcap_breakloop(pcap_src->pcap_h);
     }
-    global_ld.go = FALSE;
+    global_ld.go = false;
 }
 
 
 static void
 capture_loop_get_errmsg(char *errmsg, size_t errmsglen, char *secondary_errmsg,
                         size_t secondary_errmsglen, const char *fname,
-                        int err, gboolean is_close)
+                        int err, bool is_close)
 {
     static const char find_space[] =
         "You will need to free up space on that file system"
@@ -4138,44 +4891,47 @@ capture_loop_get_errmsg(char *errmsg, size_t errmsglen, char *secondary_errmsg,
     switch (err) {
 
     case ENOSPC:
-        g_snprintf(errmsg, (gulong)errmsglen,
+        snprintf(errmsg, errmsglen,
                    "Not all the packets could be written to the file"
                    " to which the capture was being saved\n"
                    "(\"%s\") because there is no space left on the file system\n"
                    "on which that file resides.",
                    fname);
-        g_snprintf(secondary_errmsg, (gulong)secondary_errmsglen, "%s",
-                   find_space);
+        snprintf(secondary_errmsg, secondary_errmsglen, "%s", find_space);
         break;
 
 #ifdef EDQUOT
     case EDQUOT:
-        g_snprintf(errmsg, (gulong)errmsglen,
+        snprintf(errmsg, errmsglen,
                    "Not all the packets could be written to the file"
                    " to which the capture was being saved\n"
                    "(\"%s\") because you are too close to, or over,"
                    " your disk quota\n"
                    "on the file system on which that file resides.",
                    fname);
-        g_snprintf(secondary_errmsg, (gulong)secondary_errmsglen, "%s",
-                   find_space);
+        snprintf(secondary_errmsg, secondary_errmsglen, "%s", find_space);
         break;
 #endif
 
+    /* XXX - pcapng_write_block can set EINVAL (for block length and data
+     * are not aligned to 4 bytes) or EBADMSG (block_total_length field
+     * is not the same at the start and end of the block) and those should
+     * have more user-friendly messages than what g_strerror provides. */
+
     default:
         if (is_close) {
-            g_snprintf(errmsg, (gulong)errmsglen,
+            snprintf(errmsg, errmsglen,
                        "The file to which the capture was being saved\n"
                        "(\"%s\") could not be closed: %s.",
                        fname, g_strerror(err));
         } else {
-            g_snprintf(errmsg, (gulong)errmsglen,
+            snprintf(errmsg, errmsglen,
                        "An error occurred while writing to the file"
                        " to which the capture was being saved\n"
                        "(\"%s\"): %s.",
                        fname, g_strerror(err));
         }
-        g_snprintf(secondary_errmsg, (gulong)secondary_errmsglen,
+        snprintf(secondary_errmsg, secondary_errmsglen,
                    "%s", please_report_bug());
         break;
     }
@@ -4189,12 +4945,22 @@ static void
 capture_loop_wrote_one_packet(capture_src *pcap_src) {
     global_ld.packets_captured++;
     global_ld.packets_written++;
-    pcap_src->received++;
+    global_ld.inpkts_to_sync_pipe++;
 
-    /* check -c NUM / -a packets:NUM */
+    if (!use_threads) {
+        pcap_src->received++;
+    }
+
+    /* check -c NUM */
     if (global_capture_opts.has_autostop_packets && global_ld.packets_captured >= global_capture_opts.autostop_packets) {
-        fflush(global_ld.pdh);
-        global_ld.go = FALSE;
+        ws_cwstream_flush(global_ld.pdh, NULL);
+        global_ld.go = false;
+        return;
+    }
+    /* check -a packets:NUM (treat like -c NUM) */
+    if (global_capture_opts.has_autostop_written_packets && global_ld.packets_captured >= global_capture_opts.autostop_written_packets) {
+        ws_cwstream_flush(global_ld.pdh, NULL);
+        global_ld.go = false;
         return;
     }
     /* check -b packets:NUM */
@@ -4214,14 +4980,14 @@ capture_loop_wrote_one_packet(capture_src *pcap_src) {
 
 /* one pcapng block was captured, process it */
 static void
-capture_loop_write_pcapng_cb(capture_src *pcap_src, const pcapng_block_header_t *bh, u_char *pd)
+capture_loop_write_pcapng_cb(capture_src *pcap_src, const pcapng_block_header_t *bh, uint8_t *pd)
 {
     int          err;
 
     /*
      * This should never be called if we're not writing pcapng.
      */
-    g_assert(global_capture_opts.use_pcapng);
+    ws_assert(global_capture_opts.use_pcapng);
 
     /* We may be called multiple times from pcap_dispatch(); if we've set
        the "stop capturing" flag, ignore this packet, as we're not
@@ -4232,14 +4998,14 @@ capture_loop_write_pcapng_cb(capture_src *pcap_src, const pcapng_block_header_t 
     }
 
     if (!pcapng_adjust_block(pcap_src, bh, pd)) {
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO, "%s failed to adjust pcapng block.", G_STRFUNC);
-        g_assert_not_reached();
+        ws_info("%s failed to adjust pcapng block.", G_STRFUNC);
+        ws_assert_not_reached();
         return;
     }
 
     if (bh->block_type == BLOCK_TYPE_SHB && !global_ld.pcapng_passthrough) {
         /*
-         * capture_loop_init_pcapng_output should've handled this. We need
+         * capture_file_start_output_pcapng should've handled this. We need
          * to write ISBs when they're initially read so we shouldn't skip
          * them here.
          */
@@ -4247,43 +5013,45 @@ capture_loop_write_pcapng_cb(capture_src *pcap_src, const pcapng_block_header_t 
     }
 
     if (global_ld.pdh) {
-        gboolean successful;
+        bool successful;
 
         /* We're supposed to write the packet to a file; do so.
-           If this fails, set "ld->go" to FALSE, to stop the capture, and set
-           "ld->err" to the error. */
+           If this fails, set "global_ld.go" to false, to stop the capture,
+           and set "global_ld.err" to the error. */
         successful = pcapng_write_block(global_ld.pdh,
                                        pd,
                                        bh->block_total_length,
                                        &global_ld.bytes_written, &err);
 
-        fflush(global_ld.pdh);
         if (!successful) {
-            global_ld.go = FALSE;
+            global_ld.go = false;
             global_ld.err = err;
             pcap_src->dropped++;
-        } else if (bh->block_type == BLOCK_TYPE_EPB || bh->block_type == BLOCK_TYPE_SPB || bh->block_type == BLOCK_TYPE_SYSTEMD_JOURNAL) {
-            /* count packet only if we actually have an EPB or SPB */
-#if defined(DEBUG_DUMPCAP) || defined(DEBUG_CHILD_DUMPCAP)
-            g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO,
-                  "Wrote a pcapng block type %u of length %d captured on interface %u.",
+        } else if (is_data_block(bh->block_type)) {
+            /* Count packets for block types that should be dissected, i.e. ones that show up in the packet list. */
+            ws_debug("Wrote a pcapng block type 0x%04x of length %d captured on interface %u.",
                    bh->block_type, bh->block_total_length, pcap_src->interface_id);
-#endif
             capture_loop_wrote_one_packet(pcap_src);
+        } else if (bh->block_type == BLOCK_TYPE_SHB && report_capture_filename) {
+            ws_cwstream_flush(global_ld.pdh, NULL);
+            ws_debug("Sending SP_FILE on first SHB");
+            /* SHB is now ready for capture parent to read on SP_FILE message */
+            sync_pipe_write_string_msg(sync_pipe_fd, SP_FILE, report_capture_filename);
+            report_capture_filename = NULL;
         }
     }
 }
 
 /* one pcap packet was captured, process it */
 static void
-capture_loop_write_packet_cb(u_char *pcap_src_p, const struct pcap_pkthdr *phdr,
-                             const u_char *pd)
+capture_loop_write_packet_cb(uint8_t *pcap_src_p, const struct pcap_pkthdr *phdr,
+                             const uint8_t *pd)
 {
     capture_src *pcap_src = (capture_src *) (void *) pcap_src_p;
     int          err;
-    guint        ts_mul    = pcap_src->ts_nsec ? 1000000000 : 1000000;
+    unsigned     ts_mul    = pcap_src->ts_nsec ? 1000000000 : 1000000;
 
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "capture_loop_write_packet_cb");
+    ws_debug("capture_loop_write_packet_cb");
 
     /* We may be called multiple times from pcap_dispatch(); if we've set
        the "stop capturing" flag, ignore this packet, as we're not
@@ -4294,37 +5062,60 @@ capture_loop_write_packet_cb(u_char *pcap_src_p, const struct pcap_pkthdr *phdr,
     }
 
     if (global_ld.pdh) {
-        gboolean successful;
+        bool successful;
 
         /* We're supposed to write the packet to a file; do so.
-           If this fails, set "ld->go" to FALSE, to stop the capture, and set
-           "ld->err" to the error. */
+           If this fails, set "global_ld.go" to false, to stop the capture,
+           and set "global_ld.err" to the error. */
         if (global_capture_opts.use_pcapng) {
-            successful = pcapng_write_enhanced_packet_block(global_ld.pdh,
-                                                            NULL,
-                                                            phdr->ts.tv_sec, (gint32)phdr->ts.tv_usec,
-                                                            phdr->caplen, phdr->len,
-                                                            pcap_src->interface_id,
-                                                            ts_mul,
-                                                            pd, 0,
-                                                            &global_ld.bytes_written, &err);
+            const uint32_t *process_ids = NULL;
+            unsigned num_process_ids = 0;
+
+            successful = true;
+            if (global_ld.process_info != NULL) {
+                /* Describe each process the packet belongs to, once per file, before the packet. */
+                g_ptr_array_set_size(global_ld.packet_processes, 0);
+                g_array_set_size(global_ld.packet_process_ids, 0);
+                capture_process_info_lookup(global_ld.process_info, pcap_src->linktype,
+                                            pd, phdr->caplen, global_ld.packet_processes);
+                for (unsigned i = 0; i < global_ld.packet_processes->len && successful; i++) {
+                    const ws_process_info_t *process =
+                        (const ws_process_info_t *)g_ptr_array_index(global_ld.packet_processes, i);
+
+                    if (capture_process_info_needs_description(global_ld.process_info, process)) {
+                        successful = pcapng_write_process_information_block(global_ld.pdh, process,
+                                                                            &global_ld.bytes_written, &err);
+                    }
+                    g_array_append_val(global_ld.packet_process_ids, process->pid);
+                }
+                process_ids = (const uint32_t *)global_ld.packet_process_ids->data;
+                num_process_ids = global_ld.packet_process_ids->len;
+            }
+            if (successful) {
+                successful = pcapng_write_enhanced_packet_block(global_ld.pdh,
+                                                                NULL,
+                                                                phdr->ts.tv_sec, (int32_t)phdr->ts.tv_usec,
+                                                                phdr->caplen, phdr->len,
+                                                                pcap_src->idb_id,
+                                                                ts_mul,
+                                                                pd, 0,
+                                                                process_ids, num_process_ids,
+                                                                &global_ld.bytes_written, &err);
+            }
         } else {
             successful = libpcap_write_packet(global_ld.pdh,
-                                              phdr->ts.tv_sec, (gint32)phdr->ts.tv_usec,
+                                              phdr->ts.tv_sec, (int32_t)phdr->ts.tv_usec,
                                               phdr->caplen, phdr->len,
                                               pd,
                                               &global_ld.bytes_written, &err);
         }
         if (!successful) {
-            global_ld.go = FALSE;
+            global_ld.go = false;
             global_ld.err = err;
             pcap_src->dropped++;
         } else {
-#if defined(DEBUG_DUMPCAP) || defined(DEBUG_CHILD_DUMPCAP)
-            g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO,
-                  "Wrote a pcap packet of length %d captured on interface %u.",
+            ws_debug("Wrote a pcap packet of length %d captured on interface %u.",
                    phdr->caplen, pcap_src->interface_id);
-#endif
             capture_loop_wrote_one_packet(pcap_src);
         }
     }
@@ -4332,12 +5123,12 @@ capture_loop_write_packet_cb(u_char *pcap_src_p, const struct pcap_pkthdr *phdr,
 
 /* one packet was captured, queue it */
 static void
-capture_loop_queue_packet_cb(u_char *pcap_src_p, const struct pcap_pkthdr *phdr,
-                             const u_char *pd)
+capture_loop_queue_packet_cb(uint8_t *pcap_src_p, const struct pcap_pkthdr *phdr,
+                             const uint8_t *pd)
 {
     capture_src        *pcap_src = (capture_src *) (void *) pcap_src_p;
     pcap_queue_element *queue_element;
-    gboolean            limit_reached;
+    bool                limit_reached;
 
     /* We may be called multiple times from pcap_dispatch(); if we've set
        the "stop capturing" flag, ignore this packet, as we're not
@@ -4347,14 +5138,14 @@ capture_loop_queue_packet_cb(u_char *pcap_src_p, const struct pcap_pkthdr *phdr,
         return;
     }
 
-    queue_element = (pcap_queue_element *)g_malloc(sizeof(pcap_queue_element));
+    queue_element = g_new(pcap_queue_element, 1);
     if (queue_element == NULL) {
        pcap_src->dropped++;
        return;
     }
     queue_element->pcap_src = pcap_src;
     queue_element->u.phdr = *phdr;
-    queue_element->pd = (u_char *)g_malloc(phdr->caplen);
+    queue_element->pd = (uint8_t *)g_malloc(phdr->caplen);
     if (queue_element->pd == NULL) {
         pcap_src->dropped++;
         g_free(queue_element);
@@ -4364,40 +5155,37 @@ capture_loop_queue_packet_cb(u_char *pcap_src_p, const struct pcap_pkthdr *phdr,
     g_async_queue_lock(pcap_queue);
     if (((pcap_queue_byte_limit == 0) || (pcap_queue_bytes < pcap_queue_byte_limit)) &&
         ((pcap_queue_packet_limit == 0) || (pcap_queue_packets < pcap_queue_packet_limit))) {
-        limit_reached = FALSE;
+        limit_reached = false;
         g_async_queue_push_unlocked(pcap_queue, queue_element);
         pcap_queue_bytes += phdr->caplen;
         pcap_queue_packets += 1;
     } else {
-        limit_reached = TRUE;
+        limit_reached = true;
     }
     g_async_queue_unlock(pcap_queue);
     if (limit_reached) {
         pcap_src->dropped++;
         g_free(queue_element->pd);
         g_free(queue_element);
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO,
-              "Dropped a packet of length %d captured on interface %u.",
+        ws_info("Dropped a packet of length %d captured on interface %u.",
               phdr->caplen, pcap_src->interface_id);
     } else {
         pcap_src->received++;
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO,
-              "Queued a packet of length %d captured on interface %u.",
+        ws_info("Queued a packet of length %d captured on interface %u.",
               phdr->caplen, pcap_src->interface_id);
     }
     /* I don't want to hold the mutex over the debug output. So the
        output may be wrong */
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO,
-          "Queue size is now %" G_GINT64_MODIFIER "d bytes (%" G_GINT64_MODIFIER "d packets)",
+    ws_info("Queue size is now %" PRId64 " bytes (%" PRId64 " packets)",
           pcap_queue_bytes, pcap_queue_packets);
 }
 
 /* one pcapng block was captured, queue it */
 static void
-capture_loop_queue_pcapng_cb(capture_src *pcap_src, const pcapng_block_header_t *bh, u_char *pd)
+capture_loop_queue_pcapng_cb(capture_src *pcap_src, const pcapng_block_header_t *bh, uint8_t *pd)
 {
     pcap_queue_element *queue_element;
-    gboolean            limit_reached;
+    bool                limit_reached;
 
     /* We may be called multiple times from pcap_dispatch(); if we've set
        the "stop capturing" flag, ignore this packet, as we're not
@@ -4407,14 +5195,14 @@ capture_loop_queue_pcapng_cb(capture_src *pcap_src, const pcapng_block_header_t 
         return;
     }
 
-    queue_element = (pcap_queue_element *)g_malloc(sizeof(pcap_queue_element));
+    queue_element = g_new(pcap_queue_element, 1);
     if (queue_element == NULL) {
        pcap_src->dropped++;
        return;
     }
     queue_element->pcap_src = pcap_src;
     queue_element->u.bh = *bh;
-    queue_element->pd = (u_char *)g_malloc(bh->block_total_length);
+    queue_element->pd = (uint8_t *)g_malloc(bh->block_total_length);
     if (queue_element->pd == NULL) {
         pcap_src->dropped++;
         g_free(queue_element);
@@ -4424,87 +5212,93 @@ capture_loop_queue_pcapng_cb(capture_src *pcap_src, const pcapng_block_header_t 
     g_async_queue_lock(pcap_queue);
     if (((pcap_queue_byte_limit == 0) || (pcap_queue_bytes < pcap_queue_byte_limit)) &&
         ((pcap_queue_packet_limit == 0) || (pcap_queue_packets < pcap_queue_packet_limit))) {
-        limit_reached = FALSE;
+        limit_reached = false;
         g_async_queue_push_unlocked(pcap_queue, queue_element);
         pcap_queue_bytes += bh->block_total_length;
         pcap_queue_packets += 1;
     } else {
-        limit_reached = TRUE;
+        limit_reached = true;
     }
     g_async_queue_unlock(pcap_queue);
     if (limit_reached) {
         pcap_src->dropped++;
         g_free(queue_element->pd);
         g_free(queue_element);
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO,
-              "Dropped a packet of length %d captured on interface %u.",
+        ws_info("Dropped a packet of length %d captured on interface %u.",
               bh->block_total_length, pcap_src->interface_id);
     } else {
         pcap_src->received++;
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO,
-              "Queued a block of type 0x%08x of length %d captured on interface %u.",
+        ws_info("Queued a block of type 0x%08x of length %d captured on interface %u.",
               bh->block_type, bh->block_total_length, pcap_src->interface_id);
     }
     /* I don't want to hold the mutex over the debug output. So the
        output may be wrong */
-    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO,
-          "Queue size is now %" G_GINT64_MODIFIER "d bytes (%" G_GINT64_MODIFIER "d packets)",
+    ws_info("Queue size is now %" PRId64 " bytes (%" PRId64 " packets)",
           pcap_queue_bytes, pcap_queue_packets);
 }
 
 static int
 set_80211_channel(const char *iface, const char *opt)
 {
-    guint32 freq = 0;
+    uint32_t freq = 0;
     int type = -1;
-    guint32 center_freq1 = 0;
-    guint32 center_freq2 = 0;
+    uint32_t center_freq1 = 0;
+    uint32_t center_freq2 = 0;
     int args;
     int ret = 0;
-    gchar **options = NULL;
+    char **options = NULL;
 
     options = g_strsplit_set(opt, ",", 4);
     for (args = 0; options[args]; args++)
         ;
 
     ret = ws80211_init();
-    if (ret != WS80211_INIT_OK) {
-        if (ret == WS80211_INIT_NOT_SUPPORTED)
+    if (ret != WS80211_OK) {
+        if (ret == WS80211_ERROR_NOT_SUPPORTED)
             cmdarg_err("Setting 802.11 channels is not supported on this platform");
-        else
-            cmdarg_err("Failed to init ws80211: %s", g_strerror(abs(ret)));
-        ret = 2;
+        else if (ret == WS80211_ERROR)
+            cmdarg_err("Failed to init ws80211: %s", ws80211_geterror(ret));
+        ret = WS_EXIT_INIT_FAILED;
         goto out;
     }
 
     if (options[0])
-        freq = get_nonzero_guint32(options[0], "802.11 channel frequency");
+        if (!get_nonzero_uint32(options[0], "802.11 channel frequency", &freq)) {
+            ret = WS_EXIT_INVALID_OPTION;
+            goto out;
+        }
 
     if (args >= 1 && options[1]) {
         type = ws80211_str_to_chan_type(options[1]);
         if (type == -1) {
             cmdarg_err("\"%s\" is not a valid 802.11 channel type", options[1]);
-            ret = EINVAL;
+            ret = WS_EXIT_INVALID_OPTION;
             goto out;
         }
     }
 
     if (args >= 2 && options[2])
-        center_freq1 = get_nonzero_guint32(options[2], "VHT center frequency");
+        if (!get_nonzero_uint32(options[2], "VHT center frequency", &center_freq1)) {
+            ret = WS_EXIT_INVALID_OPTION;
+            goto out;
+        }
 
     if (args >= 3 && options[3])
-        center_freq2 = get_nonzero_guint32(options[3], "VHT center frequency 2");
+        if (!get_nonzero_uint32(options[3], "VHT center frequency 2", &center_freq2)) {
+            ret = WS_EXIT_INVALID_OPTION;
+            goto out;
+        }
 
     ret = ws80211_set_freq(iface, freq, type, center_freq1, center_freq2);
 
     if (ret) {
-        cmdarg_err("%d: Failed to set channel: %s\n", abs(ret), g_strerror(abs(ret)));
-        ret = 2;
+        cmdarg_err("Failed to set channel: %s", ws80211_geterror(ret));
+        ret = WS_EXIT_INVALID_OPTION;
         goto out;
     }
 
     if (capture_child)
-        pipe_write_block(2, SP_SUCCESS, NULL);
+        sync_pipe_write_string_msg(sync_pipe_fd, SP_SUCCESS, NULL);
 
 out:
     g_strfreev(options);
@@ -4512,20 +5306,26 @@ out:
 }
 
 static void
-get_dumpcap_compiled_info(GString *str)
+gather_dumpcap_compiled_info(feature_list l)
 {
     /* Capture libraries */
-    g_string_append(str, ", ");
-    get_compiled_caplibs_version(str);
+    gather_caplibs_compile_info(l);
 }
 
 static void
-get_dumpcap_runtime_info(GString *str)
+gather_dumpcap_runtime_info(feature_list l)
 {
     /* Capture libraries */
-    g_string_append(str, ", ");
-    get_runtime_caplibs_version(str);
+    gather_caplibs_runtime_info(l);
 }
+
+#define LONGOPT_IFNAME              LONGOPT_BASE_APPLICATION+1
+#define LONGOPT_IFDESCR             LONGOPT_BASE_APPLICATION+2
+#define LONGOPT_CAPTURE_COMMENT     LONGOPT_BASE_APPLICATION+3
+#define LONGOPT_APPLICATION_FLAVOR  LONGOPT_BASE_APPLICATION+4
+#ifdef _WIN32
+#define LONGOPT_SIGNAL_PIPE         LONGOPT_BASE_APPLICATION+5
+#endif
 
 /* And now our feature presentation... [ fade to music ] */
 int
@@ -4533,60 +5333,20 @@ main(int argc, char *argv[])
 {
     char             *err_msg;
     int               opt;
-    static const struct option long_options[] = {
-        {"help", no_argument, NULL, 'h'},
-        {"version", no_argument, NULL, 'v'},
+    static const struct ws_option long_options[] = {
+        {"help", ws_no_argument, NULL, 'h'},
+        {"version", ws_no_argument, NULL, 'v'},
         LONGOPT_CAPTURE_COMMON
+        LONGOPT_WSLOG
+        {"ifname", ws_required_argument, NULL, LONGOPT_IFNAME},
+        {"ifdescr", ws_required_argument, NULL, LONGOPT_IFDESCR},
+        {"capture-comment", ws_required_argument, NULL, LONGOPT_CAPTURE_COMMENT},
+        {"application-flavor", ws_required_argument, NULL, LONGOPT_APPLICATION_FLAVOR},
+#ifdef _WIN32
+        {"signal-pipe", ws_required_argument, NULL, LONGOPT_SIGNAL_PIPE},
+#endif
         {0, 0, 0, 0 }
     };
-
-    gboolean          arg_error             = FALSE;
-
-#ifndef _WIN32
-    struct sigaction  action, oldaction;
-#endif
-
-    gboolean          start_capture         = TRUE;
-    gboolean          stats_known;
-    struct pcap_stat  stats = {0};
-    GLogLevelFlags    log_flags;
-    gboolean          list_interfaces       = FALSE;
-    int               caps_queries          = 0;
-    gboolean          print_bpf_code        = FALSE;
-    gboolean          set_chan              = FALSE;
-    gchar            *set_chan_arg          = NULL;
-    gboolean          machine_readable      = FALSE;
-    gboolean          print_statistics      = FALSE;
-    int               status, run_once_args = 0;
-    gint              i;
-    guint             j;
-#if defined(__APPLE__) && defined(__LP64__)
-    struct utsname    osinfo;
-#endif
-    GString          *str;
-
-    cmdarg_err_init(dumpcap_cmdarg_err, dumpcap_cmdarg_err_cont);
-
-#ifdef _WIN32
-    create_app_running_mutex();
-
-    /*
-     * Initialize our DLL search path. MUST be called before LoadLibrary
-     * or g_module_open.
-     */
-    ws_init_dll_search_path();
-
-    /* Load wpcap if possible. Do this before collecting the run-time version information */
-    load_wpcap();
-
-    /* ... and also load the packet.dll from wpcap */
-    /* XXX - currently not required, may change later. */
-    /*wpcap_packet_load();*/
-#endif
-
-    /* Initialize the version information. */
-    ws_init_version_info("Dumpcap (Wireshark)", NULL, get_dumpcap_compiled_info,
-                         get_dumpcap_runtime_info);
 
 #ifdef HAVE_PCAP_REMOTE
 #define OPTSTRING_r "r"
@@ -4602,36 +5362,29 @@ main(int argc, char *argv[])
 #define OPTSTRING_m
 #endif
 
-#define OPTSTRING OPTSTRING_CAPTURE_COMMON "C:dghk:" OPTSTRING_m "MN:nPq" OPTSTRING_r "St" OPTSTRING_u "vw:Z:"
+#define OPTSTRING OPTSTRING_CAPTURE_COMMON "C:dghk:" OPTSTRING_m "MN:nPqQ" OPTSTRING_r "St" OPTSTRING_u "vw:Z:"
+    static const char optstring[] = OPTSTRING;
 
-#ifdef DEBUG_CHILD_DUMPCAP
-    if ((debug_log = ws_fopen("dumpcap_debug_log.tmp","w")) == NULL) {
-        fprintf (stderr, "Unable to open debug log file .\n");
-        exit (1);
-    }
+    bool              arg_error             = false;
+
+#ifndef _WIN32
+    struct sigaction  action, oldaction;
 #endif
 
-#if defined(__APPLE__) && defined(__LP64__)
-    /*
-     * Is this Mac OS X 10.6.0, 10.6.1, 10.6.3, or 10.6.4?  If so, we need
-     * a bug workaround - timeouts less than 1 second don't work with libpcap
-     * in 64-bit code.  (The bug was introduced in 10.6, fixed in 10.6.2,
-     * re-introduced in 10.6.3, not fixed in 10.6.4, and fixed in 10.6.5.
-     * The problem is extremely unlikely to be reintroduced in a future
-     * release.)
-     */
-    if (uname(&osinfo) == 0) {
-        /*
-         * {Mac} OS X/macOS 10.x uses Darwin {x+4}.0.0; 10.x.y uses Darwin
-         * {x+4}.y.0 (except that 10.6.1 appears to have a uname version
-         * number of 10.0.0, not 10.1.0 - go figure).
-         */
-        if (strcmp(osinfo.release, "10.0.0") == 0 ||    /* 10.6, 10.6.1 */
-            strcmp(osinfo.release, "10.3.0") == 0 ||    /* 10.6.3 */
-            strcmp(osinfo.release, "10.4.0") == 0)              /* 10.6.4 */
-            need_timeout_workaround = TRUE;
-    }
-#endif
+    bool              stats_known;
+    struct pcap_stat  stats = {0};
+    bool              list_interfaces       = false;
+    int               caps_queries          = 0;
+    bool              print_bpf_code        = false;
+    bool              set_chan              = false;
+    char             *set_chan_arg          = NULL;
+    bool              machine_readable      = false;
+    bool              print_statistics      = false;
+    int               status, run_once_args = 0;
+    GString          *str;
+
+    /* Set the program name. */
+    g_set_prgname("dumpcap");
 
     /*
      * Determine if dumpcap is being requested to run in a special
@@ -4657,70 +5410,139 @@ main(int argc, char *argv[])
      * Capture_child mode needs to be determined immediately upon
      * startup so that any messages generated by dumpcap in this mode
      * (eg: during initialization) will be formatted properly.
+     *
+     * In addition, if we're running in capture_child mode, we need to
+     * determine the application flavor of the application running us,
+     * so that, when getting the interface list, we get the right
+     * interface list.
+     *
+     * So we do an early parse of the arguments, checking only for -Z
+     * an --application-flavor,
+     *
+     * We also ignore errors other than errors in the options we're
+     * processing - *and* set "ws_opterr" to 0 to suppress the
+     * error messages for invalid options.
+     *
+     * XXX - can we do this all with one getopt_long() call, saving the
+     * arguments we can't handle until after initializing dumpcap,
+     * and then process them after initializing dumpcap?
      */
+    ws_opterr = 0;
 
-    for (i=1; i<argc; i++) {
-        if (strcmp("-Z", argv[i]) == 0) {
-            capture_child    = TRUE;
-            machine_readable = TRUE;  /* request machine-readable output */
+    while ((opt = ws_getopt_long(argc, argv, optstring, long_options, NULL)) != -1) {
+        switch (opt) {
+        case 'Z':
+            capture_child    = true;
+            machine_readable = true;  /* request machine-readable output */
+            if (strcmp(ws_optarg, SIGNAL_PIPE_CTRL_ID_NONE) != 0) {
+                // get_positive_int calls cmdarg_err
+                if (!ws_strtoi(ws_optarg, NULL, &sync_pipe_fd) || sync_pipe_fd <= 0) {
+                    do_cleanup();
+                    return WS_EXIT_INVALID_OPTION;
+                }
 #ifdef _WIN32
-            /* set output pipe to binary mode, to avoid ugly text conversions */
-            _setmode(2, O_BINARY);
+                /* On UN*X the fd is the same when we fork + exec.
+                 * On Windows the HANDLE value is the same for inherited
+                 * handles in the child process and the parent, although
+                 * not necessarily the fd value from _open_osfhandle.
+                 * https://learn.microsoft.com/en-us/windows/win32/procthread/inheritance
+                 * Also, "64-bit versions of Windows use 32-bit handles for
+                 * interoperability... only the lower 32 bits are significant,
+                 * so it is safe to truncate... or sign-extend the handle."
+                 * https://learn.microsoft.com/en-us/windows/win32/winprog64/interprocess-communication
+                 */
+                /* set output pipe to binary mode, avoid ugly text conversions */
+                sync_pipe_fd = _open_osfhandle( (intptr_t) sync_pipe_fd, _O_BINARY);
 #endif
+            }
+            break;
+        case LONGOPT_APPLICATION_FLAVOR:
+            app_flavor_name = ws_strdup(ws_optarg);
+            break;
+        case '?':        /* Ignore errors - the "real" scan will catch them. */
+            break;
         }
     }
 
-    /* The default_log_handler will use stdout, which makes trouble in   */
-    /* capture child mode, as it uses stdout for its sync_pipe.          */
-    /* So: the filtering is done in the console_log_handler and not here.*/
-    /* We set the log handlers right up front to make sure that any log  */
-    /* messages when running as child will be sent back to the parent    */
-    /* with the correct format.                                          */
+    cmdarg_err_init(dumpcap_cmdarg_err, dumpcap_cmdarg_err_cont);
 
-    log_flags =
-        (GLogLevelFlags)(
-        G_LOG_LEVEL_ERROR|
-        G_LOG_LEVEL_CRITICAL|
-        G_LOG_LEVEL_WARNING|
-        G_LOG_LEVEL_MESSAGE|
-        G_LOG_LEVEL_INFO|
-        G_LOG_LEVEL_DEBUG|
-        G_LOG_FLAG_FATAL|
-        G_LOG_FLAG_RECURSION);
+    /* Initialize log handler early so we can have proper logging during startup. */
+    ws_log_init_with_writer(dumpcap_log_writer, vcmdarg_err, "Dumpcap Debug Console");
 
-    g_log_set_handler(NULL,
-                      log_flags,
-                      console_log_handler, NULL /* user_data */);
-    g_log_set_handler(LOG_DOMAIN_MAIN,
-                      log_flags,
-                      console_log_handler, NULL /* user_data */);
-    g_log_set_handler(LOG_DOMAIN_CAPTURE,
-                      log_flags,
-                      console_log_handler, NULL /* user_data */);
-    g_log_set_handler(LOG_DOMAIN_CAPTURE_CHILD,
-                      log_flags,
-                      console_log_handler, NULL /* user_data */);
+#ifdef _WIN32
+    /* If running as a capture child, under no circumstances attempt to wait
+     * for the user to press a key before detaching from a console. */
+    if (capture_child) {
+        set_console_wait(false);
+    }
+#endif
+
+    /*
+     * Reset the options parser, set ws_optreset to 1 and set ws_optind to 1;
+     * the loop above has gone through all the arguments, so otherwise
+     * ws_log_parse_args() wouldn't see any of them.
+     */
+    ws_optreset = 1;
+    ws_optind = 1;
+
+    /* Early logging command-line initialization. */
+    ws_log_parse_args(&argc, argv, optstring, long_options, vcmdarg_err, WS_EXIT_INVALID_OPTION);
+
+#if DEBUG_CHILD_DUMPCAP
+    /* Assume that if we're specially compiled with dumpcap debugging
+     * then we want maximum debugging.
+     */
+    if (capture_child) {
+        ws_log_set_level(LOG_LEVEL_NOISY);
+    }
+
+    if ((debug_log = ws_fopen("dumpcap_debug_log.tmp","w")) == NULL) {
+        fprintf (stderr, "Unable to open debug log file .\n");
+        exit (1);
+    }
+#endif
+
+    ws_noisy("Finished log init and parsing command line log arguments");
+
+#ifdef _WIN32
+    create_app_running_mutex();
+
+    /*
+     * Initialize our DLL search path. MUST be called before LoadLibrary
+     * or g_module_open.
+     */
+    ws_init_dll_search_path();
+
+    /* Load wpcap if possible. Do this before collecting the run-time version information */
+    load_wpcap();
+#endif
+
+    /* Initialize the version information. */
+    ws_init_version_info("Dumpcap", NULL, get_vcs_version_info, gather_dumpcap_compiled_info,
+                         gather_dumpcap_runtime_info);
 
     /* Initialize the pcaps list and IDBs */
     global_ld.pcaps = g_array_new(FALSE, FALSE, sizeof(capture_src *));
-    global_ld.pcapng_passthrough = FALSE;
+    /* Assume, for now, that there will be only one input, which is pcapng. */
+    global_ld.pcapng_passthrough = true;
     global_ld.saved_shb = NULL;
     global_ld.saved_idbs = g_array_new(FALSE, TRUE, sizeof(saved_idb_t));
 
     err_msg = ws_init_sockets();
     if (err_msg != NULL)
     {
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_ERROR,
+        ws_log(LOG_DOMAIN_CAPCHILD, LOG_LEVEL_ERROR,
                           "ERROR: %s", err_msg);
         g_free(err_msg);
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_ERROR,
+        ws_log(LOG_DOMAIN_CAPCHILD, LOG_LEVEL_ERROR,
                           "%s", please_report_bug());
-        exit_main(1);
+        do_cleanup();
+        return EXIT_FAILURE;
     }
 
 #ifdef _WIN32
     /* Set handler for Ctrl+C key */
-    SetConsoleCtrlHandler(capture_cleanup_handler, TRUE);
+    SetConsoleCtrlHandler(capture_cleanup_handler, true);
 #else
     /* Catch SIGINT and SIGTERM and, if we get either of them, clean up
        and exit.  Do the same with SIGPIPE, in case, for example,
@@ -4826,7 +5648,9 @@ main(int argc, char *argv[])
     /*    Action:                                                        */
     /*      - If not -w  (ie: doing -S or -D, etc) run to completion;    */
     /*        else: after  pcap_open_live() in capture_loop_open_input() */
-    /*         drop all capabilities (NET_RAW and NET_ADMIN)             */
+    /*         drop all capabilities (NET_RAW and NET_ADMIN), except    */
+    /*         SYS_PTRACE with --process-info, if we have it, which     */
+    /*         lets us see the sockets of other users' processes        */
     /*                                                                   */
     /* ToDo: -S (stats) should drop privileges/capabilities when no      */
     /*       longer required (similar to capture).                       */
@@ -4837,39 +5661,84 @@ main(int argc, char *argv[])
 
 #ifdef HAVE_LIBCAP
     /* If 'started with special privileges' (and using libcap)  */
-    /*   Set to keep only NET_RAW and NET_ADMIN capabilities;   */
+    /*   Set to keep only NET_RAW and NET_ADMIN capabilities,   */
+    /*   plus SYS_PTRACE if we'll record process information   */
+    /*   (the options haven't been parsed yet, so look for it); */
     /*   Set euid/egid = ruid/rgid to remove suid privileges    */
-    relinquish_privs_except_capture();
+    {
+        bool keep_ptrace = false;
+
+        for (int i = 1; i < argc; i++) {
+            if (strcmp(argv[i], "--process-info") == 0 ||
+                g_str_has_prefix(argv[i], "--process-info="))
+                keep_ptrace = true;
+        }
+        relinquish_privs_except_capture(keep_ptrace);
+    }
 #endif
+
+    init_report_failure_message_simple("dumpcap");
 
     /* Set the initial values in the capture options. This might be overwritten
        by the command line parameters. */
-    capture_opts_init(&global_capture_opts);
+    if (strcmp(app_flavor_name, "stratoshark") == 0) {
+        capture_opts_init(&global_capture_opts, get_local_interface_list_ss);
+    } else {
+        capture_opts_init(&global_capture_opts, get_local_interface_list_ws);
+    }
     /* We always save to a file - if no file was specified, we save to a
        temporary file. */
-    global_capture_opts.saving_to_file      = TRUE;
-    global_capture_opts.has_ring_num_files  = TRUE;
+    global_capture_opts.saving_to_file      = true;
+    global_capture_opts.has_ring_num_files  = true;
 
     /* Pass on capture_child mode for capture_opts */
     global_capture_opts.capture_child = capture_child;
 
+    /*
+     * To reset the options parser, set ws_optreset to 1 and set ws_optind to 1.
+     *
+     * Also reset ws_opterr to 1, so that error messages are printed by
+     * getopt_long().
+     *
+     * XXX - if we want to control all the command-line option errors, so
+     * that we can display them where we choose (e.g., in a window), we'd
+     * want to leave ws_opterr as 0, and produce our own messages using ws_optopt.
+     * We'd have to check the value of ws_optopt to see if it's a valid option
+     * letter, in which case *presumably* the error is "this option requires
+     * an argument but none was specified", or not a valid option letter,
+     * in which case *presumably* the error is "this option isn't valid".
+     * Some versions of getopt() let you supply a option string beginning
+     * with ':', which means that getopt() will return ':' rather than '?'
+     * for "this option requires an argument but none was specified", but
+     * not all do.  But we're now using getopt_long() - what does it do?
+     */
+    ws_optreset = 1;
+    ws_optind = 1;
+    ws_opterr = 1;
+
     /* Now get our args */
-    while ((opt = getopt_long(argc, argv, OPTSTRING, long_options, NULL)) != -1) {
+    while ((opt = ws_getopt_long(argc, argv, optstring, long_options, NULL)) != -1) {
         switch (opt) {
         case 'h':        /* Print help and exit */
             show_help_header("Capture network packets and dump them into a pcapng or pcap file.");
             print_usage(stdout);
-            exit_main(0);
-            break;
+            do_cleanup();
+            return EXIT_SUCCESS;
         case 'v':        /* Show version and exit */
             show_version();
-            exit_main(0);
+            do_cleanup();
+            return EXIT_SUCCESS;
+        case LONGOPT_APPLICATION_FLAVOR:
+            /*
+             * Handled above.
+             */
             break;
         /*** capture option specific ***/
         case 'a':        /* autostop criteria */
         case 'b':        /* Ringbuffer option */
         case 'c':        /* Capture x packets */
         case 'f':        /* capture filter */
+        case 'F':        /* capture file type */
         case 'g':        /* enable group read access on file(s) */
         case 'i':        /* Use interface x */
         case LONGOPT_SET_TSTAMP_TYPE: /* Set capture timestamp type */
@@ -4879,7 +5748,6 @@ main(int argc, char *argv[])
         case 's':        /* Set the snapshot (capture) length */
         case 'w':        /* Write to capture file x */
         case 'y':        /* Set the pcap data link type */
-        case  LONGOPT_NUM_CAP_COMMENT: /* add a capture comment */
 #ifdef HAVE_PCAP_REMOTE
         case 'u':        /* Use UDP for data transfer */
         case 'r':        /* Capture own RPCAP traffic too */
@@ -4888,106 +5756,173 @@ main(int argc, char *argv[])
 #ifdef HAVE_PCAP_SETSAMPLING
         case 'm':        /* Sampling */
 #endif
-#ifdef CAN_SET_CAPTURE_BUFFER_SIZE
         case 'B':        /* Buffer size */
-#endif
-#ifdef HAVE_PCAP_CREATE
         case 'I':        /* Monitor mode */
-#endif
-            status = capture_opts_add_opt(&global_capture_opts, opt, optarg, &start_capture);
+        case LONGOPT_NO_OPTIMIZE:          /* Don't optimize capture filter */
+        case LONGOPT_COMPRESS_TYPE:        /* compress type */
+        case LONGOPT_CAPTURE_TMPDIR:       /* capture temp directory */
+        case LONGOPT_UPDATE_INTERVAL:      /* sync pipe update interval */
+        case LONGOPT_PROCESS_INFO:         /* record the processes that sent or received each packet */
+        {
+            char* app_prefix = g_ascii_strup(app_flavor_name, -1);
+            status = capture_opts_add_opt(app_prefix, &global_capture_opts, opt, ws_optarg);
+            g_free(app_prefix);
             if (status != 0) {
-                exit_main(status);
+                do_cleanup();
+                return status;
+            }
+#ifdef _WIN32
+            if (opt == 'i' && strcmp(ws_optarg, "-") == 0) {
+                /*
+                 * We'll capture from the standard input and close
+                 * its handle when we stop, so don't let
+                 * create_console() treat it as an invalid handle
+                 * that needs a console.
+                 */
+                set_stdin_capture(true);
+            }
+#endif
+            break;
+        }
+            /*** hidden option: Wireshark child mode (using binary output messages) ***/
+        case LONGOPT_IFNAME:
+            if (global_capture_opts.ifaces->len > 0) {
+                interface_options *interface_opts;
+
+                interface_opts = &g_array_index(global_capture_opts.ifaces, interface_options, global_capture_opts.ifaces->len - 1);
+                interface_opts->ifname = g_strdup(ws_optarg);
+            } else {
+                cmdarg_err("--ifname must be specified after a -i option");
+                do_cleanup();
+                return WS_EXIT_INVALID_OPTION;
             }
             break;
-            /*** hidden option: Wireshark child mode (using binary output messages) ***/
+        case LONGOPT_IFDESCR:
+            if (global_capture_opts.ifaces->len > 0) {
+                interface_options *interface_opts;
+
+                interface_opts = &g_array_index(global_capture_opts.ifaces, interface_options, global_capture_opts.ifaces->len - 1);
+                interface_opts->descr = g_strdup(ws_optarg);
+            } else {
+                cmdarg_err("--ifdescr must be specified after a -i option");
+                do_cleanup();
+                return WS_EXIT_INVALID_OPTION;
+            }
+            break;
+        case LONGOPT_CAPTURE_COMMENT:  /* capture comment */
+            if (capture_comments == NULL) {
+                capture_comments = g_ptr_array_new_with_free_func(g_free);
+            }
+            g_ptr_array_add(capture_comments, g_strdup(ws_optarg));
+            break;
         case 'Z':
-            capture_child = TRUE;
-#ifdef _WIN32
-            /* set output pipe to binary mode, to avoid ugly text conversions */
-            _setmode(2, O_BINARY);
             /*
-             * optarg = the control ID, aka the PPID, currently used for the
+             * Handled above
+             */
+            break;
+#ifdef _WIN32
+        case LONGOPT_SIGNAL_PIPE:
+            if (!capture_child) {
+                /* We have already checked for -Z at the very beginning. */
+                cmdarg_err("--signal-pipe may only be specified with -Z");
+                do_cleanup();
+                return WS_EXIT_INVALID_OPTION;
+            }
+            /*
+             * ws_optarg = the control ID, aka the PPID, currently used for the
              * signal pipe name.
              */
-            if (strcmp(optarg, SIGNAL_PIPE_CTRL_ID_NONE) != 0) {
-                sig_pipe_name = g_strdup_printf(SIGNAL_PIPE_FORMAT, optarg);
+            if (strcmp(ws_optarg, SIGNAL_PIPE_CTRL_ID_NONE) != 0) {
+                sig_pipe_name = ws_strdup_printf(SIGNAL_PIPE_FORMAT, ws_optarg);
                 sig_pipe_handle = CreateFile(utf_8to16(sig_pipe_name),
                                              GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
 
                 if (sig_pipe_handle == INVALID_HANDLE_VALUE) {
-                    g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO,
-                          "Signal pipe: Unable to open %s.  Dead parent?",
+                    ws_info("Signal pipe: Unable to open %s.  Dead parent?",
                           sig_pipe_name);
-                    exit_main(1);
+                    do_cleanup();
+                    return WS_EXIT_INVALID_OPTION;
                 }
             }
-#endif
             break;
-
+#endif
         case 'q':        /* Quiet */
-            quiet = TRUE;
+            quiet = true;
+            break;
+        case 'Q':        /* Really quiet */
+            quiet = true;
+            really_quiet = true;
             break;
         case 't':
-            use_threads = TRUE;
+            use_threads = true;
             break;
             /*** all non capture option specific ***/
         case 'D':        /* Print a list of capture devices and exit */
-            if (!list_interfaces) {
-                list_interfaces = TRUE;
+            if (!list_interfaces && !caps_queries & !print_statistics) {
                 run_once_args++;
             }
+            list_interfaces = true;
             break;
         case 'L':        /* Print list of link-layer types and exit */
-            if (!(caps_queries & CAPS_QUERY_LINK_TYPES)) {
-                caps_queries |= CAPS_QUERY_LINK_TYPES;
+            if (!list_interfaces && !caps_queries & !print_statistics) {
                 run_once_args++;
             }
+            caps_queries |= CAPS_QUERY_LINK_TYPES;
             break;
         case LONGOPT_LIST_TSTAMP_TYPES:
-                caps_queries |= CAPS_QUERY_TIMESTAMP_TYPES;
-        break;
+            if (!list_interfaces && !caps_queries & !print_statistics) {
+                run_once_args++;
+            }
+            caps_queries |= CAPS_QUERY_TIMESTAMP_TYPES;
+            break;
         case 'd':        /* Print BPF code for capture filter and exit */
             if (!print_bpf_code) {
-                print_bpf_code = TRUE;
+                print_bpf_code = true;
                 run_once_args++;
             }
             break;
         case 'S':        /* Print interface statistics once a second */
-            if (!print_statistics) {
-                print_statistics = TRUE;
+            if (!list_interfaces && !caps_queries & !print_statistics) {
                 run_once_args++;
             }
+            print_statistics = true;
             break;
         case 'k':        /* Set wireless channel */
             if (!set_chan) {
-                set_chan = TRUE;
-                set_chan_arg = optarg;
+                set_chan = true;
+                set_chan_arg = ws_optarg;
                 run_once_args++;
             } else {
                 cmdarg_err("Only one -k flag may be specified");
-                arg_error = TRUE;
+                arg_error = true;
             }
             break;
         case 'M':        /* For -D, -L, and -S, print machine-readable output */
-            machine_readable = TRUE;
+            machine_readable = true;
             break;
         case 'C':
-            pcap_queue_byte_limit = get_positive_int(optarg, "byte_limit");
+            if (!get_positive_int64(ws_optarg, "byte_limit", &pcap_queue_byte_limit))
+                arg_error = true;
             break;
         case 'N':
-            pcap_queue_packet_limit = get_positive_int(optarg, "packet_limit");
+            if (!get_positive_int64(ws_optarg, "packet_limit", &pcap_queue_packet_limit))
+                arg_error = true;
             break;
         default:
-            cmdarg_err("Invalid Option: %s", argv[optind-1]);
+            /* wslog arguments are okay */
+            if (ws_log_is_wslog_arg(opt))
+                break;
+
+            cmdarg_err("Invalid Option: %s", argv[ws_optind-1]);
             /* FALLTHROUGH */
         case '?':        /* Bad flag - print usage message */
-            arg_error = TRUE;
+            arg_error = true;
             break;
         }
     }
     if (!arg_error) {
-        argc -= optind;
-        argv += optind;
+        argc -= ws_optind;
+        argv += ws_optind;
         if (argc >= 1) {
             /* user specified file name as regular command-line argument */
             /* XXX - use it as the capture file name (or something else)? */
@@ -5000,12 +5935,12 @@ main(int argc, char *argv[])
              * XXX - interpret as capture filter, as tcpdump and tshark do?
              */
             cmdarg_err("Invalid argument: %s", argv[0]);
-            arg_error = TRUE;
+            arg_error = true;
         }
     }
 
     if ((pcap_queue_byte_limit > 0) || (pcap_queue_packet_limit > 0)) {
-        use_threads = TRUE;
+        use_threads = true;
     }
     if ((pcap_queue_byte_limit == 0) && (pcap_queue_packet_limit == 0)) {
         /* Use some default if the user hasn't specified some */
@@ -5014,34 +5949,65 @@ main(int argc, char *argv[])
         pcap_queue_packet_limit = 1000;
     }
     if (arg_error) {
-        print_usage(stderr);
-        exit_main(1);
+        if (ws_optopt == 'F') {
+            capture_opts_list_file_types();
+            do_cleanup();
+            return WS_EXIT_INVALID_OPTION;
+        }
+        /*
+         * Don't print the usage for the -Z and --application-flavor
+         * options, as they're not described in the usage message
+         * because they're only for use by other Wireshark/Stratoshark
+         * programs when they're doing captures.
+         *
+         * The problem is that it's a long message and will probably
+         * scroll the underlying error off the screen.
+         *
+         * XXX - perhaps we should, for *all* programs, suppress the
+         * full error message for anything other than unknown options,
+         * and print only the usage message for the option in question
+         * if the problem is with a particular option.
+         */
+        if (ws_optopt != 'Z' && ws_optopt != LONGOPT_APPLICATION_FLAVOR) {
+            print_usage(stderr);
+        }
+        do_cleanup();
+        return WS_EXIT_INVALID_OPTION;
     }
 
     if (run_once_args > 1) {
         cmdarg_err("Only one of -D, -L, -d, -k or -S may be supplied.");
-        exit_main(1);
+        do_cleanup();
+        return WS_EXIT_INVALID_OPTION;
     } else if (run_once_args == 1) {
         /* We're supposed to print some information, rather than
            to capture traffic; did they specify a ring buffer option? */
         if (global_capture_opts.multi_files_on) {
             cmdarg_err("Ring buffer requested, but a capture isn't being done.");
-            exit_main(1);
+            do_cleanup();
+            return WS_EXIT_INVALID_OPTION;
         }
     } else {
         /* We're supposed to capture traffic; */
 
         /* Are we capturing on multiple interface? If so, use threads and pcapng. */
         if (global_capture_opts.ifaces->len > 1) {
-            use_threads = TRUE;
-            global_capture_opts.use_pcapng = TRUE;
+            use_threads = true;
+            global_capture_opts.use_pcapng = true;
         }
 
-        if (global_capture_opts.capture_comment &&
+        if (capture_comments &&
             (!global_capture_opts.use_pcapng || global_capture_opts.multi_files_on)) {
-            /* XXX - for ringbuffer, should we apply the comment to each file? */
-            cmdarg_err("A capture comment can only be set if we capture into a single pcapng file.");
-            exit_main(1);
+            /* XXX - for ringbuffer, should we apply the comments to each file? */
+            cmdarg_err("Capture comments can only be set if we capture into a single pcapng file.");
+            do_cleanup();
+            return WS_EXIT_INVALID_OPTION;
+        }
+
+        if (global_capture_opts.process_info != PROCESS_INFO_NONE && !global_capture_opts.use_pcapng) {
+            cmdarg_err("Process information can only be recorded in pcapng files.");
+            do_cleanup();
+            return WS_EXIT_INVALID_OPTION;
         }
 
         /* Was the ring buffer option specified and, if so, does it make sense? */
@@ -5052,7 +6018,7 @@ main(int argc, char *argv[])
                file size is set to "infinite". */
             if (global_capture_opts.save_file == NULL) {
                 cmdarg_err("Ring buffer requested, but capture isn't being saved to a permanent file.");
-                global_capture_opts.multi_files_on = FALSE;
+                global_capture_opts.multi_files_on = false;
             }
             if (!global_capture_opts.has_autostop_filesize &&
                 !global_capture_opts.has_file_duration &&
@@ -5062,12 +6028,13 @@ main(int argc, char *argv[])
                            "interval, or packets were specified.");
 #if 0
                 /* XXX - this must be redesigned as the conditions changed */
-                global_capture_opts.multi_files_on = FALSE;
+                global_capture_opts.multi_files_on = false;
 #endif
             }
             if (global_capture_opts.has_file_duration && global_capture_opts.has_file_interval) {
                 cmdarg_err("Ring buffer file duration and interval can't be used at the same time.");
-                exit_main(1);
+                do_cleanup();
+                return WS_EXIT_INVALID_OPTION;
             }
         }
     }
@@ -5080,9 +6047,9 @@ main(int argc, char *argv[])
         /* Get the list of interfaces */
         GList *if_list;
         int    err;
-        gchar *err_str;
+        char *err_str;
 
-        if_list = capture_interface_list(&err, &err_str, NULL);
+        if_list = global_capture_opts.get_iface_list(&err, &err_str);
         if (if_list == NULL) {
             if (err == 0) {
                 /*
@@ -5093,21 +6060,86 @@ main(int argc, char *argv[])
                  */
                 if (!machine_readable) {
                     cmdarg_err("There are no interfaces on which a capture can be done");
-                    exit_main(2);
+                    do_cleanup();
+                    return WS_EXIT_NO_INTERFACES;
                 }
             } else {
                 cmdarg_err("%s", err_str);
                 g_free(err_str);
-                exit_main(2);
+                do_cleanup();
+                return WS_EXIT_INVALID_INTERFACE;
             }
         }
 
-        if (machine_readable)      /* tab-separated values to stdout */
-            print_machine_readable_interfaces(if_list);
-        else
+        if (!machine_readable) {
+            status = 0;
             capture_opts_print_interfaces(if_list);
+        }
+
+        if (caps_queries) {
+            if_info_t *if_info;
+            interface_options *interface_opts;
+            cap_device_open_status open_status;
+            char *open_status_str;
+            for (GList *if_entry = if_list; if_entry != NULL; if_entry = g_list_next(if_entry)) {
+                if_info = (if_info_t *)if_entry->data;
+
+                /*
+                 * XXX - If on the command line we had the options -i <interface> -I,
+                 * we should retrieve the link-types for the interface in monitor mode.
+                 * We've already copied that information to global_capture_opts, but
+                 * the below statement wipes it away.
+                 */
+                interface_opts = interface_opts_from_if_info(&global_capture_opts, if_info);
+
+                if_info->caps = get_if_capabilities(interface_opts, &open_status, &open_status_str);
+
+                if (!machine_readable) {
+                    if (if_info->caps == NULL) {
+                        cmdarg_err("The capabilities of the capture device "
+                                    "\"%s\" could not be obtained (%s).\n%s",
+                                    interface_opts->name, open_status_str,
+                                    get_pcap_failure_secondary_error_message(open_status, open_status_str));
+                        g_free(open_status_str);
+                        /* Break after one error, as when printing selected
+                         * interface capabilities. (XXX: We could print all
+                         * the primary status strings, and only the unique
+                         * set of secondary messages / suggestions; printing
+                         * the same long secondary error is a lot.)
+                         */
+                        interface_opts_free(interface_opts);
+                        g_free(interface_opts);
+                        break;
+                    } else {
+                        status = capture_opts_print_if_capabilities(if_info->caps, interface_opts, caps_queries);
+                        if (status != 0) {
+                            interface_opts_free(interface_opts);
+                            g_free(interface_opts);
+                            break;
+                        }
+                    }
+                } else {
+                    if (if_info->caps == NULL) {
+                        if_info->caps = g_new0(if_capabilities_t, 1);
+                        if_info->caps->primary_msg = open_status_str;
+                        if_info->caps->secondary_msg = get_pcap_failure_secondary_error_message(open_status, open_status_str);
+                    }
+                    if_info->caps->status = open_status;
+                }
+
+                interface_opts_free(interface_opts);
+                g_free(interface_opts);
+            }
+        }
+
+        if (machine_readable) {
+            status = print_machine_readable_interfaces(if_list, caps_queries, print_statistics);
+        }
         free_interface_list(if_list);
-        exit_main(0);
+        if (!print_statistics) {
+            do_cleanup();
+            return status;
+        }
     }
 
     /*
@@ -5116,7 +6148,8 @@ main(int argc, char *argv[])
      */
     if (print_statistics) {
         status = print_statistics_loop(machine_readable);
-        exit_main(status);
+        do_cleanup();
+        return status;
     }
 
     if (set_chan) {
@@ -5124,12 +6157,14 @@ main(int argc, char *argv[])
 
         if (global_capture_opts.ifaces->len != 1) {
             cmdarg_err("Need one interface");
-            exit_main(2);
+            do_cleanup();
+            return WS_EXIT_INVALID_INTERFACE;
         }
 
         interface_opts = &g_array_index(global_capture_opts.ifaces, interface_options, 0);
         status = set_80211_channel(interface_opts->name, set_chan_arg);
-        exit_main(status);
+        do_cleanup();
+        return status;
     }
 
     /*
@@ -5139,74 +6174,127 @@ main(int argc, char *argv[])
     status = capture_opts_default_iface_if_necessary(&global_capture_opts, NULL);
     if (status != 0) {
         /* cmdarg_err() already called .... */
-        exit_main(status);
+        do_cleanup();
+        return status;
     }
 
     if (caps_queries) {
         /* Get the list of link-layer and/or timestamp types for the capture device. */
         if_capabilities_t *caps;
-        cap_device_open_err err;
-        gchar *err_str;
-        guint  ii;
+        cap_device_open_status open_status;
+        char *open_status_str;
+        unsigned  ii;
 
-        for (ii = 0; ii < global_capture_opts.ifaces->len; ii++) {
-            int if_caps_queries = caps_queries;
-            interface_options *interface_opts;
+        if (machine_readable) {
+            json_dumper dumper = {
+                .output_file = stdout,
+                .flags = JSON_DUMPER_FLAGS_NO_DEBUG,
+                // Don't abort on failure
+            };
+            json_dumper_begin_array(&dumper);
+            for (ii = 0; ii < global_capture_opts.ifaces->len; ii++) {
+                interface_options *interface_opts;
 
-            interface_opts = &g_array_index(global_capture_opts.ifaces, interface_options, ii);
+                interface_opts = &g_array_index(global_capture_opts.ifaces, interface_options, ii);
 
-            caps = get_if_capabilities(interface_opts, &err, &err_str);
-            if (caps == NULL) {
-                cmdarg_err("The capabilities of the capture device \"%s\" could not be obtained (%s).\n"
-                           "%s", interface_opts->name, err_str,
-                           get_pcap_failure_secondary_error_message(err));
-                g_free(err_str);
-                exit_main(2);
+                json_dumper_begin_object(&dumper);
+                json_dumper_set_member_name(&dumper, interface_opts->name);
+
+                json_dumper_begin_object(&dumper);
+
+                open_status = CAP_DEVICE_OPEN_NO_ERR;
+                caps = get_if_capabilities(interface_opts, &open_status, &open_status_str);
+                if (caps == NULL) {
+                    json_dumper_set_member_name(&dumper, "status");
+                    json_dumper_value_anyf(&dumper, "%i", open_status);
+                    json_dumper_set_member_name(&dumper, "primary_msg");
+                    json_dumper_value_string(&dumper, open_status_str);
+                    g_free(open_status_str);
+                } else {
+                    caps->status = open_status;
+                    print_machine_readable_if_capabilities(&dumper, caps, caps_queries);
+                    free_if_capabilities(caps);
+                }
+                json_dumper_end_object(&dumper);
+                json_dumper_end_object(&dumper);
             }
-            if ((if_caps_queries & CAPS_QUERY_LINK_TYPES) && caps->data_link_types == NULL) {
-                cmdarg_err("The capture device \"%s\" has no data link types.", interface_opts->name);
-                exit_main(2);
-            } /* No timestamp types is no big deal. So we will just ignore it */
+            json_dumper_end_array(&dumper);
+            if (json_dumper_finish(&dumper)) {
+                status = 0;
+                if (capture_child) {
+                    /* Let our parent know we succeeded. */
+                    sync_pipe_write_string_msg(sync_pipe_fd, SP_SUCCESS, NULL);
+                }
+            } else {
+                status = 2;
+                if (capture_child) {
+                    sync_pipe_write_errmsgs_to_parent(sync_pipe_fd, "Unexpected JSON error", "");
+                }
+            }
+        } else {
+            for (ii = 0; ii < global_capture_opts.ifaces->len; ii++) {
+                interface_options *interface_opts;
 
-            if (interface_opts->monitor_mode)
-                if_caps_queries |= CAPS_MONITOR_MODE;
+                interface_opts = &g_array_index(global_capture_opts.ifaces, interface_options, ii);
 
-            if (machine_readable)      /* tab-separated values to stdout */
-                /* XXX: We need to change the format and adapt consumers */
-                print_machine_readable_if_capabilities(caps, if_caps_queries);
-            else
+                caps = get_if_capabilities(interface_opts, &open_status, &open_status_str);
+                if (caps == NULL) {
+                    if (capture_child) {
+                        char *error_msg = ws_strdup_printf("The capabilities of the capture device "
+                                                    "\"%s\" could not be obtained (%s)",
+                                                    interface_opts->name, open_status_str);
+                        sync_pipe_write_errmsgs_to_parent(sync_pipe_fd, error_msg,
+                                get_pcap_failure_secondary_error_message(open_status, open_status_str));
+                        g_free(error_msg);
+                    }
+                    else {
+                        cmdarg_err("The capabilities of the capture device "
+                                    "\"%s\" could not be obtained (%s).\n%s",
+                                    interface_opts->name, open_status_str,
+                                    get_pcap_failure_secondary_error_message(open_status, open_status_str));
+                    }
+                    g_free(open_status_str);
+                    do_cleanup();
+                    return WS_EXIT_INVALID_INTERFACE;
+                }
+
                 /* XXX: We might want to print also the interface name */
-                capture_opts_print_if_capabilities(caps, interface_opts->name, if_caps_queries);
-            free_if_capabilities(caps);
+                status = capture_opts_print_if_capabilities(caps,
+                                                            interface_opts,
+                                                            caps_queries);
+                free_if_capabilities(caps);
+                if (status != 0)
+                    break;
+            }
         }
-        exit_main(0);
+        do_cleanup();
+        return status;
     }
 
-#ifdef HAVE_PCAP_SET_TSTAMP_TYPE
-    for (j = 0; j < global_capture_opts.ifaces->len; j++) {
+    for (unsigned i = 0; i < global_capture_opts.ifaces->len; i++) {
         interface_options *interface_opts;
 
-        interface_opts = &g_array_index(global_capture_opts.ifaces, interface_options, j);
+        interface_opts = &g_array_index(global_capture_opts.ifaces, interface_options, i);
         if (interface_opts->timestamp_type) {
             interface_opts->timestamp_type_id = pcap_tstamp_type_name_to_val(interface_opts->timestamp_type);
             if (interface_opts->timestamp_type_id < 0) {
                 cmdarg_err("Invalid argument to option: --time-stamp-type=%s", interface_opts->timestamp_type);
-                exit_main(1);
+                do_cleanup();
+                return WS_EXIT_INVALID_OPTION;
+
             }
         }
     }
-#endif
 
     /* We're supposed to do a capture, or print the BPF code for a filter. */
 
     /* Let the user know what interfaces were chosen. */
     if (capture_child) {
-        for (j = 0; j < global_capture_opts.ifaces->len; j++) {
+        for (unsigned i = 0; i < global_capture_opts.ifaces->len; i++) {
             interface_options *interface_opts;
 
-            interface_opts = &g_array_index(global_capture_opts.ifaces, interface_options, j);
-            g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "Interface: %s\n",
-                  interface_opts->name);
+            interface_opts = &g_array_index(global_capture_opts.ifaces, interface_options, i);
+            ws_debug("Interface: %s\n", interface_opts->name);
         }
     } else {
         str = g_string_new("");
@@ -5216,17 +6304,36 @@ main(int argc, char *argv[])
         if (global_capture_opts.ifaces->len < 4)
 #endif
         {
-            for (j = 0; j < global_capture_opts.ifaces->len; j++) {
+            for (unsigned i = 0; i < global_capture_opts.ifaces->len; i++) {
                 interface_options *interface_opts;
 
-                interface_opts = &g_array_index(global_capture_opts.ifaces, interface_options, j);
-                if (j > 0) {
+                interface_opts = &g_array_index(global_capture_opts.ifaces, interface_options, i);
+                if (i != 0) {
                     if (global_capture_opts.ifaces->len > 2) {
                         g_string_append_printf(str, ",");
                     }
                     g_string_append_printf(str, " ");
-                    if (j == global_capture_opts.ifaces->len - 1) {
+                    if (i == global_capture_opts.ifaces->len - 1) {
                         g_string_append_printf(str, "and ");
+                    }
+                }
+                if (interface_opts->ifname != NULL) {
+                    /*
+                     * Re-generate the display name based on the strings
+                     * we were handed.
+                     */
+                    g_free(interface_opts->display_name);
+                    if (interface_opts->descr != NULL) {
+#ifdef _WIN32
+                        interface_opts->display_name = ws_strdup_printf("%s",
+                            interface_opts->descr);
+#else
+                        interface_opts->display_name = ws_strdup_printf("%s: %s",
+                            interface_opts->descr, interface_opts->ifname);
+#endif
+                    } else {
+                        interface_opts->display_name = ws_strdup_printf("%s",
+                            interface_opts->ifname);
                     }
                 }
                 g_string_append_printf(str, "'%s'", interface_opts->display_name);
@@ -5234,7 +6341,8 @@ main(int argc, char *argv[])
         } else {
             g_string_append_printf(str, "%u interfaces", global_capture_opts.ifaces->len);
         }
-        fprintf(stderr, "Capturing on %s\n", str->str);
+        if (!really_quiet)
+            fprintf(stderr, "Capturing on %s\n", str->str);
         g_string_free(str, TRUE);
     }
 
@@ -5243,7 +6351,8 @@ main(int argc, char *argv[])
 
     if (print_bpf_code) {
         show_filter_code(&global_capture_opts);
-        exit_main(0);
+        do_cleanup();
+        return EXIT_SUCCESS;
     }
 
     /* We're supposed to do a capture.  Process the ring buffer arguments. */
@@ -5253,103 +6362,83 @@ main(int argc, char *argv[])
     fflush(stderr);
 
     /* Now start the capture. */
-    if (capture_loop_start(&global_capture_opts, &stats_known, &stats) == TRUE) {
+    if (capture_loop_start(&global_capture_opts, &stats_known, &stats) == true) {
         /* capture ok */
-        exit_main(0);
-    } else {
-        /* capture failed */
-        exit_main(1);
+        do_cleanup();
+        return EXIT_SUCCESS;
     }
-    return 0; /* never here, make compiler happy */
+
+    /* capture failed */
+    do_cleanup();
+    return EXIT_FAILURE;
+}
+
+//Done here to not have dumpcap depend on "application flavor" details
+static const char*
+get_vcs_version_info(void)
+{
+    if (strcmp(app_flavor_name, "stratoshark") == 0) {
+#ifdef STRATOSHARK_VCS_VERSION
+        return STRATOSHARK_VERSION " (" STRATOSHARK_VCS_VERSION ")";
+#else
+        return STRATOSHARK_VERSION;
+#endif
+    }
+    else {
+#ifdef WIRESHARK_VCS_VERSION
+        return VERSION " (" WIRESHARK_VCS_VERSION ")";
+#else
+        return VERSION;
+#endif
+    }
 }
 
 static void
-console_log_handler(const char *log_domain, GLogLevelFlags log_level,
-                    const char *message, gpointer user_data _U_)
+dumpcap_log_writer(const char *domain, enum ws_log_level level,
+                                    const char *file, long line, const char *func,
+                                    const char *fatal_msg _U_,
+                                    ws_log_manifest_t *mft,
+                                    const char *user_format, va_list user_ap,
+                                    void *user_data _U_)
 {
-    time_t      curr;
-    struct tm  *today;
-    const char *level;
-    gchar      *msg;
-
-    /* ignore log message, if log_level isn't interesting */
-    if ( !(log_level & G_LOG_LEVEL_MASK & ~(G_LOG_LEVEL_DEBUG|G_LOG_LEVEL_INFO))) {
-#if !defined(DEBUG_DUMPCAP) && !defined(DEBUG_CHILD_DUMPCAP)
-        return;
-#endif
-    }
-
-    switch(log_level & G_LOG_LEVEL_MASK) {
-    case G_LOG_LEVEL_ERROR:
-        level = "Err ";
-        break;
-    case G_LOG_LEVEL_CRITICAL:
-        level = "Crit";
-        break;
-    case G_LOG_LEVEL_WARNING:
-        level = "Warn";
-        break;
-    case G_LOG_LEVEL_MESSAGE:
-        level = "Msg ";
-        break;
-    case G_LOG_LEVEL_INFO:
-        level = "Info";
-        break;
-    case G_LOG_LEVEL_DEBUG:
-        level = "Dbg ";
-        break;
-    default:
-        fprintf(stderr, "unknown log_level %d\n", log_level);
-        level = NULL;
-        g_assert_not_reached();
-    }
-
-    /* Generate the output message                                  */
-    if (log_level & G_LOG_LEVEL_MESSAGE) {
-        /* normal user messages without additional infos */
-        msg =  g_strdup_printf("%s\n", message);
-    } else {
-        /* create a "timestamp" */
-        time(&curr);
-        today = localtime(&curr);
-
-        /* info/debug messages with additional infos */
-        if (today != NULL)
-            msg = g_strdup_printf("%02u:%02u:%02u %8s %s %s\n",
-                                  today->tm_hour, today->tm_min, today->tm_sec,
-                                  log_domain != NULL ? log_domain : "",
-                                  level, message);
-        else
-            msg = g_strdup_printf("Time not representable %8s %s %s\n",
-                                  log_domain != NULL ? log_domain : "",
-                                  level, message);
-    }
-
-    /* DEBUG & INFO msgs (if we're debugging today)                 */
-#if defined(DEBUG_DUMPCAP) || defined(DEBUG_CHILD_DUMPCAP)
-    if ( !(log_level & G_LOG_LEVEL_MASK & ~(G_LOG_LEVEL_DEBUG|G_LOG_LEVEL_INFO))) {
-#ifdef DEBUG_DUMPCAP
-        fprintf(stderr, "%s", msg);
-        fflush(stderr);
-#endif
+    if (ws_log_msg_is_active(domain, level)) {
+        /* log messages go to stderr or    */
+        /* to parent especially formatted if dumpcap running as child. */
 #ifdef DEBUG_CHILD_DUMPCAP
-        fprintf(debug_log, "%s", msg);
-        fflush(debug_log);
+        va_list user_ap_copy;
+        va_copy(user_ap_copy, user_ap);
 #endif
-        g_free(msg);
-        return;
-    }
-#endif
+        if (capture_child) {
+            /* Format the log message as the numeric level, followed
+             * by a colon and then a string matching the standard log
+             * string. In the future perhaps we serialize file, line,
+             * and func (which can be NULL) instead.
+             */
+            GString *msg = g_string_new(NULL);
+            g_string_append_printf(msg, "%u:", level);
+            if (file != NULL) {
+                g_string_append_printf(msg, "%s", file);
+                if (line >= 0) {
+                    g_string_append_printf(msg, ":%ld", line);
+                }
+            }
+            g_string_append(msg, " --");
+            if (func != NULL) {
+                g_string_append_printf(msg, " %s():", func);
+            }
+            g_string_append_c(msg, ' ');
+            g_string_append_vprintf(msg, user_format, user_ap);
 
-    /* ERROR, CRITICAL, WARNING, MESSAGE messages goto stderr or    */
-    /*  to parent especially formatted if dumpcap running as child. */
-    if (capture_child) {
-        sync_pipe_errmsg_to_parent(2, msg, "");
-    } else {
-        fprintf(stderr, "%s", msg);
-        fflush(stderr);
+            sync_pipe_write_string_msg(sync_pipe_fd, SP_LOG_MSG, msg->str);
+            g_string_free(msg, TRUE);
+        } else {
+            ws_log_console_writer(domain, level, file, line, func, mft, user_format, user_ap);
+        }
+#ifdef DEBUG_CHILD_DUMPCAP
+        ws_log_file_writer(debug_log, domain, level, file, line, func, mft, user_format, user_ap_copy);
+        va_end(user_ap_copy);
+#endif
     }
-    g_free(msg);
 }
 
 
@@ -5360,13 +6449,11 @@ console_log_handler(const char *log_domain, GLogLevelFlags log_level,
 static void
 report_packet_count(unsigned int packet_count)
 {
-    char count_str[SP_DECISIZE+1+1];
     static unsigned int count = 0;
 
     if (capture_child) {
-        g_snprintf(count_str, sizeof(count_str), "%u", packet_count);
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "Packets: %s", count_str);
-        pipe_write_block(2, SP_PACKET_COUNT, count_str);
+        ws_debug("Packets: %u", packet_count);
+        sync_pipe_write_uint_msg(sync_pipe_fd, SP_PACKET_COUNT, packet_count);
     } else {
         count += packet_count;
         fprintf(stderr, "\rPackets: %u ", count);
@@ -5379,8 +6466,14 @@ static void
 report_new_capture_file(const char *filename)
 {
     if (capture_child) {
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "File: %s", filename);
-        pipe_write_block(2, SP_FILE, filename);
+        ws_debug("File: %s", filename);
+        if (global_ld.pcapng_passthrough) {
+            /* Save filename for sending SP_FILE to capture parent after SHB is passed-through */
+            ws_debug("Delaying SP_FILE until first SHB");
+            report_capture_filename = filename;
+        } else {
+            sync_pipe_write_string_msg(sync_pipe_fd, SP_FILE, filename);
+        }
     } else {
 #ifdef SIGINFO
         /*
@@ -5388,17 +6481,19 @@ report_new_capture_file(const char *filename)
          * while we're doing so; instead, have it just set a flag telling
          * us to print that information when we're done.
          */
-        infodelay = TRUE;
+        infodelay = true;
 #endif /* SIGINFO */
-        fprintf(stderr, "File: %s\n", filename);
-        /* stderr could be line buffered */
-        fflush(stderr);
+        if (!really_quiet) {
+            fprintf(stderr, "File: %s\n", filename);
+            /* stderr could be line buffered */
+            fflush(stderr);
+        }
 
 #ifdef SIGINFO
         /*
          * Allow SIGINFO handlers to write.
          */
-        infodelay = FALSE;
+        infodelay = false;
 
         /*
          * If a SIGINFO handler asked us to write out capture counts, do so.
@@ -5410,16 +6505,16 @@ report_new_capture_file(const char *filename)
 }
 
 static void
-report_cfilter_error(capture_options *capture_opts, guint i, const char *errmsg)
+report_cfilter_error(capture_options *capture_opts, unsigned i, const char *errmsg)
 {
     interface_options *interface_opts;
     char tmp[MSG_MAX_LENGTH+1+6];
 
     if (i < capture_opts->ifaces->len) {
         if (capture_child) {
-            g_snprintf(tmp, sizeof(tmp), "%u:%s", i, errmsg);
-            g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG, "Capture filter error: %s", errmsg);
-            pipe_write_block(2, SP_BAD_FILTER, tmp);
+            snprintf(tmp, sizeof(tmp), "%u:%s", i, errmsg);
+            ws_debug("Capture filter error: %s", errmsg);
+            sync_pipe_write_string_msg(sync_pipe_fd, SP_BAD_FILTER, tmp);
         } else {
             /*
              * clopts_step_invalid_capfilter in test/suite-clopts.sh MUST match
@@ -5440,11 +6535,9 @@ static void
 report_capture_error(const char *error_msg, const char *secondary_error_msg)
 {
     if (capture_child) {
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG,
-            "Primary Error: %s", error_msg);
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG,
-            "Secondary Error: %s", secondary_error_msg);
-        sync_pipe_errmsg_to_parent(2, error_msg, secondary_error_msg);
+        ws_debug("Primary Error: %s", error_msg);
+        ws_debug("Secondary Error: %s", secondary_error_msg);
+        sync_pipe_write_errmsgs_to_parent(sync_pipe_fd, error_msg, secondary_error_msg);
     } else {
         cmdarg_err("%s", error_msg);
         if (secondary_error_msg[0] != '\0')
@@ -5453,25 +6546,40 @@ report_capture_error(const char *error_msg, const char *secondary_error_msg)
 }
 
 static void
-report_packet_drops(guint32 received, guint32 pcap_drops, guint32 drops, guint32 flushed, guint32 ps_ifdrop, gchar *name)
+report_capture_warning(const char *warning_msg, const char *secondary_warning_msg)
 {
-    guint32 total_drops = pcap_drops + drops + flushed;
+    if (capture_child) {
+        ws_debug("Primary Warning: %s", warning_msg);
+        ws_debug("Secondary Warning: %s", secondary_warning_msg);
+        sync_pipe_write_warnmsgs_to_parent(sync_pipe_fd, warning_msg, secondary_warning_msg);
+    } else {
+        cmdarg_err("%s", warning_msg);
+        if (secondary_warning_msg[0] != '\0')
+          cmdarg_err_cont("%s", secondary_warning_msg);
+    }
+}
+
+static void
+report_packet_drops(uint32_t received, uint32_t pcap_drops, uint32_t drops, uint32_t flushed, uint32_t ps_ifdrop, char *name)
+{
+    uint32_t total_drops = pcap_drops + drops + flushed;
 
     if (capture_child) {
-        char* tmp = g_strdup_printf("%u:%s", total_drops, name);
+        char* tmp = ws_strdup_printf("%u:%s", total_drops, name);
 
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG,
-            "Packets received/dropped on interface '%s': %u/%u (pcap:%u/dumpcap:%u/flushed:%u/ps_ifdrop:%u)",
+        ws_debug("Packets received/dropped on interface '%s': %u/%u (pcap:%u/dumpcap:%u/flushed:%u/ps_ifdrop:%u)",
             name, received, total_drops, pcap_drops, drops, flushed, ps_ifdrop);
-        pipe_write_block(2, SP_DROPS, tmp);
+        sync_pipe_write_string_msg(sync_pipe_fd, SP_DROPS, tmp);
         g_free(tmp);
     } else {
-        fprintf(stderr,
-            "Packets received/dropped on interface '%s': %u/%u (pcap:%u/dumpcap:%u/flushed:%u/ps_ifdrop:%u) (%.1f%%)\n",
-            name, received, total_drops, pcap_drops, drops, flushed, ps_ifdrop,
-            received ? 100.0 * received / (received + total_drops) : 0.0);
-        /* stderr could be line buffered */
-        fflush(stderr);
+        if (!really_quiet) {
+            fprintf(stderr,
+                "Packets received/dropped on interface '%s': %u/%u (pcap:%u/dumpcap:%u/flushed:%u/ps_ifdrop:%u) (%.1f%%)\n",
+                name, received, total_drops, pcap_drops, drops, flushed, ps_ifdrop,
+                received ? 100.0 * received / (received + total_drops) : 0.0);
+            /* stderr could be line buffered */
+            fflush(stderr);
+        }
     }
 }
 
@@ -5481,23 +6589,22 @@ report_packet_drops(guint32 received, guint32 pcap_drops, guint32 drops, guint32
 
 
 #ifdef _WIN32
-static gboolean
+static bool
 signal_pipe_check_running(void)
 {
     /* any news from our parent? -> just stop the capture */
     DWORD    avail = 0;
-    gboolean result;
+    bool result;
 
     /* if we are running standalone, no check required */
     if (!capture_child) {
-        return TRUE;
+        return true;
     }
 
     if (!sig_pipe_name || !sig_pipe_handle) {
         /* This shouldn't happen */
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO,
-            "Signal pipe: No name or handle");
-        return FALSE;
+        ws_info("Signal pipe: No name or handle");
+        return false;
     }
 
     /*
@@ -5511,15 +6618,13 @@ signal_pipe_check_running(void)
     if (!result || avail > 0) {
         /* peek failed or some bytes really available */
         /* (if not piping from stdin this would fail) */
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_INFO,
-            "Signal pipe: Stop capture: %s", sig_pipe_name);
-        g_log(LOG_DOMAIN_CAPTURE_CHILD, G_LOG_LEVEL_DEBUG,
-            "Signal pipe: %s (%p) result: %u avail: %lu", sig_pipe_name,
+        ws_info("Signal pipe: Stop capture: %s", sig_pipe_name);
+        ws_debug("Signal pipe: %s (%p) result: %u avail: %lu", sig_pipe_name,
             sig_pipe_handle, result, avail);
-        return FALSE;
+        return false;
     } else {
         /* pipe ok and no bytes available */
-        return TRUE;
+        return true;
     }
 }
 #endif

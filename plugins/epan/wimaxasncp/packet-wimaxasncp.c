@@ -23,126 +23,165 @@
 #include <epan/prefs.h>
 #include <epan/sminmpec.h>
 #include <epan/addr_resolv.h>
-#include <epan/ipproto.h>
 #include <epan/expert.h>
-#include <epan/eap.h>
+#include <epan/dissectors/packet-eap.h>
+#include <epan/dissectors/packet-ip.h>
+
 #include <wsutil/filesystem.h>
 #include <wsutil/report_message.h>
-#include <wsutil/ws_printf.h> /* ws_debug_printf */
+#include <wsutil/ws_padding_to.h>
+#include <wsutil/strtoi.h>
+#include <libxml/tree.h>
+#include <libxml/parser.h>
+#include <libxml/xpath.h>
 
-#include "wimaxasncp_dict.h"
 
 /* Forward declarations we need below */
 void proto_register_wimaxasncp(void);
 void proto_reg_handoff_wimaxasncp(void);
 
 /* Initialize the protocol and registered fields */
-static int proto_wimaxasncp                     = -1;
-static int hf_wimaxasncp_version                = -1;
-static int hf_wimaxasncp_flags                  = -1;
-static int hf_wimaxasncp_function_type          = -1;
-static int hf_wimaxasncp_op_id                  = -1;
-/* static int hf_wimaxasncp_message_type           = -1; */
-/* static int hf_wimaxasncp_qos_msg                = -1; */
-/* static int hf_wimaxasncp_ho_control_msg         = -1; */
-/* static int hf_wimaxasncp_data_path_control_msg  = -1; */
-/* static int hf_wimaxasncp_context_delivery_msg   = -1; */
-/* static int hf_wimaxasncp_r3_mobility_msg        = -1; */
-/* static int hf_wimaxasncp_paging_msg             = -1; */
-/* static int hf_wimaxasncp_rrm_msg                = -1; */
-/* static int hf_wimaxasncp_authentication_msg     = -1; */
-/* static int hf_wimaxasncp_ms_state_msg           = -1; */
-/* static int hf_wimaxasncp_reauthentication_msg   = -1; */
-/* static int hf_wimaxasncp_session_msg            = -1; */
-static int hf_wimaxasncp_length                 = -1;
-static int hf_wimaxasncp_msid                   = -1;
-static int hf_wimaxasncp_reserved1              = -1;
-static int hf_wimaxasncp_transaction_id         = -1;
-static int hf_wimaxasncp_reserved2              = -1;
-/* static int hf_wimaxasncp_tlv                    = -1; */
-static int hf_wimaxasncp_tlv_type               = -1;
-static int hf_wimaxasncp_tlv_length             = -1;
-static int hf_wimaxasncp_tlv_value_bytes        = -1;
-static int hf_wimaxasncp_tlv_value_bitflags8    = -1;
-static int hf_wimaxasncp_tlv_value_bitflags16   = -1;
-static int hf_wimaxasncp_tlv_value_bitflags32   = -1;
-/* static int hf_wimaxasncp_tlv_value_protocol     = -1; */
-/* static int hf_wimaxasncp_tlv_value_vendor_id    = -1; */
+static int proto_wimaxasncp;
+static int hf_wimaxasncp_version;
+static int hf_wimaxasncp_flags;
+static int hf_wimaxasncp_flags_r;
+static int hf_wimaxasncp_flags_t;
+static int hf_wimaxasncp_flags_reserved;
+static int hf_wimaxasncp_function_type;
+static int hf_wimaxasncp_op_id;
+static int hf_wimaxasncp_message_type;
+static int hf_wimaxasncp_length;
+static int hf_wimaxasncp_msid;
+static int hf_wimaxasncp_reserved1;
+static int hf_wimaxasncp_transaction_id;
+static int hf_wimaxasncp_reserved2;
+/* static int hf_wimaxasncp_tlv; */
+static int hf_wimaxasncp_tlv_type;
+static int hf_wimaxasncp_tlv_length;
+static int hf_wimaxasncp_tlv_value_bytes;
+static int hf_wimaxasncp_tlv_value_bitflags8;
+static int hf_wimaxasncp_tlv_value_bitflags16;
+static int hf_wimaxasncp_tlv_value_bitflags32;
 
 /* Preferences */
-static gboolean show_transaction_id_d_bit      = FALSE;
-static gboolean debug_enabled                  = FALSE;
+static bool show_transaction_id_d_bit;
 
 /* Default WiMAX ASN control protocol port */
 #define WIMAXASNCP_DEF_UDP_PORT     2231
 
 
 /* Initialize the subtree pointers */
-static gint ett_wimaxasncp                                       = -1;
-static gint ett_wimaxasncp_flags                                 = -1;
-static gint ett_wimaxasncp_tlv                                   = -1;
-static gint ett_wimaxasncp_tlv_value_bitflags8                   = -1;
-static gint ett_wimaxasncp_tlv_value_bitflags16                  = -1;
-static gint ett_wimaxasncp_tlv_value_bitflags32                  = -1;
-static gint ett_wimaxasncp_tlv_protocol_list                     = -1;
-static gint ett_wimaxasncp_tlv_port_range_list                   = -1;
-static gint ett_wimaxasncp_tlv_ip_address_mask_list              = -1;
-static gint ett_wimaxasncp_tlv_ip_address_mask                   = -1;
-static gint ett_wimaxasncp_tlv_eap                               = -1;
-static gint ett_wimaxasncp_tlv_vendor_specific_information_field = -1;
-static gint ett_wimaxasncp_port_range                            = -1;
+static int ett_wimaxasncp;
+static int ett_wimaxasncp_flags;
+static int ett_wimaxasncp_tlv;
+static int ett_wimaxasncp_tlv_value_bitflags8;
+static int ett_wimaxasncp_tlv_value_bitflags16;
+static int ett_wimaxasncp_tlv_value_bitflags32;
+static int ett_wimaxasncp_tlv_protocol_list;
+static int ett_wimaxasncp_tlv_port_range_list;
+static int ett_wimaxasncp_tlv_ip_address_mask_list;
+static int ett_wimaxasncp_tlv_ip_address_mask;
+static int ett_wimaxasncp_tlv_eap;
+static int ett_wimaxasncp_tlv_vendor_specific_information_field;
+static int ett_wimaxasncp_port_range;
 
-static expert_field ei_wimaxasncp_tlv_type = EI_INIT;
-static expert_field ei_wimaxasncp_function_type = EI_INIT;
-static expert_field ei_wimaxasncp_op_id = EI_INIT;
-static expert_field ei_wimaxasncp_length_bad = EI_INIT;
+static expert_field ei_wimaxasncp_tlv_type;
+static expert_field ei_wimaxasncp_function_type;
+static expert_field ei_wimaxasncp_op_id;
+static expert_field ei_wimaxasncp_decoder;
+static expert_field ei_wimaxasncp_message_type;
+static expert_field ei_wimaxasncp_length_bad;
 
 /* Header size, up to, but not including, the TLV fields. */
 #define WIMAXASNCP_HEADER_SIZE       20
 
-/* Offset to end of the length field in the headder. */
+/* Offset to end of the length field in the header. */
 #define WIMAXASNCP_HEADER_LENGTH_END 6
-
-#define WIMAXASNCP_BIT32(n) (1U << (31 - (n)))
-#define WIMAXASNCP_BIT16(n) (1U << (15 - (n)))
-#define WIMAXASNCP_BIT8(n)  (1U << ( 7 - (n)))
-
-#define WIMAXASNCP_FLAGS_T  WIMAXASNCP_BIT8(6)
-#define WIMAXASNCP_FLAGS_R  WIMAXASNCP_BIT8(7)
 
 typedef struct {
     wmem_array_t* hf;
     wmem_array_t* ett;
 } wimaxasncp_build_dict_t;
 
-static wimaxasncp_dict_t *wimaxasncp_dict = NULL;
+typedef struct _wimaxasncp_tlv_new_t {
+    uint16_t type;
+    char* name;
+    char* description;
+    int decoder;
+    unsigned since;
+    int hf_root;
+    int hf_value;
+    int hf_ipv4;
+    int hf_ipv6;
+    int hf_bsid;
+    int hf_protocol;
+    int hf_port_low;
+    int hf_port_high;
+    int hf_ipv4_mask;
+    int hf_ipv6_mask;
+    int hf_vendor_id;
+    int hf_vendor_rest_of_info;
+    value_string* enum_vs;
+} wimaxasncp_tlv_new_t;
 
-wimaxasncp_build_dict_t wimaxasncp_build_dict;
+static wmem_list_t* wimaxasncp_tlvs = NULL;
 
-static wimaxasncp_dict_tlv_t wimaxasncp_tlv_not_found =
-{
-    0, "Unknown", NULL, WIMAXASNCP_TLV_UNKNOWN, 0,
-    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-    NULL, NULL, NULL
-};
+static wimaxasncp_build_dict_t wimaxasncp_build_dict;
 
 static dissector_handle_t wimaxasncp_handle;
 static dissector_handle_t eap_handle;
 
-/* ------------------------------------------------------------------------- */
+/* -------------------------------------------------------------------------
+ * NWG versions
+ * ------------------------------------------------------------------------- */
 
-static const value_string wimaxasncp_flag_vals[] =
+#define WIMAXASNCP_NWGVER_R10_V100  0
+#define WIMAXASNCP_NWGVER_R10_V120  1
+#define WIMAXASNCP_NWGVER_R10_V121  2
+#define WIMAXASNCP_NWGVER_NUM       3
+
+ /* -------------------------------------------------------------------------
+  * decode types
+  * ------------------------------------------------------------------------- */
+
+enum
 {
-    { WIMAXASNCP_BIT8(0), "Reserved" },
-    { WIMAXASNCP_BIT8(1), "Reserved" },
-    { WIMAXASNCP_BIT8(2), "Reserved" },
-    { WIMAXASNCP_BIT8(3), "Reserved" },
-    { WIMAXASNCP_BIT8(4), "Reserved" },
-    { WIMAXASNCP_BIT8(5), "Reserved" },
-    { WIMAXASNCP_FLAGS_T, "T - Source and Destination Identifier TLVs"},
-    { WIMAXASNCP_FLAGS_R, "R - Reset Next Expected Transaction ID"},
-    { 0,                  NULL}
+    WIMAXASNCP_TLV_UNKNOWN,
+    WIMAXASNCP_TLV_TBD,
+    WIMAXASNCP_TLV_COMPOUND,
+    WIMAXASNCP_TLV_BYTES,
+    WIMAXASNCP_TLV_ENUM8,
+    WIMAXASNCP_TLV_ENUM16,
+    WIMAXASNCP_TLV_ENUM32,
+    WIMAXASNCP_TLV_ETHER,
+    WIMAXASNCP_TLV_ASCII_STRING,
+    WIMAXASNCP_TLV_FLAG0,
+    WIMAXASNCP_TLV_BITFLAGS8,
+    WIMAXASNCP_TLV_BITFLAGS16,
+    WIMAXASNCP_TLV_BITFLAGS32,
+    WIMAXASNCP_TLV_ID,
+    WIMAXASNCP_TLV_HEX8,
+    WIMAXASNCP_TLV_HEX16,
+    WIMAXASNCP_TLV_HEX32,
+    WIMAXASNCP_TLV_DEC8,
+    WIMAXASNCP_TLV_DEC16,
+    WIMAXASNCP_TLV_DEC32,
+    WIMAXASNCP_TLV_IP_ADDRESS,   /* Note: IPv4 or IPv6, determined by length */
+    WIMAXASNCP_TLV_IPV4_ADDRESS,
+    WIMAXASNCP_TLV_PROTOCOL_LIST,
+    WIMAXASNCP_TLV_PORT_RANGE_LIST,
+    WIMAXASNCP_TLV_IP_ADDRESS_MASK_LIST,
+    WIMAXASNCP_TLV_EAP,
+    WIMAXASNCP_TLV_VENDOR_SPECIFIC
 };
+
+static int* const hf_wimaxasncp_flag_fields[] = {
+        &hf_wimaxasncp_flags_r,
+        &hf_wimaxasncp_flags_t,
+        &hf_wimaxasncp_flags_reserved,
+        NULL,
+};
+
 
 /* ------------------------------------------------------------------------- */
 
@@ -181,7 +220,7 @@ static const value_string wimaxasncp_op_id_vals[] =
 /* struct to hold a value_string tuple, per version */
 typedef struct _ver_value_string
 {
-    guint32 since;
+    uint32_t since;
     value_string vs;
 } ver_value_string;
 
@@ -388,9 +427,9 @@ static const ver_value_string wimaxasncp_ms_state_msg_vals[] =
     {WIMAXASNCP_NWGVER_R10_V120, { 7,  "Key_Change_Directive"}},
     {WIMAXASNCP_NWGVER_R10_V120, { 8,  "Key_Change_Cnf"}},
     {WIMAXASNCP_NWGVER_R10_V120, { 9,  "Key_Change_Ack"}},
-    {WIMAXASNCP_NWGVER_R10_V120, { 10, "Relocation_Conplete_Req"}},
-    {WIMAXASNCP_NWGVER_R10_V120, { 11, "Relocation_Conplete_Rsp"}},
-    {WIMAXASNCP_NWGVER_R10_V120, { 12, "Relocation_Conplete_Ack"}},
+    {WIMAXASNCP_NWGVER_R10_V120, { 10, "Relocation_Complete_Req"}},
+    {WIMAXASNCP_NWGVER_R10_V120, { 11, "Relocation_Complete_Rsp"}},
+    {WIMAXASNCP_NWGVER_R10_V120, { 12, "Relocation_Complete_Ack"}},
     {WIMAXASNCP_NWGVER_R10_V120, { 13, "Relocation_Notify"}},
     {WIMAXASNCP_NWGVER_R10_V120, { 14, "Relocation_Req"}},
     {WIMAXASNCP_NWGVER_R10_V120, { 15, "Relocation_Rsp"}},
@@ -401,7 +440,7 @@ static const ver_value_string wimaxasncp_ms_state_msg_vals[] =
 
 /* ------------------------------------------------------------------------- */
 
-/* note - function type 10-im_operation, was once used for re-authrntication */
+/* note - function type 10-im_operation, was once used for re-authentication */
 static const ver_value_string wimaxasncp_im_operations_msg_vals[] =
 {
     {0,                          { 1,  "AR_EAP_Start"}},
@@ -439,9 +478,9 @@ static const ver_value_string wimaxasncp_accounting_msg_vals_r1v121[] =
 
 /* supported NWG versions */
 static const enum_val_t wimaxasncp_nwg_versions[] = {
-    { "Release 1.0, Version 1.0.0" , "R1.0 v1.0.0" , WIMAXASNCP_NWGVER_R10_V100  },
-    { "Release 1.0, Version 1.2.0" , "R1.0 v1.2.0" , WIMAXASNCP_NWGVER_R10_V120  },
-    { "Release 1.0, Version 1.2.1" , "R1.0 v1.2.1" , WIMAXASNCP_NWGVER_R10_V121  },
+    { "R1.0_v1.0.0", "Release 1.0, Version 1.0.0", WIMAXASNCP_NWGVER_R10_V100  },
+    { "R1.0_v1.2.0", "Release 1.0, Version 1.2.0", WIMAXASNCP_NWGVER_R10_V120  },
+    { "R1.0_v1.2.1", "Release 1.0, Version 1.2.1", WIMAXASNCP_NWGVER_R10_V121  },
     { NULL, NULL, 0 }
 };
 
@@ -449,12 +488,12 @@ static const enum_val_t wimaxasncp_nwg_versions[] = {
 
 /* NWG version */
 #define WIMAXASNCP_DEF_NWGVER       WIMAXASNCP_NWGVER_R10_V121
-static guint global_wimaxasncp_nwg_ver = WIMAXASNCP_DEF_NWGVER;
+static int global_wimaxasncp_nwg_ver = WIMAXASNCP_DEF_NWGVER;
 
 /* ========================================================================= */
 
 typedef struct {
-    guint8 function_type;
+    uint8_t function_type;
     const ver_value_string *vals;
 } wimaxasncp_func_msg_t;
 
@@ -477,54 +516,59 @@ static const wimaxasncp_func_msg_t wimaxasncp_func_to_msg_vals_map[] =
 
 /* ========================================================================= */
 
-static const wimaxasncp_dict_tlv_t *wimaxasncp_get_tlv_info(
-    guint16 type)
+static wimaxasncp_tlv_new_t wimaxasncp_tlv_not_found =
 {
-    wimaxasncp_dict_tlv_t *res = NULL;
+    0, "Unknown", NULL, WIMAXASNCP_TLV_UNKNOWN, 0,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    NULL
+};
 
-    if (wimaxasncp_dict)
+
+typedef struct {
+    wimaxasncp_tlv_new_t* res;
+    uint16_t type;
+} wimaxasncp_find_tlv_info_data_t;
+
+static void
+wimaxasncp_find_tlv_info(void* data, void* user_data)
+{
+    wimaxasncp_find_tlv_info_data_t* info_data = (wimaxasncp_find_tlv_info_data_t*)user_data;
+    wimaxasncp_tlv_new_t* tlv = (wimaxasncp_tlv_new_t*)data;
+
+    if (tlv->type == info_data->type)
     {
-        wimaxasncp_dict_tlv_t *tlv;
-
-        for (tlv = wimaxasncp_dict->tlvs; tlv; tlv = tlv->next)
+        /* if the TLV is defined for current NWG version */
+        if (tlv->since <= (unsigned)global_wimaxasncp_nwg_ver)
         {
-            if (tlv->type == type)
+            /* if the current TLV is newer than last found TLV, save it */
+            if ((info_data->res == NULL) || (tlv->since > info_data->res->since))
             {
-                /* if the TLV is defined for current NWG version */
-                if (tlv->since<= global_wimaxasncp_nwg_ver)
-                {
-                    /* if the current TLV is newer then last found TLV, save it */
-                    if (!res || (tlv->since > res->since))
-                    {
-                        res = tlv;
-                    }
-                }
+                info_data->res = tlv;
             }
         }
     }
+}
 
-    if (debug_enabled && !res)
-    {
-        g_print("fix-me: unknown TLV type: %u\n", type);
-    }
+static const wimaxasncp_tlv_new_t* wimaxasncp_get_tlv_info(uint16_t type)
+{
+    wimaxasncp_find_tlv_info_data_t data = {NULL, type };
+    wmem_list_foreach(wimaxasncp_tlvs, wimaxasncp_find_tlv_info, &data);
 
-    return res? res:&wimaxasncp_tlv_not_found;
+    if (data.res)
+        return data.res;
+
+    return &wimaxasncp_tlv_not_found;
 }
 
 /* ========================================================================= */
 
-static const gchar *wimaxasncp_get_enum_name(
-    const wimaxasncp_dict_tlv_t *tlv_info,
-    guint32 code)
+static const char*
+wimaxasncp_get_enum_name(const wimaxasncp_tlv_new_t* tlv_info, uint32_t code)
 {
     if (tlv_info->enum_vs)
-    {
-        return val_to_str(code, tlv_info->enum_vs, "Unknown");
-    }
-    else
-    {
-        return "Unknown";
-    }
+        return val_to_str_const(code, tlv_info->enum_vs, "Unknown");
+
+    return "Unknown";
 }
 
 /* ========================================================================= */
@@ -556,6 +600,7 @@ static const value_string wimaxasncp_decode_type_vals[] =
     { WIMAXASNCP_TLV_PROTOCOL_LIST,        "WIMAXASNCP_TLV_PROTOCOL_LIST"},
     { WIMAXASNCP_TLV_PORT_RANGE_LIST,      "WIMAXASNCP_TLV_PORT_RANGE_LIST"},
     { WIMAXASNCP_TLV_IP_ADDRESS_MASK_LIST, "WIMAXASNCP_TLV_IP_ADDRESS_MASK_LIST"},
+    { WIMAXASNCP_TLV_EAP,                  "WIMAXASNCP_TLV_EAP"},
     { WIMAXASNCP_TLV_VENDOR_SPECIFIC,      "WIMAXASNCP_TLV_VENDOR_SPECIFIC"},
     { 0, NULL}
 };
@@ -563,17 +608,18 @@ static const value_string wimaxasncp_decode_type_vals[] =
 /* ========================================================================= */
 
 static void wimaxasncp_proto_tree_add_tlv_ipv4_value(
+    packet_info *pinfo,
     tvbuff_t   *tvb,
     proto_tree *tree,
     proto_item *tlv_item,
-    guint       offset,
-    const wimaxasncp_dict_tlv_t *tlv_info)
+    unsigned    offset,
+    const wimaxasncp_tlv_new_t* tlv_info)
 {
     int          hf_value;
-    guint32      ip;
-    const gchar *addr_res;
+    uint32_t     ip;
+    const char *addr_res;
 
-    if (tlv_info->hf_ipv4 != -1)
+    if (tlv_info->hf_ipv4 > 0)
     {
         hf_value = tlv_info->hf_ipv4;
     }
@@ -583,7 +629,7 @@ static void wimaxasncp_proto_tree_add_tlv_ipv4_value(
     }
 
     ip = tvb_get_ipv4(tvb, offset);
-    addr_res = tvb_address_with_resolution_to_str(wmem_packet_scope(), tvb, AT_IPv4, offset);
+    addr_res = tvb_address_with_resolution_to_str(pinfo->pool, tvb, AT_IPv4, offset);
 
     proto_tree_add_ipv4_format(
         tree, hf_value,
@@ -597,17 +643,18 @@ static void wimaxasncp_proto_tree_add_tlv_ipv4_value(
 /* ========================================================================= */
 
 static void wimaxasncp_proto_tree_add_tlv_ipv6_value(
+    packet_info *pinfo,
     tvbuff_t   *tvb,
     proto_tree *tree,
     proto_item *tlv_item,
-    guint       offset,
-    const wimaxasncp_dict_tlv_t *tlv_info)
+    unsigned    offset,
+    const wimaxasncp_tlv_new_t* tlv_info)
 {
     int                hf_value;
     ws_in6_addr  ip;
-    const gchar *addr_res;
+    const char *addr_res;
 
-    if (tlv_info->hf_ipv4 != -1)
+    if (tlv_info->hf_ipv4 > 0)
     {
         hf_value = tlv_info->hf_ipv6;
     }
@@ -617,7 +664,7 @@ static void wimaxasncp_proto_tree_add_tlv_ipv6_value(
     }
 
     tvb_get_ipv6(tvb, offset, &ip);
-    addr_res = tvb_address_with_resolution_to_str(wmem_packet_scope(), tvb, AT_IPv6, offset);
+    addr_res = tvb_address_with_resolution_to_str(pinfo->pool, tvb, AT_IPv6, offset);
 
     proto_tree_add_ipv6_format(
         tree, hf_value,
@@ -631,18 +678,19 @@ static void wimaxasncp_proto_tree_add_tlv_ipv6_value(
 /* ========================================================================= */
 
 static void wimaxasncp_proto_tree_add_ether_value(
+    packet_info *pinfo,
     tvbuff_t   *tvb,
     proto_tree *tree,
     proto_item *tlv_item,
-    guint       offset,
-    guint       length,
-    const wimaxasncp_dict_tlv_t *tlv_info)
+    unsigned    offset,
+    unsigned    length,
+    const wimaxasncp_tlv_new_t* tlv_info)
 {
     int           hf_value;
-    const guint8 *p;
-    const gchar  *ether_name;
+    const uint8_t *p;
+    const char   *ether_name;
 
-    if (tlv_info->hf_bsid != -1)
+    if (tlv_info->hf_bsid > 0)
     {
         hf_value = tlv_info->hf_bsid;
     }
@@ -652,7 +700,7 @@ static void wimaxasncp_proto_tree_add_ether_value(
     }
 
     p = tvb_get_ptr(tvb, offset, length);
-    ether_name = tvb_address_with_resolution_to_str(wmem_packet_scope(), tvb, AT_ETHER, offset);
+    ether_name = tvb_address_with_resolution_to_str(pinfo->pool, tvb, AT_ETHER, offset);
 
     proto_tree_add_ether_format(
         tree, hf_value,
@@ -669,15 +717,15 @@ static void wimaxasncp_proto_tree_add_ether_value(
 
 static void wimaxasncp_dissect_tlv_value(
     tvbuff_t           *tvb,
-    packet_info *pinfo  _U_,
+    packet_info        *pinfo,
     proto_tree         *tree,
     proto_item         *tlv_item,
-    const wimaxasncp_dict_tlv_t *tlv_info)
+    const wimaxasncp_tlv_new_t* tlv_info)
 {
-    guint        offset          = 0;
-    guint        length;
-    const guint  max_show_bytes  = 24; /* arbitrary */
-    static const gchar *hex_note = "[hex]";
+    unsigned     offset          = 0;
+    unsigned     length;
+    const unsigned  max_show_bytes  = 24; /* arbitrary */
+    static const char *hex_note = "[hex]";
 
     length = tvb_reported_length(tvb);
 
@@ -691,21 +739,12 @@ static void wimaxasncp_dissect_tlv_value(
             break;
         }
 
-        if (tlv_info->enums == NULL)
-        {
-            if (debug_enabled)
-            {
-                g_print("fix-me: enum values missing for TLV %s (%u)\n",
-                        tlv_info->name, tlv_info->type);
-            }
-        }
-
         if (tree)
         {
-            guint8       value;
-            const gchar *s;
+            uint8_t      value;
+            const char *s;
 
-            value = tvb_get_guint8(tvb, offset);
+            value = tvb_get_uint8(tvb, offset);
 
             s = wimaxasncp_get_enum_name(tlv_info, value);
 
@@ -727,19 +766,10 @@ static void wimaxasncp_dissect_tlv_value(
             break;
         }
 
-        if (tlv_info->enums == NULL)
-        {
-            if (debug_enabled)
-            {
-                g_print("fix-me: enum values missing for TLV %s (%u)\n",
-                        tlv_info->name, tlv_info->type);
-            }
-        }
-
         if (tree)
         {
-            guint16      value;
-            const gchar *s;
+            uint16_t     value;
+            const char *s;
 
             value = tvb_get_ntohs(tvb, offset);
 
@@ -763,19 +793,10 @@ static void wimaxasncp_dissect_tlv_value(
             break;
         }
 
-        if (tlv_info->enums == NULL)
-        {
-            if (debug_enabled)
-            {
-                g_print("fix-me: enum values missing for TLV %s (%u)\n",
-                        tlv_info->name, tlv_info->type);
-            }
-        }
-
         if (tree)
         {
-            guint32      value;
-            const gchar *s;
+            uint32_t     value;
+            const char *s;
 
             value = tvb_get_ntohl(tvb, offset);
 
@@ -802,7 +823,7 @@ static void wimaxasncp_dissect_tlv_value(
         if (tree)
         {
             wimaxasncp_proto_tree_add_ether_value(
-                tvb, tree, tlv_item, offset, length, tlv_info);
+                pinfo, tvb, tree, tlv_item, offset, length, tlv_info);
         }
 
         return;
@@ -811,7 +832,7 @@ static void wimaxasncp_dissect_tlv_value(
     {
         if (tree)
         {
-            const gchar  *s = tvb_get_string_enc(wmem_packet_scope(), tvb, offset, length, ENC_ASCII);
+            const char   *s = (const char*)tvb_get_string_enc(pinfo->pool, tvb, offset, length, ENC_ASCII);
 
             proto_tree_add_string_format(
                 tree, tlv_info->hf_value,
@@ -842,19 +863,14 @@ static void wimaxasncp_dissect_tlv_value(
             break;
         }
 
-        if (tlv_info->enums == NULL)
-        {
-            /* enum values missing */
-        }
-
         if (tree)
         {
             proto_tree *flags_tree;
             proto_item *item;
-            guint8      value;
-            guint       i;
+            uint8_t     value;
+            unsigned    i;
 
-            value = tvb_get_guint8(tvb, offset);
+            value = tvb_get_uint8(tvb, offset);
 
             item = proto_tree_add_item(
                 tree, tlv_info->hf_value,
@@ -869,12 +885,12 @@ static void wimaxasncp_dissect_tlv_value(
 
                 for (i = 0; i < 8; ++i)
                 {
-                    guint8 mask;
+                    uint8_t mask;
                     mask = 1U << (7 - i);
 
                     if (value & mask)
                     {
-                        const gchar *s;
+                        const char *s;
 
                         s = wimaxasncp_get_enum_name(tlv_info, value & mask);
 
@@ -897,17 +913,12 @@ static void wimaxasncp_dissect_tlv_value(
             break;
         }
 
-        if (tlv_info->enums == NULL)
-        {
-            /* enum values missing */
-        }
-
         if (tree)
         {
             proto_tree *flags_tree;
             proto_item *item;
-            guint16     value;
-            guint       i;
+            uint16_t    value;
+            unsigned    i;
 
             value = tvb_get_ntohs(tvb, offset);
 
@@ -924,12 +935,12 @@ static void wimaxasncp_dissect_tlv_value(
 
                 for (i = 0; i < 16; ++i)
                 {
-                    guint16 mask;
+                    uint16_t mask;
                     mask = 1U << (15 - i);
 
                     if (value & mask)
                     {
-                        const gchar *s;
+                        const char *s;
 
                         s = wimaxasncp_get_enum_name(tlv_info, value & mask);
 
@@ -952,17 +963,12 @@ static void wimaxasncp_dissect_tlv_value(
             break;
         }
 
-        if (tlv_info->enums == NULL)
-        {
-            /* enum values missing */
-        }
-
         if (tree)
         {
             proto_tree *flags_tree;
             proto_item *item;
-            guint32     value;
-            guint       i;
+            uint32_t    value;
+            unsigned    i;
 
             value = tvb_get_ntohl(tvb, offset);
 
@@ -979,12 +985,12 @@ static void wimaxasncp_dissect_tlv_value(
 
                 for (i = 0; i < 32; ++i)
                 {
-                    guint32 mask;
+                    uint32_t mask;
                     mask = 1U << (31 - i);
 
                     if (value & mask)
                     {
-                        const gchar *s;
+                        const char *s;
                         s = wimaxasncp_get_enum_name(tlv_info, value & mask);
 
                         proto_tree_add_uint_format(
@@ -1005,7 +1011,7 @@ static void wimaxasncp_dissect_tlv_value(
             if (tree)
             {
                 wimaxasncp_proto_tree_add_tlv_ipv4_value(
-                    tvb, tree, tlv_item, offset, tlv_info);
+                    pinfo, tvb, tree, tlv_item, offset, tlv_info);
             }
 
             return;
@@ -1015,7 +1021,7 @@ static void wimaxasncp_dissect_tlv_value(
             if (tree)
             {
                 wimaxasncp_proto_tree_add_ether_value(
-                    tvb, tree, tlv_item, offset, length, tlv_info);
+                    pinfo, tvb, tree, tlv_item, offset, length, tlv_info);
             }
 
             return;
@@ -1025,7 +1031,7 @@ static void wimaxasncp_dissect_tlv_value(
             if (tree)
             {
                 wimaxasncp_proto_tree_add_tlv_ipv6_value(
-                    tvb, tree, tlv_item, offset, tlv_info);
+                    pinfo, tvb, tree, tlv_item, offset, tlv_info);
             }
 
             return;
@@ -1040,29 +1046,28 @@ static void wimaxasncp_dissect_tlv_value(
     {
         if (tree)
         {
-            const gchar  *format1;
-            const gchar  *format2;
-            const guint8 *p = tvb_get_ptr(tvb, offset, length);
-            const gchar  *s = bytestring_to_str(wmem_packet_scope(), p, MIN(length, max_show_bytes), 0);
-
-            if (length <= max_show_bytes)
-            {
-                format1 = "Value: %s";
-                format2 = " - %s";
-            }
-            else
-            {
-                format1 = "Value: %s...";
-                format2 = " - %s...";
-            }
-
-            proto_tree_add_bytes_format(
+            proto_tree_add_item(
                 tree, tlv_info->hf_value,
-                tvb, offset, length, p,
-                format1, s);
+                tvb, offset, length, ENC_NA);
 
-            proto_item_append_text(
-                tlv_item, format2, s);
+            if (length) {
+                const char* format;
+                if (length <= max_show_bytes)
+                {
+                    format = " - %s";
+                }
+                else
+                {
+                    format = " - %s...";
+                }
+                const char* s = tvb_bytes_to_str_punct(
+                    pinfo->pool, tvb, offset, MIN(length, max_show_bytes), 0);
+
+                proto_item_append_text(
+                    tlv_item, format, s);
+            } else {
+                proto_item_append_text(tlv_item, " - <MISSING>");
+            }
         }
 
         return;
@@ -1077,9 +1082,9 @@ static void wimaxasncp_dissect_tlv_value(
 
         if (tree)
         {
-            guint8 value;
+            uint8_t value;
 
-            value = tvb_get_guint8(tvb, offset);
+            value = tvb_get_uint8(tvb, offset);
 
             proto_tree_add_uint_format(
                 tree, tlv_info->hf_value,
@@ -1101,7 +1106,7 @@ static void wimaxasncp_dissect_tlv_value(
 
         if (tree)
         {
-            guint16 value;
+            uint16_t value;
 
             value = tvb_get_ntohs(tvb, offset);
 
@@ -1125,7 +1130,7 @@ static void wimaxasncp_dissect_tlv_value(
 
         if (tree)
         {
-            guint32 value;
+            uint32_t value;
 
             value = tvb_get_ntohl(tvb, offset);
 
@@ -1149,9 +1154,9 @@ static void wimaxasncp_dissect_tlv_value(
 
         if (tree)
         {
-            guint8 value;
+            uint8_t value;
 
-            value = tvb_get_guint8(tvb, offset);
+            value = tvb_get_uint8(tvb, offset);
 
             proto_tree_add_uint_format(
                 tree, tlv_info->hf_value,
@@ -1173,7 +1178,7 @@ static void wimaxasncp_dissect_tlv_value(
 
         if (tree)
         {
-            guint16 value;
+            uint16_t value;
 
             value = tvb_get_ntohs(tvb, offset);
 
@@ -1197,7 +1202,7 @@ static void wimaxasncp_dissect_tlv_value(
 
         if (tree)
         {
-            guint32 value;
+            uint32_t value;
 
             value = tvb_get_ntohl(tvb, offset);
 
@@ -1213,31 +1218,28 @@ static void wimaxasncp_dissect_tlv_value(
     }
     case WIMAXASNCP_TLV_TBD:
     {
-        if (debug_enabled)
-        {
-            g_print(
-                "fix-me: TBD: TLV %s (%u)\n", tlv_info->name, tlv_info->type);
-        }
-
         if (tree)
         {
-            const gchar  *format;
-            const guint8 *p = tvb_get_ptr(tvb, offset, length);
-            const gchar  *s = bytestring_to_str(wmem_packet_scope(), p, MIN(length, max_show_bytes), 0);
+            if (length) {
+                const char *format;
+                const char *s = tvb_bytes_to_str_punct(
+                    pinfo->pool, tvb, offset, length, 0);
 
-            if (length <= max_show_bytes)
-            {
-                format = "Value: %s %s";
-            }
-            else
-            {
-                format = "Value: %s %s...";
-            }
+                if (length <= max_show_bytes) {
+                    format = "%s %s";
+                } else {
+                    format = "%s %s...";
+                }
 
-            proto_tree_add_bytes_format(
-                tree, tlv_info->hf_value,
-                tvb, offset, length, p,
-                format, hex_note, s);
+                proto_tree_add_bytes_format_value(
+                    tree, tlv_info->hf_value,
+                    tvb, offset, length, NULL, format, hex_note, s);
+
+            } else {
+                proto_tree_add_bytes_format_value(
+                    tree, tlv_info->hf_value,
+                    tvb, offset, length, NULL, "%s", "<MISSING>");
+            }
 
             proto_item_append_text(tlv_item, " - TBD");
         }
@@ -1251,7 +1253,7 @@ static void wimaxasncp_dissect_tlv_value(
             if (tree)
             {
                 wimaxasncp_proto_tree_add_tlv_ipv4_value(
-                    tvb, tree, tlv_item, offset, tlv_info);
+                    pinfo, tvb, tree, tlv_item, offset, tlv_info);
             }
 
             return;
@@ -1261,7 +1263,7 @@ static void wimaxasncp_dissect_tlv_value(
             if (tree)
             {
                 wimaxasncp_proto_tree_add_tlv_ipv6_value(
-                    tvb, tree, tlv_item, offset, tlv_info);
+                    pinfo, tvb, tree, tlv_item, offset, tlv_info);
             }
 
             return;
@@ -1283,7 +1285,7 @@ static void wimaxasncp_dissect_tlv_value(
         if (tree)
         {
             wimaxasncp_proto_tree_add_tlv_ipv4_value(
-                tvb, tree, tlv_item, offset, tlv_info);
+                pinfo, tvb, tree, tlv_item, offset, tlv_info);
         }
 
         return;
@@ -1300,7 +1302,7 @@ static void wimaxasncp_dissect_tlv_value(
         {
             proto_tree  *protocol_list_tree;
             proto_item  *item;
-            const guint  max_protocols_in_tlv_item = 8; /* arbitrary */
+            const unsigned  max_protocols_in_tlv_item = 8; /* arbitrary */
 
             protocol_list_tree = proto_tree_add_subtree(
                 tree, tvb, offset, length,
@@ -1315,8 +1317,8 @@ static void wimaxasncp_dissect_tlv_value(
 
             while (offset < tvb_reported_length(tvb))
             {
-                guint16      protocol;
-                const gchar *protocol_name;
+                uint16_t     protocol;
+                const char *protocol_name;
 
                 protocol = tvb_get_ntohs(tvb, offset);
                 protocol_name = ipprotostr(protocol);
@@ -1357,7 +1359,7 @@ static void wimaxasncp_dissect_tlv_value(
         {
             proto_tree  *port_range_list_tree;
             proto_item  *item;
-            const guint  max_port_ranges_in_tlv_item = 3; /* arbitrary */
+            const unsigned  max_port_ranges_in_tlv_item = 3; /* arbitrary */
 
             port_range_list_tree = proto_tree_add_subtree(
                 tree, tvb, offset, length,
@@ -1372,8 +1374,8 @@ static void wimaxasncp_dissect_tlv_value(
 
             while (offset < tvb_reported_length(tvb))
             {
-                guint16 portLow;
-                guint16 portHigh;
+                uint16_t portLow;
+                uint16_t portHigh;
                 proto_tree* range_tree;
 
                 portLow  = tvb_get_ntohs(tvb, offset);
@@ -1421,7 +1423,7 @@ static void wimaxasncp_dissect_tlv_value(
     case WIMAXASNCP_TLV_IP_ADDRESS_MASK_LIST:
     {
         /* --------------------------------------------------------------------
-         * The definion of these TLVs are ambiguous. The length in octets is
+         * The definition of these TLVs are ambiguous. The length in octets is
          * described as Nx8 (IPv4) or Nx32 (IPv6), but this function cannot
          * always differentiate between IPv4 and IPv6. For example, if length
          * = 32, then is it IPv4 where N=4 (4x8) or IPv6 where N=1 (1x32)?
@@ -1513,8 +1515,8 @@ static void wimaxasncp_dissect_tlv_value(
                 while (offset < tvb_reported_length(tvb))
                 {
                     proto_tree  *ip_address_mask_tree;
-                    guint32      ip;
-                    const gchar *s;
+                    uint32_t     ip;
+                    const char *s;
 
                     ip_address_mask_tree = proto_tree_add_subtree(
                         ip_address_mask_list_tree, tvb, offset, 8,
@@ -1534,7 +1536,7 @@ static void wimaxasncp_dissect_tlv_value(
 
                     proto_item_append_text(
                         item, " - %s (%s)",
-                        get_hostname(ip), tvb_ip_to_str(tvb, offset));
+                        get_hostname(ip), tvb_ip_to_str(pinfo->pool, tvb, offset));
 
                     offset += 4;
 
@@ -1543,7 +1545,7 @@ static void wimaxasncp_dissect_tlv_value(
                      * --------------------------------------------------------
                      */
 
-                    s = tvb_ip_to_str(tvb, offset);
+                    s = tvb_ip_to_str(pinfo->pool, tvb, offset);
 
                     proto_tree_add_item(
                         ip_address_mask_tree,
@@ -1565,27 +1567,27 @@ static void wimaxasncp_dissect_tlv_value(
         /*
          *   EAP payload, call eap dissector to dissect eap payload
          */
-        guint8 eap_code;
-        guint8 eap_type = 0;
+        uint8_t eap_code;
+        uint8_t eap_type = 0;
 
         /* Get code */
-        eap_code = tvb_get_guint8(tvb, offset);
+        eap_code = tvb_get_uint8(tvb, offset);
         if (eap_code == EAP_REQUEST || eap_code == EAP_RESPONSE)
         {
             /* Get type */
-            eap_type = tvb_get_guint8(tvb, offset + 4);
+            eap_type = tvb_get_uint8(tvb, offset + 4);
         }
 
         /* Add code and type to info column */
         col_append_str(pinfo->cinfo, COL_INFO, " [");
         col_append_str(pinfo->cinfo, COL_INFO,
-                        val_to_str(eap_code, eap_code_vals, "Unknown code (0x%02X)"));
+                        val_to_str(pinfo->pool, eap_code, eap_code_vals, "Unknown code (0x%02X)"));
 
         if (eap_code == EAP_REQUEST || eap_code == EAP_RESPONSE)
         {
             col_append_str(pinfo->cinfo, COL_INFO, ", ");
             col_append_str(pinfo->cinfo, COL_INFO,
-                            val_to_str_ext(eap_type, &eap_type_vals_ext, "Unknown type (0x%02X)"));
+                            val_to_str_ext(pinfo->pool, eap_type, get_external_value_string_ext("eap_type_vals_ext"), "Unknown type (0x%02X)"));
         }
 
         col_append_str(pinfo->cinfo, COL_INFO, "]");
@@ -1594,7 +1596,7 @@ static void wimaxasncp_dissect_tlv_value(
         {
             proto_tree *eap_tree;
             proto_item *item;
-            gboolean save_writable;
+            bool save_writable;
             tvbuff_t *eap_tvb;
 
             /* Create EAP subtree */
@@ -1605,12 +1607,12 @@ static void wimaxasncp_dissect_tlv_value(
 
             /* Also show high-level details in this root item */
             proto_item_append_text(item, " (%s",
-                                   val_to_str(eap_code, eap_code_vals,
+                                   val_to_str(pinfo->pool, eap_code, eap_code_vals,
                                               "Unknown code (0x%02X)"));
             if (eap_code == EAP_REQUEST || eap_code == EAP_RESPONSE)
             {
                 proto_item_append_text(item, ", %s",
-                                       val_to_str_ext(eap_type, &eap_type_vals_ext,
+                                       val_to_str_ext(pinfo->pool, eap_type, get_external_value_string_ext("eap_type_vals_ext"),
                                        "Unknown type (0x%02X)"));
             }
             proto_item_append_text(item, ")");
@@ -1621,7 +1623,7 @@ static void wimaxasncp_dissect_tlv_value(
 
             /* Disable writing to info column while calling eap dissector */
             save_writable = col_get_writable(pinfo->cinfo, -1);
-            col_set_writable(pinfo->cinfo, -1, FALSE);
+            col_set_writable(pinfo->cinfo, -1, false);
 
             /* Call the EAP dissector. */
             call_dissector(eap_handle, eap_tvb, pinfo, eap_tree);
@@ -1658,8 +1660,8 @@ static void wimaxasncp_dissect_tlv_value(
         {
             proto_tree *vsif_tree;
             proto_item *item;
-            guint32 vendorId;
-            const gchar *vendorName;
+            uint32_t vendorId;
+            const char *vendorName;
 
             vsif_tree = proto_tree_add_subtree(
                 tree, tvb, offset, length,
@@ -1708,41 +1710,44 @@ static void wimaxasncp_dissect_tlv_value(
     {
         if (tree)
         {
-            const gchar *format1;
-            const gchar *format2;
-            const guint8 *p = tvb_get_ptr(tvb, offset, length);
-            const gchar *s =
-                bytestring_to_str(wmem_packet_scope(), p, MIN(length, max_show_bytes), 0);
+            const char* s;
+            if (length) {
+                const char* format1;
+                const char* format2;
+                if (length <= max_show_bytes)
+                {
+                    format1 = "%s %s";
+                    format2 = " - %s %s";
+                }
+                else
+                {
+                    format1 = "%s %s...";
+                    format2 = " - %s %s...";
+                }
+                s = tvb_bytes_to_str_punct(
+                    pinfo->pool, tvb, offset, MIN(length, max_show_bytes), 0);
 
-            if (length <= max_show_bytes)
-            {
-                format1 = "Value: %s %s";
-                format2 = " - %s %s";
+                proto_tree_add_bytes_format_value(
+                    tree, tlv_info->hf_value,
+                    tvb, offset, length, NULL, format1, hex_note, s);
+
+                proto_item_append_text(
+                    tlv_item, format2, hex_note, s);
             }
-            else
-            {
-                format1 = "Value: %s %s...";
-                format2 = " - %s %s...";
+            else {
+                proto_tree_add_bytes_format_value(
+                    tree, tlv_info->hf_value,
+                    tvb, offset, length, NULL, "%s", "<MISSING>");
+
+                proto_item_append_text(tlv_item, " - <MISSING>");
             }
-
-            proto_tree_add_bytes_format(
-                tree, tlv_info->hf_value,
-                tvb, offset, length, p,
-                format1, hex_note, s);
-
-            proto_item_append_text(
-                tlv_item, format2, hex_note, s);
 
         }
 
         return;
     }
     default:
-        if (debug_enabled)
-        {
-            g_print(
-                "fix-me: unknown decoder: %d\n", tlv_info->decoder);
-        }
+        proto_tree_add_expert_format(tree, pinfo, &ei_wimaxasncp_decoder, tvb, offset, length, "Unknown decoder %d", tlv_info->decoder);
         break;
     }
 
@@ -1750,45 +1755,50 @@ static void wimaxasncp_dissect_tlv_value(
 
     if (tree)
     {
-        const gchar *format;
-        const guint8 *p = tvb_get_ptr(tvb, offset, length);
-        const gchar *s = bytestring_to_str(wmem_packet_scope(), p, MIN(length, max_show_bytes), 0);
+        if (length) {
+            const char* format;
+            const char *s = tvb_bytes_to_str_punct(
+                pinfo->pool, tvb, offset, MIN(length, max_show_bytes), 0);
 
-        if (length <= max_show_bytes)
-        {
-            format = "Value: %s %s";
-        }
-        else
-        {
-            format = "Value: %s %s...";
-        }
+            if (length <= max_show_bytes) {
+                format = "%s %s";
+            } else {
+                format = "%s %s...";
+            }
 
-        proto_tree_add_bytes_format(
-            tree, hf_wimaxasncp_tlv_value_bytes,
-            tvb, offset, length, p,
-            format, hex_note, s);
+            proto_tree_add_bytes_format_value(
+                tree, hf_wimaxasncp_tlv_value_bytes,
+                tvb, offset, length, NULL,
+                format, hex_note, s);
+        } else {
+            proto_tree_add_bytes_format_value(
+                tree, hf_wimaxasncp_tlv_value_bytes,
+                tvb, offset, length, NULL,
+                "%s", "<MISSING>");
+        }
     }
 }
 
 /* ========================================================================= */
 
-static guint dissect_wimaxasncp_tlvs(
+// NOLINTNEXTLINE(misc-no-recursion)
+static unsigned dissect_wimaxasncp_tlvs(
     tvbuff_t    *tvb,
     packet_info *pinfo,
     proto_tree  *tree)
 {
-    guint offset;
+    unsigned offset;
 
     offset = 0;
     while (offset < tvb_reported_length(tvb))
     {
-        const wimaxasncp_dict_tlv_t *tlv_info;
+        const wimaxasncp_tlv_new_t* tlv_info;
 
         proto_tree *tlv_tree;
         proto_item *tlv_item;
-        guint16     type;
-        guint16     length;
-        guint       pad;
+        uint16_t    type;
+        uint16_t    length;
+        unsigned    pad;
 
         /* --------------------------------------------------------------------
          * type and length
@@ -1801,18 +1811,14 @@ static guint dissect_wimaxasncp_tlvs(
         length = tvb_get_ntohs(tvb, offset + 2);
 #if 0   /* Commented out padding; As there is no mention of padding in
            the Latest specification */
-        pad = 4 - (length % 4);
-        if (pad == 4)
-        {
-            pad = 0;
-        }
+        pad = WS_PADDING_TO_4(length);
 #endif
         pad = 0;
         {
             proto_item *type_item;
 
-            gint tree_length = MIN(
-                (gint)(4 + length + pad), tvb_captured_length_remaining(tvb, offset));
+            int tree_length = MIN(
+                (4 + length + pad), tvb_captured_length_remaining(tvb, offset));
 
             tlv_item = proto_tree_add_item(
                 tree, tlv_info->hf_root,
@@ -1838,10 +1844,10 @@ static guint dissect_wimaxasncp_tlvs(
                 tlv_item, ett_wimaxasncp_tlv);
 
             /* Type (expert item if unknown) */
-            type_item = proto_tree_add_uint_format(
+            type_item = proto_tree_add_uint_format_value(
                 tlv_tree, hf_wimaxasncp_tlv_type,
                 tvb, offset, 2, type,
-                "Type: %s (%u)", tlv_info->name, type);
+                "%s (%u)", tlv_info->name, type);
 
             if (tlv_info->decoder == WIMAXASNCP_TLV_UNKNOWN)
             {
@@ -1875,13 +1881,11 @@ static guint dissect_wimaxasncp_tlvs(
                 tvbuff_t *tlv_tvb;
 
                 /* N.B.  Not padding out tvb length */
-                tlv_tvb = tvb_new_subset_length_caplen(
-                    tvb, offset,
-                    MIN(length, tvb_captured_length_remaining(tvb, offset)),
-                    length);
+                tlv_tvb = tvb_new_subset_length(tvb, offset, length);
 
-                /* N.B.  This is a recursive call... */
+                increment_dissection_depth(pinfo);
                 dissect_wimaxasncp_tlvs(tlv_tvb, pinfo, tlv_tree);
+                decrement_dissection_depth(pinfo);
             }
             else
             {
@@ -1895,10 +1899,7 @@ static guint dissect_wimaxasncp_tlvs(
 
             tvb_ensure_bytes_exist(tvb, offset, length + pad);
 
-            tlv_tvb = tvb_new_subset_length_caplen(
-                tvb, offset,
-                MIN(length, tvb_captured_length_remaining(tvb, offset)),
-                length);
+            tlv_tvb = tvb_new_subset_length(tvb, offset, length);
 
             wimaxasncp_dissect_tlv_value(
                 tlv_tvb, pinfo, tlv_tree, tlv_item, tlv_info);
@@ -1912,17 +1913,17 @@ static guint dissect_wimaxasncp_tlvs(
 
 /* ========================================================================= */
 
-static guint dissect_wimaxasncp_backend(
+static unsigned dissect_wimaxasncp_backend(
     tvbuff_t    *tvb,
     packet_info *pinfo,
     proto_tree  *tree)
 {
-    guint     offset = 0;
-    guint16   ui16;
-    guint32   ui32;
-    const guint8 *pmsid;
-    guint16   tid    = 0;
-    gboolean  dbit_show;
+    unsigned  offset = 0;
+    uint16_t  ui16;
+    uint32_t  ui32;
+    char *pmsid;
+    uint16_t  tid    = 0;
+    bool      dbit_show;
 
 
     /* ------------------------------------------------------------------------
@@ -1936,7 +1937,7 @@ static guint dissect_wimaxasncp_backend(
             tree, hf_wimaxasncp_msid,
             tvb, offset, 6, ENC_NA);
     }
-    pmsid = tvb_ether_to_str(tvb, offset);
+    pmsid = tvb_ether_to_str(pinfo->pool, tvb, offset);
 
     offset += 6;
 
@@ -1961,30 +1962,26 @@ static guint dissect_wimaxasncp_backend(
      * ------------------------------------------------------------------------
      */
 
-    dbit_show = FALSE;
+    dbit_show = false;
     ui16 = tvb_get_ntohs(tvb, offset);
 
     if (show_transaction_id_d_bit)
     {
-        const guint16 mask = 0x7fff;
+        const uint16_t mask = 0x7fff;
 
         if (ui16 & 0x8000)
         {
-            proto_tree_add_uint_format(
+            proto_tree_add_uint_format_value(
                 tree, hf_wimaxasncp_transaction_id,
                 tvb, offset, 2, ui16,
-                "Transaction ID: D + 0x%04x (0x%04x)", mask & ui16, ui16);
+                "D + 0x%04x (0x%04x)", mask & ui16, ui16);
 
             tid = ui16 & mask;
-            dbit_show = TRUE;
+            dbit_show = true;
         }
         else
         {
-            proto_tree_add_uint_format(
-                tree, hf_wimaxasncp_transaction_id,
-                tvb, offset, 2, ui16,
-                "Transaction ID: 0x%04x", ui16);
-
+            proto_tree_add_uint(tree, hf_wimaxasncp_transaction_id, tvb, offset, 2, ui16);
             tid = ui16;
         }
     }
@@ -2003,16 +2000,7 @@ static guint dissect_wimaxasncp_backend(
      * reserved
      * ------------------------------------------------------------------------
      */
-
-    ui16 = tvb_get_ntohs(tvb, offset);
-
-    if (tree)
-    {
-        proto_tree_add_uint(
-            tree, hf_wimaxasncp_reserved2,
-            tvb, offset, 2, ui16);
-    }
-
+    proto_tree_add_item(tree, hf_wimaxasncp_reserved2, tvb, offset, 2, ENC_BIG_ENDIAN);
     offset += 2;
 
     /* ------------------------------------------------------------------------
@@ -2045,11 +2033,11 @@ static guint dissect_wimaxasncp_backend(
 /* ========================================================================= */
 
 
-static const gchar*
+static const char*
 match_ver_value_string(
-    const guint32 val,
+    const uint32_t val,
     const ver_value_string* const strings,
-    const guint32 max_ver)
+    const uint32_t max_ver)
 {
     const ver_value_string* vvs;
     const ver_value_string* res = NULL;
@@ -2076,25 +2064,25 @@ dissect_wimaxasncp(
     proto_tree  *tree,
     void *data   _U_)
 {
-    static const gchar unknown[] = "Unknown";
+    static const char unknown[] = "Unknown";
 
     /* Set up structures needed to add the protocol subtree and manage it */
     proto_item *packet_item     = NULL;
     proto_item *item            = NULL;
     proto_tree *wimaxasncp_tree = NULL;
-    tvbuff_t   *subtree;
+    tvbuff_t   *subtree_tvb;
 
-    guint  offset;
-    guint8 ui8;
+    unsigned  offset;
+    uint8_t ui8;
 
-    guint8       function_type;
-    const gchar *function_type_name;
+    uint8_t      function_type;
+    const char *function_type_name;
     proto_item  *function_type_item;
-    guint16      length;
+    uint32_t     length;
 
     const wimaxasncp_func_msg_t *p = NULL;
-    const gchar *message_name;
-    gsize        i;
+    const char *message_name;
+    size_t       i;
 
     /* ------------------------------------------------------------------------
      * First, we do some heuristics to check if the packet cannot be our
@@ -2112,7 +2100,7 @@ dissect_wimaxasncp(
 #endif
 
     /* We currently only support version 1. */
-    if (tvb_bytes_exist(tvb, 0, 1) && tvb_get_guint8(tvb, 0) != 1)
+    if (tvb_bytes_exist(tvb, 0, 1) && tvb_get_uint8(tvb, 0) != 1)
     {
         return 0;
     }
@@ -2131,7 +2119,7 @@ dissect_wimaxasncp(
     col_clear(pinfo->cinfo, COL_INFO);
 
     /* ========================================================================
-     * Disesction starts here
+     * Dissection starts here
      * ========================================================================
      */
 
@@ -2143,7 +2131,7 @@ dissect_wimaxasncp(
     offset = 0;
 
     /* Register protocol fields, etc if haven't done yet. */
-    if (hf_wimaxasncp_version == -1)
+    if (hf_wimaxasncp_version <= 0)
     {
         proto_registrar_get_byname("wimaxasncp.version");
     }
@@ -2176,68 +2164,7 @@ dissect_wimaxasncp(
      * flags
      * ------------------------------------------------------------------------
      */
-
-    ui8 = tvb_get_guint8(tvb, offset);
-
-    if (tree)
-    {
-        proto_tree *flags_tree;
-
-        if (ui8 == 0)
-        {
-            proto_tree_add_uint_format(
-                wimaxasncp_tree, hf_wimaxasncp_flags,
-                tvb, offset, 1, ui8,
-                "Flags: 0x%02x", ui8);
-        }
-        else
-        {
-            guint j;
-            item = proto_tree_add_uint_format(
-                wimaxasncp_tree, hf_wimaxasncp_flags,
-                tvb, offset, 1, ui8,
-                "Flags: ");
-
-            if (ui8 & (WIMAXASNCP_FLAGS_T | WIMAXASNCP_FLAGS_R))
-            {
-                if (ui8 & WIMAXASNCP_FLAGS_T)
-                {
-                    proto_item_append_text(item, "T");
-                }
-
-                if (ui8 & WIMAXASNCP_FLAGS_R)
-                {
-                    proto_item_append_text(item, "R");
-                }
-
-                proto_item_append_text(item, " - ");
-            }
-
-            proto_item_append_text(item, "0x%02x", ui8);
-
-            flags_tree = proto_item_add_subtree(
-                item, ett_wimaxasncp_flags);
-
-            for (j = 0; j < 8; ++j)
-            {
-                guint8 mask;
-                mask = 1U << (7 - j);
-
-                /* Only add flags that are set */
-                if (ui8 & mask)
-                {
-                    proto_tree_add_uint_format(
-                        flags_tree, hf_wimaxasncp_flags,
-                        tvb, offset, 1, ui8,
-                        "Bit #%u is set: %s",
-                        j,
-                        val_to_str(
-                            ui8 & mask, wimaxasncp_flag_vals, "Unknown"));
-                }
-            }
-        }
-    }
-
+    proto_tree_add_bitmask(wimaxasncp_tree, tvb, offset, hf_wimaxasncp_flags, ett_wimaxasncp_flags, hf_wimaxasncp_flag_fields, ENC_NA);
     offset += 1;
 
     /* ------------------------------------------------------------------------
@@ -2245,7 +2172,7 @@ dissect_wimaxasncp(
      * ------------------------------------------------------------------------
      */
 
-    function_type = tvb_get_guint8(tvb, offset);
+    function_type = tvb_get_uint8(tvb, offset);
 
     function_type_name = match_ver_value_string(function_type,
         wimaxasncp_function_type_vals,
@@ -2280,7 +2207,7 @@ dissect_wimaxasncp(
      * ------------------------------------------------------------------------
      */
 
-    ui8 = tvb_get_guint8(tvb, offset);
+    ui8 = tvb_get_uint8(tvb, offset);
 
 
     /* --------------------------------------------------------------------
@@ -2288,13 +2215,7 @@ dissect_wimaxasncp(
      * --------------------------------------------------------------------
      */
 
-    item = proto_tree_add_uint_format(
-        wimaxasncp_tree, hf_wimaxasncp_op_id,
-         tvb, offset, 1, ui8,
-        "OP ID: %s", val_to_str(ui8 >> 5, wimaxasncp_op_id_vals, unknown));
-
-    proto_item_append_text(item, " (%u)", ((ui8 >> 5) & 7));
-
+    proto_tree_add_item(wimaxasncp_tree, hf_wimaxasncp_op_id, tvb, offset, 1, ENC_NA);
 
     /* use the function type to find the message vals */
     for (i = 0; i < array_length(wimaxasncp_func_to_msg_vals_map); ++i)
@@ -2318,23 +2239,22 @@ dissect_wimaxasncp(
         message_name = unknown;
     }
 
-    item = proto_tree_add_uint_format(
-        wimaxasncp_tree, hf_wimaxasncp_op_id,
+    item = proto_tree_add_uint_format_value(
+        wimaxasncp_tree, hf_wimaxasncp_message_type,
         tvb, offset, 1, ui8,
-        "Message Type: %s", message_name);
+        "%s", message_name);
 
     proto_item_append_text(item, " (%u)", ui8 & 0x1F);
 
     /* Add expert item if not matched */
     if (strcmp(message_name, unknown) == 0)
     {
-        expert_add_info_format(pinfo, item, &ei_wimaxasncp_op_id,
-                               "Unknown message op (%u)",
+        expert_add_info_format(pinfo, item, &ei_wimaxasncp_message_type,
+                               "Unknown message type (%u)",
                                0x1f & ui8);
     }
 
     col_add_str(pinfo->cinfo, COL_INFO, message_name);
-
     offset += 1;
 
     /* ------------------------------------------------------------------------
@@ -2342,34 +2262,18 @@ dissect_wimaxasncp(
      * ------------------------------------------------------------------------
      */
 
-    length = tvb_get_ntohs(tvb, offset);
+    item = proto_tree_add_item_ret_uint(
+        wimaxasncp_tree, hf_wimaxasncp_length,
+        tvb, offset, 2, ENC_BIG_ENDIAN, &length);
 
-    if (tree)
-    {
-        proto_item_set_len(
-            packet_item, MAX(WIMAXASNCP_HEADER_LENGTH_END, length));
-
-        item = proto_tree_add_uint(
-            wimaxasncp_tree, hf_wimaxasncp_length,
-            tvb, offset, 2, length);
-    }
-
+    proto_item_set_len(packet_item, MAX(WIMAXASNCP_HEADER_LENGTH_END, length));
     offset += 2;
 
     if (length < WIMAXASNCP_HEADER_SIZE)
     {
-        expert_add_info(pinfo, item, &ei_wimaxasncp_length_bad);
-
-        if (tree)
-        {
-            proto_item_append_text(
-                item, " [error: specified length less than header size (20)]");
-        }
-
+        expert_add_info_format(pinfo, item, &ei_wimaxasncp_length_bad, "specified length (%u) less than header size (20)", length);
         if (length <= WIMAXASNCP_HEADER_LENGTH_END)
-        {
             return offset;
-        }
     }
 
     /* ------------------------------------------------------------------------
@@ -2377,13 +2281,11 @@ dissect_wimaxasncp(
      * ------------------------------------------------------------------------
      */
 
-    subtree = tvb_new_subset_length_caplen(
-        tvb, offset,
-        MIN(length, tvb_captured_length_remaining(tvb, offset)),
+    subtree_tvb = tvb_new_subset_length(tvb, offset,
         length - WIMAXASNCP_HEADER_LENGTH_END);
 
     offset += dissect_wimaxasncp_backend(
-        subtree, pinfo, wimaxasncp_tree);
+        subtree_tvb, pinfo, wimaxasncp_tree);
 
     /* ------------------------------------------------------------------------
      * done, return the amount of data this dissector was able to dissect
@@ -2453,8 +2355,7 @@ static void add_reg_info(
 
 /* ========================================================================= */
 
-static void add_tlv_reg_info(
-    wimaxasncp_dict_tlv_t *tlv)
+static void add_tlv_reg_info(wimaxasncp_tlv_new_t* tlv)
 {
     char *name;
     char *abbrev;
@@ -2742,14 +2643,308 @@ static void add_tlv_reg_info(
         add_reg_info(
             &tlv->hf_value, name, abbrev, FT_BYTES, BASE_NONE, blurb);
 
-        if (debug_enabled)
-        {
-            g_print(
-                "fix-me: unknown decoder: %d\n", tlv->decoder);
-        }
-
+        report_warning("WiMax: unknown decoder: %d\n", tlv->decoder);
         break;
     }
+}
+
+static int wimaxasncp_decode_type(const char* name)
+{
+    size_t i;
+    for (i = 0; i < array_length(wimaxasncp_decode_type_vals) - 1; ++i)
+    {
+        if (strcmp(name, wimaxasncp_decode_type_vals[i].strptr) == 0)
+        {
+            return wimaxasncp_decode_type_vals[i].value;
+        }
+    }
+
+    /* not found, emit some sort of error here? */
+
+    return WIMAXASNCP_TLV_TBD;
+}
+
+typedef struct wimaxasncp_dict_tlv_enum
+{
+    xmlChar* name;
+    unsigned code;
+
+} wimaxasncp_dict_tlv_enum_t;
+
+typedef struct wimaxasncp_dict_tlv
+{
+    xmlChar* name;
+    xmlChar* description;
+    uint16_t type;
+    int decoder;
+    unsigned since;
+    GSList* enums;
+
+} wimaxasncp_dict_tlv_t;
+
+
+static void
+wimaxasncp_dict_print_tlv_enum(void* data, void* user_data)
+{
+    wimaxasncp_dict_tlv_enum_t* tlv_enum = (wimaxasncp_dict_tlv_enum_t*)data;
+    FILE* fh = (FILE*)user_data;
+
+    fprintf(fh, "\tEnum: %s[%u]\n",
+        tlv_enum->name ? (char*)tlv_enum->name : "-",
+        tlv_enum->code);
+}
+
+static void
+wimaxasncp_dict_print_tlv(void* data, void* user_data)
+{
+    wimaxasncp_dict_tlv_t* tlv = (wimaxasncp_dict_tlv_t*)data;
+    FILE* fh = (FILE*)user_data;
+
+    const char* str_decoder = val_to_str_const(tlv->decoder, wimaxasncp_decode_type_vals, "Unknown");
+    fprintf(fh, "TLV: %s[%u] %s[%d] %s (since %u)\n",
+        tlv->name ? (char*)tlv->name : "-",
+        tlv->type,
+        str_decoder,
+        tlv->decoder,
+        tlv->description ? (char*)tlv->description : "",
+        tlv->since);
+    g_slist_foreach(tlv->enums, wimaxasncp_dict_print_tlv_enum, fh);
+}
+
+void wimaxasncp_dict_print(FILE* fh, GSList* tlvs)
+{
+    fprintf(fh, "\n");
+
+    g_slist_foreach(tlvs, wimaxasncp_dict_print_tlv, fh);
+}
+
+static void
+wimaxasncp_print_tlv(void* data, void* user_data)
+{
+    wimaxasncp_tlv_new_t* tlv = (wimaxasncp_tlv_new_t*)data;
+    FILE* fh = (FILE*)user_data;
+
+    const char* str_decoder = val_to_str_const(tlv->decoder, wimaxasncp_decode_type_vals, "Unknown");
+    fprintf(fh,
+        "%s\n"
+        "  type                   = %u\n"
+        "  description            = %s\n"
+        "  decoder                = %s\n"
+        "  hf_root                = %d\n"
+        "  hf_value               = %d\n"
+        "  hf_ipv4                = %d\n"
+        "  hf_ipv6                = %d\n"
+        "  hf_bsid                = %d\n"
+        "  hf_protocol            = %d\n"
+        "  hf_port_low            = %d\n"
+        "  hf_port_high           = %d\n"
+        "  hf_ipv4_mask           = %d\n"
+        "  hf_ipv6_mask           = %d\n"
+        "  hf_vendor_id           = %d\n"
+        "  hf_vendor_rest_of_info = %d\n",
+        tlv->name,
+        tlv->type,
+        tlv->description,
+        str_decoder,
+        tlv->hf_root,
+        tlv->hf_value,
+        tlv->hf_ipv4,
+        tlv->hf_ipv6,
+        tlv->hf_bsid,
+        tlv->hf_protocol,
+        tlv->hf_port_low,
+        tlv->hf_port_high,
+        tlv->hf_ipv4_mask,
+        tlv->hf_ipv6_mask,
+        tlv->hf_vendor_id,
+        tlv->hf_vendor_rest_of_info);
+}
+
+static bool
+wimaxasncp_dictionary_process_file(const char* filename, GSList** tlvs)
+{
+    xmlDocPtr doc;
+    xmlNodePtr root_element = NULL;
+    bool status = true;
+
+    doc = xmlReadFile(filename, NULL, 0);
+    if (doc == NULL)
+        return false;
+
+    root_element = xmlDocGetRootElement(doc);
+    if (root_element == NULL) {
+        status = false;
+        goto cleanup;
+    }
+
+    // Iterate through top-level child elements
+    for (xmlNodePtr current_node = root_element->children; current_node != NULL; current_node = current_node->next)
+    {
+        if (current_node->type != XML_ELEMENT_NODE)
+            continue;
+
+        // Process <base> element
+        if (xmlStrcmp(current_node->name, (const xmlChar*)"tlv") == 0)
+        {
+            wimaxasncp_dict_tlv_t* element = g_new0(wimaxasncp_dict_tlv_t, 1);
+            element->name = xmlGetProp(current_node, (const xmlChar*)"name");
+            element->description = xmlGetProp(current_node, (const xmlChar*)"description");
+            xmlChar* str_type = xmlGetProp(current_node, (const xmlChar*)"type");
+            if (str_type != NULL)
+            {
+                if (g_ascii_strncasecmp((const char*)str_type, "0x", 2) == 0)
+                {
+                    ws_hexstrtou16((const char*)str_type, NULL, &element->type);
+                }
+                else
+                {
+                    ws_strtou16((const char*)str_type, NULL, &element->type);
+                }
+                xmlFree(str_type);
+            }
+            xmlChar* str_since = xmlGetProp(current_node, (const xmlChar*)"since");
+            if (str_since != NULL)
+            {
+                ws_strtou32((const char*)str_since, NULL, &element->since);
+                xmlFree(str_since);
+            }
+            xmlChar* str_decoder = xmlGetProp(current_node, (const xmlChar*)"decoder");
+            if (str_decoder != NULL)
+            {
+                element->decoder = wimaxasncp_decode_type((const char*)str_decoder);
+                xmlFree(str_decoder);
+            }
+
+            for (xmlNodePtr tlv_children = current_node->children; tlv_children != NULL; tlv_children = tlv_children->next)
+            {
+                if (tlv_children->type != XML_ELEMENT_NODE)
+                    continue;
+
+                if (xmlStrcmp(tlv_children->name, (const xmlChar*)"enum") == 0)
+                {
+                    wimaxasncp_dict_tlv_enum_t* tlv_enum = g_new0(wimaxasncp_dict_tlv_enum_t, 1);
+                    tlv_enum->name = xmlGetProp(tlv_children, (const xmlChar*)"name");
+                    xmlChar* str_code = xmlGetProp(tlv_children, (const xmlChar*)"code");
+                    if (str_code != NULL)
+                    {
+                        if (g_ascii_strncasecmp((const char*)str_code, "0x", 2) == 0)
+                        {
+                            ws_hexstrtou32((const char*)str_code, NULL, &tlv_enum->code);
+                        }
+                        else if (g_ascii_isdigit(str_code[0]))
+                        {
+                            ws_strtou32((const char*)str_code, NULL, &tlv_enum->code);
+                        }
+                        else
+                        {
+                            GMatchInfo* match_info;
+                            static GRegex* regex = NULL;
+                            if (regex == NULL)
+                            {
+                                regex = g_regex_new("^(WIMAXASNCP_BIT)(\\d+)\\((\\d+)\\)$",
+                                    G_REGEX_DEFAULT, 0, NULL);
+                            }
+
+                            if (g_regex_match_full(regex, (const char*)str_code, -1, 0, 0, &match_info, NULL))
+                            {
+                                unsigned bit_value = 0, bit_shift = 0;
+                                char* bit_value_str = g_match_info_fetch(match_info, 2);
+                                char* parenthesized_value_str = g_match_info_fetch(match_info, 3);
+
+                                ws_strtou32(bit_value_str, NULL, &bit_value);
+                                g_free(bit_value_str);
+                                switch(bit_value)
+                                {
+                                case 8:
+                                    if (ws_strtou32(parenthesized_value_str, NULL, &bit_shift))
+                                        tlv_enum->code = 1U << (7 - bit_shift);
+                                    break;
+                                case 16:
+                                    if (ws_strtou32(parenthesized_value_str, NULL, &bit_shift))
+                                        tlv_enum->code = 1U << (15 - bit_shift);
+                                    break;
+                                case 32:
+                                    if (ws_strtou32(parenthesized_value_str, NULL, &bit_shift))
+                                        tlv_enum->code = 1U << (31 - bit_shift);
+                                    break;
+                                }
+                                g_free(parenthesized_value_str);
+
+                            }
+                            g_match_info_free(match_info);
+                        }
+                        xmlFree(str_code);
+                    }
+                    element->enums = g_slist_prepend(element->enums, tlv_enum);
+                }
+            }
+            element->enums = g_slist_reverse(element->enums);
+            (*tlvs) = g_slist_prepend((*tlvs), element);
+        }
+    }
+    (*tlvs) = g_slist_reverse(*tlvs);
+cleanup:
+    xmlFreeDoc(doc);
+
+    return status;
+}
+
+static void
+wimaxasncp_dict_enum_process(void* data, void* user_data)
+{
+    wimaxasncp_dict_tlv_enum_t* dict_enum = (wimaxasncp_dict_tlv_enum_t*)data;
+    wmem_array_t* array = (wmem_array_t*)user_data;
+
+    value_string item = { dict_enum->code, wmem_strdup(wmem_epan_scope(), (const char*)dict_enum->name) };
+    wmem_array_append_one(array, item);
+}
+
+static void
+wimaxasncp_dict_process(void* data, void* user_data)
+{
+    wimaxasncp_dict_tlv_t* dict_tlv = (wimaxasncp_dict_tlv_t*)data;
+    wmem_list_t* tlvs = (wmem_list_t*)user_data;
+    wimaxasncp_tlv_new_t* tlv = wmem_new0(wmem_epan_scope(), wimaxasncp_tlv_new_t);
+
+    tlv->type = dict_tlv->type;
+    tlv->name = wmem_strdup(wmem_epan_scope(), (const char*)dict_tlv->name);
+    tlv->description = wmem_strdup(wmem_epan_scope(), (const char*)dict_tlv->description);
+    tlv->decoder = dict_tlv->decoder;
+    tlv->since = dict_tlv->since;
+
+    if (dict_tlv->enums != NULL)
+    {
+        /* Create array for enums */
+        wmem_array_t* array = wmem_array_sized_new(wmem_epan_scope(), sizeof(value_string), 16);
+
+        /* Copy each entry into value_string array */
+        g_slist_foreach(dict_tlv->enums, wimaxasncp_dict_enum_process, array);
+
+        /* Set enums to use with this TLV */
+        wmem_array_set_null_terminator(array);
+        tlv->enum_vs = (value_string*)wmem_array_get_raw(array);
+    }
+
+    add_tlv_reg_info(tlv);
+
+    wmem_list_append(tlvs, tlv);
+}
+
+static void
+wimaxasncp_dict_tlv_enum_clean(wimaxasncp_dict_tlv_enum_t* dict_enum)
+{
+    xmlFree(dict_enum->name);
+    g_free(dict_enum);
+}
+
+static void
+wimaxasncp_dict_clean(wimaxasncp_dict_tlv_t* dict_tlv)
+{
+    xmlFree(dict_tlv->name);
+    xmlFree(dict_tlv->description);
+
+    g_slist_free_full(dict_tlv->enums, (GDestroyNotify)wimaxasncp_dict_tlv_enum_clean);
+    g_free(dict_tlv);
 }
 
 /* ========================================================================= */
@@ -2757,10 +2952,7 @@ static void add_tlv_reg_info(
 static void
 register_wimaxasncp_fields(const char* unused _U_)
 {
-    gboolean  debug_parser;
-    gboolean  dump_dict;
-    gchar    *dir;
-    gchar*    dict_error;
+    bool      dump_dict = getenv("WIRESHARK_DUMP_WIMAXASNCP_DICT") != NULL;
 
     /* ------------------------------------------------------------------------
      * List of header fields
@@ -2769,16 +2961,16 @@ register_wimaxasncp_fields(const char* unused _U_)
 
     static hf_register_info hf_base[] = {
             {
-                &hf_wimaxasncp_version,      /* ID */
+                &hf_wimaxasncp_version,
                 {
-                    "Version",               /* FIELDNAME */
-                    "wimaxasncp.version",    /* PROTOABBREV.FIELDABBRE */
-                    FT_UINT8,                /* FIELDTYPE */
-                    BASE_DEC,                /* FIELDBASE */
-                    NULL,                    /* FIELDCONVERT */
-                    0x0,                     /* BITMASK */
-                    NULL,                      /* FIELDDESCR */
-                    HFILL                    /* HFILL */
+                    "Version",
+                    "wimaxasncp.version",
+                    FT_UINT8,
+                    BASE_DEC,
+                    NULL,
+                    0x0,
+                    NULL,
+                    HFILL
                 }
             },
             {
@@ -2789,7 +2981,46 @@ register_wimaxasncp_fields(const char* unused _U_)
                     FT_UINT8,
                     BASE_HEX,
                     NULL,
-                    0xff,
+                    0,
+                    NULL,
+                    HFILL
+                }
+            },
+            {
+                &hf_wimaxasncp_flags_r,
+                {
+                    "R - Reset Next Expected Transaction ID",
+                    "wimaxasncp.flags.r",
+                    FT_UINT8,
+                    BASE_HEX,
+                    NULL,
+                    0x01,
+                    NULL,
+                    HFILL
+                }
+            },
+            {
+                &hf_wimaxasncp_flags_t,
+                {
+                    "T - Source and Destination Identifier TLVs",
+                    "wimaxasncp.flags.t",
+                    FT_UINT8,
+                    BASE_HEX,
+                    NULL,
+                    0x02,
+                    NULL,
+                    HFILL
+                }
+            },
+            {
+                &hf_wimaxasncp_flags_reserved,
+                {
+                    "Reserved",
+                    "wimaxasncp.flags.reserved",
+                    FT_UINT8,
+                    BASE_HEX,
+                    NULL,
+                    0xFC,
                     NULL,
                     HFILL
                 }
@@ -2820,7 +3051,6 @@ register_wimaxasncp_fields(const char* unused _U_)
                     HFILL
                 }
             },
-#if 0
             {
                 &hf_wimaxasncp_message_type,
                 {
@@ -2834,172 +3064,6 @@ register_wimaxasncp_fields(const char* unused _U_)
                     HFILL
                 }
             },
-#endif
-#if 0
-            {
-                &hf_wimaxasncp_qos_msg,
-                {
-                    "Message Type",
-                    "wimaxasncp.qos_msg",
-                    FT_UINT8,
-                    BASE_HEX,
-                    NULL,
-                    0x1F,
-                    NULL,
-                    HFILL
-                }
-            },
-#endif
-#if 0
-            {
-                &hf_wimaxasncp_ho_control_msg,
-                {
-                    "Message Type",
-                    "wimaxasncp.ho_control_msg",
-                    FT_UINT8,
-                    BASE_HEX,
-                    NULL,
-                    0x1F,
-                    NULL,
-                    HFILL
-                }
-            },
-#endif
-#if 0
-            {
-                &hf_wimaxasncp_data_path_control_msg,
-                {
-                    "Message Type",
-                    "wimaxasncp.data_path_control_msg",
-                    FT_UINT8,
-                    BASE_HEX,
-                    NULL,
-                    0x1F,
-                    NULL,
-                    HFILL
-                }
-            },
-#endif
-#if 0
-            {
-                &hf_wimaxasncp_context_delivery_msg,
-                {
-                    "Message Type",
-                    "wimaxasncp.context_delivery_msg",
-                    FT_UINT8,
-                    BASE_HEX,
-                    NULL,
-                    0x1F,
-                    NULL,
-                    HFILL
-                }
-            },
-#endif
-#if 0
-            {
-                &hf_wimaxasncp_r3_mobility_msg,
-                {
-                    "Message Type",
-                    "wimaxasncp.r3_mobility_msg",
-                    FT_UINT8,
-                    BASE_HEX,
-                    NULL,
-                    0x1F,
-                    NULL,
-                    HFILL
-                }
-            },
-#endif
-#if 0
-            {
-                &hf_wimaxasncp_paging_msg,
-                {
-                    "Message Type",
-                    "wimaxasncp.paging_msg",
-                    FT_UINT8,
-                    BASE_HEX,
-                    NULL,
-                    0x1F,
-                    NULL,
-                    HFILL
-                }
-            },
-#endif
-#if 0
-            {
-                &hf_wimaxasncp_rrm_msg,
-                {
-                    "Message Type",
-                    "wimaxasncp.rrm_msg",
-                    FT_UINT8,
-                    BASE_HEX,
-                    NULL,
-                    0x1F,
-                    NULL,
-                    HFILL
-                }
-            },
-#endif
-#if 0
-            {
-                &hf_wimaxasncp_authentication_msg,
-                {
-                    "Message Type",
-                    "wimaxasncp.authentication_msg",
-                    FT_UINT8,
-                    BASE_HEX,
-                    NULL,
-                    0x1F,
-                    NULL,
-                    HFILL
-                }
-            },
-#endif
-#if 0
-            {
-                &hf_wimaxasncp_ms_state_msg,
-                {
-                    "Message Type",
-                    "wimaxasncp.ms_state_msg",
-                    FT_UINT8,
-                    BASE_HEX,
-                    NULL,
-                    0x1F,
-                    NULL,
-                    HFILL
-                }
-            },
-#endif
-#if 0
-            {
-                &hf_wimaxasncp_reauthentication_msg,
-                {
-                    "Message Type",
-                    "wimaxasncp.reauthentication_msg",
-                    FT_UINT8,
-                    BASE_HEX,
-                    NULL,
-                    0x1F,
-                    NULL,
-                    HFILL
-                }
-            },
-#endif
-#if 0
-            {
-                &hf_wimaxasncp_session_msg,
-                {
-                    "Message Type",
-                    "wimaxasncp.session_msg",
-                    FT_UINT8,
-                    BASE_HEX,
-                    NULL,
-                    0x1F,
-                    NULL,
-                    HFILL
-                }
-            },
-#endif
             {
                 &hf_wimaxasncp_length,
                 {
@@ -3158,36 +3222,6 @@ register_wimaxasncp_fields(const char* unused _U_)
                     HFILL
                 }
             },
-#if 0
-            {
-                &hf_wimaxasncp_tlv_value_protocol,
-                {
-                    "Value",
-                    "wimaxasncp.tlv_value_protocol",
-                    FT_UINT16,
-                    BASE_DEC,
-                    NULL,
-                    0x0,
-                    NULL,
-                    HFILL
-                }
-            },
-#endif
-#if 0
-            {
-                &hf_wimaxasncp_tlv_value_vendor_id,
-                {
-                    "Vendor ID",
-                    "wimaxasncp.tlv_value_vendor_id",
-                    FT_UINT24,
-                    BASE_DEC,
-                    NULL,
-                    0x0,
-                    NULL,
-                    HFILL
-                }
-            }
-#endif
         };
 
     /* ------------------------------------------------------------------------
@@ -3195,7 +3229,7 @@ register_wimaxasncp_fields(const char* unused _U_)
      * ------------------------------------------------------------------------
      */
 
-    static gint *ett_base[] = {
+    static int *ett_base[] = {
             &ett_wimaxasncp,
             &ett_wimaxasncp_flags,
             &ett_wimaxasncp_tlv,
@@ -3215,147 +3249,59 @@ register_wimaxasncp_fields(const char* unused _U_)
         { &ei_wimaxasncp_tlv_type, { "wimaxasncp.tlv.type.unknown", PI_UNDECODED, PI_WARN, "Unknown tlv", EXPFILL }},
         { &ei_wimaxasncp_function_type, { "wimaxasncp.function_type.unknown", PI_UNDECODED, PI_WARN, "Unknown function type", EXPFILL }},
         { &ei_wimaxasncp_op_id, { "wimaxasncp.opid.unknown", PI_UNDECODED, PI_WARN, "Unknown message op", EXPFILL }},
+        { &ei_wimaxasncp_decoder, { "wimaxasncp.decoder.unknown", PI_UNDECODED, PI_WARN, "Unknown decoder", EXPFILL }},
+        { &ei_wimaxasncp_message_type, { "wimaxasncp.message_type.unknown", PI_UNDECODED, PI_WARN, "Unknown message type", EXPFILL }},
         { &ei_wimaxasncp_length_bad, { "wimaxasncp.length.bad", PI_MALFORMED, PI_ERROR, "Bad length", EXPFILL }},
     };
 
     expert_module_t* expert_wimaxasncp;
+    GSList* all_tlvs = NULL;
 
     /* ------------------------------------------------------------------------
      * load the XML dictionary
      * ------------------------------------------------------------------------
      */
-
-    debug_parser = getenv("WIRESHARK_DEBUG_WIMAXASNCP_DICT_PARSER") != NULL;
-    dump_dict    = getenv("WIRESHARK_DUMP_WIMAXASNCP_DICT") != NULL;
-
-    dir = g_strdup_printf(
-        "%s" G_DIR_SEPARATOR_S "wimaxasncp",
-        get_datafile_dir());
-
-    wimaxasncp_dict =
-        wimaxasncp_dict_scan(dir, "dictionary.xml", debug_parser, &dict_error);
-
+    char* dir = ws_strdup_printf("%s" G_DIR_SEPARATOR_S "wimaxasncp" G_DIR_SEPARATOR_S "dictionary.xml", get_datafile_dir(epan_get_environment_prefix()));
+    bool success = wimaxasncp_dictionary_process_file(dir, &all_tlvs);
     g_free(dir);
 
-    if (dict_error)
-    {
-        report_failure("wimaxasncp - %s", dict_error);
-        g_free(dict_error);
-    }
-
-    if (wimaxasncp_dict && dump_dict)
-    {
-        wimaxasncp_dict_print(stdout, wimaxasncp_dict);
-    }
+    if (success && dump_dict)
+        wimaxasncp_dict_print(stdout, all_tlvs);
 
     /* ------------------------------------------------------------------------
      * build the hf and ett dictionary entries
      * ------------------------------------------------------------------------
      */
 
-    wimaxasncp_build_dict.hf =
-        wmem_array_new(wmem_epan_scope(), sizeof(hf_register_info));
+    wimaxasncp_build_dict.hf = wmem_array_sized_new(wmem_epan_scope(), sizeof(hf_register_info), array_length(hf_base));
+    wmem_array_append(wimaxasncp_build_dict.hf, hf_base, array_length(hf_base));
 
-    wmem_array_append(
-        wimaxasncp_build_dict.hf, hf_base, array_length(hf_base));
+    wimaxasncp_build_dict.ett = wmem_array_sized_new(wmem_epan_scope(), sizeof(int*), array_length(ett_base));
+    wmem_array_append(wimaxasncp_build_dict.ett, ett_base, array_length(ett_base));
 
-    wimaxasncp_build_dict.ett =
-        wmem_array_new(wmem_epan_scope(), sizeof(gint*));
-
-    wmem_array_append(
-        wimaxasncp_build_dict.ett, ett_base, array_length(ett_base));
-
-    if (wimaxasncp_dict)
-    {
-        wimaxasncp_dict_tlv_t *tlv;
-
-        /* For each TLV found in XML file */
-        for (tlv = wimaxasncp_dict->tlvs; tlv; tlv = tlv->next)
-        {
-            if (tlv->enums)
-            {
-                /* Create array for enums */
-                wimaxasncp_dict_enum_t *e;
-                wmem_array_t* array = wmem_array_new(wmem_epan_scope(), sizeof(value_string));
-
-                /* Copy each entry into value_string array */
-                for (e = tlv->enums; e; e = e->next)
-                {
-                    value_string item = { e->code, e->name };
-                    wmem_array_append_one(array, item);
-                }
-
-                /* Set enums to use with this TLV */
-                wmem_array_set_null_terminator(array);
-                tlv->enum_vs = (value_string*)wmem_array_get_raw(array);
-            }
-
-            add_tlv_reg_info(tlv);
-        }
-    }
-
+    /* Convert the dictionary data to epan scoped data structures */
+    wimaxasncp_tlvs = wmem_list_new(wmem_epan_scope());
+    g_slist_foreach(all_tlvs, wimaxasncp_dict_process, wimaxasncp_tlvs);
     /* add an entry for unknown TLVs */
     add_tlv_reg_info(&wimaxasncp_tlv_not_found);
 
-    /* The following debug will only be printed if the debug_enabled variable
-     * is set programmatically.  Setting the value via preferences will not
-     * work as it will be set too late to affect this code path.
-     */
-    if (debug_enabled)
-    {
-        if (wimaxasncp_dict)
-        {
-            wimaxasncp_dict_tlv_t *tlv;
+    /* Clean up dictionary data */
+    g_slist_free_full(all_tlvs, (GDestroyNotify)wimaxasncp_dict_clean);
+    all_tlvs = NULL;
 
-            for (tlv = wimaxasncp_dict->tlvs; tlv; tlv = tlv->next)
-            {
-                ws_debug_printf(
-                    "%s\n"
-                    "  type                   = %u\n"
-                    "  description            = %s\n"
-                    "  decoder                = %s\n"
-                    "  hf_root                = %d\n"
-                    "  hf_value               = %d\n"
-                    "  hf_ipv4                = %d\n"
-                    "  hf_ipv6                = %d\n"
-                    "  hf_bsid                = %d\n"
-                    "  hf_protocol            = %d\n"
-                    "  hf_port_low            = %d\n"
-                    "  hf_port_high           = %d\n"
-                    "  hf_ipv4_mask           = %d\n"
-                    "  hf_ipv6_mask           = %d\n"
-                    "  hf_vendor_id           = %d\n"
-                    "  hf_vendor_rest_of_info = %d\n",
-                    tlv->name,
-                    tlv->type,
-                    tlv->description,
-                    val_to_str(
-                        tlv->decoder, wimaxasncp_decode_type_vals, "Unknown"),
-                    tlv->hf_root,
-                    tlv->hf_value,
-                    tlv->hf_ipv4,
-                    tlv->hf_ipv6,
-                    tlv->hf_bsid,
-                    tlv->hf_protocol,
-                    tlv->hf_port_low,
-                    tlv->hf_port_high,
-                    tlv->hf_ipv4_mask,
-                    tlv->hf_ipv6_mask,
-                    tlv->hf_vendor_id,
-                    tlv->hf_vendor_rest_of_info);
-            }
-        }
-    }
+    /* Optionally print the hfs created from the dictionary */
+    if (success && dump_dict)
+        wmem_list_foreach(wimaxasncp_tlvs, wimaxasncp_print_tlv, stdout);
 
-        /* Required function calls to register the header fields and subtrees
-         * used */
+    /* Required function calls to register the header fields and subtrees
+     * used */
     proto_register_field_array(
         proto_wimaxasncp,
         (hf_register_info*)wmem_array_get_raw(wimaxasncp_build_dict.hf),
         wmem_array_get_count(wimaxasncp_build_dict.hf));
 
     proto_register_subtree_array(
-        (gint**)wmem_array_get_raw(wimaxasncp_build_dict.ett),
+        (int**)wmem_array_get_raw(wimaxasncp_build_dict.ett),
         wmem_array_get_count(wimaxasncp_build_dict.ett));
 
     expert_wimaxasncp = expert_register_protocol(proto_wimaxasncp);
@@ -3400,13 +3346,6 @@ proto_register_wimaxasncp(void)
             "the transaction ID field.",
             &show_transaction_id_d_bit);
 
-    prefs_register_bool_preference(
-            wimaxasncp_module,
-            "debug_enabled",
-            "Enable debug output",
-            "Print debug output to the console.",
-            &debug_enabled);
-
     prefs_register_enum_preference(
         wimaxasncp_module,
         "nwg_version",
@@ -3414,7 +3353,7 @@ proto_register_wimaxasncp(void)
         "Version of the NWG that the R6 protocol complies with",
         &global_wimaxasncp_nwg_ver,
         wimaxasncp_nwg_versions,
-        FALSE);
+        false);
 
     proto_register_prefix("wimaxasncp", register_wimaxasncp_fields);
 }

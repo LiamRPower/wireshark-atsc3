@@ -12,6 +12,7 @@
 #include "config.h"
 
 #include <epan/packet.h>
+#include <wsutil/array.h>
 
 #include <asn1.h>
 
@@ -22,20 +23,19 @@
 #include "packet-pkix1implicit.h"
 #include "packet-pkix1explicit.h"
 
-#define PNAME  "Online Certificate Status Protocol"
-#define PSNAME "OCSP"
-#define PFNAME "ocsp"
-
 void proto_register_ocsp(void);
 void proto_reg_handoff_ocsp(void);
 
+static dissector_handle_t ocsp_request_handle;
+static dissector_handle_t ocsp_response_handle;
+
 /* Initialize the protocol and registered fields */
-int proto_ocsp = -1;
-static int hf_ocsp_responseType_id = -1;
+int proto_ocsp;
+static int hf_ocsp_responseType_id;
 #include "packet-ocsp-hf.c"
 
 /* Initialize the subtree pointers */
-static gint ett_ocsp = -1;
+static int ett_ocsp;
 #include "packet-ocsp-ett.c"
 
 #include "packet-ocsp-fn.c"
@@ -47,7 +47,7 @@ dissect_ocsp_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree,
 	proto_item *item=NULL;
 	proto_tree *tree=NULL;
 	asn1_ctx_t asn1_ctx;
-	asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
+	asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
 
 	col_set_str(pinfo->cinfo, COL_PROTOCOL, "OCSP");
 
@@ -59,7 +59,7 @@ dissect_ocsp_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree,
 		tree = proto_item_add_subtree(item, ett_ocsp);
 	}
 
-	return dissect_ocsp_OCSPRequest(FALSE, tvb, 0, &asn1_ctx, tree, -1);
+	return dissect_ocsp_OCSPRequest(false, tvb, 0, &asn1_ctx, tree, -1);
 }
 
 
@@ -69,7 +69,7 @@ dissect_ocsp_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree
 	proto_item *item=NULL;
 	proto_tree *tree=NULL;
 	asn1_ctx_t asn1_ctx;
-	asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
+	asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
 
 	col_set_str(pinfo->cinfo, COL_PROTOCOL, "OCSP");
 
@@ -81,7 +81,7 @@ dissect_ocsp_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree
 		tree = proto_item_add_subtree(item, ett_ocsp);
 	}
 
-	return dissect_ocsp_OCSPResponse(FALSE, tvb, 0, &asn1_ctx, tree, -1);
+	return dissect_ocsp_OCSPResponse(false, tvb, 0, &asn1_ctx, tree, -1);
 }
 
 /*--- proto_register_ocsp ----------------------------------------------*/
@@ -97,28 +97,25 @@ void proto_register_ocsp(void) {
   };
 
   /* List of subtrees */
-  static gint *ett[] = {
+  static int *ett[] = {
     &ett_ocsp,
 #include "packet-ocsp-ettarr.c"
   };
 
   /* Register protocol */
-  proto_ocsp = proto_register_protocol(PNAME, PSNAME, PFNAME);
+  proto_ocsp = proto_register_protocol("Online Certificate Status Protocol", "OCSP", "ocsp");
 
   /* Register fields and subtrees */
   proto_register_field_array(proto_ocsp, hf, array_length(hf));
   proto_register_subtree_array(ett, array_length(ett));
 
+  /* Register dissectors */
+  ocsp_request_handle = register_dissector_with_description("ocsp_req", "OCSP Request", dissect_ocsp_request, proto_ocsp);
+  ocsp_response_handle = register_dissector_with_description("ocsp_res", "OCSP Response", dissect_ocsp_response, proto_ocsp);
 }
 
 /*--- proto_reg_handoff_ocsp -------------------------------------------*/
 void proto_reg_handoff_ocsp(void) {
-	dissector_handle_t ocsp_request_handle;
-	dissector_handle_t ocsp_response_handle;
-
-	ocsp_request_handle = create_dissector_handle(dissect_ocsp_request, proto_ocsp);
-	ocsp_response_handle = create_dissector_handle(dissect_ocsp_response, proto_ocsp);
-
 	dissector_add_string("media_type", "application/ocsp-request", ocsp_request_handle);
 	dissector_add_string("media_type", "application/ocsp-response", ocsp_response_handle);
 

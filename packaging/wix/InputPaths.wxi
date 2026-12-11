@@ -1,21 +1,29 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
-<Include>
+﻿<Include xmlns="http://wixtoolset.org/schemas/v4/wxs">
 
-  <?if $(var.Platform) = x64 ?>
+  <?if $(var.Platform) = x64 OR $(var.Platform) = arm64 ?>
   <?define PlatformProgramFilesFolder = "ProgramFiles64Folder" ?>
   <?else?>
-  <?define PlatformProgramFilesFolder = "ProgramFilesFolder" ?>
+  <?error "Unsupported platform '$(var.Platform)'. Only x64 and arm64 are supported." ?>
   <?endif?>
 
   <?define Staging.Dir ="$(var.BuildOutputDir)" ?>
-  <?define Plugins.Dir ="$(var.Staging.Dir)\plugins" ?>
-  <?define Profiles.Dir ="$(var.Staging.Dir)\profiles" ?>
-  <?define Extcap.Dir ="$(var.Staging.Dir)\extcap" ?>
+  <?define Staging.Datafile.Dir ="$(var.StagingDatafileDir)" ?>
+  <?define WiresharkPlugins.Dir ="$(var.Staging.Dir)\plugins\wireshark" ?>
+  <?define WiresharkProfiles.Dir ="$(var.Staging.Datafile.Dir)\profiles" ?>
+  <?define WiresharkExtcap.Dir ="$(var.Staging.Dir)\extcap\wireshark" ?>
   <?define WiresharkQt.Dir ="$(var.Staging.Dir)" ?>
-  <?define Dtds.Dir ="$(var.Staging.Dir)\dtds" ?>
-  <?define Tpncp.Dir ="$(var.Staging.Dir)\tpncp" ?>
-  <?define Wimaxasncp.Dir ="$(var.Staging.Dir)\wimaxasncp" ?>
+  <?define Dtds.Dir ="$(var.Staging.Datafile.Dir)\dtds" ?>
+  <?define Tpncp.Dir ="$(var.Staging.Datafile.Dir)\tpncp" ?>
+  <?define Trdp.Dir ="$(var.Staging.Datafile.Dir)\trdp" ?>
+  <?define Wimaxasncp.Dir ="$(var.Staging.Datafile.Dir)\wimaxasncp" ?>
+  <?define Protobuf.Dir ="$(var.Staging.Datafile.Dir)\protobuf" ?>
   <?define Help.Dir ="$(var.Staging.Dir)\help" ?>
   <?define Epan.Lua.Dir ="..\..\epan\wslua" ?>
+
+  <!-- Stratoshark-specific paths -->
+  <?define Stratoshark.Plugins.Dir ="$(var.Staging.Dir)\plugins\stratoshark" ?>
+  <?define Falco.Plugins.Dir ="$(var.Stratoshark.Plugins.Dir)\falco" ?>
+  <?define Stratoshark.Profiles.Dir ="$(var.Staging.Datafile.Dir)\profiles" ?>
+  <?define Stratoshark.Extcap.Dir ="$(var.Staging.Dir)\extcap\stratoshark" ?>
 
 </Include>

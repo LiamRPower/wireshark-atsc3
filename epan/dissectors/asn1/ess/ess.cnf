@@ -42,6 +42,21 @@ PermissiveTag/attributeFlags    permissiveAttributeFlags
 InformativeTag/tagName          informativeTagName
 FreeFormField/bitSetAttributes  informativeAttributeFlags
 
+#.FN_HDR SecurityCategory
+  object_identifier_id = NULL;
+
+#.FN_HDR RestrictiveTag
+  object_identifier_id = NULL;
+
+#.FN_HDR EnumeratedTag
+  object_identifier_id = NULL;
+
+#.FN_HDR PermissiveTag
+  object_identifier_id = NULL;
+
+#.FN_HDR InformativeTag
+  object_identifier_id = NULL;
+
 #.FN_PARS SecurityCategory/type
   FN_VARIANT = _str  HF_INDEX = hf_ess_SecurityCategory_type_OID  VAL_PTR = &object_identifier_id
 
@@ -64,7 +79,7 @@ FreeFormField/bitSetAttributes  informativeAttributeFlags
   VAL_PTR = &attribute
 
 #.FN_BODY SecurityAttribute
-  guint32 attribute;
+  uint32_t attribute;
 
   %(DEFAULT_BODY)s
   ess_dissect_attribute (attribute, actx);
@@ -73,28 +88,34 @@ FreeFormField/bitSetAttributes  informativeAttributeFlags
   VAL_PTR = &attributes
 
 #.FN_BODY RestrictiveTag/attributeFlags
-  tvbuff_t *attributes;
+  tvbuff_t *attributes = NULL;
 
   %(DEFAULT_BODY)s
-  ess_dissect_attribute_flags (attributes, actx);
+  if (attributes != NULL) {
+    ess_dissect_attribute_flags (attributes, actx);
+  }
 
 #.FN_PARS PermissiveTag/attributeFlags
   VAL_PTR = &attributes
 
 #.FN_BODY PermissiveTag/attributeFlags
-  tvbuff_t *attributes;
+  tvbuff_t *attributes = NULL;
 
   %(DEFAULT_BODY)s
-  ess_dissect_attribute_flags (attributes, actx);
+  if (attributes != NULL) {
+    ess_dissect_attribute_flags (attributes, actx);
+  }
 
 #.FN_PARS FreeFormField/bitSetAttributes
   VAL_PTR = &attributes
 
 #.FN_BODY FreeFormField/bitSetAttributes
-  tvbuff_t *attributes;
+  tvbuff_t *attributes = NULL;
 
   %(DEFAULT_BODY)s
-  ess_dissect_attribute_flags (attributes, actx);
+  if (attributes != NULL) {
+    ess_dissect_attribute_flags (attributes, actx);
+  }
 
 #.FN_BODY Receipt
   col_set_str(actx->pinfo->cinfo, COL_PROTOCOL, "ESS");

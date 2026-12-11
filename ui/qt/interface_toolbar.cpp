@@ -11,18 +11,37 @@
 
 #include <errno.h>
 
+#include <ws_diag_control.h>
+
+#if WS_IS_AT_LEAST_GNUC_VERSION(12,1)
+DIAG_OFF(stringop-overflow)
+#if WS_IS_AT_LEAST_GNUC_VERSION(13,0)
+DIAG_OFF(restrict)
+#endif
+#endif
 #include "interface_toolbar.h"
+#if WS_IS_AT_LEAST_GNUC_VERSION(12,1)
+DIAG_ON(stringop-overflow)
+#if WS_IS_AT_LEAST_GNUC_VERSION(13,0)
+DIAG_ON(restrict)
+#endif
+#endif
 #include <ui/qt/widgets/interface_toolbar_lineedit.h>
 #include "simple_dialog.h"
-#include "ui/main_statusbar.h"
+#include "main_application.h"
+#include <ui/qt/main_window.h>
+#include <ui/qt/manager/interface_list_manager.h>
 #include <ui_interface_toolbar.h>
+#include <ui/qt/utils/qt_ui_utils.h>
+#include <ui/qt/utils/zoom_scaling.h>
 
-#include "capture_opts.h"
+#include <epan/prefs.h>
+#include "ui/capture_opts.h"
 #include "ui/capture_globals.h"
-#include "sync_pipe.h"
+#include <capture/sync_pipe.h>
+#include <capture/capture_session.h>
 #include "wsutil/file_util.h"
 
-#include "log.h"
 #ifdef _WIN32
 #include <wsutil/win32-utils.h>
 #endif
@@ -53,7 +72,8 @@ enum InterfaceControlCommand {
 };
 
 // To do:
-// - Move control pipe handling to extcap
+// - Move control pipe out handling to extcap? (So the control pipe out could
+// also be used to send other messages, like a QUIT message - #17131.)
 
 InterfaceToolbar::InterfaceToolbar(QWidget *parent, const iface_toolbar *toolbar) :
     QFrame(parent),
@@ -63,27 +83,25 @@ InterfaceToolbar::InterfaceToolbar(QWidget *parent, const iface_toolbar *toolbar
 {
     ui->setupUi(this);
 
-    // Fill inn interfaces list and initialize default interface values
+    // Fill in interfaces list and initialize default interface values
     for (GList *walker = toolbar->ifnames; walker; walker = walker->next)
     {
-        QString ifname((gchar *)walker->data);
-        interface_[ifname].reader_thread = NULL;
-        interface_[ifname].out_fd = -1;
+        QString ifname((char *)walker->data);
+        interface_[ifname].control_out_queue = nullptr;
     }
 
     initializeControls(toolbar);
 
-#ifdef Q_OS_MAC
-    foreach (QWidget *w, findChildren<QWidget *>())
-    {
-        w->setAttribute(Qt::WA_MacSmallSize, true);
-    }
+#ifdef Q_OS_MACOS
+    ZoomScaling::scaleMacControlSizes(this);
 #endif
 
     if (!use_spacer_)
     {
         ui->horizontalSpacer->changeSize(0,0, QSizePolicy::Fixed, QSizePolicy::Fixed);
     }
+
+    connect(mainApp, &MainApplication::interfaceListChanged, this, &InterfaceToolbar::interfaceListChanged);
 
     updateWidgets();
 }
@@ -171,7 +189,11 @@ QWidget *InterfaceToolbar::createCheckbox(iface_toolbar_control *control)
         setDefaultValue(control->num, default_value);
     }
 
-    connect(checkbox, SIGNAL(stateChanged(int)), this, SLOT(onCheckBoxChanged(int)));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    connect(checkbox, &QCheckBox::checkStateChanged, this, &InterfaceToolbar::onCheckBoxChanged);
+#else
+    connect(checkbox, &QCheckBox::stateChanged, this, &InterfaceToolbar::onCheckBoxChanged);
+#endif
 
     ui->leftLayout->addWidget(checkbox);
 
@@ -180,19 +202,20 @@ QWidget *InterfaceToolbar::createCheckbox(iface_toolbar_control *control)
 
 QWidget *InterfaceToolbar::createButton(iface_toolbar_control *control)
 {
-    QPushButton *button = new QPushButton(QString().fromUtf8((gchar *)control->display));
+    QPushButton *button = new QPushButton(QString().fromUtf8((char *)control->display));
     button->setMaximumHeight(27);
+    ZoomScaling::scaleSizeLimits(button);
     button->setToolTip(QString().fromUtf8(control->tooltip));
 
     switch (control->ctrl_role)
     {
         case INTERFACE_ROLE_CONTROL:
-            setDefaultValue(control->num, (gchar *)control->display);
-            connect(button, SIGNAL(clicked()), this, SLOT(onControlButtonClicked()));
+            setDefaultValue(control->num, (char *)control->display);
+            connect(button, &QPushButton::clicked, this, &InterfaceToolbar::onControlButtonClicked);
             break;
 
         case INTERFACE_ROLE_HELP:
-            connect(button, SIGNAL(clicked()), this, SLOT(onHelpButtonClicked()));
+            connect(button, &QPushButton::clicked, this, &InterfaceToolbar::onHelpButtonClicked);
             if (help_link_.isEmpty())
             {
                 // No help URL provided
@@ -201,11 +224,11 @@ QWidget *InterfaceToolbar::createButton(iface_toolbar_control *control)
             break;
 
         case INTERFACE_ROLE_LOGGER:
-            connect(button, SIGNAL(clicked()), this, SLOT(onLogButtonClicked()));
+            connect(button, &QPushButton::clicked, this, &InterfaceToolbar::onLogButtonClicked);
             break;
 
         case INTERFACE_ROLE_RESTORE:
-            connect(button, SIGNAL(clicked()), this, SLOT(onRestoreButtonClicked()));
+            connect(button, &QPushButton::clicked, this, &InterfaceToolbar::onRestoreButtonClicked);
             break;
 
         default:
@@ -229,23 +252,23 @@ QWidget *InterfaceToolbar::createSelector(iface_toolbar_control *control)
     for (GList *walker = control->values; walker; walker = walker->next)
     {
         iface_toolbar_value *val = (iface_toolbar_value *)walker->data;
-        QString value = QString().fromUtf8((gchar *)val->value);
+        QString value = QString().fromUtf8((char *)val->value);
         if (value.isEmpty())
         {
             // Invalid value
             continue;
         }
-        QString display = QString().fromUtf8((gchar *)val->display);
+        QString display = QString().fromUtf8((char *)val->display);
         QByteArray interface_value;
 
-        interface_value.append(value);
+        interface_value.append(value.toUtf8());
         if (display.isEmpty())
         {
             display = value;
         }
         else
         {
-            interface_value.append('\0' + display);
+            interface_value.append(QString('\0' + display).toUtf8());
         }
         combobox->addItem(display, value);
         if (val->is_default)
@@ -261,7 +284,7 @@ QWidget *InterfaceToolbar::createSelector(iface_toolbar_control *control)
         default_list_[control->num].append(interface_value);
     }
 
-    connect(combobox, SIGNAL(currentIndexChanged(int)), this, SLOT(onComboBoxChanged(int)));
+    connect(combobox, &QComboBox::currentIndexChanged, this, &InterfaceToolbar::onComboBoxChanged);
 
     ui->leftLayout->addWidget(label);
     ui->leftLayout->addWidget(combobox);
@@ -284,7 +307,7 @@ QWidget *InterfaceToolbar::createString(iface_toolbar_control *control)
         setDefaultValue(control->num, control->default_value.string);
     }
 
-    connect(lineedit, SIGNAL(editedTextApplied()), this, SLOT(onLineEditChanged()));
+    connect(lineedit, &InterfaceToolbarLineEdit::editedTextApplied, this, &InterfaceToolbar::onLineEditChanged);
 
     ui->leftLayout->addWidget(label);
     ui->leftLayout->addWidget(lineedit);
@@ -296,6 +319,13 @@ QWidget *InterfaceToolbar::createString(iface_toolbar_control *control)
 
 void InterfaceToolbar::setWidgetValue(QWidget *widget, int command, QByteArray payload)
 {
+    // The QString(const QByteArray&) constructor will implicitly convert
+    // payload to a QString. In Qt5 this truncates at the first '\0'.
+    // (So string array payloads must be split first before converting.)
+    // In Qt6 those are converted to UTF-16 U+0000. (So convert then split is OK.)
+    // Other functions, like QComboBox::findData(), take a QVariant.
+    // In Qt5 QVariants from QStrings and QByteArrays compare equal if the
+    // QByteArray would convert to the same string; in Qt6 they don't.
     if (QComboBox *combobox = qobject_cast<QComboBox *>(widget))
     {
         combobox->blockSignals(true);
@@ -313,8 +343,8 @@ void InterfaceToolbar::setWidgetValue(QWidget *widget, int command, QByteArray p
 
             case commandControlAdd:
             {
-                QString value;
-                QString display;
+                QByteArray value;
+                QByteArray display;
                 if (payload.contains('\0'))
                 {
                     // The payload contains "value\0display"
@@ -491,7 +521,13 @@ void InterfaceToolbar::setInterfaceValue(QString ifname, QWidget *widget, int nu
             {
                 interface_[ifname].log_dialog[num]->appendText(payload);
             }
+#if WS_IS_AT_LEAST_GNUC_VERSION(12,1)
+            DIAG_OFF(stringop-overread)
+#endif
             interface_[ifname].log_text[num].append(payload);
+#if WS_IS_AT_LEAST_GNUC_VERSION(12,1)
+            DIAG_ON(stringop-overread)
+#endif
         }
     }
     else if (widget->property(interface_role_property).toInt() == INTERFACE_ROLE_CONTROL)
@@ -555,7 +591,7 @@ void InterfaceToolbar::controlReceived(QString ifname, int num, int command, QBy
             break;
 
         case commandStatusMessage:
-            statusbar_push_temporary_msg("%s", payload.data());
+            mainApp->pushStatus(MainApplication::TemporaryStatus, payload);
             break;
 
         case commandInformationMessage:
@@ -584,7 +620,7 @@ void InterfaceToolbar::controlSend(QString ifname, int num, int command, const Q
         return;
     }
 
-    if (ifname.isEmpty() || interface_[ifname].out_fd == -1)
+    if (ifname.isEmpty() || interface_[ifname].control_out_queue == nullptr)
     {
         // Does not have a control out channel
         return;
@@ -605,12 +641,8 @@ void InterfaceToolbar::controlSend(QString ifname, int num, int command, const Q
     ba.append(command);
     ba.append(payload);
 
-    if (ws_write(interface_[ifname].out_fd, ba.data(), ba.length()) != ba.length())
-    {
-        simple_dialog_async(ESD_TYPE_ERROR, ESD_BTN_OK,
-                            "Unable to send control message:\n%s.",
-                            g_strerror(errno));
-    }
+    g_async_queue_push(interface_[ifname].control_out_queue, g_bytes_new(ba.data(), ba.length()));
+    g_main_context_wakeup(NULL); // Necessary, at least on Windows
 }
 
 void InterfaceToolbar::onControlButtonClicked()
@@ -667,9 +699,9 @@ void InterfaceToolbar::onLogButtonClicked()
 
     if (!interface_[ifname].log_dialog.contains(num))
     {
-        interface_[ifname].log_dialog[num] = new FunnelTextDialog(ifname + " " + button->text());
-        connect(interface_[ifname].log_dialog[num], SIGNAL(accepted()), this, SLOT(closeLog()));
-        connect(interface_[ifname].log_dialog[num], SIGNAL(rejected()), this, SLOT(closeLog()));
+        interface_[ifname].log_dialog[num] = new FunnelTextDialog(window(), ifname + " " + button->text());
+        connect(interface_[ifname].log_dialog[num], &FunnelTextDialog::accepted, this, &InterfaceToolbar::closeLog);
+        connect(interface_[ifname].log_dialog[num], &FunnelTextDialog::rejected, this, &InterfaceToolbar::closeLog);
 
         interface_[ifname].log_dialog[num]->setText(interface_[ifname].log_text[num]);
     }
@@ -706,22 +738,37 @@ void InterfaceToolbar::closeLog()
 }
 
 
-void InterfaceToolbar::startReaderThread(QString ifname, void *control_in)
+void InterfaceToolbar::captureEventHandler(CaptureEvent ev)
 {
-    QThread *thread = new QThread;
-    InterfaceToolbarReader *reader = new InterfaceToolbarReader(ifname, control_in);
-    reader->moveToThread(thread);
+#ifdef HAVE_LIBPCAP
+    if (ev.captureContext() != CaptureEvent::Capture)
+        return;
 
-    connect(thread, SIGNAL(started()), reader, SLOT(loop()));
-    connect(reader, SIGNAL(finished()), thread, SLOT(quit()));
-    connect(reader, SIGNAL(finished()), reader, SLOT(deleteLater()));
-    connect(thread, SIGNAL(finished()), reader, SLOT(deleteLater()));
-    connect(reader, SIGNAL(received(QString, int, int, QByteArray)),
-            this, SLOT(controlReceived(QString, int, int, QByteArray)));
-
-    interface_[ifname].reader_thread = thread;
-
-    thread->start();
+    capture_session *cap_session = ev.capSession();
+    GList *iter, *next;
+    iface_toolbar_message_t *msg;
+    switch (ev.eventType()) {
+    case CaptureEvent::Toolbar:
+        g_mutex_lock(&cap_session->toolbar_mutex);
+        iter = g_queue_peek_head_link(&cap_session->toolbar_queue);
+        while (iter != nullptr) {
+            next = gxx_list_next(iter);
+            msg = gxx_list_data(iface_toolbar_message_t*, iter);
+            if (hasInterface(msg->ifname)) {
+                g_queue_delete_link(&cap_session->toolbar_queue, iter);
+                // The payload can never be more than SSIZE_MAX
+                controlReceived(msg->ifname, msg->ifnum, msg->command, gbytes_free_to_qbytearray(msg->payload));
+                g_free(msg);
+            }
+            iter = next;
+        }
+        g_mutex_unlock(&cap_session->toolbar_mutex);
+    default:
+        break;
+    }
+#else
+    Q_UNUSED(ev);
+#endif
 }
 
 void InterfaceToolbar::startCapture(GArray *ifaces)
@@ -729,11 +776,15 @@ void InterfaceToolbar::startCapture(GArray *ifaces)
     if (!ifaces || ifaces->len == 0)
         return;
 
+    MainWindow *mainWindow = mainApp->mainWindow();
+    if (mainWindow && mainWindow->captureFile()) {
+        connect(mainWindow->captureFile(), &CaptureFile::captureEvent, this, &InterfaceToolbar::captureEventHandler);
+    }
     const QString &selected_ifname = ui->interfacesComboBox->currentText();
     QString first_capturing_ifname;
     bool selected_found = false;
 
-    for (guint i = 0; i < ifaces->len; i++)
+    for (unsigned i = 0; i < ifaces->len; i++)
     {
         interface_options *interface_opts = &g_array_index(ifaces, interface_options, i);
         QString ifname(interface_opts->name);
@@ -748,33 +799,11 @@ void InterfaceToolbar::startCapture(GArray *ifaces)
         if (ifname.compare(selected_ifname) == 0)
             selected_found = true;
 
-        if (interface_[ifname].out_fd != -1)
+        if (interface_[ifname].control_out_queue != nullptr)
             // Already have control channels for this interface
             continue;
 
-        // Open control out channel
-#ifdef _WIN32
-        startReaderThread(ifname, interface_opts->extcap_control_in_h);
-        // Duplicate control out handle and pass the duplicate handle to _open_osfhandle().
-        // This allows the C run-time file descriptor (out_fd) and the extcap_control_out_h to be closed independently.
-        // The duplicated handle will get closed at the same time the file descriptor is closed.
-        // The control out pipe will close when both out_fd and extcap_control_out_h are closed.
-        HANDLE duplicate_out_handle = INVALID_HANDLE_VALUE;
-        if (!DuplicateHandle(GetCurrentProcess(), interface_opts->extcap_control_out_h,
-                             GetCurrentProcess(), &duplicate_out_handle, 0, TRUE, DUPLICATE_SAME_ACCESS))
-        {
-            simple_dialog_async(ESD_TYPE_ERROR, ESD_BTN_OK,
-                                "Failed to duplicate extcap control out handle: %s\n.",
-                                win32strerror(GetLastError()));
-        }
-        else
-        {
-            interface_[ifname].out_fd = _open_osfhandle((intptr_t)duplicate_out_handle, O_APPEND | O_BINARY);
-        }
-#else
-        startReaderThread(ifname, interface_opts->extcap_control_in);
-        interface_[ifname].out_fd = ws_open(interface_opts->extcap_control_out, O_WRONLY | O_BINARY, 0);
-#endif
+        interface_[ifname].control_out_queue = g_async_queue_ref(interface_opts->extcap_control_out_q);
         sendChangedValues(ifname);
         controlSend(ifname, 0, commandControlInitialized);
     }
@@ -793,19 +822,10 @@ void InterfaceToolbar::stopCapture()
 {
     foreach (QString ifname, interface_.keys())
     {
-        if (interface_[ifname].reader_thread)
+        if (interface_[ifname].control_out_queue != nullptr)
         {
-            if (!interface_[ifname].reader_thread->isFinished())
-            {
-                interface_[ifname].reader_thread->requestInterruption();
-            }
-            interface_[ifname].reader_thread = NULL;
-        }
-
-        if (interface_[ifname].out_fd != -1)
-        {
-            ws_close (interface_[ifname].out_fd);
-            interface_[ifname].out_fd = -1;
+            g_async_queue_unref(interface_[ifname].control_out_queue);
+            interface_[ifname].control_out_queue = nullptr;
         }
 
         foreach (int num, control_widget_.keys())
@@ -889,7 +909,7 @@ void InterfaceToolbar::onRestoreButtonClicked()
     }
 }
 
-bool InterfaceToolbar::hasInterface(QString ifname)
+bool InterfaceToolbar::hasInterface(QString ifname) const
 {
     return interface_.contains(ifname);
 }
@@ -897,7 +917,7 @@ bool InterfaceToolbar::hasInterface(QString ifname)
 void InterfaceToolbar::updateWidgets()
 {
     const QString &ifname = ui->interfacesComboBox->currentText();
-    bool is_capturing = (interface_[ifname].out_fd == -1 ? false : true);
+    bool is_capturing = (interface_[ifname].control_out_queue == nullptr ? false : true);
 
     foreach (int num, control_widget_.keys())
     {
@@ -948,13 +968,13 @@ void InterfaceToolbar::interfaceListChanged()
     ui->interfacesComboBox->blockSignals(true);
     ui->interfacesComboBox->clear();
 
-    for (guint i = 0; i < global_capture_opts.all_ifaces->len; i++)
+    for (unsigned i = 0; i < global_capture_opts.all_ifaces->len; i++)
     {
         interface_t *device = &g_array_index(global_capture_opts.all_ifaces, interface_t, i);
-        if (device->hidden)
+        if (!prefs.gui_interfaces_show_hidden && device->hidden)
             continue;
 
-        if (interface_.keys().contains(device->name))
+        if (interface_.contains(device->name))
         {
             ui->interfacesComboBox->addItem(device->name);
             if (selected_ifname.compare(device->name) == 0)
@@ -971,14 +991,14 @@ void InterfaceToolbar::interfaceListChanged()
     if (!keep_selected)
     {
         // Select the first interface
-        on_interfacesComboBox_currentIndexChanged(ui->interfacesComboBox->currentText());
+        on_interfacesComboBox_currentTextChanged(ui->interfacesComboBox->currentText());
     }
 
     updateWidgets();
 #endif
 }
 
-void InterfaceToolbar::on_interfacesComboBox_currentIndexChanged(const QString &ifname)
+void InterfaceToolbar::on_interfacesComboBox_currentTextChanged(const QString &ifname)
 {
     foreach (int num, control_widget_.keys())
     {
@@ -1002,16 +1022,3 @@ void InterfaceToolbar::on_interfacesComboBox_currentIndexChanged(const QString &
 
     updateWidgets();
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

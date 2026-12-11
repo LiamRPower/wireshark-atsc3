@@ -10,8 +10,6 @@
 
 #include "config.h"
 
-#include <glib.h>
-
 #include "crash_info.h"
 
 #ifdef __APPLE__
@@ -67,10 +65,15 @@
  * crash dumps; see
  *
  *	http://www.allocinit.net/blog/2008/01/04/application-specific-information-in-leopard-crash-reports/
+ *	http://alastairs-place.net/blog/2013/01/10/interesting-os-x-crash-report-tidbits/
  *
  * It still appears to work as of OS X 10.8 (Mountain Lion).
  */
-__private_extern__ char *__crashreporter_info__ = NULL;
+static char *__crashreporter_info__ = NULL;
+
+// Mark the __crashreporter_info__ field as "referenced dynamically";
+// This means it won’t get stripped and will be included in the resulting binary so the crash reporter can see it.
+asm(".desc ___crashreporter_info__, 0x10");
 
 #if 0
 /*
@@ -131,12 +134,12 @@ ws_vadd_crash_info(const char *fmt, va_list ap)
 {
 	char *m, *old_info, *new_info;
 
-	m = g_strdup_vprintf(fmt, ap);
+	m = ws_strdup_vprintf(fmt, ap);
 	if (__crashreporter_info__ == NULL)
 		__crashreporter_info__ = m;
 	else {
 		old_info = __crashreporter_info__;
-		new_info = g_strdup_printf("%s\n%s", old_info, m);
+		new_info = ws_strdup_printf("%s\n%s", old_info, m);
 		g_free(m);
 		__crashreporter_info__ = new_info;
 		g_free(old_info);

@@ -23,18 +23,17 @@
 #include "globals.h"
 
 #include <string.h>
-#include <epan/rtp_pt.h>
 #include <epan/addr_resolv.h>
 #include <epan/proto_data.h>
 #include <epan/dissectors/packet-rtp.h>
-#include <wsutil/pint.h>
+#include <epan/dissectors/packet-rtp_pt.h>
 #include "rtp_stream.h"
 #include "tap-rtp-common.h"
 #include "tap-rtp-analysis.h"
 
 typedef struct _key_value {
-    guint32  key;
-    guint32  value;
+    uint32_t key;
+    uint32_t value;
 } key_value;
 
 
@@ -71,10 +70,10 @@ static const key_value clock_map[] = {
     {PT_H263,       90000},
 };
 
-#define NUM_CLOCK_VALUES (sizeof clock_map / sizeof clock_map[0])
+#define NUM_CLOCK_VALUES array_length(clock_map)
 
-static guint32
-get_clock_rate(guint32 key)
+static uint32_t
+get_clock_rate(uint32_t key)
 {
     size_t i;
 
@@ -86,8 +85,8 @@ get_clock_rate(guint32 key)
 }
 
 typedef struct _mimetype_and_clock {
-    const gchar   *pt_mime_name_str;
-    guint32 value;
+    const char    *pt_mime_name_str;
+    uint32_t value;
 } mimetype_and_clock;
 /* RTP sampling clock rates for
   "In addition to the RTP payload formats (encodings) listed in the RTP
@@ -130,6 +129,7 @@ static const mimetype_and_clock mimetype_and_clock_map[] = {
     {"MP2P",            90000}, /* [RFC2250],[RFC3555] */
     {"MP4V-ES",         90000}, /* [RFC3016] */
     {"mpa-robust",      90000}, /* [RFC3119] */
+    {"opus",            48000}, /* [RFC7587] */
     {"pointer",         90000}, /* [RFC2862] */
     {"raw",             90000}, /* [RFC4175] */
     {"red",              1000}, /* [RFC4102] */
@@ -139,10 +139,10 @@ static const mimetype_and_clock mimetype_and_clock_map[] = {
     {"telephone-event",  8000}, /* [RFC4733] */
 };
 
-#define NUM_DYN_CLOCK_VALUES (sizeof mimetype_and_clock_map / sizeof mimetype_and_clock_map[0])
+#define NUM_DYN_CLOCK_VALUES array_length(mimetype_and_clock_map)
 
-static guint32
-get_dyn_pt_clock_rate(const gchar *payload_type_str)
+static uint32_t
+get_dyn_pt_clock_rate(const char *payload_type_str)
 {
     int i;
 
@@ -156,38 +156,39 @@ get_dyn_pt_clock_rate(const gchar *payload_type_str)
     return 0;
 }
 
+#define TIMESTAMP_DIFFERENCE(v1,v2) ((int64_t)v2-(int64_t)v1)
+
 /****************************************************************************/
 void
 rtppacket_analyse(tap_rtp_stat_t *statinfo,
-                       packet_info *pinfo,
+                       const packet_info *pinfo,
                        const struct _rtp_info *rtpinfo)
 {
     double current_time;
-    double current_jitter;
+    double current_jitter = 0;
     double current_diff = 0;
     double nominaltime;
-    double arrivaltime;         /* Time relative to start_time */
+    double nominaltime_diff;
+    double arrivaltime;
     double expected_time;
     double absskew;
-    guint32 clock_rate;
+    uint32_t clock_rate;
+    bool in_time_sequence;
 
     /* Store the current time */
     current_time = nstime_to_msec(&pinfo->rel_ts);
 
     /*  Is this the first packet we got in this direction? */
     if (statinfo->first_packet) {
-        /* Save the MAC address of the first RTP frame */
-        if( pinfo->dl_src.type == AT_ETHER){
-            copy_address(&(statinfo->first_packet_mac_addr), &(pinfo->dl_src));
-        }
-        statinfo->start_seq_nr = rtpinfo->info_seq_num;
-        statinfo->stop_seq_nr = rtpinfo->info_seq_num;
+        statinfo->start_seq_nr = rtpinfo->info_extended_seq_num;
+        statinfo->stop_seq_nr = rtpinfo->info_extended_seq_num;
         statinfo->seq_num = rtpinfo->info_seq_num;
         statinfo->start_time = current_time;
-        statinfo->timestamp = rtpinfo->info_timestamp;
-        statinfo->first_timestamp = rtpinfo->info_timestamp;
+        statinfo->timestamp = rtpinfo->info_extended_timestamp;
+        statinfo->seq_timestamp = rtpinfo->info_extended_timestamp;
         statinfo->time = current_time;
         statinfo->lastnominaltime = 0;
+        statinfo->lastarrivaltime = 0;
         statinfo->pt = rtpinfo->info_payload_type;
         statinfo->reg_pt = rtpinfo->info_payload_type;
         if (pinfo->net_src.type == AT_IPv6) {
@@ -205,7 +206,12 @@ rtppacket_analyse(tap_rtp_stat_t *statinfo,
         statinfo->bandwidth = (double)(statinfo->total_bytes*8)/1000;
         /* Not needed ? initialised to zero? */
         statinfo->delta = 0;
+        statinfo->max_delta = 0;
+        statinfo->min_delta = -1;
+        statinfo->mean_delta = 0;
         statinfo->jitter = 0;
+        statinfo->min_jitter = -1;
+        statinfo->max_jitter = 0;
         statinfo->diff = 0;
 
         statinfo->total_nr++;
@@ -214,79 +220,71 @@ rtppacket_analyse(tap_rtp_stat_t *statinfo,
             statinfo->flags |= STAT_FLAG_MARKER;
         }
         statinfo->first_packet_num = pinfo->num;
-        statinfo->first_packet = FALSE;
+        statinfo->first_packet = false;
         return;
     }
 
     /* Reset flags */
     statinfo->flags = 0;
-#if 0
-    /*According to bug https://bugs.wireshark.org/bugzilla/show_bug.cgi?id=11478
-     * this code causes problems. A better solution is needed if there is need for the functionality */
-    /* Try to detect duplicated packets due to mirroring/span ports by comparing src MAC addresses.
-     * Check for duplicates (src mac differs from first_packet_mac_addr) */
-    */
-        if( pinfo->dl_src.type == AT_ETHER){
-            if(!addresses_equal(&(statinfo->first_packet_mac_addr), &(pinfo->dl_src))){
-                statinfo->flags |= STAT_FLAG_DUP_PKT;
-                statinfo->delta = current_time-(statinfo->time);
-                return;
-            }
-        }
-#endif
-    /* When calculating expected rtp packets the seq number can wrap around
-     * so we have to count the number of cycles
-     * Variable cycles counts the wraps around in forwarding connection and
-     * under is flag that indicates where we are
+
+    /* When calculating expected rtp packets the seq number can wrap around.
+     * The RTP dissector does an extended sequence number calculation and
+     * passes it here so we use that for the number of cycles.
      *
      * XXX How to determine number of cycles with all possible lost, late
-     * and duplicated packets without any doubt? It seems to me, that
+     * and duplicated packets without any doubt? It seems to me that
      * because of all possible combination of late, duplicated or lost
-     * packets, this can only be more or less good approximation
+     * packets this can only be more or less a good approximation.
+     * The RTP dissector doesn't do exactly the algorithm in RFC 3550 A.1
+     * but could be modified.
      *
      * There are some combinations (rare but theoretically possible),
-     * where below code won't work correctly - statistic may be wrong then.
+     * where it won't work correctly - statistic may be wrong then.
      */
 
-    /* So if the current sequence number is less than the start one
-     * we assume, that there is another cycle running
+    /* Check if time sequence of packets is in order. Use the extended
+     * timestamp that the RTP dissector has already calculated.
      */
-    if ((rtpinfo->info_seq_num < statinfo->start_seq_nr) && (statinfo->under == FALSE)){
-        statinfo->cycles++;
-        statinfo->under = TRUE;
-    }
-    /* what if the start seq nr was 0? Then the above condition will never
-     * be true, so we add another condition. XXX The problem would arise
-     * if one of the packets with seq nr 0 or 65535 would be lost or late
-     */
-    else if ((rtpinfo->info_seq_num == 0) && (statinfo->stop_seq_nr == 65535) &&
-            (statinfo->under == FALSE)) {
-        statinfo->cycles++;
-        statinfo->under = TRUE;
-    }
-    /* the whole round is over, so reset the flag */
-    else if ((rtpinfo->info_seq_num > statinfo->start_seq_nr) && (statinfo->under != FALSE)) {
-        statinfo->under = FALSE;
+    if (statinfo->seq_timestamp <= rtpinfo->info_extended_timestamp) {
+        // Normal timestamp sequence
+        in_time_sequence = true;
+    } else {
+        // New packet is not in sequence (is in past)
+        in_time_sequence = false;
+        statinfo->flags |= STAT_FLAG_WRONG_TIMESTAMP;
     }
 
     /* Since it is difficult to count lost, duplicate or late packets separately,
      * we would like to know at least how many times the sequence number was not ok
+     *
+     * RFC 3550 Appendix A.1 recommends storing the bad sequence number after
+     * a jump so we can see if we get consecutive in-order sequence numbers
+     * that indicate the other side restarted, see #10665. Handling that would
+     * require additional changes in the number of packets expected.
      */
 
     /* If the current seq number equals the last one or if we are here for
      * the first time, then it is ok, we just store the current one as the last one
      */
-    if ( (statinfo->seq_num+1 == rtpinfo->info_seq_num) || (statinfo->flags & STAT_FLAG_FIRST) )
+    if ( in_time_sequence &&
+         ( (statinfo->seq_num+1 == rtpinfo->info_seq_num) || (statinfo->flags & STAT_FLAG_FIRST) )
+       ) {
         statinfo->seq_num = rtpinfo->info_seq_num;
+    }
     /* If the first one is 65535 we wrap */
-    else if ( (statinfo->seq_num == 65535) && (rtpinfo->info_seq_num == 0) )
+    else if ( in_time_sequence &&
+              ( (statinfo->seq_num == 65535) && (rtpinfo->info_seq_num == 0) )
+            ) {
         statinfo->seq_num = rtpinfo->info_seq_num;
+    }
     /* Lost packets. If the prev seq is enormously larger than the cur seq
      * we assume that instead of being massively late we lost the packet(s)
      * that would have indicated the sequence number wrapping. An imprecise
      * heuristic at best, but it seems to work well enough.
-     * https://bugs.wireshark.org/bugzilla/show_bug.cgi?id=5958 */
-    else if (statinfo->seq_num+1 < rtpinfo->info_seq_num || statinfo->seq_num - rtpinfo->info_seq_num > 0xFF00) {
+     * https://gitlab.com/wireshark/wireshark/-/issues/5958 */
+    else if ( in_time_sequence &&
+              (statinfo->seq_num+1 < rtpinfo->info_seq_num || statinfo->seq_num - rtpinfo->info_seq_num > 0xFF00)
+            ) {
         statinfo->seq_num = rtpinfo->info_seq_num;
         statinfo->sequence++;
         statinfo->flags |= STAT_FLAG_WRONG_SEQ;
@@ -317,7 +315,7 @@ rtppacket_analyse(tap_rtp_stat_t *statinfo,
     } else { /* Dynamic PT */
         if ( rtpinfo->info_payload_type_str != NULL ) {
             /* Is it a "telephone-event" ?
-             * Timestamp is not increased for telepone-event packets impacting
+             * Timestamp is not increased for telephone-event packets impacting
              * calculation of Jitter Skew and clock drift.
              * see 2.2.1 of RFC 4733
              */
@@ -336,56 +334,69 @@ rtppacket_analyse(tap_rtp_stat_t *statinfo,
         }
     }
 
-    /* Handle wraparound ? */
-    arrivaltime = current_time - statinfo->start_time;
-
-    nominaltime = (double)(guint32_wraparound_diff(rtpinfo->info_timestamp, statinfo->first_timestamp));
-
-    /* Can only analyze defined sampling rates */
-    if (clock_rate != 0) {
-        statinfo->clock_rate = clock_rate;
-        /* Convert from sampling clock to ms */
-        nominaltime = nominaltime /(clock_rate/1000);
-
-        /* Calculate the current jitter(in ms) */
-        if (!statinfo->first_packet) {
-            expected_time = statinfo->time + (nominaltime - statinfo->lastnominaltime);
-            current_diff = fabs(current_time - expected_time);
-            current_jitter = (15 * statinfo->jitter + current_diff) / 16;
-
-            statinfo->delta = current_time-(statinfo->time);
-            statinfo->jitter = current_jitter;
-            statinfo->diff = current_diff;
-        }
-        statinfo->lastnominaltime = nominaltime;
-        /* Calculate skew, i.e. absolute jitter that also catches clock drift
-         * Skew is positive if TS (nominal) is too fast
+    /* diff/jitter/skew calculations are done just for in sequence packets */
+    /* Note, "in_time_sequence" just means relative to the first packet in
+     * stream (within 0x80000000), excluding packets that are before the first
+     * packet in timestamp (or implausibly far away.)
+     * XXX: Do we really need to exclude those? The underlying problem in
+     * #16330 was not allowing the time difference to be negative.
+     */
+    if ( in_time_sequence || true ) {
+        /* XXX: We try to handle clock rate changes, but if the clock rate
+         * changed during a dropped packet (or if we go backwards because
+         * a packet is reordered), it won't be quite right.
          */
-        statinfo->skew    = nominaltime - arrivaltime;
-        absskew = fabs(statinfo->skew);
-        if(absskew > fabs(statinfo->max_skew)) {
-            statinfo->max_skew = statinfo->skew;
-        }
-        /* Gather data for calculation of average, minimum and maximum framerate based on timestamp */
-#if 0
-        if (numPackets > 0 && (!hardPayloadType || !alternatePayloadType)) {
-            /* Skip first packet and possibly alternate payload type packets */
-            double dt;
-            dt     = nominaltime - statinfo->lastnominaltime;
-            sumdt += 1.0 * dt;
-            numdt += (dt != 0 ? 1 : 0);
-            mindt  = (dt < mindt ? dt : mindt);
-            maxdt  = (dt > maxdt ? dt : maxdt);
-        }
-#endif
-        /* Gather data for calculation of skew least square */
-        statinfo->sumt   += 1.0 * arrivaltime;
-        statinfo->sumTS  += 1.0 * nominaltime;
-        statinfo->sumt2  += 1.0 * arrivaltime * arrivaltime;
-        statinfo->sumtTS += 1.0 * arrivaltime * nominaltime;
-    } else {
-        if (!statinfo->first_packet) {
-            statinfo->delta = current_time-(statinfo->time);
+        nominaltime_diff = (double)(TIMESTAMP_DIFFERENCE(statinfo->seq_timestamp, rtpinfo->info_extended_timestamp));
+
+        /* Can only analyze defined sampling rates */
+        if (clock_rate != 0) {
+            statinfo->clock_rate = clock_rate;
+            /* Convert from sampling clock to ms */
+            nominaltime_diff = nominaltime_diff /(clock_rate/1000);
+
+            /* Calculate the current jitter(in ms) */
+            if (!statinfo->first_packet) {
+                expected_time = statinfo->time + nominaltime_diff;
+                current_diff = fabs(current_time - expected_time);
+                current_jitter = (15 * statinfo->jitter + current_diff) / 16;
+
+                statinfo->delta = current_time-(statinfo->time);
+                statinfo->jitter = current_jitter;
+                statinfo->diff = current_diff;
+            }
+            nominaltime = statinfo->lastnominaltime + nominaltime_diff;
+            arrivaltime = statinfo->lastarrivaltime + statinfo->delta;
+            /* Calculate skew, i.e. absolute jitter that also catches clock drift
+             * Skew is positive if TS (nominal) is too fast
+             */
+            statinfo->skew = nominaltime - arrivaltime;
+            absskew = fabs(statinfo->skew);
+            if (absskew > fabs(statinfo->max_skew)) {
+                statinfo->max_skew = statinfo->skew;
+            }
+            /* Gather data for calculation of average, minimum and maximum framerate based on timestamp */
+    #if 0
+            if (numPackets > 0 && (!hardPayloadType || !alternatePayloadType)) {
+                /* Skip first packet and possibly alternate payload type packets */
+                double dt;
+                dt     = nominaltime - statinfo->lastnominaltime;
+                sumdt += 1.0 * dt;
+                numdt += (dt != 0 ? 1 : 0);
+                mindt  = (dt < mindt ? dt : mindt);
+                maxdt  = (dt > maxdt ? dt : maxdt);
+            }
+    #endif
+            /* Gather data for calculation of skew least square */
+            statinfo->sumt   += 1.0 * arrivaltime;
+            statinfo->sumTS  += 1.0 * nominaltime;
+            statinfo->sumt2  += 1.0 * arrivaltime * arrivaltime;
+            statinfo->sumtTS += 1.0 * arrivaltime * nominaltime;
+            statinfo->lastnominaltime = nominaltime;
+            statinfo->lastarrivaltime = arrivaltime;
+        } else {
+            if (!statinfo->first_packet) {
+                statinfo->delta = current_time-(statinfo->time);
+            }
         }
     }
 
@@ -414,19 +425,11 @@ rtppacket_analyse(tap_rtp_stat_t *statinfo,
     if (statinfo->bw_index == BUFF_BW) statinfo->bw_index = 0;
 
 
-    /* Used by GTK code only */
-    statinfo->delta_timestamp = guint32_wraparound_diff(rtpinfo->info_timestamp, statinfo->timestamp);
-
     /* Is it a packet with the mark bit set? */
     if (rtpinfo->info_marker_set) {
         statinfo->flags |= STAT_FLAG_MARKER;
     }
 
-    /* Difference can be negative. We don't expect difference bigger than 31 bits. Difference don't care about wrap around. */
-    gint32 tsdelta=rtpinfo->info_timestamp - statinfo->timestamp;
-    if (tsdelta < 0) {
-        statinfo->flags |= STAT_FLAG_WRONG_TIMESTAMP;
-    }
     /* Is it a regular packet? */
     if (!(statinfo->flags & STAT_FLAG_FIRST)
             && !(statinfo->flags & STAT_FLAG_MARKER)
@@ -438,15 +441,57 @@ rtppacket_analyse(tap_rtp_stat_t *statinfo,
             statinfo->max_delta = statinfo->delta;
             statinfo->max_nr = pinfo->num;
         }
+        /* Include it in minimum delta calculation */
+        if (statinfo->min_delta == -1 ) {
+            statinfo->min_delta = statinfo->delta;
+        } else if (statinfo->delta < statinfo->min_delta) {
+            statinfo->min_delta = statinfo->delta;
+        }
+        /* Mean delta calculation; average over the deltas between packets.
+         * For N packets there are N-1 deltas between them. The first packet
+         * has total_nr == 1, but here while we're processing the Nth
+         * packet, total_nr isn't incremented yet.
+         * E.g., when we arrive here and total_nr == 1, we're actually on
+         * packet #2, and thus, the first delta. So interestingly, when we
+         * divide by total_nr here, we're not dividing by the number of
+         * packets, but by the number of deltas.
+         * Important: total_nr here is never 0; when the first packet is
+         * handled, that logic increments total_nr from 0 to 1; here, it is
+         * always >=1 .
+         */
+        statinfo->mean_delta = (statinfo->mean_delta*(statinfo->total_nr-1) + statinfo->delta) / statinfo->total_nr;
+
         if (clock_rate != 0) {
             /* Maximum and mean jitter calculation */
             if (statinfo->jitter > statinfo->max_jitter) {
                 statinfo->max_jitter = statinfo->jitter;
             }
-            statinfo->mean_jitter = (statinfo->mean_jitter*statinfo->total_nr + current_diff) / (statinfo->total_nr+1);
+            /* Mean jitter calculation; average over the diffs between packets.
+             * For N packets there are N-1 diffs between them. The first packet
+             * has total_nr == 1, but here while we're processing the Nth
+             * packet, total_nr isn't incremented yet.
+             * E.g., when we arrive here and total_nr == 1, we're actually on
+             * packet #2, and thus, the first diff. So interestingly, when we
+             * divide by total_nr here, we're not dividing by the number of
+             * packets, but by the number of diffs.
+             * Important: total_nr here is never 0; when the first packet is
+             * handled, that logic increments total_nr from 0 to 1; here, it is
+             * always >=1 .
+             */
+            statinfo->mean_jitter = (statinfo->mean_jitter*(statinfo->total_nr-1) + current_jitter) / statinfo->total_nr;
+
+            /* Minimum jitter calculation */
+            if (statinfo->min_jitter == -1 ) {
+                statinfo->min_jitter = statinfo->jitter;
+            } else if (statinfo->jitter < statinfo->min_jitter) {
+                statinfo->min_jitter = statinfo->jitter;
+            }
         }
     }
     /* Regular payload change? (CN ignored) */
+    /* XXX - We should ignore FEC payload type too, but that's determined
+     * out of band (e.g., SDP), see RFCs 5109, 8627, Issue #15403.
+     */
     if (!(statinfo->flags & STAT_FLAG_FIRST)
             && !(statinfo->flags & STAT_FLAG_PT_CN)) {
         if ((statinfo->pt != statinfo->reg_pt)
@@ -460,24 +505,22 @@ rtppacket_analyse(tap_rtp_stat_t *statinfo,
         statinfo->reg_pt = statinfo->pt;
     }
 
-    statinfo->time = current_time;
-    statinfo->timestamp = rtpinfo->info_timestamp;
-    statinfo->stop_seq_nr = rtpinfo->info_seq_num;
+    if (in_time_sequence) {
+        /* We remember last time just for in_time sequence packets
+         * therefore diff calculations are correct for it
+         */
+        statinfo->time = current_time;
+        statinfo->seq_timestamp = rtpinfo->info_extended_timestamp;
+    }
+    statinfo->timestamp = rtpinfo->info_extended_timestamp;
+    /* RFC 3550 Appendices A.1, A.3 say that we do *not* change base_seq,
+     * AKA start_seq_nr, when receiving a reordered packet later that has
+     * an earlier sequence number, but it's probably less surprising to do so.
+     */
+    statinfo->start_seq_nr = MIN(statinfo->start_seq_nr, rtpinfo->info_extended_seq_num);
+    statinfo->stop_seq_nr = MAX(statinfo->stop_seq_nr, rtpinfo->info_extended_seq_num);
     statinfo->total_nr++;
-    statinfo->last_payload_len = rtpinfo->info_payload_len - rtpinfo->info_padding_count;
+    statinfo->last_payload_len = rtpinfo->info_payload_len;
 
     return;
 }
-
-/*
- * Editor modelines  -  https://www.wireshark.org/tools/modelines.html
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

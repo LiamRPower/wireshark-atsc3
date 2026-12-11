@@ -9,10 +9,20 @@
 
 #include "filter_action.h"
 
-#include <ui/qt/wireshark_application.h>
+#include <ui/qt/main_application.h>
 #include <ui/qt/main_window.h>
 
+#include <QClipboard>
 #include <QMenu>
+
+FilterAction::FilterAction(QObject *parent, FilterAction::Action action, FilterAction::ActionType type, QString actionName) :
+    QAction(parent),
+    action_(action),
+    type_(type),
+    actionName_(actionName)
+{
+    setText(actionName);
+}
 
 FilterAction::FilterAction(QObject *parent, FilterAction::Action action, FilterAction::ActionType type, FilterAction::ActionDirection direction) :
     QAction(parent),
@@ -56,25 +66,18 @@ const QString FilterAction::actionName(Action action) {
     switch (action) {
     case ActionApply:
         return QObject::tr("Apply as Filter");
-        break;
     case ActionPrepare:
-        return QObject::tr("Prepare a Filter");
-        break;
+        return QObject::tr("Prepare as Filter");
     case ActionFind:
         return QObject::tr("Find");
-        break;
     case ActionColorize:
         return QObject::tr("Colorize");
-        break;
     case ActionWebLookup:
         return QObject::tr("Look Up");
-        break;
     case ActionCopy:
         return QObject::tr("Copy");
-        break;
     default:
         return QObject::tr("UNKNOWN");
-        break;
     }
 }
 
@@ -108,25 +111,18 @@ const QString FilterAction::actionTypeName(ActionType type) {
     switch (type) {
     case ActionTypePlain:
         return QObject::tr("Selected");
-        break;
     case ActionTypeNot:
         return QObject::tr("Not Selected");
-        break;
     case ActionTypeAnd:
-        return QObject::tr(UTF8_HORIZONTAL_ELLIPSIS "and Selected");
-        break;
+        return QObject::tr("…and Selected");
     case ActionTypeOr:
-        return QObject::tr(UTF8_HORIZONTAL_ELLIPSIS "or Selected");
-        break;
+        return QObject::tr("…or Selected");
     case ActionTypeAndNot:
-        return QObject::tr(UTF8_HORIZONTAL_ELLIPSIS "and not Selected");
-        break;
+        return QObject::tr("…and not Selected");
     case ActionTypeOrNot:
-        return QObject::tr(UTF8_HORIZONTAL_ELLIPSIS "or not Selected");
-        break;
+        return QObject::tr("…or not Selected");
     default:
         return QObject::tr("UNKNOWN");
-        break;
     }
 }
 
@@ -150,34 +146,24 @@ const QString FilterAction::actionDirectionName(ActionDirection direction) {
     switch (direction) {
     case ActionDirectionAToFromB:
         return QObject::tr("A " UTF8_LEFT_RIGHT_ARROW " B");
-        break;
     case ActionDirectionAToB:
         return QObject::tr("A " UTF8_RIGHTWARDS_ARROW " B");
-        break;
     case ActionDirectionAFromB:
         return QObject::tr("B " UTF8_RIGHTWARDS_ARROW " A");
-        break;
     case ActionDirectionAToFromAny:
         return QObject::tr("A " UTF8_LEFT_RIGHT_ARROW " Any");
-        break;
     case ActionDirectionAToAny:
         return QObject::tr("A " UTF8_RIGHTWARDS_ARROW " Any");
-        break;
     case ActionDirectionAFromAny:
         return QObject::tr("Any " UTF8_RIGHTWARDS_ARROW " A");
-        break;
     case ActionDirectionAnyToFromB:
         return QObject::tr("Any " UTF8_LEFT_RIGHT_ARROW " B");
-        break;
     case ActionDirectionAnyToB:
         return QObject::tr("Any " UTF8_RIGHTWARDS_ARROW " B");
-        break;
     case ActionDirectionAnyFromB:
         return QObject::tr("B " UTF8_RIGHTWARDS_ARROW " Any");
-        break;
     default:
         return QObject::tr("UNKNOWN");
-        break;
     }
 }
 
@@ -187,11 +173,13 @@ QActionGroup * FilterAction::createFilterGroup(QString filter, bool prepare, boo
         enabled = false;
 
     bool filterEmpty = false;
-    if (wsApp)
+    if (mainApp)
     {
-        QWidget * mainWin = wsApp->mainWindow();
-        if (qobject_cast<MainWindow *>(mainWin))
-            filterEmpty = qobject_cast<MainWindow *>(mainWin)->getFilter().isEmpty();
+        MainWindow *mainWin = mainApp->mainWindow();
+        if (mainWin)
+        {
+            filterEmpty = mainWin->getFilter().isEmpty();
+        }
     }
 
     FilterAction * filterAction = new FilterAction(parent, prepare ? FilterAction::ActionPrepare : FilterAction::ActionApply);
@@ -203,16 +191,16 @@ QActionGroup * FilterAction::createFilterGroup(QString filter, bool prepare, boo
     action->setProperty("filterType", FilterAction::ActionTypePlain);
     action = group->addAction(tr("Not Selected"));
     action->setProperty("filterType", FilterAction::ActionTypeNot);
-    action = group->addAction(tr(UTF8_HORIZONTAL_ELLIPSIS "and Selected"));
+    action = group->addAction(tr("…and Selected"));
     action->setProperty("filterType", FilterAction::ActionTypeAnd);
     action->setEnabled(!filterEmpty);
-    action = group->addAction(tr(UTF8_HORIZONTAL_ELLIPSIS "or Selected"));
+    action = group->addAction(tr("…or Selected"));
     action->setProperty("filterType", FilterAction::ActionTypeOr);
     action->setEnabled(!filterEmpty);
-    action = group->addAction(tr(UTF8_HORIZONTAL_ELLIPSIS "and not Selected"));
+    action = group->addAction(tr("…and not Selected"));
     action->setProperty("filterType", FilterAction::ActionTypeAndNot);
     action->setEnabled(!filterEmpty);
-    action = group->addAction(tr(UTF8_HORIZONTAL_ELLIPSIS "or not Selected"));
+    action = group->addAction(tr("…or not Selected"));
     action->setProperty("filterType", FilterAction::ActionTypeOrNot);
     action->setEnabled(!filterEmpty);
     group->setEnabled(enabled);
@@ -230,7 +218,10 @@ QMenu * FilterAction::createFilterMenu(FilterAction::Action act, QString filter,
     QMenu * submenu = new QMenu(title, par);
     if (filter.length() > 0)
     {
-        QAction * comment = submenu->addAction(QString("%1: %2").arg(title).arg(filter));
+        int one_em = submenu->fontMetrics().height();
+        QString prep_text = QStringLiteral("%1: %2").arg(title).arg(filter);
+        prep_text = submenu->fontMetrics().elidedText(prep_text, Qt::ElideRight, one_em * 40);
+        QAction * comment = submenu->addAction(prep_text);
         comment->setEnabled(false);
         submenu->addSeparator();
     }
@@ -240,9 +231,27 @@ QMenu * FilterAction::createFilterMenu(FilterAction::Action act, QString filter,
     return submenu;
 }
 
+QList<FilterAction *> FilterAction::addActionSubmenus(QMenu *menu, QAction *before)
+{
+    QList<FilterAction *> created;
+    const QList<Action> submenu_actions = {ActionApply, ActionPrepare, ActionFind, ActionColorize};
+
+    for (Action action : submenu_actions) {
+        QMenu *submenu = new QMenu(actionName(action), menu);
+        const QList<ActionType> types = actionTypes(action);
+        for (ActionType type : types) {
+            FilterAction *fa = new FilterAction(submenu, action, type);
+            submenu->addAction(fa);
+            created << fa;
+        }
+        menu->insertMenu(before, submenu);
+    }
+    return created;
+}
+
 void FilterAction::groupTriggered(QAction * action)
 {
-    if (action && wsApp)
+    if (action && mainApp)
     {
         if (action->property("filterType").canConvert<FilterAction::ActionType>() &&
             sender()->property("filterAction").canConvert<FilterAction::Action>())
@@ -251,11 +260,10 @@ void FilterAction::groupTriggered(QAction * action)
             FilterAction::ActionType type = action->property("filterType").value<FilterAction::ActionType>();
             QString filter = sender()->property("filter").toString();
 
-            QWidget * mainWin = wsApp->mainWindow();
-            if (qobject_cast<MainWindow *>(mainWin))
+            MainWindow *mainWin = mainApp->mainWindow();
+            if (mainWin)
             {
-                MainWindow * mw = qobject_cast<MainWindow *>(mainWin);
-                mw->setDisplayFilter(filter, act, type);
+                mainWin->setDisplayFilter(filter, act, type);
             }
         }
     }
@@ -282,18 +290,5 @@ void FilterAction::copyActionTriggered()
 
     QString filter = sendAction->property("filter").toString();
     if (filter.length() > 0)
-        wsApp->clipboard()->setText(filter);
+        mainApp->clipboard()->setText(filter);
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

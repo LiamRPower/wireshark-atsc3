@@ -14,14 +14,11 @@
 #include <epan/packet.h>
 #include <epan/oids.h>
 #include <epan/asn1.h>
+#include <wsutil/array.h>
 
 #include "packet-per.h"
 #include "packet-h235.h"
 #include "packet-h225.h"
-
-#define PNAME  "H235-SECURITY-MESSAGES"
-#define PSNAME "H.235"
-#define PFNAME "h235"
 
 #define OID_MIKEY         "0.0.8.235.0.3.76"
 #define OID_MIKEY_PS      "0.0.8.235.0.3.72"
@@ -35,15 +32,15 @@ void proto_register_h235(void);
 void proto_reg_handoff_h235(void);
 
 /* Initialize the protocol and registered fields */
-static int proto_h235 = -1;
+static int proto_h235;
 #include "packet-h235-hf.c"
 
 /* Initialize the subtree pointers */
 #include "packet-h235-ett.c"
 
 
-static int
-dissect_xxx_ToBeSigned(tvbuff_t *tvb, int offset, asn1_ctx_t *actx, proto_tree *tree, int hf_index _U_) {
+static unsigned
+dissect_h235_ToBeSigned(tvbuff_t *tvb, unsigned offset, asn1_ctx_t *actx, proto_tree *tree, int hf_index _U_) {
   dissect_per_not_decoded_yet(tree, actx->pinfo, tvb, "ToBeSigned");
   return offset;
 }
@@ -60,12 +57,12 @@ void proto_register_h235(void) {
   };
 
   /* List of subtrees */
-  static gint *ett[] = {
+  static int *ett[] = {
 #include "packet-h235-ettarr.c"
   };
 
   /* Register protocol */
-  proto_h235 = proto_register_protocol(PNAME, PSNAME, PFNAME);
+  proto_h235 = proto_register_protocol("H235-SECURITY-MESSAGES", "H.235", "h235");
 
   /* Register fields and subtrees */
   proto_register_field_array(proto_h235, hf, array_length(hf));

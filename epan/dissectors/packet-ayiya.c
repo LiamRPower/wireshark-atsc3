@@ -14,28 +14,32 @@
 #include "config.h"
 
 #include <epan/packet.h>
-#include <epan/ipproto.h>
+#include <epan/expert.h>
+#include <epan/prefs.h>
+#include "packet-ip.h"
 
 void proto_register_ayiya(void);
 void proto_reg_handoff_ayiya(void);
 
 static dissector_table_t ip_dissector_table;
 
-static int proto_ayiya = -1;
-static int hf_id_len = -1;
-static int hf_id_type = -1;
-static int hf_sig_len = -1;
-static int hf_hash_method = -1;
-static int hf_auth_method = -1;
-static int hf_opcode = -1;
-static int hf_next_header = -1;
-static int hf_epoch = -1;
-static int hf_identity = -1;
-static int hf_signature = -1;
+static int proto_ayiya;
+static int hf_id_len;
+static int hf_id_type;
+static int hf_sig_len;
+static int hf_hash_method;
+static int hf_auth_method;
+static int hf_opcode;
+static int hf_next_header;
+static int hf_epoch;
+static int hf_identity;
+static int hf_signature;
 
-static gint ett_ayiya = -1;
+static int ett_ayiya;
 
-static dissector_handle_t ayiya_handle = NULL;
+static expert_field ei_ayiya_too_deep;
+
+static dissector_handle_t ayiya_handle;
 
 static const value_string identity_types[] = {
     { 0x0, "None" },
@@ -77,16 +81,16 @@ static const value_string opcodes[] = {
 static int
 dissect_ayiya(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-    proto_tree *ayiya_tree;
-    int offset = 0;
+    proto_tree *ayiya_tree = NULL;
+    unsigned offset = 0;
     int idlen, siglen, ayiya_len;
-    guint8 next_header, opcode;
+    uint8_t next_header, opcode;
     tvbuff_t *payload;
 
     idlen = 1 << tvb_get_bits8(tvb, 0, 4);
     siglen = tvb_get_bits8(tvb, 8, 4) * 4;
     opcode = tvb_get_bits8(tvb, 20, 4);
-    next_header = tvb_get_guint8(tvb, 3);
+    next_header = tvb_get_uint8(tvb, 3);
 
     ayiya_len = 8+idlen+siglen;
 
@@ -116,6 +120,11 @@ dissect_ayiya(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U
     switch (opcode) {
     case OPCODE_FORWARD:
         payload = tvb_new_subset_remaining(tvb, offset);
+        /* The payload may carry AYIYA again; stop before the layer limit */
+        if (wmem_list_count(pinfo->layers) + 16 >= prefs.gui_max_tree_depth) {
+            proto_tree_add_expert_remaining(ayiya_tree, pinfo, &ei_ayiya_too_deep, payload, 0);
+            break;
+        }
         dissector_try_uint(ip_dissector_table, next_header, payload, pinfo, tree);
         break;
     }
@@ -178,15 +187,21 @@ proto_register_ayiya(void)
           }
         },
     };
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_ayiya,
     };
+    static ei_register_info ei[] = {
+        { &ei_ayiya_too_deep, { "ayiya.expert.too_deep", PI_UNDECODED, PI_WARN, "Payload nested too deep, not dissected", EXPFILL }},
+    };
+    expert_module_t *expert_ayiya;
 
     proto_ayiya = proto_register_protocol("Anything in Anything Protocol",
                           "AYIYA", "ayiya");
     ayiya_handle = register_dissector("ayiya", dissect_ayiya, proto_ayiya);
     proto_register_field_array(proto_ayiya, hf, array_length(hf));
     proto_register_subtree_array(ett, array_length(ett));
+    expert_ayiya = expert_register_protocol(proto_ayiya);
+    expert_register_field_array(expert_ayiya, ei, array_length(ei));
 }
 
 void

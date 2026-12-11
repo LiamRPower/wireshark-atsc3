@@ -12,139 +12,166 @@
  */
 
 #include "config.h"
-#include <stdio.h>
 
+#include <stdio.h>      /* for sscanf() */
 
 #include <epan/packet.h>
+#include <epan/conversation.h>
 #include <epan/expert.h>
+#include <epan/proto_data.h>
+#include <epan/strutil.h>
+
+#include <wsutil/strtoi.h>
 
 #include "packet-e212.h"
+#include "packet-etsi_card_app_toolkit.h"
 
 void proto_register_at_command(void);
 void proto_reg_handoff_at_command(void);
 
-static int proto_at = -1;
+static int proto_at;
 
 static dissector_handle_t gsm_sim_handle;
+static dissector_handle_t gsm_sms_handle;
 
-static int hf_command                                                      = -1;
-static int hf_parameters                                                   = -1;
-static int hf_role                                                         = -1;
-static int hf_at_cmd                                                       = -1;
-static int hf_at_cmd_type                                                  = -1;
-static int hf_at_command_line_prefix                                       = -1;
-static int hf_at_ignored                                                   = -1;
-static int hf_parameter                                                    = -1;
-static int hf_unknown_parameter                                            = -1;
-static int hf_data                                                         = -1;
-static int hf_chld_mode                                                    = -1;
-static int hf_chld_mode_1x                                                 = -1;
-static int hf_chld_mode_2x                                                 = -1;
-static int hf_chld_supported_modes                                         = -1;
-static int hf_cimi_imsi                                                    = -1;
-static int hf_cmer_mode                                                    = -1;
-static int hf_cmer_keyp                                                    = -1;
-static int hf_cmer_disp                                                    = -1;
-static int hf_cmer_ind                                                     = -1;
-static int hf_cmer_bfr                                                     = -1;
-static int hf_cmee                                                         = -1;
-static int hf_cme_error                                                    = -1;
-static int hf_cme_error_verbose                                            = -1;
-static int hf_cmux_k                                                       = -1;
-static int hf_cmux_n1                                                      = -1;
-static int hf_cmux_n2                                                      = -1;
-static int hf_cmux_port_speed                                              = -1;
-static int hf_cmux_subset                                                  = -1;
-static int hf_cmux_t1                                                      = -1;
-static int hf_cmux_t2                                                      = -1;
-static int hf_cmux_t3                                                      = -1;
-static int hf_cmux_transparency                                            = -1;
-static int hf_cnum_speed                                                   = -1;
-static int hf_cnum_service                                                 = -1;
-static int hf_cnum_itc                                                     = -1;
-static int hf_ciev_indicator_index                                         = -1;
-static int hf_vts_dtmf                                                     = -1;
-static int hf_vts_duration                                                 = -1;
-static int hf_cops_mode                                                    = -1;
-static int hf_cops_format                                                  = -1;
-static int hf_cops_operator                                                = -1;
-static int hf_cops_act                                                     = -1;
-static int hf_cpin_code                                                    = -1;
-static int hf_cpin_newpin                                                  = -1;
-static int hf_cpin_pin                                                     = -1;
-static int hf_cpms_mem1                                                    = -1;
-static int hf_cpms_mem2                                                    = -1;
-static int hf_cpms_mem3                                                    = -1;
-static int hf_cpms_used1                                                   = -1;
-static int hf_cpms_used2                                                   = -1;
-static int hf_cpms_used3                                                   = -1;
-static int hf_cpms_total1                                                  = -1;
-static int hf_cpms_total2                                                  = -1;
-static int hf_cpms_total3                                                  = -1;
-static int hf_cscs_chset                                                   = -1;
-static int hf_csim_command                                                 = -1;
-static int hf_csim_length                                                  = -1;
-static int hf_csim_response                                                = -1;
-static int hf_csq_ber                                                      = -1;
-static int hf_csq_rssi                                                     = -1;
-static int hf_at_number                                                    = -1;
-static int hf_at_type                                                      = -1;
-static int hf_at_subaddress                                                = -1;
-static int hf_at_subaddress_type                                           = -1;
-static int hf_at_alpha                                                     = -1;
-static int hf_at_priority                                                  = -1;
-static int hf_at_cli_validity                                              = -1;
-static int hf_clip_mode                                                    = -1;
-static int hf_clip_status                                                  = -1;
-static int hf_clcc_id                                                      = -1;
-static int hf_clcc_dir                                                     = -1;
-static int hf_clcc_stat                                                    = -1;
-static int hf_clcc_mode                                                    = -1;
-static int hf_clcc_mpty                                                    = -1;
-static int hf_ccwa_show_result_code                                        = -1;
-static int hf_ccwa_mode                                                    = -1;
-static int hf_ccwa_class                                                   = -1;
-static int hf_cfun_fun                                                     = -1;
-static int hf_cfun_rst                                                     = -1;
-static int hf_cgmi_manufacturer_id                                         = -1;
-static int hf_cgmm_model_id                                                = -1;
-static int hf_cgmr_revision_id                                             = -1;
-static int hf_gmi_manufacturer_id                                          = -1;
-static int hf_gmm_model_id                                                 = -1;
-static int hf_gmr_revision_id                                              = -1;
-static int hf_zpas_network                                                 = -1;
-static int hf_zpas_srv_domain                                              = -1;
-static int hf_zusim_usim_card                                              = -1;
-static int hf_indicator[20] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+static int hf_command;
+static int hf_data_part;
+static int hf_parameters;
+static int hf_role;
+static int hf_at_cmd;
+static int hf_at_cmd_type;
+static int hf_at_command_line_prefix;
+static int hf_at_ignored;
+static int hf_parameter;
+static int hf_unknown_parameter;
+static int hf_data;
+static int hf_chld_mode;
+static int hf_chld_mode_1x;
+static int hf_chld_mode_2x;
+static int hf_chld_supported_modes;
+static int hf_cimi_imsi;
+static int hf_cmer_mode;
+static int hf_cmer_keyp;
+static int hf_cmer_disp;
+static int hf_cmer_ind;
+static int hf_cmer_bfr;
+static int hf_cmee;
+static int hf_cme_error;
+static int hf_cme_error_verbose;
+static int hf_cmgl_req_status;
+static int hf_cmgl_msg_index;
+static int hf_cmgl_msg_status;
+static int hf_cmgl_msg_originator_name;
+static int hf_cmgl_msg_length;
+static int hf_cmgl_msg_pdu;
+static int hf_cmgr_address;
+static int hf_cmgr_mode;
+static int hf_cmgr_msg_index;
+static int hf_cmgr_msg_length;
+static int hf_cmgr_msg_pdu;
+static int hf_cmgr_stat;
+static int hf_cmux_k;
+static int hf_cmux_n1;
+static int hf_cmux_n2;
+static int hf_cmux_port_speed;
+static int hf_cmux_subset;
+static int hf_cmux_t1;
+static int hf_cmux_t2;
+static int hf_cmux_t3;
+static int hf_cmux_transparency;
+static int hf_cnum_speed;
+static int hf_cnum_service;
+static int hf_cnum_itc;
+static int hf_ciev_indicator_index;
+static int hf_vts_dtmf;
+static int hf_vts_duration;
+static int hf_cops_mode;
+static int hf_cops_format;
+static int hf_cops_operator;
+static int hf_cops_act;
+static int hf_cpin_code;
+static int hf_cpin_newpin;
+static int hf_cpin_pin;
+static int hf_cpms_mem1;
+static int hf_cpms_mem2;
+static int hf_cpms_mem3;
+static int hf_cpms_used1;
+static int hf_cpms_used2;
+static int hf_cpms_used3;
+static int hf_cpms_total1;
+static int hf_cpms_total2;
+static int hf_cpms_total3;
+static int hf_cscs_chset;
+static int hf_csim_command;
+static int hf_csim_length;
+static int hf_csim_response;
+static int hf_csq_ber;
+static int hf_csq_rssi;
+static int hf_at_number;
+static int hf_at_type;
+static int hf_at_subaddress;
+static int hf_at_subaddress_type;
+static int hf_at_alpha;
+static int hf_at_priority;
+static int hf_at_cli_validity;
+static int hf_clip_mode;
+static int hf_clip_status;
+static int hf_clcc_id;
+static int hf_clcc_dir;
+static int hf_clcc_stat;
+static int hf_clcc_mode;
+static int hf_clcc_mpty;
+static int hf_ccwa_show_result_code;
+static int hf_ccwa_mode;
+static int hf_ccwa_class;
+static int hf_cfun_fun;
+static int hf_cfun_rst;
+static int hf_cgdcont_cid;
+static int hf_cgdcont_pdp_type;
+static int hf_cgdcont_apn;
+static int hf_cgdcont_pdp_addr;
+static int hf_cgdcont_d_comp;
+static int hf_cgdcont_h_comp;
+static int hf_cgmi_manufacturer_id;
+static int hf_cgmm_model_id;
+static int hf_cgmr_revision_id;
+static int hf_gmi_manufacturer_id;
+static int hf_gmm_model_id;
+static int hf_gmr_revision_id;
+static int hf_zpas_network;
+static int hf_zpas_srv_domain;
+static int hf_zusim_usim_card;
+static int hf_indicator[20];
 
-static expert_field ei_unknown_command                                = EI_INIT;
-static expert_field ei_invalid_usage                                  = EI_INIT;
-static expert_field ei_unknown_parameter                              = EI_INIT;
-static expert_field ei_cmer_mode                                      = EI_INIT;
-static expert_field ei_cmer_keyp                                      = EI_INIT;
-static expert_field ei_cmer_disp                                      = EI_INIT;
-static expert_field ei_cmer_ind                                       = EI_INIT;
-static expert_field ei_cmer_bfr                                       = EI_INIT;
-static expert_field ei_chld_mode                                      = EI_INIT;
-static expert_field ei_ciev_indicator                                 = EI_INIT;
-static expert_field ei_cfun_res_fun                                   = EI_INIT;
-static expert_field ei_cfun_range_fun                                 = EI_INIT;
-static expert_field ei_cfun_rst                                       = EI_INIT;
-static expert_field ei_vts_dtmf                                       = EI_INIT;
-static expert_field ei_at_type                                        = EI_INIT;
-static expert_field ei_cnum_service                                   = EI_INIT;
-static expert_field ei_cnum_itc                                       = EI_INIT;
-static expert_field ei_csim_empty_hex                                 = EI_INIT;
-static expert_field ei_csim_invalid_hex                               = EI_INIT;
-static expert_field ei_csim_odd_len                                   = EI_INIT;
-static expert_field ei_csq_ber                                        = EI_INIT;
-static expert_field ei_csq_rssi                                        = EI_INIT;
+static expert_field ei_unknown_command;
+static expert_field ei_invalid_usage;
+static expert_field ei_unknown_parameter;
+static expert_field ei_cmer_mode;
+static expert_field ei_cmer_keyp;
+static expert_field ei_cmer_disp;
+static expert_field ei_cmer_ind;
+static expert_field ei_cmer_bfr;
+static expert_field ei_chld_mode;
+static expert_field ei_ciev_indicator;
+static expert_field ei_cfun_res_fun;
+static expert_field ei_cfun_range_fun;
+static expert_field ei_cfun_rst;
+static expert_field ei_vts_dtmf;
+static expert_field ei_at_type;
+static expert_field ei_cnum_service;
+static expert_field ei_cnum_itc;
+static expert_field ei_empty_hex;
+static expert_field ei_invalid_hex;
+static expert_field ei_odd_len;
+static expert_field ei_csq_ber;
+static expert_field ei_csq_rssi;
 
 
 /* Subtree handles: set by register_subtree_array */
-static gint ett_at = -1;
-static gint ett_at_command    = -1;
-static gint ett_at_parameters = -1;
+static int ett_at;
+static int ett_at_command;
+static int ett_at_data_part;
+static int ett_at_parameters;
 
 #define ROLE_UNKNOWN   0
 #define ROLE_DCE       1
@@ -158,7 +185,9 @@ static gint ett_at_parameters = -1;
 #define TYPE_READ          0x003f
 #define TYPE_TEST          0x3d3f
 
-static gint at_role = ROLE_UNKNOWN;
+#define STORE_COMMAND_MAX_LEN 20
+
+static int at_role = ROLE_UNKNOWN;
 
 static const value_string role_vals[] = {
     { ROLE_UNKNOWN,   "Unknown" },
@@ -231,7 +260,7 @@ static const value_string cme_error_vals[] = {
     {  40,   "Network Personalization PIN Required" },
     {  41,   "Network Personalization PUK Required" },
     {  42,   "Network Subset Personalization PIN Required" },
-    {  43,   "Network Subset upersonalization PUK Required" },
+    {  43,   "Network Subset Personalization PUK Required" },
     {  44,   "Service Provider Personalization PIN Required" },
     {  45,   "Service Provider Personalization PUK Required" },
     {  46,   "Corporate Personalization PIN Required" },
@@ -396,6 +425,21 @@ static const value_string clcc_mpty_vals[] = {
     { 0, NULL }
 };
 
+static const value_string cmgr_mode_vals[] = {
+    { 0,   "Normal (Change unread to read)" },
+    { 1,   "Do not change unread to read" },
+    { 0, NULL }
+};
+
+static const value_string cmgr_stat_vals[] = {
+    { 0,   "Received unread (i.e. new message)" },
+    { 1,   "Received read" },
+    { 2,   "Stored unsent" },
+    { 3,   "Stored sent" },
+    { 4,   "All" },
+    { 0, NULL }
+};
+
 static const value_string ccwa_show_result_code_vals[] = {
     { 0,   "Disabled" },
     { 1,   "Enabled" },
@@ -477,282 +521,379 @@ static const value_string zusim_usim_card_vals[] = {
     { 0, NULL }
 };
 
-extern value_string_ext csd_data_rate_vals_ext;
+struct _at_packet_info_t;
+
+/* A command that either finished or is currently being processed */
+typedef struct _at_processed_cmd_t {
+    char name[STORE_COMMAND_MAX_LEN];
+    uint16_t type;
+    /* Indicates how many more textual data lines are we expecting */
+    uint32_t expected_data_parts;
+    /* Indicates how many textual data lines were already processed */
+    uint32_t consumed_data_parts;
+    /* Index of the command in within the original AT packet */
+    uint32_t cmd_indx;
+    /* Handler for textual data lines */
+    bool (*dissect_data)(tvbuff_t *tvb, packet_info *pinfo,
+            proto_tree *tree, int offset, int role, uint16_t type,
+            uint8_t *data_part_stream, unsigned data_part_number,
+            int data_part_length, struct _at_packet_info_t *at_info);
+} at_processed_cmd_t;
+
+typedef struct _at_conv_info_t {
+    at_processed_cmd_t dte_command;
+    at_processed_cmd_t dce_command;
+} at_conv_info_t;
+
+typedef struct _at_packet_info_t {
+    at_processed_cmd_t initial_dte_command;
+    at_processed_cmd_t initial_dce_command;
+    at_processed_cmd_t current_dte_command;
+    at_processed_cmd_t current_dce_command;
+} at_packet_info_t;
 
 typedef struct _at_cmd_t {
-    const gchar *name;
-    const gchar *long_name;
+    const char *name;
+    const char *long_name;
 
-    gboolean (*check_command)(gint role, guint16 type);
-    gboolean (*dissect_parameter)(tvbuff_t *tvb, packet_info *pinfo,
-            proto_tree *tree, gint offset, gint role, guint16 type,
-            guint8 *parameter_stream, guint parameter_number,
-            gint parameter_length, void **data);
+    bool (*check_command)(int role, uint16_t type);
+    bool (*dissect_parameter)(tvbuff_t *tvb, packet_info *pinfo,
+            proto_tree *tree, int offset, int role, uint16_t type,
+            uint8_t *parameter_stream, unsigned parameter_number,
+            int parameter_length, at_packet_info_t *at_info, void **data);
 } at_cmd_t;
 
-
-static guint32 get_uint_parameter(guint8 *parameter_stream, gint parameter_length)
+static at_conv_info_t *
+get_at_conv_info(conversation_t *conversation)
 {
-    guint32      value;
-    gchar       *val;
+    if (!conversation)
+        return NULL;
+    at_conv_info_t *at_conv_info;
+    /* do we have conversation specific data ? */
+    at_conv_info = (at_conv_info_t *)conversation_get_proto_data(conversation, proto_at);
+    if (!at_conv_info) {
+        /* no not yet so create some */
+        at_conv_info = wmem_new0(wmem_file_scope(), at_conv_info_t);
+        conversation_add_proto_data(conversation, proto_at, at_conv_info);
+    }
+    return at_conv_info;
+}
 
-    val = (gchar*) wmem_alloc(wmem_packet_scope(), parameter_length + 1);
-    memcpy(val, parameter_stream, parameter_length);
-    val[parameter_length] = '\0';
-    value = (guint32) g_ascii_strtoull(val, NULL, 10);
+static at_packet_info_t *
+get_at_packet_info(packet_info *pinfo, at_conv_info_t *at_conv)
+{
+    at_packet_info_t *at_info;
+    at_info = (at_packet_info_t *)p_get_proto_data(wmem_file_scope(), pinfo, proto_at, 0);
+    if (!at_info) {
+        at_info = wmem_new0(wmem_file_scope(), at_packet_info_t);
+        p_add_proto_data(wmem_file_scope(), pinfo, proto_at, 0, at_info);
+        if(at_conv) {
+            at_info->initial_dce_command = at_conv->dce_command;
+            at_info->initial_dte_command = at_conv->dte_command;
+        }
+    }
+    at_info->current_dce_command = at_info->initial_dce_command;
+    at_info->current_dte_command = at_info->initial_dte_command;
+    return at_info;
+}
+
+static void
+set_at_packet_info(packet_info *pinfo, at_conv_info_t *at_conv, at_packet_info_t *at_info)
+{
+    if(at_conv && !PINFO_FD_VISITED(pinfo))
+    {
+        at_conv->dce_command = at_info->current_dce_command;
+        at_conv->dte_command = at_info->current_dte_command;
+    }
+}
+
+static at_processed_cmd_t *get_current_role_last_command(at_packet_info_t *at_info, uint32_t role)
+{
+    if(!at_info) return NULL;
+    return role == ROLE_DCE ? &at_info->current_dce_command : &at_info->current_dte_command;
+}
+
+static uint32_t get_uint_parameter(const uint8_t *parameter_stream, int parameter_length)
+{
+    uint32_t     value;
+    const uint8_t* unused;
+
+    ws_buftou32(parameter_stream, parameter_length, &unused, &value);
 
     return value;
 }
 
-static gboolean check_only_dce_role(gint role, guint16 type) {
-    if (role == ROLE_DCE && type == TYPE_RESPONSE_ACK) return TRUE;
+static bool check_only_dce_role(int role, uint16_t type) {
+    if (role == ROLE_DCE && type == TYPE_RESPONSE_ACK) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_only_dte_role(gint role, guint16 type) {
-    if (role == ROLE_DTE && type == TYPE_ACTION_SIMPLY) return TRUE;
+static bool check_only_dte_role(int role, uint16_t type) {
+    if (role == ROLE_DTE && type == TYPE_ACTION_SIMPLY) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_ccwa(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_ccwa(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_cfun(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_cfun(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_cgmi(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
-
-    return FALSE;
-}
-
-static gboolean check_cgmm(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
-
-    return FALSE;
-}
-
-static gboolean check_cgmr(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
-
-    return FALSE;
-}
-
-static gboolean check_cgsn(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return TRUE;
-
-    return FALSE;
-}
-
-static gboolean check_chld(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
-
-    return FALSE;
-}
-
-static gboolean check_chup(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return TRUE;
-
-    return FALSE;
-}
-
-static gboolean check_ciev(gint role, guint16 type) {
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
-
-    return FALSE;
-}
-
-static gboolean check_cimi(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
-
-    return FALSE;
-}
-
-static gboolean check_cind(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_READ || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
-
-    return FALSE;
-}
-
-static gboolean check_clac(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return TRUE;
-
-    return FALSE;
-}
-
-static gboolean check_clcc(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
-
-    return FALSE;
-}
-
-static gboolean check_clip(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
-
-    return FALSE;
-}
-
-static gboolean check_cme(gint role, guint16 type) {
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
-
-    return FALSE;
-}
-
-static gboolean check_cmee(gint role, guint16 type) {
+static bool check_cgdcont(int role, uint16_t type) {
     if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_ACTION_SIMPLY ||
-                             type == TYPE_TEST   || type == TYPE_READ)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+                             type == TYPE_READ || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_cmer(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_cgmi(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_cmux(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_cgmm(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_cnum(gint role, guint16 type) {
-    if (role == ROLE_DTE && type == TYPE_ACTION_SIMPLY) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_cgmr(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_cops(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_cgsn(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_cpin(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_chld(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_cpms(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_chup(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_cscs(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_ciev(int role, uint16_t type) {
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_csim(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_cimi(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_csq(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_cind(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_READ || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_csupi(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return TRUE;
+static bool check_clac(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_gmi(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_clcc(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_gmm(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_clip(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_gmr(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_cme(int role, uint16_t type) {
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_gsn(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return TRUE;
+static bool check_cmee(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_ACTION_SIMPLY ||
+                             type == TYPE_TEST   || type == TYPE_READ)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_vts(gint role, guint16 type) {
-    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_TEST)) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_cmer(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_zpas(gint role, guint16 type) {
-    if (role == ROLE_DTE && type == TYPE_READ) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_cmgl(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean check_zusim(gint role, guint16 type) {
-    if (role == ROLE_DTE && type == TYPE_TEST) return TRUE;
-    if (role == ROLE_DCE && type == TYPE_RESPONSE) return TRUE;
+static bool check_cmgr(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
 
-    return FALSE;
+    return false;
 }
 
-static gboolean
+static bool check_cmux(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
+
+    return false;
+}
+
+static bool check_cnum(int role, uint16_t type) {
+    if (role == ROLE_DTE && type == TYPE_ACTION_SIMPLY) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
+
+    return false;
+}
+
+static bool check_cops(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
+
+    return false;
+}
+
+static bool check_cpin(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
+
+    return false;
+}
+
+static bool check_cpms(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
+
+    return false;
+}
+
+static bool check_cscs(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
+
+    return false;
+}
+
+static bool check_csim(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
+
+    return false;
+}
+
+static bool check_csq(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
+
+    return false;
+}
+
+static bool check_csupi(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return true;
+
+    return false;
+}
+
+static bool check_gmi(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
+
+    return false;
+}
+
+static bool check_gmm(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
+
+    return false;
+}
+
+static bool check_gmr(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
+
+    return false;
+}
+
+static bool check_gsn(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION_SIMPLY || type == TYPE_TEST)) return true;
+
+    return false;
+}
+
+static bool check_vts(int role, uint16_t type) {
+    if (role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_TEST)) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
+
+    return false;
+}
+
+static bool check_zpas(int role, uint16_t type) {
+    if (role == ROLE_DTE && type == TYPE_READ) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
+
+    return false;
+}
+
+static bool check_zusim(int role, uint16_t type) {
+    if (role == ROLE_DTE && type == TYPE_TEST) return true;
+    if (role == ROLE_DCE && type == TYPE_RESPONSE) return true;
+
+    return false;
+}
+
+static bool
 dissect_ccwa_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     proto_item  *pitem;
-    guint32      value;
+    uint32_t     value;
 
-    if (!check_ccwa(role, type)) return FALSE;
+    if (!check_ccwa(role, type)) return false;
 
-    if (role == ROLE_DTE && parameter_number > 2) return FALSE;
-    if (role == ROLE_DCE && parameter_number > 7) return FALSE;
+    if (role == ROLE_DTE && parameter_number > 2) return false;
+    if (role == ROLE_DCE && parameter_number > 7) return false;
 
     if (role == ROLE_DTE) switch (parameter_number) {
         case 0:
@@ -772,7 +913,7 @@ dissect_ccwa_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
     /* If AT+CCWA = 1 */
     if (role == ROLE_DCE) switch (parameter_number) {
         case 0:
-            proto_tree_add_item(tree, hf_at_number, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+            proto_tree_add_item(tree, hf_at_number, tvb, offset, parameter_length, ENC_ASCII);
             break;
         case 1:
             value = get_uint_parameter(parameter_stream, parameter_length);
@@ -785,14 +926,14 @@ dissect_ccwa_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
             proto_tree_add_uint(tree, hf_ccwa_class, tvb, offset, parameter_length, value);
             break;
         case 3:
-            proto_tree_add_item(tree, hf_at_alpha, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+            proto_tree_add_item(tree, hf_at_alpha, tvb, offset, parameter_length, ENC_ASCII);
             break;
         case 4:
             value = get_uint_parameter(parameter_stream, parameter_length);
             proto_tree_add_uint(tree, hf_at_cli_validity, tvb, offset, parameter_length, value);
             break;
         case 5:
-            proto_tree_add_item(tree, hf_at_subaddress, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+            proto_tree_add_item(tree, hf_at_subaddress, tvb, offset, parameter_length, ENC_ASCII);
             break;
         case 6:
             value = get_uint_parameter(parameter_stream, parameter_length);
@@ -804,20 +945,20 @@ dissect_ccwa_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
             break;
     }
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_cfun_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     proto_item  *pitem;
-    guint32      value;
+    uint32_t     value;
 
-    if (!check_cfun(role, type)) return FALSE;
+    if (!check_cfun(role, type)) return false;
 
-    if (parameter_number > 1) return FALSE;
+    if (parameter_number > 1) return false;
 
     if (role == ROLE_DTE) switch (parameter_number) {
         case 0:
@@ -855,113 +996,158 @@ dissect_cfun_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
             break;
     }
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
+dissect_cgdcont_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
+                          int offset, int role, uint16_t type, uint8_t *parameter_stream,
+                          unsigned parameter_number, int parameter_length,
+                          at_packet_info_t *at_info _U_, void **data _U_)
+{
+    uint32_t     value;
+
+    if (!check_cgdcont(role, type)) return false;
+
+    switch (parameter_number) {
+    case 0:
+        value = get_uint_parameter(parameter_stream, parameter_length);
+        proto_tree_add_uint(tree, hf_cgdcont_cid, tvb, offset, parameter_length, value);
+        break;
+    case 1:
+        proto_tree_add_item(tree, hf_cgdcont_pdp_type, tvb, offset, parameter_length, ENC_ASCII);
+        break;
+    case 2:
+        proto_tree_add_item(tree, hf_cgdcont_apn, tvb, offset, parameter_length, ENC_ASCII);
+        break;
+    case 3:
+        proto_tree_add_item(tree, hf_cgdcont_pdp_addr, tvb, offset, parameter_length, ENC_ASCII);
+        break;
+    case 4:
+        value = get_uint_parameter(parameter_stream, parameter_length);
+        proto_tree_add_uint(tree, hf_cgdcont_d_comp, tvb, offset, parameter_length, value);
+        break;
+    case 5:
+        value = get_uint_parameter(parameter_stream, parameter_length);
+        proto_tree_add_uint(tree, hf_cgdcont_h_comp, tvb, offset, parameter_length, value);
+        break;
+    default:
+        proto_tree_add_item(tree, hf_parameter, tvb, offset, parameter_length, ENC_ASCII);
+        break;
+    }
+
+    return true;
+}
+
+static bool
 dissect_cgmi_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream _U_,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream _U_,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     if (!(role == ROLE_DCE && type == TYPE_RESPONSE)) {
-        return FALSE;
+        return false;
     }
 
-    if (parameter_number > 1) return FALSE;
+    if (parameter_number > 1) return false;
 
-    proto_tree_add_item(tree, hf_cgmi_manufacturer_id, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+    proto_tree_add_item(tree, hf_cgmi_manufacturer_id, tvb, offset, parameter_length, ENC_ASCII);
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_cgmm_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream _U_,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream _U_,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     if (!(role == ROLE_DCE && type == TYPE_RESPONSE)) {
-        return FALSE;
+        return false;
     }
 
-    if (parameter_number > 1) return FALSE;
+    if (parameter_number > 1) return false;
 
-    proto_tree_add_item(tree, hf_cgmm_model_id, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+    proto_tree_add_item(tree, hf_cgmm_model_id, tvb, offset, parameter_length, ENC_ASCII);
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_cgmr_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream _U_,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream _U_,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     if (!(role == ROLE_DCE && type == TYPE_RESPONSE)) {
-        return FALSE;
+        return false;
     }
 
-    if (parameter_number > 1) return FALSE;
+    if (parameter_number > 1) return false;
 
-    proto_tree_add_item(tree, hf_cgmr_revision_id, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+    proto_tree_add_item(tree, hf_cgmr_revision_id, tvb, offset, parameter_length, ENC_ASCII);
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_chld_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
-    guint32      value;
+    uint32_t     value;
 
-    if (!check_chld(role, type)) return FALSE;
+    if (!check_chld(role, type)) return false;
 
     if (role == ROLE_DTE && type == TYPE_ACTION && parameter_number == 0) {
         value = get_uint_parameter(parameter_stream, 1);
 
         if (parameter_length >= 2) {
-            if (tvb_get_guint8(tvb, offset + 1) == 'x') {
+            if (tvb_get_uint8(tvb, offset + 1) == 'x') {
                 if (value == 1)
-                    proto_tree_add_item(tree, hf_chld_mode_1x, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+                    proto_tree_add_item(tree, hf_chld_mode_1x, tvb, offset, parameter_length, ENC_ASCII);
                 else if (value == 2)
-                    proto_tree_add_item(tree, hf_chld_mode_2x, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+                    proto_tree_add_item(tree, hf_chld_mode_2x, tvb, offset, parameter_length, ENC_ASCII);
             }
 
-            if (tvb_get_guint8(tvb, offset + 1) != 'x' || value > 4) {
+            if (tvb_get_uint8(tvb, offset + 1) != 'x' || value > 4) {
                 proto_tree_add_expert(tree, pinfo, &ei_chld_mode, tvb, offset, parameter_length);
             }
         }
 
         proto_tree_add_uint(tree, hf_chld_mode, tvb, offset, parameter_length, value);
-        return TRUE;
+        return true;
     }
 
     /* Type == Test  */
     proto_tree_add_item(tree, hf_chld_supported_modes, tvb, offset,
-            parameter_length, ENC_NA | ENC_ASCII);
+            parameter_length, ENC_ASCII);
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_ciev_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data)
 {
-    guint32      value;
-    guint        indicator_index;
+    uint32_t     value;
+    unsigned     indicator_index;
 
-    if (!(role == ROLE_DCE && type == TYPE_RESPONSE)) return TRUE;
-    if (parameter_number > 1) return FALSE;
+    if (!(role == ROLE_DCE && type == TYPE_RESPONSE)) return true;
+    if (parameter_number > 1) return false;
 
     switch (parameter_number) {
     case 0:
         value = get_uint_parameter(parameter_stream, parameter_length);
         proto_tree_add_uint(tree, hf_ciev_indicator_index, tvb, offset, parameter_length, value);
-        *data = wmem_alloc(wmem_packet_scope(), sizeof(guint));
-        *((guint *) *data) = value;
+        *data = wmem_alloc(pinfo->pool, sizeof(unsigned));
+        *((unsigned *) *data) = value;
         break;
     case 1:
-        indicator_index = *((guint *) *data) - 1;
+        /* The index is missing if parameter 0 was not dissected */
+        if (*data == NULL) {
+            proto_tree_add_expert(tree, pinfo, &ei_ciev_indicator, tvb, offset, parameter_length);
+            break;
+        }
+        indicator_index = *((unsigned *) *data) - 1;
         if (indicator_index > 19) {
             proto_tree_add_expert(tree, pinfo, &ei_ciev_indicator, tvb, offset, parameter_length);
         } else {
@@ -970,58 +1156,58 @@ dissect_ciev_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
         break;
     }
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_cimi_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream _U_,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream _U_,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
      proto_item  *pitem;
 
-     if (!check_cimi(role, type)) return FALSE;
+     if (!check_cimi(role, type)) return false;
 
-     if (role == ROLE_DTE) return FALSE;
-     if (parameter_number > 0) return FALSE;
+     if (role == ROLE_DTE) return false;
+     if (parameter_number > 0) return false;
 
      /* Only parameter is found in the response from DCE - the IMSI */
-     pitem = proto_tree_add_item(tree, hf_cimi_imsi, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+     pitem = proto_tree_add_item(tree, hf_cimi_imsi, tvb, offset, parameter_length, ENC_ASCII);
      /* Hiding the AT IMSI item because we are showing the detailed E.212 item */
      proto_item_set_hidden(pitem);
      dissect_e212_utf8_imsi(tvb, pinfo, tree, offset, parameter_length);
 
-     return TRUE;
+     return true;
 }
 
-static gboolean
+static bool
 dissect_cind_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream _U_,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream _U_,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
-    if (!check_cind(role, type)) return FALSE;
-    if (parameter_number > 19) return FALSE;
+    if (!check_cind(role, type)) return false;
+    if (parameter_number > 19) return false;
 
     proto_tree_add_item(tree, hf_indicator[parameter_number], tvb, offset,
             parameter_length, ENC_NA | ENC_ASCII);
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_clcc_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     proto_item  *pitem;
-    guint32      value;
+    uint32_t     value;
 
     if (!((role == ROLE_DTE && type == TYPE_ACTION_SIMPLY) ||
             (role == ROLE_DCE && type == TYPE_RESPONSE))) {
-        return FALSE;
+        return false;
     }
 
-    if (parameter_number > 8) return FALSE;
+    if (parameter_number > 8) return false;
 
     switch (parameter_number) {
     case 0:
@@ -1045,7 +1231,7 @@ dissect_clcc_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
         proto_tree_add_uint(tree, hf_clcc_mpty, tvb, offset, parameter_length, value);
         break;
     case 5:
-        proto_tree_add_item(tree, hf_at_number, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+        proto_tree_add_item(tree, hf_at_number, tvb, offset, parameter_length, ENC_ASCII);
         break;
     case 6:
         value = get_uint_parameter(parameter_stream, parameter_length);
@@ -1054,7 +1240,7 @@ dissect_clcc_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
             expert_add_info(pinfo, pitem, &ei_at_type);
         break;
     case 7:
-        proto_tree_add_item(tree, hf_at_alpha, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+        proto_tree_add_item(tree, hf_at_alpha, tvb, offset, parameter_length, ENC_ASCII);
         break;
     case 8:
         value = get_uint_parameter(parameter_stream, parameter_length);
@@ -1062,24 +1248,24 @@ dissect_clcc_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
         break;
     }
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_clip_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     proto_item  *pitem;
-    guint32      value;
+    uint32_t     value;
 
     if (!check_clip(role, type))
-        return FALSE;
+        return false;
 
     if (role == ROLE_DTE && type == TYPE_ACTION && parameter_number > 1)
-        return FALSE;
+        return false;
     else if (role == ROLE_DCE && parameter_number > 5)
-        return FALSE;
+        return false;
 
     if (role == ROLE_DTE && type == TYPE_ACTION) switch (parameter_number) {
         case 0:
@@ -1093,7 +1279,7 @@ dissect_clip_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
     } else {
         switch (parameter_number) {
         case 0:
-            proto_tree_add_item(tree, hf_at_number, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+            proto_tree_add_item(tree, hf_at_number, tvb, offset, parameter_length, ENC_ASCII);
             break;
         case 1:
             value = get_uint_parameter(parameter_stream, parameter_length);
@@ -1102,14 +1288,14 @@ dissect_clip_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                 expert_add_info(pinfo, pitem, &ei_at_type);
             break;
         case 2:
-            proto_tree_add_item(tree, hf_at_subaddress, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+            proto_tree_add_item(tree, hf_at_subaddress, tvb, offset, parameter_length, ENC_ASCII);
             break;
         case 3:
             value = get_uint_parameter(parameter_stream, parameter_length);
             proto_tree_add_uint(tree, hf_at_subaddress_type, tvb, offset, parameter_length, value);
             break;
         case 4:
-            proto_tree_add_item(tree, hf_at_alpha, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+            proto_tree_add_item(tree, hf_at_alpha, tvb, offset, parameter_length, ENC_ASCII);
             break;
         case 5:
             value = get_uint_parameter(parameter_stream, parameter_length);
@@ -1118,73 +1304,73 @@ dissect_clip_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
         }
     }
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_cme_error_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
-    guint32      value;
-    gint         i;
+    uint32_t     value;
+    int          i;
     char         curr_char;
 
     if (!(role == ROLE_DCE && type == TYPE_RESPONSE)) {
-        return FALSE;
+        return false;
     }
 
-    if (parameter_number > 0) return FALSE;
+    if (parameter_number > 0) return false;
 
     /* CME Error might work in 2 modes: Numeric error codes or Verbose error messages */
     /* if the parameter stream contains anything but digits and whitespaces, assume verbose */
     for (i = 0; i < parameter_length; i++) {
         curr_char = parameter_stream[i];
         if (!g_ascii_isdigit(curr_char) && curr_char != ' ') {
-            proto_tree_add_item(tree, hf_cme_error_verbose, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
-            return TRUE;
+            proto_tree_add_item(tree, hf_cme_error_verbose, tvb, offset, parameter_length, ENC_ASCII);
+            return true;
         }
     }
     /* Assume numeric error code*/
     value = get_uint_parameter(parameter_stream, parameter_length);
     proto_tree_add_uint(tree, hf_cme_error, tvb, offset, parameter_length, value);
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_cmee_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
-    guint32      value;
+    uint32_t     value;
 
     if (!(role == ROLE_DTE && type == TYPE_ACTION) &&
         !(role == ROLE_DCE && type == TYPE_RESPONSE)) {
-        return FALSE;
+        return false;
     }
 
-    if (parameter_number > 0) return FALSE;
+    if (parameter_number > 0) return false;
 
     value = get_uint_parameter(parameter_stream, parameter_length);
     proto_tree_add_uint(tree, hf_cmee, tvb, offset, parameter_length, value);
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_cmer_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     proto_item  *pitem;
-    guint32      value;
+    uint32_t     value;
 
     if (!((role == ROLE_DTE && type == TYPE_ACTION))) {
-        return FALSE;
+        return false;
     }
 
-    if (parameter_number > 4) return FALSE;
+    if (parameter_number > 4) return false;
 
     value = get_uint_parameter(parameter_stream, parameter_length);
 
@@ -1216,21 +1402,245 @@ dissect_cmer_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
             break;
     }
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
-dissect_cmux_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data _U_)
+static bool
+dissect_cmgl_data_part(tvbuff_t *tvb, packet_info *pinfo,
+            proto_tree *tree, int offset, int role, uint16_t type,
+            uint8_t *data_part_stream _U_, unsigned data_part_number _U_,
+            int data_part_length, at_packet_info_t *at_info _U_)
 {
-    guint32      value = 0;
+    proto_item  *pitem;
+    int       hex_length;
+    int       bytes_count;
+    int       i;
+    uint8_t  *final_arr;
+    tvbuff_t *final_tvb = NULL;
+
+    if (!(role  == ROLE_DCE && type == TYPE_RESPONSE)) {
+        return false;
+    }
+    pitem = proto_tree_add_item(tree, hf_cmgl_msg_pdu, tvb, offset, data_part_length, ENC_ASCII);
+
+    hex_length = data_part_length;
+    if (hex_length % 2 == 1) {
+        expert_add_info(pinfo, pitem, &ei_odd_len);
+        return true;
+    }
+    if (hex_length < 1) {
+        expert_add_info(pinfo, pitem, &ei_empty_hex);
+        return true;
+    }
+    bytes_count = hex_length / 2;
+    if (bytes_count <= 8) {
+        expert_add_info(pinfo, pitem, &ei_empty_hex);
+        return true;
+    }
+    final_arr = wmem_alloc0_array(pinfo->pool, uint8_t, bytes_count + 1);
+    /* Try to parse the hex string into a byte array */
+    uint8_t *pos = data_part_stream;
+    pos += 16;
+    for (i = 8; i < bytes_count; i++) {
+        if (!g_ascii_isxdigit(*pos) || !g_ascii_isxdigit(*(pos + 1))) {
+            /* Either current or next char isn't a hex character */
+            expert_add_info(pinfo, pitem, &ei_invalid_hex);
+            return true;
+        }
+        final_arr[i-8] = (uint8_t)((g_ascii_xdigit_value(pos[0]) << 4) | g_ascii_xdigit_value(pos[1]));
+        pos += 2;
+    }
+    final_tvb = tvb_new_child_real_data(tvb, final_arr, bytes_count - 8, bytes_count - 8);
+    add_new_data_source(pinfo, final_tvb, "GSM SMS payload");
+
+    /* Adjusting P2P direction as it is read by the SMS dissector */
+    int at_dir = pinfo->p2p_dir;
+    pinfo->p2p_dir = P2P_DIR_SENT;
+
+    /* Call GSM SMS dissector*/
+    call_dissector_only(gsm_sms_handle, final_tvb, pinfo, tree, NULL);
+
+    /* Restoring P2P direction */
+    pinfo->p2p_dir = at_dir;
+    return true;
+}
+
+static bool
+dissect_cmgl_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info, void **data _U_)
+{
+    uint32_t     value = 0;
     if (!((role == ROLE_DTE && type == TYPE_ACTION) ||
           (role == ROLE_DCE && type == TYPE_RESPONSE))) {
-        return FALSE;
+        return false;
     }
 
-    if (parameter_number > 8) return FALSE;
+    if (role == ROLE_DTE && type == TYPE_ACTION && parameter_number > 0)
+        return false;
+    else if (role == ROLE_DCE && parameter_number > 3)
+        return false;
+
+    if (role == ROLE_DTE && type == TYPE_ACTION) {
+        proto_tree_add_item(tree, hf_cmgl_req_status, tvb, offset, parameter_length, ENC_ASCII);
+    } else {
+        switch (parameter_number) {
+        case 0:
+            value = get_uint_parameter(parameter_stream, parameter_length);
+            proto_tree_add_uint(tree, hf_cmgl_msg_index, tvb, offset, parameter_length, value);
+            break;
+        case 1:
+            proto_tree_add_item(tree, hf_cmgl_msg_status, tvb, offset, parameter_length, ENC_ASCII);
+            break;
+        case 2:
+            proto_tree_add_item(tree, hf_cmgl_msg_originator_name, tvb, offset, parameter_length, ENC_ASCII);
+            break;
+        case 3:
+            value = get_uint_parameter(parameter_stream, parameter_length);
+            proto_tree_add_uint(tree, hf_cmgl_msg_length, tvb, offset, parameter_length, value);
+            // If we reached the length parameter we are
+            // expecting the next line to be our encoded data
+            at_processed_cmd_t * at_cmd = get_current_role_last_command(at_info, role);
+            if (!at_cmd)
+                break;
+            at_cmd->type = type;
+            at_cmd->expected_data_parts = 1;
+            at_cmd->consumed_data_parts = 0;
+            at_cmd->dissect_data = dissect_cmgl_data_part;
+            break;
+        }
+    }
+
+    return true;
+}
+
+static bool
+dissect_cmgr_data_part(tvbuff_t *tvb, packet_info *pinfo,
+            proto_tree *tree, int offset, int role, uint16_t type,
+            uint8_t *data_part_stream _U_, unsigned data_part_number _U_,
+            int data_part_length, at_packet_info_t *at_info _U_)
+{
+    proto_item  *pitem;
+    int       hex_length;
+    int       bytes_count;
+    int       i;
+    uint8_t  *final_arr;
+    tvbuff_t *final_tvb = NULL;
+
+    if (!(role  == ROLE_DCE && type == TYPE_RESPONSE)) {
+        return false;
+    }
+    pitem = proto_tree_add_item(tree, hf_cmgr_msg_pdu, tvb, offset, data_part_length, ENC_ASCII);
+
+    hex_length = data_part_length;
+    if (hex_length % 2 == 1) {
+        expert_add_info(pinfo, pitem, &ei_odd_len);
+        return true;
+    }
+    if (hex_length < 1) {
+        expert_add_info(pinfo, pitem, &ei_empty_hex);
+        return true;
+    }
+    bytes_count = hex_length / 2;
+    if (bytes_count <= 8) {
+        expert_add_info(pinfo, pitem, &ei_empty_hex);
+        return true;
+    }
+    final_arr = wmem_alloc0_array(pinfo->pool, uint8_t, bytes_count + 1);
+    /* Try to parse the hex string into a byte array */
+    uint8_t *pos = data_part_stream;
+    pos += 16;
+    for (i = 8; i < bytes_count; i++) {
+        if (!g_ascii_isxdigit(*pos) || !g_ascii_isxdigit(*(pos + 1))) {
+            /* Either current or next char isn't a hex character */
+            expert_add_info(pinfo, pitem, &ei_invalid_hex);
+            return true;
+        }
+        final_arr[i-8] = (uint8_t)((g_ascii_xdigit_value(pos[0]) << 4) | g_ascii_xdigit_value(pos[1]));
+        pos += 2;
+    }
+    final_tvb = tvb_new_child_real_data(tvb, final_arr, bytes_count - 8, bytes_count - 8);
+    add_new_data_source(pinfo, final_tvb, "GSM SMS payload");
+
+    /* Adjusting P2P direction as it is read by the SMS dissector */
+    int at_dir = pinfo->p2p_dir;
+    pinfo->p2p_dir = P2P_DIR_SENT;
+
+    /* Call GSM SMS dissector*/
+    call_dissector_only(gsm_sms_handle, final_tvb, pinfo, tree, NULL);
+
+    /* Restoring P2P direction */
+    pinfo->p2p_dir = at_dir;
+    return true;
+}
+
+static bool
+dissect_cmgr_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info, void **data _U_)
+{
+    uint32_t     value = 0;
+    if (!((role == ROLE_DTE && type == TYPE_ACTION) ||
+          (role == ROLE_DCE && type == TYPE_RESPONSE))) {
+        return false;
+    }
+
+    if (role == ROLE_DTE && parameter_number > 1)
+        return false;
+    else if (role == ROLE_DCE && parameter_number > 3)
+        return false;
+
+    if (role == ROLE_DTE) {
+        switch (parameter_number) {
+        case 0:
+            value = get_uint_parameter(parameter_stream, parameter_length);
+            proto_tree_add_uint(tree, hf_cmgr_msg_index, tvb, offset, parameter_length, value);
+            break;
+        case 1:
+            value = get_uint_parameter(parameter_stream, parameter_length);
+			proto_tree_add_uint(tree, hf_cmgr_mode, tvb, offset, parameter_length, value);
+            break;
+		}
+    } else {
+        switch (parameter_number) {
+        case 0:
+            value = get_uint_parameter(parameter_stream, parameter_length);
+            proto_tree_add_uint(tree, hf_cmgr_stat, tvb, offset, parameter_length, value);
+            break;
+        case 1:
+            proto_tree_add_item(tree, hf_cmgr_address, tvb, offset, parameter_length, ENC_ASCII);
+            break;
+        case 2:
+            value = get_uint_parameter(parameter_stream, parameter_length);
+            proto_tree_add_uint(tree, hf_cmgr_msg_length, tvb, offset, parameter_length, value);
+            // If we reached the length parameter we are
+            // expecting the next line to be our encoded data
+            at_processed_cmd_t * at_cmd = get_current_role_last_command(at_info, role);
+            if (!at_cmd)
+                break;
+            at_cmd->type = type;
+            at_cmd->expected_data_parts = 1;
+            at_cmd->consumed_data_parts = 0;
+            at_cmd->dissect_data = dissect_cmgr_data_part;
+            break;
+        }
+    }
+
+    return true;
+}
+
+static bool
+dissect_cmux_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
+{
+    uint32_t     value = 0;
+    if (!((role == ROLE_DTE && type == TYPE_ACTION) ||
+          (role == ROLE_DCE && type == TYPE_RESPONSE))) {
+        return false;
+    }
+
+    if (parameter_number > 8) return false;
 
     /* Parameters are the same for both ACTION and RESPONSE */
     if (parameter_length != 0) {
@@ -1247,7 +1657,7 @@ dissect_cmux_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
         }
         break;
     case 2:
-        proto_tree_add_item(tree, hf_cmux_port_speed, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+        proto_tree_add_uint(tree, hf_cmux_port_speed, tvb, offset, parameter_length, value);
         break;
     case 3:
         proto_tree_add_uint(tree, hf_cmux_n1, tvb, offset, parameter_length, value);
@@ -1269,26 +1679,26 @@ dissect_cmux_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
         break;
     }
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_cnum_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     proto_item  *pitem;
-    guint32      value;
+    uint32_t     value;
 
-    if (!(role == ROLE_DCE && type == TYPE_RESPONSE)) return FALSE;
-    if (parameter_number > 5) return FALSE;
+    if (!(role == ROLE_DCE && type == TYPE_RESPONSE)) return false;
+    if (parameter_number > 5) return false;
 
     switch (parameter_number) {
     case 0:
-        proto_tree_add_item(tree, hf_at_alpha, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+        proto_tree_add_item(tree, hf_at_alpha, tvb, offset, parameter_length, ENC_ASCII);
         break;
     case 1:
-        proto_tree_add_item(tree, hf_at_number, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+        proto_tree_add_item(tree, hf_at_number, tvb, offset, parameter_length, ENC_ASCII);
         break;
     case 2:
         value = get_uint_parameter(parameter_stream, parameter_length);
@@ -1314,22 +1724,22 @@ dissect_cnum_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
         break;
     }
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_cops_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
-    guint32      value;
+    uint32_t     value;
 
     if (!((role == ROLE_DTE && (type == TYPE_ACTION || type == TYPE_READ)) ||
             (role == ROLE_DCE && type == TYPE_RESPONSE))) {
-        return FALSE;
+        return false;
     }
 
-    if (parameter_number > 3) return FALSE;
+    if (parameter_number > 3) return false;
 
     switch (parameter_number) {
     case 0:
@@ -1341,7 +1751,7 @@ dissect_cops_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
         proto_tree_add_uint(tree, hf_cops_format, tvb, offset, parameter_length, value);
         break;
     case 2:
-        proto_tree_add_item(tree, hf_cops_operator, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+        proto_tree_add_item(tree, hf_cops_operator, tvb, offset, parameter_length, ENC_ASCII);
         break;
     case 3:
         value = get_uint_parameter(parameter_stream, parameter_length);
@@ -1349,78 +1759,78 @@ dissect_cops_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
         break;
     }
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_cpin_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     proto_item  *pitem;
-    gboolean     is_ready;
-    gchar       *pin_type;
+    bool         is_ready;
+    char        *pin_type;
     if (!((role == ROLE_DTE && type == TYPE_ACTION) ||
           (role == ROLE_DCE && type == TYPE_RESPONSE))) {
-        return FALSE;
+        return false;
     }
 
     if (type == TYPE_ACTION) {
         switch (parameter_number) {
             case 0:
-                proto_tree_add_item(tree, hf_cpin_pin, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+                proto_tree_add_item(tree, hf_cpin_pin, tvb, offset, parameter_length, ENC_ASCII);
                 break;
             case 1:
-                proto_tree_add_item(tree, hf_cpin_newpin, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+                proto_tree_add_item(tree, hf_cpin_newpin, tvb, offset, parameter_length, ENC_ASCII);
                 break;
             default:
-                return FALSE;
+                return false;
         }
-        return TRUE;
+        return true;
     }
 
     /* type is TYPE_RESPONSE */
     if (parameter_number == 0) {
-        pitem = proto_tree_add_item(tree, hf_cpin_code, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
-        is_ready = g_ascii_strncasecmp("READY", (gchar*)parameter_stream, parameter_length) == 0;
+        pitem = proto_tree_add_item(tree, hf_cpin_code, tvb, offset, parameter_length, ENC_ASCII);
+        is_ready = g_ascii_strncasecmp("READY", (char*)parameter_stream, parameter_length) == 0;
         if (is_ready) {
             proto_item_append_text(pitem, " (MT is not pending for any password)");
         }
         else {
-            pin_type = wmem_strndup(wmem_packet_scope(), parameter_stream, parameter_length);
+            pin_type = wmem_strndup(pinfo->pool, (char*)parameter_stream, parameter_length);
             proto_item_append_text(pitem, " (MT is waiting %s to be given)", pin_type);
         }
-        return TRUE;
+        return true;
     }
-    return FALSE;
+    return false;
 }
 
-static gboolean
+static bool
 dissect_cpms_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
-    guint32      value;
+    uint32_t     value;
     if (!((role == ROLE_DTE && type == TYPE_ACTION) ||
           (role == ROLE_DCE && type == TYPE_RESPONSE))) {
-        return FALSE;
+        return false;
     }
 
     if (type == TYPE_ACTION) {
         switch (parameter_number) {
             case 0:
-                proto_tree_add_item(tree, hf_cpms_mem1, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+                proto_tree_add_item(tree, hf_cpms_mem1, tvb, offset, parameter_length, ENC_ASCII);
                 break;
             case 1:
-                proto_tree_add_item(tree, hf_cpms_mem2, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+                proto_tree_add_item(tree, hf_cpms_mem2, tvb, offset, parameter_length, ENC_ASCII);
                 break;
             case 2:
-                proto_tree_add_item(tree, hf_cpms_mem3, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+                proto_tree_add_item(tree, hf_cpms_mem3, tvb, offset, parameter_length, ENC_ASCII);
                 break;
             default:
-                return FALSE;
+                return false;
         }
-        return TRUE;
+        return true;
     }
     else {
         // TODO: Assuming response is for ACTION command, need to support
@@ -1446,51 +1856,51 @@ dissect_cpms_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
                 proto_tree_add_uint(tree, hf_cpms_total3, tvb, offset, parameter_length, value);
                 break;
             default:
-                return FALSE;
+                return false;
         }
-        return TRUE;
+        return true;
     }
 }
 
-static gboolean
+static bool
 dissect_cscs_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream _U_,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream _U_,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     if (!((role == ROLE_DTE && type == TYPE_ACTION) ||
           (role == ROLE_DCE && type == TYPE_RESPONSE))) {
-        return FALSE;
+        return false;
     }
 
     if (parameter_number > 0) {
-        return FALSE;
+        return false;
     }
 
     /* For both ACTION and RESPONSE the first
      * and only parameter is the character set */
-    proto_tree_add_item(tree, hf_cscs_chset, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
-    return TRUE;
+    proto_tree_add_item(tree, hf_cscs_chset, tvb, offset, parameter_length, ENC_ASCII);
+    return true;
 }
 
-static gboolean
+static bool
 dissect_csim_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data)
 {
     proto_item  *pitem;
-    guint32   value;
-    gint      hex_length;
-    gint      bytes_count;
-    gint      i;
-    guint8   *final_arr;
+    uint32_t  value;
+    int       hex_length;
+    int       bytes_count;
+    int       i;
+    uint8_t  *final_arr;
     tvbuff_t *final_tvb=NULL;
 
     if (!((role == ROLE_DTE && type == TYPE_ACTION) ||
             (role == ROLE_DCE && type == TYPE_RESPONSE))) {
-        return FALSE;
+        return false;
     }
 
-    if (parameter_number > 1) return TRUE;
+    if (parameter_number > 1) return true;
 
     switch (parameter_number) {
         case 0:
@@ -1500,33 +1910,39 @@ dissect_csim_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
         case 1:
             if(role == ROLE_DTE) {
                 pitem = proto_tree_add_item(tree, hf_csim_command, tvb, offset,
-                                            parameter_length, ENC_NA | ENC_ASCII);
+                                            parameter_length, ENC_ASCII);
             }
             else {
                 pitem = proto_tree_add_item(tree, hf_csim_response, tvb, offset,
-                                            parameter_length, ENC_NA | ENC_ASCII);
+                                            parameter_length, ENC_ASCII);
             }
-            hex_length = (parameter_length - 2); /* ignoring leading and trailing quotes */
+            hex_length = parameter_length;
+            if (*parameter_stream == '\"') {
+                /* Ignore leading and trailing quotes */
+                hex_length -= 2;
+            }
             if (hex_length % 2 == 1) {
-                expert_add_info(pinfo, pitem, &ei_csim_odd_len);
-                return TRUE;
+                expert_add_info(pinfo, pitem, &ei_odd_len);
+                return true;
             }
-            if(hex_length < 1) {
-                expert_add_info(pinfo, pitem, &ei_csim_empty_hex);
-                return TRUE;
+            if (hex_length < 1) {
+                expert_add_info(pinfo, pitem, &ei_empty_hex);
+                return true;
             }
             bytes_count = hex_length / 2;
-            final_arr = wmem_alloc0_array(pinfo->pool,guint8,bytes_count);
+            final_arr = wmem_alloc0_array(pinfo->pool,uint8_t,bytes_count);
             /* Try to parse the hex string into a byte array */
-            guint8 *pos = parameter_stream;
-            pos++; /* skipping first quotes */
+            uint8_t *pos = parameter_stream;
+            if (*parameter_stream == '\"') {
+                pos++; /* Skip first quote */
+            }
             for (i = 0; i < bytes_count; i++) {
                 if (!g_ascii_isxdigit(*pos) || !g_ascii_isxdigit(*(pos + 1))) {
                     /* Either current or next char isn't a hex character */
-                    expert_add_info(pinfo, pitem, &ei_csim_invalid_hex);
-                    return TRUE;
+                    expert_add_info(pinfo, pitem, &ei_invalid_hex);
+                    return true;
                 }
-                sscanf((char *)pos, "%2hhx", &(final_arr[i]));
+                final_arr[i] = (uint8_t)((g_ascii_xdigit_value(pos[0]) << 4) | g_ascii_xdigit_value(pos[1]));
                 pos += 2;
             }
             final_tvb = tvb_new_child_real_data(tvb, final_arr, bytes_count, bytes_count);
@@ -1536,20 +1952,20 @@ dissect_csim_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
             break;
     }
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_csq_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     proto_item  *pitem;
-    guint32      value;
+    uint32_t     value;
 
-    if (!(role == ROLE_DCE && type == TYPE_RESPONSE)) return FALSE;
+    if (!(role == ROLE_DCE && type == TYPE_RESPONSE)) return false;
 
-    if (parameter_number > 1) return FALSE;
+    if (parameter_number > 1) return false;
 
     switch (parameter_number) {
         case 0:
@@ -1566,71 +1982,71 @@ dissect_csq_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
             break;
     }
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_gmi_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream _U_,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream _U_,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     if (!(role == ROLE_DCE && type == TYPE_RESPONSE)) {
-        return FALSE;
+        return false;
     }
 
-    if (parameter_number > 1) return FALSE;
+    if (parameter_number > 1) return false;
 
-    proto_tree_add_item(tree, hf_gmi_manufacturer_id, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+    proto_tree_add_item(tree, hf_gmi_manufacturer_id, tvb, offset, parameter_length, ENC_ASCII);
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_gmm_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream _U_,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream _U_,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     if (!(role == ROLE_DCE && type == TYPE_RESPONSE)) {
-        return FALSE;
+        return false;
     }
 
-    if (parameter_number > 1) return FALSE;
+    if (parameter_number > 1) return false;
 
-    proto_tree_add_item(tree, hf_gmm_model_id, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+    proto_tree_add_item(tree, hf_gmm_model_id, tvb, offset, parameter_length, ENC_ASCII);
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_gmr_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream _U_,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream _U_,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     if (!(role == ROLE_DCE && type == TYPE_RESPONSE)) {
-        return FALSE;
+        return false;
     }
 
-    if (parameter_number > 1) return FALSE;
+    if (parameter_number > 1) return false;
 
-    proto_tree_add_item(tree, hf_gmr_revision_id, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+    proto_tree_add_item(tree, hf_gmr_revision_id, tvb, offset, parameter_length, ENC_ASCII);
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_vts_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     proto_item  *pitem;
-    guint32      value;
+    uint32_t     value;
 
-    if (!(role == ROLE_DTE && type == TYPE_ACTION)) return FALSE;
-    if (parameter_number > 1) return FALSE;
+    if (!(role == ROLE_DTE && type == TYPE_ACTION)) return false;
+    if (parameter_number > 1) return false;
 
     switch (parameter_number) {
     case 0:
-        pitem = proto_tree_add_item(tree, hf_vts_dtmf, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+        pitem = proto_tree_add_item(tree, hf_vts_dtmf, tvb, offset, parameter_length, ENC_ASCII);
         if (parameter_length != 1)
             expert_add_info(pinfo, pitem, &ei_vts_dtmf);
         break;
@@ -1640,67 +2056,68 @@ dissect_vts_parameter(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
         break;
     }
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_zpas_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream _U_,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream _U_,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
     if (!(role == ROLE_DCE && type == TYPE_RESPONSE)) {
-        return FALSE;
+        return false;
     }
 
-    if (parameter_number > 1) return FALSE;
+    if (parameter_number > 1) return false;
 
     switch(parameter_number)
     {
         case 0:
-            proto_tree_add_item(tree, hf_zpas_network, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+            proto_tree_add_item(tree, hf_zpas_network, tvb, offset, parameter_length, ENC_ASCII);
             break;
         case 1:
-            proto_tree_add_item(tree, hf_zpas_srv_domain, tvb, offset, parameter_length, ENC_NA | ENC_ASCII);
+            proto_tree_add_item(tree, hf_zpas_srv_domain, tvb, offset, parameter_length, ENC_ASCII);
             break;
     }
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_zusim_parameter(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree,
-        gint offset, gint role, guint16 type, guint8 *parameter_stream,
-        guint parameter_number, gint parameter_length, void **data _U_)
+        int offset, int role, uint16_t type, uint8_t *parameter_stream,
+        unsigned parameter_number, int parameter_length, at_packet_info_t *at_info _U_, void **data _U_)
 {
-    guint32      value;
+    uint32_t     value;
 
     if (!(role == ROLE_DCE && type == TYPE_RESPONSE)) {
-        return FALSE;
+        return false;
     }
 
-    if (parameter_number > 0) return FALSE;
+    if (parameter_number > 0) return false;
 
     value = get_uint_parameter(parameter_stream, parameter_length);
     proto_tree_add_uint(tree, hf_zusim_usim_card, tvb, offset, parameter_length, value);
 
-    return TRUE;
+    return true;
 }
 
-static gboolean
+static bool
 dissect_no_parameter(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_,
-        gint offset _U_, gint role _U_, guint16 type _U_, guint8 *parameter_stream _U_,
-        guint parameter_number _U_, gint parameter_length _U_, void **data _U_)
+        int offset _U_, int role _U_, uint16_t type _U_, uint8_t *parameter_stream _U_,
+        unsigned parameter_number _U_, int parameter_length _U_, at_packet_info_t *at_info _U_, void **data _U_)
 {
-    return FALSE;
+    return false;
 }
 
 /* TODO: Some commands need to save request command type (request with TYPE_READ vs TYPE_TEST, etc.)
          to properly dissect response parameters.
-         Some commands can use TYPE_TEST respose to properly dissect parameters,
+         Some commands can use TYPE_TEST response to properly dissect parameters,
          for example: AT+CIND=?, AT+CIND? */
 static const at_cmd_t at_cmds[] = {
     { "+CCWA",      "Call Waiting Notification",                               check_ccwa, dissect_ccwa_parameter },
     { "+CFUN",      "Set Phone Functionality",                                 check_cfun, dissect_cfun_parameter },
+    { "+CGDCONT",   "PDP context define",                                      check_cgdcont, dissect_cgdcont_parameter },
     { "+CGMI",      "Request manufacturer identification",                     check_cgmi, dissect_cgmi_parameter },
     { "+CGMM",      "Request model identification",                            check_cgmm, dissect_cgmm_parameter },
     { "+CGMR",      "Request revision identification",                         check_cgmr, dissect_cgmr_parameter },
@@ -1708,8 +2125,8 @@ static const at_cmd_t at_cmds[] = {
     { "+CHLD",      "Call Hold and Multiparty Handling",                       check_chld, dissect_chld_parameter },
     { "+CHUP",      "Call Hang-up",                                            check_chup, dissect_no_parameter   },
     { "+CIEV",      "Indicator Events Reporting",                              check_ciev, dissect_ciev_parameter },
-    { "+CIMI",      "Request International Mobile Subsciber Identity (IMSI)",  check_cimi, dissect_cimi_parameter },
-    { "^CIMI",      "Request International Mobile Subsciber Identity (IMSI)",  check_cimi, dissect_cimi_parameter },
+    { "+CIMI",      "Request International Mobile Subscriber Identity (IMSI)", check_cimi, dissect_cimi_parameter },
+    { "^CIMI",      "Request International Mobile Subscriber Identity (IMSI)", check_cimi, dissect_cimi_parameter },
     { "+CIND",      "Phone Indicators",                                        check_cind, dissect_cind_parameter },
     { "+CLAC",      "List All Available AT Commands",                          check_clac, dissect_no_parameter },
     { "+CLCC",      "Current Calls",                                           check_clcc, dissect_clcc_parameter },
@@ -1717,6 +2134,8 @@ static const at_cmd_t at_cmds[] = {
     { "+CME ERROR", "Mobile Termination Error Result Code",                    check_cme,  dissect_cme_error_parameter },
     { "+CMEE",      "Mobile Equipment Error",                                  check_cmee, dissect_cmee_parameter },
     { "+CMER",      "Event Reporting Activation/Deactivation",                 check_cmer, dissect_cmer_parameter },
+    { "+CMGL",      "List SMS messages",                                       check_cmgl, dissect_cmgl_parameter },
+    { "+CMGR",      "Read SMS message",                                        check_cmgr, dissect_cmgr_parameter },
     { "+CMUX",      "Multiplexing mode",                                       check_cmux, dissect_cmux_parameter },
     { "+CNUM",      "Subscriber Number Information",                           check_cnum, dissect_cnum_parameter },
     { "+COPS",      "Reading Network Operator",                                check_cops, dissect_cops_parameter },
@@ -1744,51 +2163,52 @@ static const at_cmd_t at_cmds[] = {
     { NULL, NULL, NULL, NULL }
 };
 
-static gint
+static int
 dissect_at_command(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-        gint offset, guint32 role, gint command_number)
+        int offset, uint32_t role, int command_number, at_packet_info_t *at_info,
+        char *upper_buf)
 {
     proto_item      *pitem;
     proto_tree      *command_item = NULL;
     proto_item      *command_tree = NULL;
     proto_tree      *parameters_item = NULL;
     proto_item      *parameters_tree = NULL;
-    gchar           *at_stream;
-    gchar           *at_command = NULL;
-    gint             i_char = 0;
-    guint            i_char_fix = 0;
-    gint             length;
-    gint             leftover_length;
+    char            *at_stream;
+    char            *at_command = NULL;
+    char            *name;
+    int              i_char = 0;
+    unsigned         i_char_fix = 0;
+    int              length;
+    int              leftover_length;
     const at_cmd_t  *i_at_cmd;
-    gint             parameter_length;
-    guint            parameter_number = 0;
-    gint             first_parameter_offset = offset;
-    gint             last_parameter_offset  = offset;
-    guint16          type = TYPE_UNKNOWN;
-    guint32          brackets;
-    gboolean         quotation;
-    gboolean         next;
+    int              parameter_length;
+    unsigned         parameter_number = 0;
+    int              first_parameter_offset = offset;
+    int              last_parameter_offset  = offset;
+    uint16_t         type = TYPE_UNKNOWN;
+    uint32_t         brackets;
+    bool             quotation;
+    bool             next;
     void            *data;
+    at_processed_cmd_t *last_command;
 
     length = tvb_reported_length_remaining(tvb, offset);
     if (length <= 0)
         return tvb_reported_length(tvb);
 
     if (!command_number) {
-        proto_tree_add_item(tree, hf_data, tvb, offset, length, ENC_NA | ENC_ASCII);
+        proto_tree_add_item(tree, hf_data, tvb, offset, length, ENC_ASCII);
     }
 
-    at_stream = (guint8 *) wmem_alloc(wmem_packet_scope(), length + 1);
-    tvb_memcpy(tvb, at_stream, offset, length);
-    at_stream[length] = '\0';
-
-    while (at_stream[i_char]) {
-        at_stream[i_char] = g_ascii_toupper(at_stream[i_char]);
-        i_char += 1;
-    }
+    /* upper_buf is the upper-cased, NUL-terminated copy of the whole tvb
+     * made once per frame in dissect_at(). */
+    at_stream = upper_buf + offset;
 
     if (role == ROLE_DTE) {
         if (command_number) {
+            command_item = proto_tree_add_none_format(tree, hf_command, tvb,
+                    offset, 0, "Command %u", command_number);
+            command_tree = proto_item_add_subtree(command_item, ett_at_command);
             at_command = at_stream;
             i_char = 0;
         } else {
@@ -1798,15 +2218,15 @@ dissect_at_command(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                         offset, 0, "Command %u", command_number);
                 command_tree = proto_item_add_subtree(command_item, ett_at_command);
 
-                i_char = (guint) (at_command - at_stream);
+                i_char = (unsigned) (at_command - at_stream);
                 if (i_char) {
                     proto_tree_add_item(command_tree, hf_at_ignored, tvb, offset,
-                        i_char, ENC_NA | ENC_ASCII);
+                        i_char, ENC_NA);
                     offset += i_char;
                 }
 
                 proto_tree_add_item(command_tree, hf_at_command_line_prefix,
-                        tvb, offset, 2, ENC_NA | ENC_ASCII);
+                        tvb, offset, 2, ENC_ASCII);
                 offset += 2;
                 i_char += 2;
                 at_command = at_stream;
@@ -1816,7 +2236,7 @@ dissect_at_command(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                 i_char = 0;
             }
         }
-    } else if (at_stream[0] == '\r' && at_stream[1] == '\n') {
+    } else {
         command_item = proto_tree_add_none_format(tree, hf_command, tvb,
                 offset, 0, "Command %u", command_number);
         command_tree = proto_item_add_subtree(command_item, ett_at_command);
@@ -1849,14 +2269,14 @@ dissect_at_command(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
         i_at_cmd = at_cmds;
         if (at_command[0] == '\r') {
             pitem = proto_tree_add_item(command_tree, hf_at_cmd, tvb, offset - 2,
-                    2, ENC_NA | ENC_ASCII);
+                    2, ENC_ASCII);
             i_at_cmd = NULL;
         } else {
             pitem = NULL;
             while (i_at_cmd->name) {
                 if (g_str_has_prefix(&at_command[0], i_at_cmd->name)) {
                     pitem = proto_tree_add_item(command_tree, hf_at_cmd, tvb, offset,
-                            (gint) strlen(i_at_cmd->name), ENC_NA | ENC_ASCII);
+                            (int) strlen(i_at_cmd->name), ENC_ASCII);
                     proto_item_append_text(pitem, " (%s)", i_at_cmd->long_name);
                     break;
                 }
@@ -1865,17 +2285,13 @@ dissect_at_command(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
             if (!pitem) {
                 pitem = proto_tree_add_item(command_tree, hf_at_cmd, tvb, offset,
-                        i_char, ENC_NA | ENC_ASCII);
+                        i_char, ENC_ASCII);
             }
         }
 
+        name = format_text(pinfo->pool, at_command, i_char + 1);
 
         if (i_at_cmd && i_at_cmd->name == NULL) {
-            char *name;
-
-            name = (char *) wmem_alloc(wmem_packet_scope(), i_char + 2);
-            g_strlcpy(name, at_command, i_char + 1);
-            name[i_char + 1] = '\0';
             proto_item_append_text(command_item, ": %s (Unknown)", name);
             proto_item_append_text(pitem, " (Unknown)");
             expert_add_info(pinfo, pitem, &ei_unknown_command);
@@ -1916,6 +2332,15 @@ dissect_at_command(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
             }
         }
 
+        /* Setting new command's info in the Last Command field */
+        last_command = get_current_role_last_command(at_info, role);
+        if (last_command) {
+            (void) g_strlcpy(last_command->name, name, STORE_COMMAND_MAX_LEN);
+            last_command->type = type;
+            last_command->expected_data_parts = 0;
+            last_command->consumed_data_parts = 0;
+        }
+
         if (i_at_cmd && i_at_cmd->check_command && !i_at_cmd->check_command(role, type)) {
             expert_add_info(pinfo, command_item, &ei_invalid_usage);
         }
@@ -1936,23 +2361,23 @@ dissect_at_command(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
             parameter_length = 0;
             brackets = 0;
-            quotation = FALSE;
-            next = FALSE;
+            quotation = false;
+            next = false;
 
             if (at_command[i_char + parameter_length] != '\r') {
                 while (i_char + parameter_length < length &&
                         at_command[i_char + parameter_length] != '\r') {
 
                     if (at_command[i_char + parameter_length] == ';') {
-                        next = TRUE;
+                        next = true;
                         break;
                     }
 
                     if (at_command[i_char + parameter_length] == '"') {
-                        quotation = quotation ? FALSE : TRUE;
+                        quotation = quotation ? false : true;
                     }
 
-                    if (quotation == TRUE) {
+                    if (quotation == true) {
                         parameter_length += 1;
                         continue;
                     }
@@ -1974,14 +2399,14 @@ dissect_at_command(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
                 if (type == TYPE_ACTION || type == TYPE_RESPONSE) {
                     if (i_at_cmd && (i_at_cmd->dissect_parameter != NULL &&
                             !i_at_cmd->dissect_parameter(tvb, pinfo, parameters_tree, offset, role,
-                            type, &at_command[i_char], parameter_number, parameter_length, &data) )) {
+                            type, (uint8_t*)&at_command[i_char], parameter_number, parameter_length, at_info, &data) )) {
                         pitem = proto_tree_add_item(parameters_tree,
                                 hf_unknown_parameter, tvb, offset,
-                                parameter_length, ENC_NA | ENC_ASCII);
+                                parameter_length, ENC_ASCII);
                         expert_add_info(pinfo, pitem, &ei_unknown_parameter);
                     } else if (i_at_cmd && i_at_cmd->dissect_parameter == NULL) {
                         proto_tree_add_item(parameters_tree, hf_parameter, tvb, offset,
-                                parameter_length, ENC_NA | ENC_ASCII);
+                                parameter_length, ENC_ASCII);
                     }
                 }
             }
@@ -2026,32 +2451,85 @@ dissect_at_command(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
     return offset;
 }
 
+static int
+dissect_at_command_continuation(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
+        int offset, uint32_t role, int command_number, at_packet_info_t *at_info,
+        uint8_t *raw_buf)
+{
+    at_processed_cmd_t *cmd;
+    proto_item      *data_part_item;
+    proto_item      *data_part_tree;
+    proto_item      *pitem;
+    uint8_t         *data_stream;
+    int              data_part_index;
+    int              length;
+    int              data_part_length = 0;
+
+    cmd = get_current_role_last_command(at_info, role);
+    if (!cmd)
+        return offset;
+    data_part_index = cmd->consumed_data_parts;
+
+    length = tvb_reported_length_remaining(tvb, offset);
+    if (length <= 0)
+        return tvb_reported_length(tvb);
+
+    /* raw_buf is the NUL-terminated copy of the whole tvb made once per frame */
+    data_stream = raw_buf + offset;
+
+    while (data_part_length < length && data_stream[data_part_length] != '\r') {
+        data_part_length += 1;
+    }
+
+    data_part_item = proto_tree_add_none_format(tree, hf_data_part, tvb,
+                        offset, data_part_length, "Command %u's Data Part %u", command_number, data_part_index);
+    data_part_tree = proto_item_add_subtree(data_part_item, ett_at_data_part);
+
+    if (cmd && (cmd->dissect_data != NULL &&
+               !cmd->dissect_data(tvb, pinfo, data_part_tree, offset, role, cmd->type,
+                                       data_stream, data_part_index, data_part_length,
+                                       at_info) )) {
+        pitem = proto_tree_add_item(data_part_tree, hf_unknown_parameter, tvb, offset,
+                                    data_part_length, ENC_ASCII);
+        expert_add_info(pinfo, pitem, &ei_unknown_parameter);
+    }
+    offset += data_part_length;
+    return offset;
+}
 
 /* The dissector itself */
 static int dissect_at(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
     proto_item *item;
     proto_tree *at_tree;
-    gchar      *string;
-    guint32     role = ROLE_UNKNOWN;
-    gint        offset;
-    gint        len;
-    guint32         cmd_indx;
+    char       *string;
+    uint32_t    role = ROLE_UNKNOWN;
+    int         offset;
+    int         len;
+    uint32_t    cmd_indx;
+    conversation_t *conversation;
+    at_conv_info_t *at_conv;
+    at_packet_info_t *at_info;
+    at_processed_cmd_t *last_command;
+    uint8_t    *raw_buf;
+    char       *upper_buf;
+    unsigned    i;
+    unsigned    copy_len;
 
-    string = tvb_format_text_wsp(wmem_packet_scope(), tvb, 0, tvb_captured_length(tvb));
+    string = tvb_format_text_wsp(pinfo->pool, tvb, 0, tvb_captured_length(tvb));
     col_append_sep_str(pinfo->cinfo, COL_PROTOCOL, "/", "AT");
     switch (pinfo->p2p_dir) {
         case P2P_DIR_SENT:
-            col_append_sep_str(pinfo->cinfo, COL_INFO, NULL, "Sent ");
+            col_append_sep_str(pinfo->cinfo, COL_INFO, NULL, "Sent");
             break;
         case P2P_DIR_RECV:
-            col_append_sep_str(pinfo->cinfo, COL_INFO, NULL, "Rcvd ");
+            col_append_sep_str(pinfo->cinfo, COL_INFO, NULL, "Rcvd");
             break;
         default:
-            col_append_sep_str(pinfo->cinfo, COL_INFO, NULL, "UnknownDirection ");
+            col_append_sep_str(pinfo->cinfo, COL_INFO, NULL, "Unknown");
             break;
     }
-    col_append_fstr(pinfo->cinfo, COL_INFO, "AT Command: %s", string);
+    col_append_fstr(pinfo->cinfo, COL_INFO, ": %s", string);
 
     /* Check if user forces roles using preferences */
     if ((at_role == ROLE_DCE && pinfo->p2p_dir == P2P_DIR_SENT) ||
@@ -2084,51 +2562,84 @@ static int dissect_at(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void*
     len = tvb_captured_length(tvb);
     offset = 0;
     cmd_indx = 0;
-    while(offset < len) {
-        offset = dissect_at_command(tvb, pinfo, at_tree, offset, role, cmd_indx);
-        cmd_indx++;
-    }
 
+    /* Copy the frame once (the commands below index into it), plus an
+     * upper-cased copy; copying per command is quadratic. */
+    copy_len = tvb_reported_length(tvb);
+    raw_buf = (uint8_t *)wmem_alloc(pinfo->pool, (size_t)copy_len + 1);
+    tvb_memcpy(tvb, raw_buf, 0, copy_len);
+    raw_buf[copy_len] = '\0';
+    upper_buf = (char *)wmem_alloc(pinfo->pool, (size_t)copy_len + 1);
+    for (i = 0; i < copy_len; i++)
+        upper_buf[i] = g_ascii_toupper((char)raw_buf[i]);
+    upper_buf[copy_len] = '\0';
+
+    conversation = find_conversation(pinfo->num,
+                               &pinfo->src, &pinfo->dst,
+                               conversation_pt_to_conversation_type(pinfo->ptype),
+                               pinfo->srcport, pinfo->destport, 0);
+    at_conv = get_at_conv_info(conversation);
+    at_info = get_at_packet_info(pinfo, at_conv);
+
+    while(offset < len) {
+        last_command = get_current_role_last_command(at_info, role);
+        if (last_command && last_command->expected_data_parts > last_command->consumed_data_parts) {
+            // Continuing a previous command
+            offset = dissect_at_command_continuation(tvb, pinfo, at_tree, offset, role, last_command->cmd_indx, at_info, raw_buf);
+            last_command->consumed_data_parts++;
+        }
+        else {
+            // New Command
+            offset = dissect_at_command(tvb, pinfo, at_tree, offset, role, cmd_indx, at_info, upper_buf);
+            /* Only if the command is expecting data parts save its index */
+            last_command = get_current_role_last_command(at_info, role);
+            if (last_command && last_command->expected_data_parts > last_command->consumed_data_parts) {
+                last_command->cmd_indx = cmd_indx;
+            }
+            cmd_indx++;
+        }
+    }
+    set_at_packet_info(pinfo, at_conv, at_info);
     return tvb_captured_length(tvb);
 }
 
-static gint allowed_chars_len(tvbuff_t *tvb, gint captured_len)
+static int allowed_chars_len(tvbuff_t *tvb, int captured_len)
 {
-    gint offset;
-    guint8 val;
+    int offset;
+    uint8_t val;
 
     /* Get the amount of characters within the TVB which are ASCII,
      * cartridge return or new line */
     for (offset = 0; offset < captured_len; offset++) {
-        val = tvb_get_guint8(tvb, offset);
+        val = tvb_get_uint8(tvb, offset);
         if (!(g_ascii_isprint(val) || (val == 0x0a) || (val == 0x0d)))
             return offset;
     }
     return captured_len;
 }
-static gboolean is_padded(tvbuff_t *tvb, gint captured_len, gint first_pad_offset)
+static bool is_padded(tvbuff_t *tvb, int captured_len, int first_pad_offset)
 {
-    gint offset;
-    guint8 val;
+    int offset;
+    uint8_t val;
 
     /* Check if the rest of the packet is 0x00 padding
      * and no other values*/
     for (offset = first_pad_offset; offset < captured_len; offset++) {
-        val = tvb_get_guint8(tvb, offset);
+        val = tvb_get_uint8(tvb, offset);
         if (val != 0x00)
-            return (FALSE);
+            return false;
     }
-    return (TRUE);
+    return true;
 }
 
 #define MIN_PADDED_ALLOWED_CHARS 4
 /* Experimental approach based upon the one used for PPP */
-static gboolean heur_dissect_at(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
+static bool heur_dissect_at(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
-    const guint8 at_magic1[2] = {0x0d, 0x0a};
-    const guint8 at_magic2[3] = {0x0d, 0x0d, 0x0a};
-    const guint8 at_magic3[2] = {0x41, 0x54}; /* 'A' 'T' */
-    gint len, allwd_chars_len;
+    static const uint8_t at_magic1[2] = {0x0d, 0x0a};
+    static const uint8_t at_magic2[3] = {0x0d, 0x0d, 0x0a};
+    static const uint8_t at_magic3[2] = {0x41, 0x54}; /* 'A' 'T' */
+    int len, allwd_chars_len;
     tvbuff_t *tvb_no_padding;
 
     if ((tvb_memeql(tvb, 0, at_magic1, sizeof(at_magic1)) == 0) ||
@@ -2140,18 +2651,18 @@ static gboolean heur_dissect_at(tvbuff_t *tvb, packet_info *pinfo, proto_tree *t
             /* Found some valid characters, check if rest is padding */
             if(is_padded(tvb,len,allwd_chars_len)) {
                 /* This is a padded AT Command */
-                tvb_no_padding = tvb_new_subset_length_caplen(tvb, 0, allwd_chars_len, allwd_chars_len);
+                tvb_no_padding = tvb_new_subset_length(tvb, 0, allwd_chars_len);
                 dissect_at(tvb_no_padding, pinfo, tree, data);
-                return (TRUE);
+                return true;
             }
         }
         else if(allwd_chars_len == len) {
             /* This is an (unpadded) AT Command */
             dissect_at(tvb, pinfo, tree, data);
-            return (TRUE);
+            return true;
         }
     }
-    return (FALSE);
+    return false;
 }
 
 void
@@ -2163,6 +2674,11 @@ proto_register_at_command(void)
     static hf_register_info hf[] = {
         { &hf_command,
            { "Command",                          "at.command",
+           FT_NONE, BASE_NONE, NULL, 0,
+           NULL, HFILL}
+        },
+        { &hf_data_part,
+           { "Data Part",                        "at.data_part",
            FT_NONE, BASE_NONE, NULL, 0,
            NULL, HFILL}
         },
@@ -2250,6 +2766,75 @@ proto_register_at_command(void)
            { "Mode",                             "at.cmee",
            FT_UINT8, BASE_DEC, VALS(cmee_vals), 0,
            NULL, HFILL}
+        },
+        { &hf_cmgl_req_status,
+           { "Requested Status",                 "at.cmgl.req_status",
+           FT_STRING, BASE_NONE, NULL, 0,
+           "Status of the requested messages to list",
+           HFILL}
+        },
+        { &hf_cmgl_msg_index,
+           { "Index",                            "at.cmgl.msg_index",
+           FT_UINT16, BASE_DEC, NULL, 0,
+           "Index of the message",
+           HFILL}
+        },
+        { &hf_cmgl_msg_status,
+           { "Status",                           "at.cmgl.msg_status",
+           FT_STRING, BASE_NONE, NULL, 0,
+           "Status of the message",
+           HFILL}
+        },
+        { &hf_cmgl_msg_originator_name,
+           { "Originator Name",                  "at.cmgl.originator_name",
+           FT_STRING, BASE_NONE, NULL, 0,
+           "Originator name as saved in the phonebook",
+           HFILL}
+        },
+        { &hf_cmgl_msg_length,
+           { "Length",                           "at.cmgl.pdu_length",
+           FT_UINT16, BASE_DEC, NULL, 0,
+           "PDU Length",
+           HFILL}
+        },
+        { &hf_cmgl_msg_pdu,
+           { "SMS PDU",                          "at.cmgl.pdu",
+           FT_STRING, BASE_NONE, NULL, 0,
+           NULL, HFILL}
+        },
+        { &hf_cmgr_address,
+           { "Address",                          "at.cmgr.address",
+           FT_STRING, BASE_NONE, NULL, 0,
+           NULL, HFILL}
+        },
+        { &hf_cmgr_mode,
+           { "Mode",                             "at.cmgr.mode",
+           FT_UINT16,  BASE_DEC, VALS(cmgr_mode_vals), 0,
+           "Reading mode",
+           HFILL}
+        },
+        { &hf_cmgr_msg_index,
+           { "Index",                            "at.cmgr.msg_index",
+           FT_UINT16, BASE_DEC, NULL, 0,
+           "Index of the message",
+           HFILL}
+        },
+        { &hf_cmgr_msg_length,
+           { "Length",                           "at.cmgr.pdu_length",
+           FT_UINT16, BASE_DEC, NULL, 0,
+           "PDU Length",
+           HFILL}
+        },
+        { &hf_cmgr_msg_pdu,
+           { "SMS PDU",                          "at.cmgr.pdu",
+           FT_STRING, BASE_NONE, NULL, 0,
+           NULL, HFILL}
+        },
+        { &hf_cmgr_stat,
+           { "Status",                             "at.cmgr.status",
+           FT_UINT32, BASE_DEC, VALS(cmgr_stat_vals), 0,
+           "Status of the returned message",
+		   HFILL}
         },
         { &hf_cmux_k,
            { "Window Size",                      "at.k",
@@ -2550,7 +3135,7 @@ proto_register_at_command(void)
            NULL, HFILL}
         },
         { &hf_ccwa_show_result_code,
-           { "Show Result Code Presentation Status",       "at.ccwa.presentaion_status",
+           { "Show Result Code Presentation Status",       "at.ccwa.presentation_status",
            FT_UINT32, BASE_DEC, VALS(ccwa_show_result_code_vals), 0,
            NULL, HFILL}
         },
@@ -2572,6 +3157,36 @@ proto_register_at_command(void)
         { &hf_cfun_rst,
            { "Reset",                             "at.cfun.rst",
            FT_UINT8, BASE_DEC, VALS(cfun_rst_vals), 0,
+           NULL, HFILL}
+        },
+        { &hf_cgdcont_cid,
+           { "CID",                               "at.cgdcont.cid",
+           FT_UINT32, BASE_DEC, NULL, 0,
+           NULL, HFILL}
+        },
+        { &hf_cgdcont_pdp_type,
+           { "PDP type",                          "at.cgdcont.pdp_type",
+           FT_STRING, BASE_NONE, NULL, 0,
+           NULL, HFILL}
+        },
+        { &hf_cgdcont_apn,
+           { "APN",                               "at.cgdcont.apn",
+           FT_STRING, BASE_NONE, NULL, 0,
+           "Access Point Name", HFILL}
+        },
+        { &hf_cgdcont_pdp_addr,
+           { "PDP address",                       "at.cgdcont.pdp_addr",
+           FT_STRING, BASE_NONE, NULL, 0,
+           NULL, HFILL}
+        },
+        { &hf_cgdcont_d_comp,
+           { "Data compression",                  "at.cgdcont.d_comp",
+           FT_UINT32, BASE_DEC, NULL, 0,
+           NULL, HFILL}
+        },
+        { &hf_cgdcont_h_comp,
+           { "Header compression",                "at.cgdcont.h_comp",
+           FT_UINT32, BASE_DEC, NULL, 0,
            NULL, HFILL}
         },
         { &hf_cgmi_manufacturer_id,
@@ -2740,16 +3355,17 @@ proto_register_at_command(void)
         { &ei_at_type,                 { "at.expert.at.type", PI_PROTOCOL, PI_WARN, "Unknown type value", EXPFILL }},
         { &ei_cnum_service,            { "at.expert.cnum.service", PI_PROTOCOL, PI_WARN, "Only 0-5 are valid", EXPFILL }},
         { &ei_cnum_itc,                { "at.expert.cnum.itc", PI_PROTOCOL, PI_WARN, "Only 0-1 are valid", EXPFILL }},
-        { &ei_csim_empty_hex,          { "at.expert.csim.empty_hex", PI_PROTOCOL, PI_WARN, "Hex string is empty", EXPFILL }},
-        { &ei_csim_invalid_hex,        { "at.expert.csim.invalid_hex", PI_PROTOCOL, PI_WARN, "Non hex character found in hex string", EXPFILL }},
-        { &ei_csim_odd_len,            { "at.expert.csim.odd_len", PI_PROTOCOL, PI_WARN, "Odd hex string length", EXPFILL }},
+        { &ei_empty_hex,               { "at.expert.csim.empty_hex", PI_PROTOCOL, PI_WARN, "Hex string is empty", EXPFILL }},
+        { &ei_invalid_hex,             { "at.expert.csim.invalid_hex", PI_PROTOCOL, PI_WARN, "Non hex character found in hex string", EXPFILL }},
+        { &ei_odd_len,                 { "at.expert.csim.odd_len", PI_PROTOCOL, PI_WARN, "Odd hex string length", EXPFILL }},
         { &ei_csq_ber,                 { "at.expert.csq.ber", PI_PROTOCOL, PI_WARN, "Only 0-7 and 99 are valid", EXPFILL }},
         { &ei_csq_rssi,                { "at.expert.csq.rssi", PI_PROTOCOL, PI_WARN, "Only 0-31 and 99 are valid", EXPFILL }},
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_at,
         &ett_at_command,
+        &ett_at_data_part,
         &ett_at_parameters,
     };
 
@@ -2764,7 +3380,7 @@ proto_register_at_command(void)
     prefs_register_enum_preference(module, "role",
         "Force treat packets as DTE (PC) or DCE (Modem) role",
         "Force treat packets as DTE (PC) or DCE (Modem) role",
-        &at_role, pref_at_role, TRUE);
+        &at_role, pref_at_role, true);
 
     register_dissector("at", dissect_at, proto_at);
 }
@@ -2774,6 +3390,7 @@ void
 proto_reg_handoff_at_command(void)
 {
     gsm_sim_handle       = find_dissector_add_dependency("gsm_sim.part", proto_at);
+    gsm_sms_handle       = find_dissector_add_dependency("gsm_sms", proto_at);
 
     heur_dissector_add("usb.bulk", heur_dissect_at, "AT Command USB bulk endpoint", "at_usb_bulk", proto_at, HEURISTIC_ENABLE);
     heur_dissector_add("usb.control", heur_dissect_at, "AT Command USB control endpoint", "at_usb_control", proto_at, HEURISTIC_ENABLE);

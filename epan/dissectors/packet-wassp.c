@@ -20,15 +20,13 @@
 
 #include "config.h"
 #include <epan/packet.h>
-#include <epan/exceptions.h>
-#include <epan/show_exception.h>
-#include <epan/expert.h>
 #include <epan/reassemble.h>
 #include <epan/conversation.h>
+#include <epan/expert.h>
+#include <epan/tfs.h>
 
+#include <wsutil/array.h>
 
-#define PROTO_SHORT_NAME "WASSP"
-#define PROTO_LONG_NAME "Wireless Access Station Session Protocol"
 #define LBS_HDR_MAGIC 0x7c83
 #define MU_NETFLOW_RECORD_SIZE 46
 #define WASSP_SNMP 161
@@ -37,6 +35,7 @@
 #define TLV_TYPE 0
 #define TLV_LENGTH 2
 #define TLV_VALUE 4
+#define WASSP_MAX_SUBTLV_DEPTH 16
 
 /* header lengths */
 #define WASSP_HDR_LEN 8
@@ -104,9 +103,9 @@
 
 typedef struct   tlv_mac_add
 {
-	guint16 tlvType ;
-	guint16 tlvLen;
-	guint8    tlvMac[6/* MAC_ADDR_SIZE */];
+	uint16_t tlvType ;
+	uint16_t tlvLen;
+	uint8_t   tlvMac[6/* MAC_ADDR_SIZE */];
 }  TLV_MAC_ADD;
 #define TLV_MAC_ADD_SIZE sizeof (TLV_MAC_ADD)
 
@@ -115,20 +114,20 @@ typedef struct   tlv_mac_add
 
 typedef struct
 {
-	guint16      tlvType;
-	guint16      tlvLen;
+	uint16_t     tlvType;
+	uint16_t     tlvLen;
 	TLV_MAC_ADD  tlvMacAddress;
-	guint32      radioId;
+	uint32_t     radioId;
 } TLV_RADIO_BLOCK;
 
 
 typedef struct tlvVnsBlock
 {
-	guint16      tlvType;
-	guint16      tlvLen;
-	guint32      radioId;
-	guint32      bssidId;
-	guint32      ssidId;
+	uint16_t     tlvType;
+	uint16_t     tlvLen;
+	uint32_t     radioId;
+	uint32_t     bssidId;
+	uint32_t     ssidId;
 } TLV_VNS_BLOCK;
 
 
@@ -145,18 +144,18 @@ typedef struct
 /* @*@ */
 typedef struct
 {
-	guint16    tlvId;
+	uint16_t   tlvId;
 	char     *name;
-	guint16    type;
-	guint16    length;
+	uint16_t   type;
+	uint16_t   length;
 #define WASSP_TAB_IDX length
-	guint32    (*parseFunc)(void);
-	guint32    (*setFunc)(void);
-	guint32    offset;
-	guint8     flags;
-	guint32    minValue;
-	guint32    maxValue;
-	guint32    (*customCheckFunc)(void);
+	uint32_t   (*parseFunc)(void);
+	uint32_t   (*setFunc)(void);
+	uint32_t   offset;
+	uint8_t    flags;
+	uint32_t   minValue;
+	uint32_t   maxValue;
+	uint32_t   (*customCheckFunc)(void);
 } TLV_PARSER_ENTRY;
 
 /* @*@ */
@@ -499,8 +498,8 @@ static const value_string wassp_mu_header_types[] =
 	{ WASSP_MU_MIRRORN, "MU Mirror N"},
 	{ WASSP_MU_NETFLOW, "MU Netflow"},
 	{ WASSP_MU_Radius_Update, "MU Radius Update"},
-	{ WASSP_AP2AC_MU_Inform_Req, "AccessPiont To Controller MU Info Request"},
-	{ WASSP_AP2AC_MU_Inform_Rsp, "AccessPiont To Controller MU Info Response"},
+	{ WASSP_AP2AC_MU_Inform_Req, "AccessPoint To Controller MU Info Request"},
+	{ WASSP_AP2AC_MU_Inform_Rsp, "AccessPoint To Controller MU Info Response"},
 	{ WASSP_MU_Eap_Last, "MU Extensible Authentication Protocol Last"},
 	{ WASSP_MU_PMIRROR, "MU P Mirror"},
 	{ WASSP_MU_UNUSED_18, "MU Unused 18"},
@@ -981,7 +980,7 @@ static const value_string wassp_tlv_types[] =
 	{ EID_RU_SCAN_TIMES, "AccessPoint Scan Times"},
 	{ EID_RU_SCAN_DELAY, "AccessPoint Scan Delay"},
 	{ EID_RU_SCAN_REQ_ID, "AccessPoint Scan Request ID"},
-	{ EID_STATIC_CONFIG, "Static Configuation"},
+	{ EID_STATIC_CONFIG, "Static Configuration"},
 	{ EID_LOCAL_BRIDGING, "Local Bridging"},
 	{ EID_STATIC_BP_IPADDR, "Static AccessPoint IP Address"},
 	{ EID_STATIC_BP_NETMASK, "Static AccessPoint NetMask"},
@@ -1080,7 +1079,7 @@ static const value_string wassp_tlv_types[] =
 	{ EID_SIAPP_PACKET_RETRIES, "SIAPP Packet Retries"},
 	{ EID_SIAPP_ASSOC_IN_WLAN, "SIAPP MU Association With In Same WLAN"},
 	{ EID_SIAPP_ASSOC_IN_CLUSTER, "SIAPP MU Association With In Same Cluster"},
-	{ EID_SIAPP_REASSOC_IN_CLUSTER, "SIAPP MU Ressociation With In Same Cluster"},
+	{ EID_SIAPP_REASSOC_IN_CLUSTER, "SIAPP MU Reassociation With In Same Cluster"},
 	{ EID_SIAPP_THIN_BLOCK, "SIAPP Thin Access Points Block"},
 	{ EID_SIAPP_NEWAP_BSSID, "SIAPP New Access Points BSSID"},
 	{ EID_SIAPP_OLDAP_BSSID, "SIAPP Old Access Points BSSID"},
@@ -1126,7 +1125,7 @@ static const value_string wassp_tlv_types[] =
 	{ EID_MU_LOGIN_LAT_PORT, "MU Login authentication state(0 = Non-auth, 1 = Auth)"},
 	{ EID_MU_IDLE_TIMEOUT, "MU Session Idle Timeout"},
 	{ EID_MU_ACCT_INTERIM_INTERVAL, "Client Acct-Interim-Interval(RADIUS)"},
-	{ EID_MU_IP_ADDR, "MU IP Addresss"},
+	{ EID_MU_IP_ADDR, "MU IP Address"},
 	{ EID_MU_TERMINATE_ACTION, "MU Terminate Action"},
 	{ EID_SITE_NAME, "Site Name"},
 	{ EID_PEER_SITE_IP, "Peer Site IP Address"},
@@ -1254,9 +1253,9 @@ static const value_string wassp_tlv_types[] =
 	{ EID_MU_RFS_NAME, "MU RFS Name"},
 	{ EID_MU_FLAGS, "MU Flags"},
 	{ EID_MU_ASSOC_TIME, "MU Associated Time"},
-	{ EID_MU_ACTIVE_TIME, "MU Actived Time"},
+	{ EID_MU_ACTIVE_TIME, "MU Active Time"},
 	{ EID_REPORT_REQ, "Report Request"},
-	{ EID_MU_URL, "MU Capive Portal Url"},
+	{ EID_MU_URL, "MU Captive Portal Url"},
 	{ EID_MU_SESSION_LIFETIME, "MU Session Life Time"},
 	{ EID_MU_REAUTH_TIMER, "MU Re-Authentication Timer"},
 	{ EID_MU_ACCT_SESSION_ID_STRING, "MU Acct Session ID String"},
@@ -1267,7 +1266,7 @@ static const value_string wassp_tlv_types[] =
 	{ EID_MU_TUNNEL_PRIVATE_GROUP_ID_STRING, "MU Tunnel Private Group ID String"},
 	{ EID_MU_USER_ID_STRING, "MU User ID String"},
 	{ EID_MU_DEFENDED_STATE, "MU Defended State"},
-	{ EID_MU_MOD_MASK, "MU Modulation Maske"},
+	{ EID_MU_MOD_MASK, "MU Modulation Mask"},
 	{ EID_LOCATOR_TRACKED, "Locator Tracked"},
 	{ EID_PORT, "Port"},
 	{ EID_RETRIES_COUNT, "Retries Count"},
@@ -1284,7 +1283,7 @@ static const value_string wassp_tlv_types[] =
 	{ EID_LOCATOR_STATE_DATA, "Location State Data"},
 	{ EID_LOCATOR_POINT_SET, "Location Point Set"},
 	{ EID_FILTER_RULE_FIXED_APP_ID, "Filter Rule Fixed Application ID"},
-	{ EID_FILTER_RULES_EXT_BLOCK, "Filter Rule Extented Block"},
+	{ EID_FILTER_RULES_EXT_BLOCK, "Filter Rule Extended Block"},
 	{ EID_MU_AREA_BLOCK, "MU Area Block"},
 	{ EID_MU_LOCATION, "MU Location"},
 	{ EID_MU_LOCATION_TS, "MU Location Time Stamp"},
@@ -1366,7 +1365,7 @@ static const value_string wassp_tlv_types[] =
 };
 
 
-const TLV_PARSER_ENTRY tlvMainTable[]  =
+static const TLV_PARSER_ENTRY tlvMainTable[]  =
 {
 	{ EID_UNUSED_0, "Unused 0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_STATUS, "Status/Action", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -1396,7 +1395,7 @@ const TLV_PARSER_ENTRY tlvMainTable[]  =
 	{ EID_RU_SCAN_TIMES, "AccessPoint Scan Times", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_RU_SCAN_DELAY, "AccessPoint Scan Delay", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_RU_SCAN_REQ_ID, "AccessPoint Scan Request ID", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_STATIC_CONFIG, "Static Configuation", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_STATIC_CONFIG, "Static Configuration", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_LOCAL_BRIDGING, "Local Bridging", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_STATIC_BP_IPADDR, "Static AccessPoint IP Address", TLV_TYPE_IP_ADDR, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_STATIC_BP_NETMASK, "Static AccessPoint NetMask", TLV_TYPE_IP_ADDR, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -1495,7 +1494,7 @@ const TLV_PARSER_ENTRY tlvMainTable[]  =
 	{ EID_SIAPP_PACKET_RETRIES, "SIAPP Packet Retries", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_SIAPP_ASSOC_IN_WLAN, "SIAPP MU Association With In Same WLAN", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_SIAPP_ASSOC_IN_CLUSTER, "SIAPP MU Association With In Same Cluster", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_SIAPP_REASSOC_IN_CLUSTER, "SIAPP MU Ressociation With In Same Cluster", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_SIAPP_REASSOC_IN_CLUSTER, "SIAPP MU Reassociation With In Same Cluster", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_SIAPP_THIN_BLOCK, "SIAPP Thin Access Points Block", TLV_TYPE_BLOCK_TLV, TAB_SIAPP_THIN_BLOCK, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_SIAPP_NEWAP_BSSID, "SIAPP New Access Points BSSID", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_SIAPP_OLDAP_BSSID, "SIAPP Old Access Points BSSID", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -1541,7 +1540,7 @@ const TLV_PARSER_ENTRY tlvMainTable[]  =
 	{ EID_MU_LOGIN_LAT_PORT, "MU Login authentication state(0 = Non-auth, 1 = Auth)", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_MU_IDLE_TIMEOUT, "MU Session Idle Timeout", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_MU_ACCT_INTERIM_INTERVAL, "Client Acct-Interim-Interval(RADIUS)", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_MU_IP_ADDR, "MU IP Addresss", TLV_TYPE_IP_ADDR, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_MU_IP_ADDR, "MU IP Address", TLV_TYPE_IP_ADDR, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_MU_TERMINATE_ACTION, "MU Terminate Action", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_SITE_NAME, "Site Name", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_PEER_SITE_IP, "Peer Site IP Address", TLV_TYPE_IP_ADDR, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -1669,7 +1668,7 @@ const TLV_PARSER_ENTRY tlvMainTable[]  =
 	{ EID_MU_ASSOC_TIME, "MU Associated Time", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_MU_ACTIVE_TIME, "MU Actived Time", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_REPORT_REQ, "Report Request", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_MU_URL, "MU Capive Portal Url", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_MU_URL, "MU Captive Portal Url", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_MU_SESSION_LIFETIME, "MU Session Life Time", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_MU_REAUTH_TIMER, "MU Re-Authentication Timer", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_MU_ACCT_SESSION_ID_STRING, "MU Acct Session ID String", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -1680,7 +1679,7 @@ const TLV_PARSER_ENTRY tlvMainTable[]  =
 	{ EID_MU_TUNNEL_PRIVATE_GROUP_ID_STRING, "MU Tunnel Private Group ID String", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_MU_USER_ID_STRING, "MU User ID String", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_MU_DEFENDED_STATE, "MU Defended State", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_MU_MOD_MASK, "MU Modulation Maske", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_MU_MOD_MASK, "MU Modulation Mask", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_LOCATOR_TRACKED, "Locator Tracked", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_PORT, "Port", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_RETRIES_COUNT, "Retries Count", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -1697,7 +1696,7 @@ const TLV_PARSER_ENTRY tlvMainTable[]  =
 	{ EID_LOCATOR_STATE_DATA, "Location State Data", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_LOCATOR_POINT_SET, "Location Point Set", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_FILTER_RULE_FIXED_APP_ID, "Filter Rule Fixed Application ID", TLV_TYPE_OCTETS, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_FILTER_RULES_EXT_BLOCK, "Filter Rule Extented Block", TLV_TYPE_BLOCK_TLV, TAB_FILTER_RULES_EXT_BLOCK, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_FILTER_RULES_EXT_BLOCK, "Filter Rule Extended Block", TLV_TYPE_BLOCK_TLV, TAB_FILTER_RULES_EXT_BLOCK, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_MU_AREA_BLOCK, "MU Area Block", TLV_TYPE_OCTETS, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_MU_LOCATION, "MU Location", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_MU_LOCATION_TS, "MU Location Time Stamp", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -1933,9 +1932,9 @@ typedef enum
 	EID_IOT_BLE_SCAN_INTERVAL,
 	EID_IOT_BLE_SCAN_WINDOW,
 	EID_IOT_BLE_SCAN_MIN_RSSI,
-	EID_LSENSE_SERVER,
-	EID_LSENSE_MIN_RSSI,
-	EID_LSENSE_REP_FREQ,
+	EID_LISENSE_SERVER,
+	EID_LISENSE_MIN_RSSI,
+	EID_LISENSE_REP_FREQ,
 	EID_DPI_SIG_HASH,
 	EID_ANT_MODELS_IOT,
 	EID_FABRICATTACH_ARRAY,
@@ -1965,8 +1964,7 @@ typedef enum
 
 ****************************************************/
 
-//static const TLV_PARSER_ENTRY tlvGlobalConfigTable[]  =
-const TLV_PARSER_ENTRY tlvGlobalConfigTable[]  =
+static const TLV_PARSER_ENTRY tlvGlobalConfigTable[]  =
 {
 	{ EID_CONFIG_UNUSED_0, "Unused 0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_RADIO_CONFIG_BLOCK, "Radio Configuration Block", TLV_TYPE_BLOCK_TLV, RADIO_CONFIG_BLOCK, 0, 0, 0, 0, 0, 0, 0},
@@ -2004,7 +2002,7 @@ const TLV_PARSER_ENTRY tlvGlobalConfigTable[]  =
 	{ EID_MCAST_SLP_RETRY_DELAY, "Delay Between Multicast SLP Retries", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_DISC_RETRY_COUNT, "Retry Count for Discovery", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_DISC_RETRY_DELAY, "Delay Between Discovery Retries", TLV_TYPE_OCTETS, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_LOGGING_ALARM_SEV, "Miminum Severity of Event to Report", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_LOGGING_ALARM_SEV, "Minimum Severity of Event to Report", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_BLACKLIST_ADD, "Add Clients to MAC Access List", TLV_TYPE_OCTETS, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_FAILOVER_AC_IP_ADDR, "Array of Controllers IP Addresses for Legacy Failover", TLV_TYPE_OCTETS, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_STATIC_AC_IP_ADDR, "Array of Static Controller IP Addresses", TLV_TYPE_OCTETS, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -2013,7 +2011,7 @@ const TLV_PARSER_ENTRY tlvGlobalConfigTable[]  =
 	{ EID_STATIC_AP_IP_NETMASK, "Uplink Netmask", TLV_TYPE_IP_ADDR, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_STATIC_AP_DEFAULT_GW, "Uplink Default Gateway", TLV_TYPE_IP_ADDR, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_BLACKLIST_DEL, "Remove Clients from MAC Access List", TLV_TYPE_OCTETS, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_MACADDR_REQ, "Request to Send Radio BSSIDs in Config Acknowle", TLV_TYPE_BOOL, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_MACADDR_REQ, "Request to Send Radio BSSIDs in Config Acknowledge", TLV_TYPE_BOOL, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_AVAILABILITY_MODE, "Availability Mode", TLV_TYPE_INT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_AP_PERSISTENCE, "Keep Client Sessions When Connection to Controller Times Out", TLV_TYPE_INT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_FOREIGN_AP, "Home AP = 0, Foreign AP = 1", TLV_TYPE_INT, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -2117,9 +2115,9 @@ const TLV_PARSER_ENTRY tlvGlobalConfigTable[]  =
 	{ EID_IOT_BLE_SCAN_INTERVAL, "IOT BLE Scan Interval In Milliseconds", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_IOT_BLE_SCAN_WINDOW, "IOT BLE Scan Window In Milliseconds", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_IOT_BLE_SCAN_MIN_RSSI, "IOT BLE Scan Min RSSI", TLV_TYPE_INT, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_LSENSE_SERVER, "Lsense Server", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_LSENSE_MIN_RSSI, "Lsense Min RSSI", TLV_TYPE_INT, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_LSENSE_REP_FREQ, "Lsense Report Frequency", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_LISENSE_SERVER, "License Server", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_LISENSE_MIN_RSSI, "License Min RSSI", TLV_TYPE_INT, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_LISENSE_REP_FREQ, "License Report Frequency", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_DPI_SIG_HASH, "Deep Packet Inspection Signature Hash", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_ANT_MODELS_IOT, "Antanna Type for IOT Radio", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_FABRICATTACH_ARRAY, "Array Of FabricAttach ID", TLV_TYPE_OCTETS, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -2153,8 +2151,7 @@ typedef enum
 } wassp_tlv_S_topo_mcast_type_t;
 
 
-//static const TLV_PARSER_ENTRY tlvSTopoMcastFilterBlock[] =
-const TLV_PARSER_ENTRY  tlvSTopoMcastFilterBlock[] =
+static const TLV_PARSER_ENTRY tlvSTopoMcastFilterBlock[] =
 {
 	{ EID_S_TOPO_MCAST_FILTER_NAME, "Site Topology  Multicast Filter Name", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_S_TOPO_MCAST_FILTER_RULES, "Site Topology  Multicast Filter Rules", TLV_TYPE_OCTETS, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -2172,7 +2169,7 @@ typedef enum
 
 } wassp_tlv_S_topo_mcast_rule_type_t;
 
-const TLV_PARSER_ENTRY  tlvSTopoMcastFilterRuleBlock[] =
+static const TLV_PARSER_ENTRY  tlvSTopoMcastFilterRuleBlock[] =
 {
 	{ EID_S_TOPO_MCAST_FILTER_RULE_EXT_ACT_FLAGS, "Site Topology  Multicast Filter Rule Action Flags", TLV_TYPE_OCTETS, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_S_TOPO_MCAST_FILTER_RULES_IPV6, "Site Topology  Multicast Filter Rule IPv6 Addresses", TLV_TYPE_OCTETS, 0, 0, 0, 0, 0, 0, 0, 0}
@@ -2195,7 +2192,7 @@ typedef enum
 	EID_DOT11_MultipleRetryCount,                       // 7
 	EID_DOT11_RTSFailureCount,                          // 8
 	EID_DOT11_RTSSuccessCount,                          // 9
-	EID_DOT11_ReceivedFragementCount,                   // 10
+	EID_DOT11_ReceivedFragmentCount,                   // 10
 	EID_DOT11_RetryCount,                               // 11
 	EID_DOT11_TransmittedFragmentCount,                 // 12
 	EID_DOT11_TransmittedFrameCount,                    // 13
@@ -2358,13 +2355,12 @@ typedef enum
 	EID_MU_rc_ul_dropped_bytes_D,                // 170
 	EID_MU_rc_dl_dropped_pkts_D,                 // 171
 	EID_MU_rc_dl_dropped_bytes_D,                // 172
-	EID_STATS_TLV_MAX                            //  Make shure this is the MAX
+	EID_STATS_TLV_MAX                            //  Make sure this is the MAX
 } wassp_tlv_stats_1_type_t;
 
 
 /* Value string object enumerates wassp tlv type field */
-//static const TLV_PARSER_ENTRY tlvBeastConfigTable[] =
-const TLV_PARSER_ENTRY tlvBeastConfigTable[] =
+static const TLV_PARSER_ENTRY tlvBeastConfigTable[] =
 {
 	{ EID_DOT11_NOT_USED, "DOT11Unused 0", TLV_TYPE_INT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_DOT11_ACKFailureCount, "802.11 Ack Failure Count", TLV_TYPE_INT, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -2376,7 +2372,7 @@ const TLV_PARSER_ENTRY tlvBeastConfigTable[] =
 	{ EID_DOT11_MultipleRetryCount, "802.11 Multiple Retry Count", TLV_TYPE_INT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_DOT11_RTSFailureCount, "802.11 RTS Failure Count", TLV_TYPE_INT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_DOT11_RTSSuccessCount, "802.11 RTS Success Count", TLV_TYPE_INT, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_DOT11_ReceivedFragementCount, "802.11 Received Fragement Count", TLV_TYPE_INT, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_DOT11_ReceivedFragmentCount, "802.11 Received Fragment Count", TLV_TYPE_INT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_DOT11_RetryCount, "802.11 Retry Count", TLV_TYPE_INT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_DOT11_TransmittedFragmentCount, "802.11 Transmitted Fragment Count", TLV_TYPE_INT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_DOT11_TransmittedFrameCount, "802.11 Transmitted Frame Count", TLV_TYPE_INT, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -2650,8 +2646,7 @@ typedef enum
 
 } wassp_subtlv_radio_block_type_t;
 
-//static const TLV_PARSER_ENTRY tlvRadioConfigTable[]  =
-const TLV_PARSER_ENTRY tlvRadioConfigTable[]  =
+static const TLV_PARSER_ENTRY tlvRadioConfigTable[]  =
 {
 	{ EID_R_UNUSED_0, "Radio Unused 0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_R_RADIO_ID, "Radio ID", TLV_TYPE_INDEX, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -2871,8 +2866,7 @@ typedef enum
 
 } wassp_subtlv_vns_config_type_t;
 
-//static const TLV_PARSER_ENTRY tlvVnsConfigTable[]  =
-const TLV_PARSER_ENTRY tlvVnsConfigTable[]  =
+static const TLV_PARSER_ENTRY tlvVnsConfigTable[]  =
 {
 	{ EID_V_UNUSED, "Unused 0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_V_RADIO_ID, "Radio ID", TLV_TYPE_INDEX, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -2974,7 +2968,7 @@ const TLV_PARSER_ENTRY tlvVnsConfigTable[]  =
 	{ EID_V_11R_ENABLE, "Enable 802.11R", TLV_TYPE_BOOL, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_V_11R_R0KH_ID, "802.11R R0 Key Holder ID", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_V_11R_MD_ID, "802.11R Mobility Domain ID", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_V_MGMT_FRAME_PROTECTION, "Protected Mangement Frames: 0 = Enable, 1 = Disable, 2 = Require", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_V_MGMT_FRAME_PROTECTION, "Protected Management Frames: 0 = Enable, 1 = Disable, 2 = Require", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_V_NETFLOW, "Control for NetFlow: 1 = Enable, 2 = Disable", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_V_WLAN_DEFAULT_MIRRORN, "V_WLAN_DEFAULT_MIRRORN", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_V_DEFAULT_MIRRORN, "WLAN Default MirrorN: 0 = None, 1 = Prohibited, 2 = Enable, 3 = Enable TCP and UDP Both Direction, 4 = Enable TCP and UDP In Direction ", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -2983,7 +2977,7 @@ const TLV_PARSER_ENTRY tlvVnsConfigTable[]  =
 	{ EID_V_APP_IDENTIFICATION_ENABLED, "Enable/Disable Application Identification", TLV_TYPE_BOOL, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_V_PRIVACY, "Privacy", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_V_11U_OSEN, "Enable OSU Server-Only Authenticated L2 Encryption Network", TLV_TYPE_BOOL, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_V_QOS_IN_USE, "Bitmask Used to Select DHCP Values for QoS Maping", TLV_TYPE_OCTETS, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_V_QOS_IN_USE, "Bitmask Used to Select DHCP Values for QoS Mapping", TLV_TYPE_OCTETS, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_V_CP_CONFIG_BLOCK, "CP Configuration Block", TLV_TYPE_BLOCK_TLV, TAB_V_CP_CONFIG_BLOCK, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_V_CP_IDENTITY, "User Identity", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_V_CP_PASSPHRASE, "Shared Secret in Encryption Form", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -3013,8 +3007,7 @@ typedef enum
 	EID_V_STATS_VNS_ENTRY = 118
 } wassp_subtlv_vns_status_type_t;
 
-//static const TLV_PARSER_ENTRY tlvVnsStatusTable[]  =
-const TLV_PARSER_ENTRY tlvVnsStatusTable[]  =
+static const TLV_PARSER_ENTRY tlvVnsStatusTable[]  =
 {
 	{ EID_V_STATS_UNUSED0, "VNS Stats Unused 0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_V_STATS_VNSID, "VNS ID", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -3045,7 +3038,7 @@ typedef enum
 
 } wassp_subtlv_radius_config_type_t;
 
-const TLV_PARSER_ENTRY tlvRadiusConfigTable[]  =
+static const TLV_PARSER_ENTRY tlvRadiusConfigTable[]  =
 {
 	{ EID_RADIUS_ID, "Radius ID", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_RADIUS_IP_NAME, "Radius Name", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -3077,7 +3070,7 @@ typedef enum
 
 } wassp_subtlv_radius_server_config_type_t;
 
-const TLV_PARSER_ENTRY tlvRadiusServerConfigTable[]  =
+static const TLV_PARSER_ENTRY tlvRadiusServerConfigTable[]  =
 {
 	{ EID_V_UNUSED0, "V_UNUSED0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_V_RADSRV_SRV_ID, "Radius Server ID", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -3108,7 +3101,7 @@ typedef enum
 } wassp_subtlv_filter_block_type_t;
 
 
-const TLV_PARSER_ENTRY tlvFilterConfigTable[]  =
+static const TLV_PARSER_ENTRY tlvFilterConfigTable[]  =
 {
 	{ EID_V_FILTER_UNUSED_0, "Filter Unused 0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_V_FILTER_NAME, "Filter Rule Name", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -3136,7 +3129,7 @@ typedef enum
 
 
 
-const TLV_PARSER_ENTRY tlvFilterRuleExtConfigTable[]  =
+static const TLV_PARSER_ENTRY tlvFilterRuleExtConfigTable[]  =
 {
 	{ EID_V_FILTER_UNUSED0, "Filter Rule Unused 0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_V_FILTER_RULE_FIXED_APP_ID, "Fixed Application Rule ID", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -3161,7 +3154,7 @@ typedef enum
 
 
 
-const TLV_PARSER_ENTRY tlvSiteFilterRuleExtConfigTable[]  =
+static const TLV_PARSER_ENTRY tlvSiteFilterRuleExtConfigTable[]  =
 {
 	{ EID_V_SITE_FILTER_UNUSED0, "Site Filter Rule Unused 0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_V_SITE_FILTER_RULE_FIXED_APP_ID, "Site Fixed Application Rule ID", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -3173,7 +3166,7 @@ const TLV_PARSER_ENTRY tlvSiteFilterRuleExtConfigTable[]  =
 
 
 
-
+#if 0
 //BSSID2IP: BSSID to IP mapping block (for V6R0: VoWIFI)
 typedef enum
 {
@@ -3184,13 +3177,14 @@ typedef enum
 } wassp_subtlv_bssid2ip_block_type_t;
 
 
-const TLV_PARSER_ENTRY tlvBssid2ipConfigTable[]  =
+static const TLV_PARSER_ENTRY tlvBssid2ipConfigTable[]  =
 {
 	{ EID_BSSID2IP_UNUSED0, "BSSID2IP Unused 0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_BSSID2IP_BSSID, "BSSID2IP BSSID", TLV_TYPE_MACADD, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_BSSID2IP_IP, "BSSID2IP IP Address", TLV_TYPE_IP_ADDR, 0, 0, 0, 0, 0, 0, 0, 0}
 
 };
+#endif
 
 //EID_SITE_CONFIG_BLOCK: Site Config Block (V8.11: Rad@AP)
 typedef enum
@@ -3313,7 +3307,7 @@ typedef enum
 
 } wassp_subtlv_site_config_type_t;
 
-const TLV_PARSER_ENTRY tlvSiteConfigTable[]  =
+static const TLV_PARSER_ENTRY tlvSiteConfigTable[]  =
 {
 	{ EID_G_SITE_ENABLE, "Enable Site", TLV_TYPE_BOOL, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_G_SITE_NAME, "Site Name", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -3415,7 +3409,7 @@ const TLV_PARSER_ENTRY tlvSiteConfigTable[]  =
 	{ EID_SITE_LOCATION_BASED_LOOKUP_BLOCK, "Location Based Lookup Block", TLV_TYPE_OCTETS, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_SITE_RADIUS_SERVER_BLOCK, "Radius Server Block", TLV_TYPE_OCTETS, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_NAC_KRB_KDCS, "List of Kerberos KDC FQDN", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_NAC_LDAP_SERVER_INDEX, "LDAP Server for MU Autherization", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_NAC_LDAP_SERVER_INDEX, "LDAP Server for MU Authorization", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_NAC_SERVER_CONFIG_ARRAY, "Array of NAC Authentication Server Configurations", TLV_TYPE_BLOCK_TLV, TAB_NAC_SERVER_CONFIG_ARRAY, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_NAC_SERVER_CONFIG_BLOCK, "NAC Authentication Server Block", TLV_TYPE_BLOCK_TLV, TAB_NAC_SERVER_CONFIG_BLOCK, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_NAC_SERVER_FQDN, "Authentication Server FQDN", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -3459,7 +3453,7 @@ typedef enum
 	// update below tlvPolicyConfigTable
 } wassp_subtlv_policy_config_type_t;
 
-const TLV_PARSER_ENTRY tlvPolicyConfigTable[]  =
+static const TLV_PARSER_ENTRY tlvPolicyConfigTable[]  =
 {
 	{ EID_POLICY_UNUSED0, "Policy Unused 0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_POLICY_ENTRY_NAME, "Policy Entry name", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -3491,12 +3485,12 @@ typedef enum
 	EID_COS_OUT_RATE_LIMIT
 } wassp_subtlv_cos_config_type_t;
 
-const TLV_PARSER_ENTRY tlvCosConfigTable[]  =
+static const TLV_PARSER_ENTRY tlvCosConfigTable[]  =
 {
-	{ EID_COS_UNUSED0, "COS Unsed 0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_COS_UNUSED0, "COS Unused 0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_COS_KEY, "COS Key", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_COS_DEFINITION, "Binary Encoded COS Definition", TLV_TYPE_OCTETS, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_COS_IN_RATE_LIMIT, "Intput Rate Limit in Kbps", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_COS_IN_RATE_LIMIT, "Input Rate Limit in Kbps", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_COS_OUT_RATE_LIMIT, "Output Rate Limit in Kbps", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0}
 
 };
@@ -3537,7 +3531,7 @@ typedef enum
 } wassp_subtlv_11u_anqp_config_type_t;
 
 
-const TLV_PARSER_ENTRY tlv11U_ANQP_blockTable[]  =
+static const TLV_PARSER_ENTRY tlv11U_ANQP_blockTable[]  =
 {
 	//Members of EID_11U_ANQP_BLOCK block
 	{ EID_11U_UNUSED0, "11U Unused 0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -3550,7 +3544,7 @@ const TLV_PARSER_ENTRY tlv11U_ANQP_blockTable[]  =
 	{ EID_11U_DOMAIN_NAME, "11U Domain Name", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_11U_EAP_AUTH_PARAM, "11U EAP Authentication Parameter", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_11U_EAP_AUTH_PARAM_ARRAY, "11U EAP Authentication Parameter Array", TLV_TYPE_BLOCK_TLV, TAB_11U_ANQP_BLOCK, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_11U_EAP_AUTH_PARAM_STRUCT, "11U EAP Authentication Parameter Strcut", TLV_TYPE_BLOCK_TLV, TAB_11U_ANQP_BLOCK, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_11U_EAP_AUTH_PARAM_STRUCT, "11U EAP Authentication Parameter Struct", TLV_TYPE_BLOCK_TLV, TAB_11U_ANQP_BLOCK, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_11U_EAP_AUTH_TYPE, "11U EAP Authentication Type", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_11U_EAP_METHOD, "11U EAP Authentication Method", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_11U_EAP_METHODS_ARRAY, "11U EAP Authentication Methods Array", TLV_TYPE_BLOCK_TLV, TAB_11U_ANQP_BLOCK, 0, 0, 0, 0, 0, 0, 0},
@@ -3587,7 +3581,7 @@ typedef enum
 	EID_EXTAPP_GROUP_ID
 } wassp_subtlv_extapp_conf_block_type_t;
 
-const TLV_PARSER_ENTRY tlvExtapp_conf_blockTable[]  =
+static const TLV_PARSER_ENTRY tlvExtapp_conf_blockTable[]  =
 {
 	{ EID_EXTAPP_UNUSED0, "EXTAPP Unused 0", TLV_TYPE_UNKNOWN, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_EXTAPP_DISP_NAME, "EXTAPP Display Name", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -3634,7 +3628,7 @@ typedef enum
 	EID_HS2_HIGHT
 } wassp_subtlv_hs2_block_type_t;
 
-const TLV_PARSER_ENTRY tlvHS2_blockTable[]  =
+static const TLV_PARSER_ENTRY tlvHS2_blockTable[]  =
 {
 	{ EID_HS2_UNUSED0, "HS2 Unused 0", TLV_TYPE_UNKNOWN, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_HS2_ANQP_DOMAIN_ID, "HS2 ANQP Domain ID", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -3658,14 +3652,14 @@ const TLV_PARSER_ENTRY tlvHS2_blockTable[]  =
 	{ EID_HS2_OSU_SP_NAI, "HS2 OSU SP NAI", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_HS2_OSU_SP_SERVER_URI, "HS2 OSU SP Server Uri", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_HS2_OSU_SSID, "HS2 OSU SSID", TLV_TYPE_STRING, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_HS2_RELEASE, "HS2 Relase", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_HS2_WAN_METRICS_STRUCT, "HS2 WAN meathod Struct", TLV_TYPE_BLOCK_TLV, TAB_HS2_BLOCK, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_HS2_RELEASE, "HS2 Release", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
+	{ EID_HS2_WAN_METRICS_STRUCT, "HS2 WAN method Struct", TLV_TYPE_BLOCK_TLV, TAB_HS2_BLOCK, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_HS2_UPLINK_LOAD, "HS2 Uplink Load", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_HS2_UPLINK_SPEED, "HS2 Uplink Speed", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_HS2_WIDTH, "HS2 Width", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_HS2_DOWLINK_LOAD, "HS2 Downlink Load", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_HS2_DOWLINK_SPEED, "HS2 Downlink Speed", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
-	{ EID_HS2_HIGHT, "HS2 Hight", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0}
+	{ EID_HS2_HIGHT, "HS2 Height", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0}
 
 
 };
@@ -3679,7 +3673,7 @@ typedef enum
 } wassp_subtlv_locationbased_lookup_type_t;
 
 
-const TLV_PARSER_ENTRY tlvLocationBaseLookUpTable[]  =
+static const TLV_PARSER_ENTRY tlvLocationBaseLookUpTable[]  =
 {
 	{ EID_LOC_UNUSED0, "Location Unused 0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_LOC_VLAN_ID_KEY, "Location Vlan ID", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -3696,7 +3690,7 @@ typedef enum
 	EID_APP_POLICY_ENTRY_BLOCK     //    1
 } wassp_subtlv_app_policy_fixed_type_t;
 
-const TLV_PARSER_ENTRY tlvAppPolicyFixedTable[]  =
+static const TLV_PARSER_ENTRY tlvAppPolicyFixedTable[]  =
 {
 	{ EID_APP_POLICY_UNUSED0, "Application Policy Unused 0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_APP_POLICY_ENTRY_BLOCK, "Application Policy Entry Block", TLV_TYPE_BLOCK_TLV, TAB_APP_POLICY_ENTRY_BLOCK, 0, 0, 0, 0, 0, 0, 0}
@@ -3718,7 +3712,7 @@ typedef enum
 } wassp_subtlv_app_policy_entry_type_t;
 
 
-const TLV_PARSER_ENTRY tlvAppPolicyEntryTable[]  =
+static const TLV_PARSER_ENTRY tlvAppPolicyEntryTable[]  =
 {
 	{ EID_APP_POLICY_ENTRY_UNUSED0, "Application Policy Entry Unused 0", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
 	{ EID_APP_POLICY_APP_ID, "Application Policy ID", TLV_TYPE_UINT, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -3748,7 +3742,7 @@ typedef struct
 #define UPGRADE_ACTION_REPORT         (0)    /* report current status  */
 #define UPGRADE_ACTION_NO_CHANGE      (1)    /* no upgrade is required */
 #define UPGRADE_ACTION_LEGACY         (2)    /* legacy upgrade, stop service and upgrade*/
-#define UPGRADE_ACTION_BACKGROUND     (3)    /* background download, keep serivece then upgrade */
+#define UPGRADE_ACTION_BACKGROUND     (3)    /* background download, keep service then upgrade */
 #define UPGRADE_ACTION_SAVE_BACKUP    (4)    /* download image, overwrite backup image*/
 #define UPGRADE_ACTION_SWITCH_VERSION (5)    /* switch to a previously downloaded image */
 #define UPGRADE_ACTION_ABORT          (6)    /* abort current download operation */
@@ -3811,7 +3805,7 @@ static const value_string wassp_eid_status_types[] =
 	{ UPGRADE_STATUS_FAIL, "failure" },
 	{ UPGRADE_STATUS_INPROGRESS, "download in progress" },
 	{ UPGRADE_STATUS_DOWNLOAD_FAIL, "image download failed" },
-	{ UPGRADE_STATUS_WRITE_FAIL, "writing image to falsh failed" },
+	{ UPGRADE_STATUS_WRITE_FAIL, "writing image to flash failed" },
 	{ UPGRADE_STATUS_CORRUPTED_FILE, "main image file is corrupted/unusable" },
 	{ UPGRADE_STATUS_REBOOTING, "AP is rebooting" },
 	{ UPGRADE_STATUS_INVALID_FILE, "bad header in downloaded image" },
@@ -3846,9 +3840,9 @@ static const value_string mu_resv0_strings[] =
 
 static const value_string mu_action_field_strings[] =
 {
-	{ 0x0000, "SSID" },
-	{ 0x2000, "Redirect With Vlan ID" },
-	{ 0x3000, "Vlan ID" },
+	{ 0x0, "SSID" },
+	{ 0x2, "Redirect With Vlan ID" },
+	{ 0x3, "Vlan ID" },
 	{ 0, NULL }
 };
 
@@ -3890,136 +3884,138 @@ static const true_false_string wassp_eid_rustate_types =
 
 
 /* Wassp protocol registered fields or ru discover fields*/
-static int proto_wassp = -1;
-static int hf_wassp_version = -1;
-static int hf_wassp_type = -1;
-static int hf_ru_rad_num = -1;
-static int hf_ru_checksum = -1;
-static int hf_ru_ac_op = -1;
-static int hf_ru_mac = -1;
-static int hf_ru_ac_mode = -1;
-static int hf_wassp_seq_num_flag = -1;
-static int hf_seq_num = -1;
-static int hf_wassp_use_frag = -1;
-static int hf_wassp_data_frag = -1;
-static int hf_wassp_more_frag = -1;
-static int hf_wassp_first_frag = -1;
-static int hf_wassp_sessionid = -1;
-static int hf_wassp_length = -1;
-static int hf_wassp_header = -1;
-static int hf_ru_discover_header =-1;
+static int proto_wassp;
+static int hf_wassp_version;
+static int hf_wassp_type;
+static int hf_ru_rad_num;
+static int hf_ru_checksum;
+static int hf_ru_ac_op;
+static int hf_ru_mac;
+static int hf_ru_ac_mode;
+static int hf_wassp_seq_num_flag;
+static int hf_seq_num;
+static int hf_wassp_use_frag;
+static int hf_wassp_data_frag;
+static int hf_wassp_more_frag;
+static int hf_wassp_first_frag;
+static int hf_wassp_sessionid;
+static int hf_wassp_length;
+static int hf_wassp_header;
+static int hf_ru_discover_header;
 
 /* ----------- MU data --------------*/
-static int hf_wassp_mu_type = -1;
-static int hf_wassp_mu_qos = -1;
-static int hf_wassp_mu_action_ssid = -1;
-static int hf_wassp_mu_mac = -1;
-static int hf_wassp_mu_data_tree = -1;
-static int hf_wassp_mu_resv0 = -1;
-static int hf_wassp_mu_resv1 = -1;
-static int hf_wassp_mu_assoc_status = -1;
-static int hf_wassp_mu_data_header =-1;
-static int hf_wassp_mu_action =-1;
-static int hf_wassp_mu_action_field_value =-1;
+static int hf_wassp_mu_type;
+static int hf_wassp_mu_qos;
+static int hf_wassp_mu_action_ssid;
+static int hf_wassp_mu_mac;
+static int hf_wassp_mu_data_tree;
+static int hf_wassp_mu_resv0;
+static int hf_wassp_mu_resv1;
+static int hf_wassp_mu_assoc_status;
+static int hf_wassp_mu_data_header;
+static int hf_wassp_mu_action;
+static int hf_wassp_mu_action_field_value;
 
 
 
 // netflow
-static int  hf_wassp_mu_netflow_version = -1;
-static int  hf_wassp_mu_netflow_length = -1;
-static int  hf_wassp_mu_netflow_flags  = -1;
-static int  hf_wassp_mu_netflow_uptime = -1;
-static int  hf_wassp_mu_netflow_record = -1;
-static int  hf_wassp_mu_netflow_in_bytes = -1;
-static int  hf_wassp_mu_netflow_in_packets = -1;
-static int  hf_wassp_mu_netflow_ip_protocol_number = -1;
-static int  hf_wassp_mu_netflow_source_tos = -1;
-static int  hf_wassp_mu_netflow_source_port = -1;
-static int  hf_wassp_mu_netflow_source_ip = -1;
-static int  hf_wassp_mu_netflow_input_snmp = -1;
-static int  hf_wassp_mu_netflow_dest_port = -1;
-static int  hf_wassp_mu_netflow_dest_ip = -1;
-static int  hf_wassp_mu_netflow_output_snmp = -1;
-static int  hf_wassp_mu_netflow_last_time = -1;
-static int  hf_wassp_mu_netflow_first_time = -1;
-static int  hf_wassp_mu_netflow_in_source_mac = -1;
-static int  hf_wassp_mu_netflow_in_dest_mac = -1;
-static int  hf_wassp_mu_netflow_tree = -1;
-static int  hf_wassp_mu_netflow_header = -1;
+static int  hf_wassp_mu_netflow_version;
+static int  hf_wassp_mu_netflow_length;
+static int  hf_wassp_mu_netflow_flags;
+static int  hf_wassp_mu_netflow_uptime;
+static int  hf_wassp_mu_netflow_record;
+static int  hf_wassp_mu_netflow_in_bytes;
+static int  hf_wassp_mu_netflow_in_packets;
+static int  hf_wassp_mu_netflow_ip_protocol_number;
+static int  hf_wassp_mu_netflow_source_tos;
+static int  hf_wassp_mu_netflow_source_port;
+static int  hf_wassp_mu_netflow_source_ip;
+static int  hf_wassp_mu_netflow_input_snmp;
+static int  hf_wassp_mu_netflow_dest_port;
+static int  hf_wassp_mu_netflow_dest_ip;
+static int  hf_wassp_mu_netflow_output_snmp;
+static int  hf_wassp_mu_netflow_last_time;
+static int  hf_wassp_mu_netflow_first_time;
+static int  hf_wassp_mu_netflow_in_source_mac;
+static int  hf_wassp_mu_netflow_in_dest_mac;
+static int  hf_wassp_mu_netflow_tree;
+static int  hf_wassp_mu_netflow_header;
 
 
 
 /* ------  wassp TLV -------*/
-static int hf_wassp_tlv_value = -1;
-static int hf_wassp_tlv_type_main = -1;
-static int hf_wassp_tlv_type_sub = -1;
-static int hf_wassp_tlv_length = -1;
-static int hf_wassp_tlv_value_octext = -1;    // PW_TYPE_OCTETS
-static int hf_wassp_tlv_value_string = -1;
-static int hf_wassp_tlv_value_ip = -1;
-static int hf_wassp_tlv_value_int = -1;
-static int hf_wassp_tlv_eid_status = -1;
-static int hf_wassp_tlv_eid_action = -1;
-static int hf_wassp_tlv_eid_rustate = -1;
-static int hf_wassp_tlv_unknown = -1;
-static int hf_wassp_tlv_invalid = -1;
+static int hf_wassp_tlv_value;
+static int hf_wassp_tlv_type_main;
+static int hf_wassp_tlv_type_sub;
+static int hf_wassp_tlv_length;
+static int hf_wassp_tlv_value_octext;    // PW_TYPE_OCTETS
+static int hf_wassp_tlv_value_string;
+static int hf_wassp_tlv_value_ip;
+static int hf_wassp_tlv_value_int;
+static int hf_wassp_tlv_eid_status;
+static int hf_wassp_tlv_eid_action;
+static int hf_wassp_tlv_eid_rustate;
+static int hf_wassp_tlv_unknown;
+static int hf_wassp_tlv_invalid;
 
-static int hf_wassp_ipaddress = -1;
-static int hf_wassp_sub_tree = -1;
-static int hf_wassp_topologykey = -1;
-static int hf_wassp_vlanid = -1;
-static int hf_wassp_topology_mode = -1;
-static int hf_wassp_in_cir = -1;
-static int hf_wassp_out_cir = -1;
+static int hf_wassp_ipaddress;
+static int hf_wassp_sub_tree;
 
-static int hf_wassp_flag_1b = -1;
-static int hf_wassp_tos = -1;
-static int hf_cos_tos = -1;
-static int hf_cos_tos_mask = -1;
-static int hf_cos_priority_txq = -1;
+static expert_field ei_wassp_subtlv_too_deep;
+static int hf_wassp_topologykey;
+static int hf_wassp_vlanid;
+static int hf_wassp_topology_mode;
+static int hf_wassp_in_cir;
+static int hf_wassp_out_cir;
 
-static int hf_wassp_tos_mask = -1;
-static int hf_filter_tos_maskbit_priority = -1;
-static int hf_wassp_priority = -1;
-static int hf_cos_rateid = -1;
-static int hf_wassp_filter_rule = -1;
-static int hf_wassp_filter_flag = -1;
-static int hf_filter_rule_port_range = -1;
-static int hf_wassp_ipprotocol = -1;
-static int hf_wassp_netmasklength = -1;
-static int hf_wassp_macaddr = -1;
-static int hf_wassp_macaddr_mask = -1;
-static int hf_wassp_ethernet_type = -1;
-static int hf_wassp_reserve = -1;
-static int hf_wassp_freq = -1;
-static int hf_wassp_rss = -1;
-static int hf_wassp_rssi = -1;
-static int hf_wassp_threatstate = -1;
-static int hf_wassp_radioparams = -1;
-static int hf_wassp_channelfreq = -1;
-static int hf_wassp_mu = -1;
-static int hf_wassp_apprules = -1;
-static int hf_wassp_displayid = -1;
-static int hf_wassp_txbytes = -1;
-static int hf_wassp_rxbytes = -1;
+static int hf_wassp_flag_1b;
+static int hf_wassp_tos;
+static int hf_cos_tos;
+static int hf_cos_tos_mask;
+static int hf_cos_priority_txq;
+
+static int hf_wassp_tos_mask;
+static int hf_filter_tos_maskbit_priority;
+static int hf_wassp_priority;
+static int hf_cos_rateid;
+static int hf_wassp_filter_rule;
+static int hf_wassp_filter_flag;
+static int hf_filter_rule_port_range;
+static int hf_wassp_ipprotocol;
+static int hf_wassp_netmasklength;
+static int hf_wassp_macaddr;
+static int hf_wassp_macaddr_mask;
+static int hf_wassp_ethernet_type;
+static int hf_wassp_reserve;
+static int hf_wassp_freq;
+static int hf_wassp_rss;
+static int hf_wassp_rssi;
+static int hf_wassp_threatstate;
+static int hf_wassp_radioparams;
+static int hf_wassp_channelfreq;
+static int hf_wassp_mu;
+static int hf_wassp_apprules;
+static int hf_wassp_displayid;
+static int hf_wassp_txbytes;
+static int hf_wassp_rxbytes;
 
 
 
 /* ************************************************************************* */
 /*                   Header values for reassembly                            */
 /* ************************************************************************* */
-static int hf_wassp_fragments = -1;
-static int hf_wassp_fragment = -1;
-static int hf_wassp_fragment_overlap = -1;
-static int hf_wassp_fragment_overlap_conflict = -1;
-static int hf_wassp_fragment_multiple_tails = -1;
-static int hf_wassp_fragment_too_long_fragment = -1;
-static int hf_wassp_fragment_error = -1;
-static int hf_wassp_fragment_count = -1;
-static int hf_wassp_reassembled_in = -1;
-static int hf_wassp_reassembled_length = -1;
-static gint ett_wassp_fragment = -1;
-static gint ett_wassp_fragments = -1;
+static int hf_wassp_fragments;
+static int hf_wassp_fragment;
+static int hf_wassp_fragment_overlap;
+static int hf_wassp_fragment_overlap_conflict;
+static int hf_wassp_fragment_multiple_tails;
+static int hf_wassp_fragment_too_long_fragment;
+static int hf_wassp_fragment_error;
+static int hf_wassp_fragment_count;
+static int hf_wassp_reassembled_in;
+static int hf_wassp_reassembled_length;
+static int ett_wassp_fragment;
+static int ett_wassp_fragments;
 
 
 static const fragment_items wassp_frag_items =
@@ -4046,263 +4042,266 @@ static const fragment_items wassp_frag_items =
 
 
 /* Wassp protocol registered subtrees */
-static gint ett_wassp = -1;
-static gint ett_seq_flags = -1;
-static gint ett_wassp_header = -1;
-static gint ett_mu_data_header = -1;
-static gint ett_mu_action_field =-1;
+static int ett_wassp;
+static int ett_seq_flags;
+static int ett_wassp_header;
+static int ett_mu_data_header;
+static int ett_mu_action_field;
 
-static gint ett_ru_discover_header = -1;
-static gint ett_wassp_tlv = -1;
-static gint ett_wassp_filter_rule = -1;
-static gint ett_lbs_header = -1;
+static int ett_ru_discover_header;
+static int ett_wassp_tlv;
+static int ett_wassp_filter_rule;
+static int ett_lbs_header;
 
-static gint ett_wassp_mu_appl_stats = -1;
-static gint ett_wassp_data = -1;
-static gint ett_wassp_mu_data_netflow = -1;
-static gint ett_wassp_mu_data_netflow_header = -1;
-static gint ett_wassp_tlv_missing = -1;
-static gint ett_wassp_ap_stats_block = -1;
-static gint ett_wassp_mu_rf_stats_block = -1;
-static gint ett_wassp_config_error_block = -1;
-static gint ett_wassp_config_modified_block = -1;
-static gint ett_wassp_global_config_block = -1;
-static gint ett_wassp_radio_config_block = -1;
-static gint ett_wassp_vns_config_block = -1;
-static gint ett_wassp_mu_stats_block = -1;
-static gint ett_wassp_radio_stats_block = -1;
-static gint ett_wassp_ether_stats_block = -1;
-static gint ett_wassp_wds_stats_block = -1;
-static gint ett_wassp_dot1x_stats_block = -1;
-static gint ett_wassp_filter_config_block = -1;
-static gint ett_wassp_site_filter_config_block = -1;
-static gint ett_wassp_filter_ext_config_block = -1;
-static gint ett_wassp_vns_stats_block = -1;
-static gint ett_wassp_radius_config_block = -1;
-static gint ett_wassp_eid_main_tlv_block = -1;
-static gint ett_wassp_radius_server_config_block = -1;
-static gint ett_wassp_site_config_block = -1;
-static gint ett_wassp_policy_config_block = -1;
-static gint ett_wassp_cos_config_block = -1;
-static gint ett_wassp_localbase_lookup_block = -1;
-static gint ett_wassp_app_policy_fixed_block = -1;
-static gint ett_wassp_app_policy_entry_block = -1;
-static gint ett_wassp_s_topo_m_filter_entry_block = -1;
-static gint ett_wassp_s_topo_m_filter_ext_entry_block = -1;
-static gint ett_wassp_11u_config_entry_block = -1;
-static gint ett_wassp_hs2_config_entry_block = -1;
-static gint ett_wassp_extapp_config_entry_block = -1;
+static int ett_wassp_mu_appl_stats;
+static int ett_wassp_data;
+static int ett_wassp_mu_data_netflow;
+static int ett_wassp_mu_data_netflow_header;
+static int ett_wassp_tlv_missing;
+static int ett_wassp_ap_stats_block;
+static int ett_wassp_mu_rf_stats_block;
+static int ett_wassp_config_error_block;
+static int ett_wassp_config_modified_block;
+static int ett_wassp_global_config_block;
+static int ett_wassp_radio_config_block;
+static int ett_wassp_vns_config_block;
+static int ett_wassp_mu_stats_block;
+static int ett_wassp_radio_stats_block;
+static int ett_wassp_ether_stats_block;
+static int ett_wassp_wds_stats_block;
+static int ett_wassp_dot1x_stats_block;
+static int ett_wassp_filter_config_block;
+static int ett_wassp_site_filter_config_block;
+static int ett_wassp_filter_ext_config_block;
+static int ett_wassp_vns_stats_block;
+static int ett_wassp_radius_config_block;
+static int ett_wassp_eid_main_tlv_block;
+static int ett_wassp_radius_server_config_block;
+static int ett_wassp_site_config_block;
+static int ett_wassp_policy_config_block;
+static int ett_wassp_cos_config_block;
+static int ett_wassp_localbase_lookup_block;
+static int ett_wassp_app_policy_fixed_block;
+static int ett_wassp_app_policy_entry_block;
+static int ett_wassp_s_topo_m_filter_entry_block;
+static int ett_wassp_s_topo_m_filter_ext_entry_block;
+static int ett_wassp_11u_config_entry_block;
+static int ett_wassp_hs2_config_entry_block;
+static int ett_wassp_extapp_config_entry_block;
 
 
 /* aeroscout */
-static int hf_aeroscout_header = -1;
-static int hf_aeroscout_header_magic_number = -1;  // 2 bytes
-static int hf_aeroscout_request_id = -1;           // 2 bytes
-static int hf_aeroscout_code = -1;                 // 1 byte
-static int hf_aeroscout_sub_code = -1;             // 1 byte
-static int hf_aeroscout_datalength = -1;           // 2 bytes
-static int hf_lbs_vendor_id = -1;                  // 2 byte
-static int hf_lbs_rsvd1 = -1;                      // 2 bytes
-static int hf_lbs_ap_bssid = -1;                   // 6 bytes
-static int hf_lbs_rsvd2 = -1;                      // 1
-static int hf_lbs_rxchan = -1;                     // 1
-static int hf_lsb_tstamp = -1;                     // 4 bytes
-static int hf_hf_lsb_rsvd3 = -1;                   // 2 bytes
-static int hf_lsb_rssi = -1;                       // 1
-static int hf_lsb_rsvd = -1;                       // 1
-static int hf_lsb_noise_floor = -1;                // 1
-static int hf_lsb_rsvd4 = -1;                      // 3 bytes
-static int hf_lsb_chan_rate = -1;                  // 1
-static int hf_lsb_rsvd5 = -1;                      // 1
-static int hf_lsb_wh_addr2 = -1;                   // 6 bytes
-static int hf_lsb_wh_fc = -1;                      // 2 bytes
-static int hf_lsb_wh_seq = -1;                     // 2 bytes
-static int hf_lsb_rsvd6 = -1;                      // 2 bytes
-static int hf_lsb_wh_addr3 = -1;                   // 6 bytes
-static int hf_lsb_wh_addr4 = -1;                   // 6 bytes
+static int hf_aeroscout_header;
+static int hf_aeroscout_header_magic_number;  // 2 bytes
+static int hf_aeroscout_request_id;           // 2 bytes
+static int hf_aeroscout_code;                 // 1 byte
+static int hf_aeroscout_sub_code;             // 1 byte
+static int hf_aeroscout_datalength;           // 2 bytes
+static int hf_lbs_vendor_id;                  // 2 byte
+static int hf_lbs_rsvd1;                      // 2 bytes
+static int hf_lbs_ap_bssid;                   // 6 bytes
+static int hf_lbs_rsvd2;                      // 1
+static int hf_lbs_rxchan;                     // 1
+static int hf_lsb_tstamp;                     // 4 bytes
+static int hf_lsb_rsvd3;                      // 2 bytes
+static int hf_lsb_rssi;                       // 1
+static int hf_lsb_rsvd;                       // 1
+static int hf_lsb_noise_floor;                // 1
+static int hf_lsb_rsvd4;                      // 3 bytes
+static int hf_lsb_chan_rate;                  // 1
+static int hf_lsb_rsvd5;                      // 1
+static int hf_lsb_wh_addr2;                   // 6 bytes
+static int hf_lsb_wh_fc;                      // 2 bytes
+static int hf_lsb_wh_seq;                     // 2 bytes
+static int hf_lsb_rsvd6;                      // 2 bytes
+static int hf_lsb_wh_addr3;                   // 6 bytes
+static int hf_lsb_wh_addr4;                   // 6 bytes
 
 
+
+/* Our dissector handle */
+static dissector_handle_t wassp_handle;
 
 /* Dissector handles used in dissector registration */
 static dissector_handle_t data_handle;
 static dissector_handle_t eth_handle;
 static dissector_handle_t ip_handle;
-static dissector_handle_t ieee80211_handle;
-static dissector_handle_t snmp_handle;
+//static dissector_handle_t ieee80211_handle;
+//static dissector_handle_t snmp_handle;
 
 
 static const WASSP_SUBTLV_DECODER_INFO_t wassp_decr_info[TAB_MAX] =
 {
 	/*CONFIG_GLOBAL_BLOCK  */
-	{"WASSP Global Config", &ett_wassp_global_config_block, sizeof(tlvGlobalConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvGlobalConfigTable},
+	{"WASSP Global Config", &ett_wassp_global_config_block, array_length(tlvGlobalConfigTable), tlvGlobalConfigTable},
 	/*CONFIG_ERROR_BLOCK */
-	{"WASSP Config Error", &ett_wassp_config_error_block, sizeof(tlvGlobalConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvGlobalConfigTable},
+	{"WASSP Config Error", &ett_wassp_config_error_block, array_length(tlvGlobalConfigTable), tlvGlobalConfigTable},
 	/*TAB_CONFIG_MODIFIED */
-	{"WASSP Config Modified", &ett_wassp_config_modified_block, sizeof(tlvGlobalConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvGlobalConfigTable},
+	{"WASSP Config Modified", &ett_wassp_config_modified_block, array_length(tlvGlobalConfigTable), tlvGlobalConfigTable},
 	/*RADIO_CONFIG_BLOCK */
-	{"WASSP Radio Configure", &ett_wassp_radio_config_block, sizeof(tlvRadioConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvRadioConfigTable},
+	{"WASSP Radio Configure", &ett_wassp_radio_config_block, array_length(tlvRadioConfigTable), tlvRadioConfigTable},
 	/*VNS_CONFIG_BLOCK */
-	{"WASSP VNS Configure", &ett_wassp_vns_config_block, sizeof(tlvVnsConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvVnsConfigTable},
+	{"WASSP VNS Configure", &ett_wassp_vns_config_block, array_length(tlvVnsConfigTable), tlvVnsConfigTable},
 	/*MU_RF_STATS_BLOCK */
-	{"WASSP MU RF Stats", &ett_wassp_mu_rf_stats_block, sizeof(tlvBeastConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvBeastConfigTable},
+	{"WASSP MU RF Stats", &ett_wassp_mu_rf_stats_block, array_length(tlvBeastConfigTable), tlvBeastConfigTable},
 	/*AP_STATS_BLOCK */
-	{"WASSP RU RF Stats", &ett_wassp_ap_stats_block, sizeof(tlvBeastConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvBeastConfigTable},
+	{"WASSP RU RF Stats", &ett_wassp_ap_stats_block, array_length(tlvBeastConfigTable), tlvBeastConfigTable},
 	/*STATS_MU_BLOCK */
-	{"WASSP MU Stats", &ett_wassp_mu_stats_block, sizeof(tlvBeastConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvBeastConfigTable},
+	{"WASSP MU Stats", &ett_wassp_mu_stats_block, array_length(tlvBeastConfigTable), tlvBeastConfigTable},
 	/*TAB_STATS_RADIO */
-	{"WASSP Radio Stats", &ett_wassp_radio_stats_block, sizeof(tlvBeastConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvBeastConfigTable},
+	{"WASSP Radio Stats", &ett_wassp_radio_stats_block, array_length(tlvBeastConfigTable), tlvBeastConfigTable},
 	/*TAB_STATS_ETH */
-	{"WASSP Ethernet Stats", &ett_wassp_ether_stats_block, sizeof(tlvBeastConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvBeastConfigTable},
+	{"WASSP Ethernet Stats", &ett_wassp_ether_stats_block, array_length(tlvBeastConfigTable), tlvBeastConfigTable},
 	/*TAB_STATS_WDS */
-	{"WASSP Wds Stats", &ett_wassp_wds_stats_block, sizeof(tlvBeastConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvBeastConfigTable},
+	{"WASSP Wds Stats", &ett_wassp_wds_stats_block, array_length(tlvBeastConfigTable), tlvBeastConfigTable},
 	/*TAB_STATS_DOT1x */
-	{"WASSP Dot1x Stats", &ett_wassp_dot1x_stats_block, sizeof(tlvBeastConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvBeastConfigTable},
+	{"WASSP Dot1x Stats", &ett_wassp_dot1x_stats_block, array_length(tlvBeastConfigTable), tlvBeastConfigTable},
 	/*TAB_CONFIG_FILTER */
-	{"WASSP Filter Config", &ett_wassp_filter_config_block, sizeof(tlvFilterConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvFilterConfigTable},
+	{"WASSP Filter Config", &ett_wassp_filter_config_block, array_length(tlvFilterConfigTable), tlvFilterConfigTable},
 	/*TAB_STATS_VNS */
-	{"WASSP VNS Status", &ett_wassp_vns_stats_block, sizeof(tlvVnsStatusTable) / sizeof(TLV_PARSER_ENTRY), tlvVnsStatusTable},
+	{"WASSP VNS Status", &ett_wassp_vns_stats_block, array_length(tlvVnsStatusTable), tlvVnsStatusTable},
 	/*TAB_CONFIG_RADIUS_SERVER */
-	{"WASSP Radius Server Config", &ett_wassp_radius_server_config_block, sizeof(tlvRadiusServerConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvRadiusServerConfigTable},
+	{"WASSP Radius Server Config", &ett_wassp_radius_server_config_block, array_length(tlvRadiusServerConfigTable), tlvRadiusServerConfigTable},
 	/*TAB_CONFIG_SITE */
-	{"WASSP Site Config", &ett_wassp_site_config_block, sizeof(tlvSiteConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvSiteConfigTable},
+	{"WASSP Site Config", &ett_wassp_site_config_block, array_length(tlvSiteConfigTable), tlvSiteConfigTable},
 	/*TAB_CONFIG_POLICY */
-	{"WASSP Policy Config", &ett_wassp_policy_config_block, sizeof(tlvPolicyConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvPolicyConfigTable},
+	{"WASSP Policy Config", &ett_wassp_policy_config_block, array_length(tlvPolicyConfigTable), tlvPolicyConfigTable},
 	/*TAB_CONFIG_COS */
-	{"WASSP Class of Service Configuration", &ett_wassp_cos_config_block, sizeof(tlvCosConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvCosConfigTable},
+	{"WASSP Class of Service Configuration", &ett_wassp_cos_config_block, array_length(tlvCosConfigTable), tlvCosConfigTable},
 	/*TAB_CONFIG_LOC_BASE_LP */
-	{"WASSP LocalBase Lookup", &ett_wassp_localbase_lookup_block, sizeof(tlvLocationBaseLookUpTable) / sizeof(TLV_PARSER_ENTRY), tlvLocationBaseLookUpTable},
+	{"WASSP LocalBase Lookup", &ett_wassp_localbase_lookup_block, array_length(tlvLocationBaseLookUpTable), tlvLocationBaseLookUpTable},
 	/*TAB_CONFIG_RADIUS */
-	{"WASSP Radius Config", &ett_wassp_radius_config_block, sizeof(tlvRadiusConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvRadiusConfigTable},
+	{"WASSP Radius Config", &ett_wassp_radius_config_block, array_length(tlvRadiusConfigTable), tlvRadiusConfigTable},
 	/*EVENT_BLOCK */
-	{"WASSP Event Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"WASSP Event Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_SSS_MU_BLOCK */
-	{"WASSP SSS MU Block",  &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"WASSP SSS MU Block",  &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_EID_MU_BLOCK */
-	{"WASSP EID MU Block",  &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"WASSP EID MU Block",  &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*BULK_MU_BLOCK */
-	{"WASSP BULK MU Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"WASSP BULK MU Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*MU_BLOCK */
-	{"WASSP MU Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"WASSP MU Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*BULK_VNS_BLOCK */
-	{"WASSP BULK VNS Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"WASSP BULK VNS Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*VNS_BLOCK */
-	{"WASSP VNS Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"WASSP VNS Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_SIAPP_PMK_BLOCK */
-	{"SIAPP PMK Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"SIAPP PMK Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_SIAPP_RADIO_CONFIG_BLOCK */
-	{"SIAPP Radio Config Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"SIAPP Radio Config Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_SIAPP_MU_STATS_BLOCK */
-	{"SIAPP MU STATS Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"SIAPP MU STATS Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_SIAPP_THIN_BLOCK */
-	{"SIAPP THIN Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"SIAPP THIN Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_SIAPP_BLOCK */
-	{"SIAPP  Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"SIAPP  Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_ASSOC_SSID_ARRAY*/
-	{"Assoc SSID array", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Assoc SSID array", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_ASSOC_SSID_BLOCK*/
-	{"Assoc SSID  Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Assoc SSID  Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_AP_LIST_BLOCK*/
-	{"AP list  Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"AP list  Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_AP_LIST_ARRAY*/
-	{"AP list array", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"AP list array", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_SCAN_PROFILE_BLOCK*/
-	{"Scan profile  Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Scan profile  Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_THREAT_DEF_ARRAY*/
-	{"Threat def array", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Threat def array", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_THREAT_DEF_BLOCK*/
-	{"Thread def  Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Thread def  Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_THREAT_PATTERN_ARRAY*/
-	{"Thread pattern array", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Thread pattern array", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_THREAT_PATTERN_BLOCK*/
-	{"Thread pattern  Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Thread pattern  Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_SURVEILLANCE_DATA_ARRAY,*/
-	{"Surveillance Data Array", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Surveillance Data Array", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_SURVEILLANCE_DATA_BLOCK,*/
-	{"Surveillance Data  Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Surveillance Data  Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_THREAT_DATA_ARRAY,*/
-	{"Thread Data Array", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Thread Data Array", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_THREAT_DATA_BLOCK,*/
-	{"Thread Data  Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Thread Data  Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_THREAT_CLASSIFY_ARRAY,*/
-	{"Thread Classify Array", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Thread Classify Array", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_THREAT_CLASSIFY_BLOCK,*/
-	{"Thread Classify  Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Thread Classify  Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_USER_CLASSIFY_ARRAY,*/
-	{"User Classify Array", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"User Classify Array", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_USER_CLASSIFY_BLOCK,*/
-	{"User Classify  Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"User Classify  Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_MU_EVENT_ARRAY,  */
-	{"MU Event Array", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"MU Event Array", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_MU_EVENT_BLOCK,*/
-	{"MU Event  Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"MU Event  Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_COUNTRY_ARRAY,*/
-	{"Country Array", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Country Array", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_COUNTRY_BLOCK,*/
-	{"Country  Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Country  Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_LOCATOR_LOC_BLOCK,*/
-	{"Locator LOC  Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Locator LOC  Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_LOCATOR_LOC_ARRAY,*/
-	{"Locator LOC Array", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Locator LOC Array", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_RSS_DATA_ARRAY,*/
-	{"RSS Data  Array", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"RSS Data  Array", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_RSS_DATA_BLOCK,*/
-	{"RSS Data  Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"RSS Data  Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_MCAST_FILTER_BLOCK, */
-	{"MCAST Filter Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"MCAST Filter Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_MCAST_FILTER_BLOCK_ENTRY */
-	{"MCAST Filter Block Entry", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"MCAST Filter Block Entry", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_MU_SESSION_ARRAY,*/
-	{"MU Session Array", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"MU Session Array", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_MU_SESSION_BLOCK,*/
-	{"MU Session Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"MU Session Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_DETECTED_ROGUE_ARRAY,*/
-	{"Detected Rogue Array", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Detected Rogue Array", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_DETECTED_ROGUE_BLOCK,*/
-	{"Detected Rogue Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Detected Rogue Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_FILTER_RULES_EXT_BLOCK */
-	{"Filter Rule Ext Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Filter Rule Ext Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_APP_POLICY_FIXED_BLOCK */
-	{"App Policy Fixed Block", &ett_wassp_app_policy_fixed_block, sizeof(tlvAppPolicyFixedTable) / sizeof(TLV_PARSER_ENTRY), tlvAppPolicyFixedTable},
+	{"App Policy Fixed Block", &ett_wassp_app_policy_fixed_block, array_length(tlvAppPolicyFixedTable), tlvAppPolicyFixedTable},
 	/*TAB_V_FILTER_RULES_EXT_BLOCK */
-	{"FilterRules Ext Block", &ett_wassp_filter_ext_config_block, sizeof(tlvFilterRuleExtConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvFilterRuleExtConfigTable},
+	{"FilterRules Ext Block", &ett_wassp_filter_ext_config_block, array_length(tlvFilterRuleExtConfigTable), tlvFilterRuleExtConfigTable},
 	/*TAB_V_SITE_FILTER_RULES_EXT_BLOCK */
-	{"Site FilterRules Ext Block", &ett_wassp_site_filter_config_block, sizeof(tlvSiteFilterRuleExtConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvSiteFilterRuleExtConfigTable},
+	{"Site FilterRules Ext Block", &ett_wassp_site_filter_config_block, array_length(tlvSiteFilterRuleExtConfigTable), tlvSiteFilterRuleExtConfigTable},
 	/*TAB_APP_POLICY_ENTRY_BLOCK */
-	{"App Policy Entry Block", &ett_wassp_app_policy_entry_block, sizeof(tlvAppPolicyEntryTable) / sizeof(TLV_PARSER_ENTRY), tlvAppPolicyEntryTable},
+	{"App Policy Entry Block", &ett_wassp_app_policy_entry_block, array_length(tlvAppPolicyEntryTable), tlvAppPolicyEntryTable},
 	/*TAB_11U_ANQP_BLOCK,  */
-	{"11u Config Block", &ett_wassp_11u_config_entry_block, sizeof(tlv11U_ANQP_blockTable) / sizeof(TLV_PARSER_ENTRY), tlv11U_ANQP_blockTable},
+	{"11u Config Block", &ett_wassp_11u_config_entry_block, array_length(tlv11U_ANQP_blockTable), tlv11U_ANQP_blockTable},
 	/*TAB_HS2_BLOCK,   */
-	{"HS2 config Block", &ett_wassp_hs2_config_entry_block, sizeof(tlvHS2_blockTable) / sizeof(TLV_PARSER_ENTRY), tlvHS2_blockTable},
+	{"HS2 config Block", &ett_wassp_hs2_config_entry_block, array_length(tlvHS2_blockTable), tlvHS2_blockTable},
 	/*TAB_RU_ACK_RADIO_CONFIG,*/
-	{"WASSP RU Ack Radio Configure", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"WASSP RU Ack Radio Configure", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_MU_APPL_STATS_BLOCK */
-	{"MU Appl Stats Block", &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"MU Appl Stats Block", &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_EXTAPP_CONF_BLOCK */
-	{"Extend AppControl Config Block", &ett_wassp_extapp_config_entry_block, sizeof(tlvExtapp_conf_blockTable) / sizeof(TLV_PARSER_ENTRY), tlvExtapp_conf_blockTable},
+	{"Extend AppControl Config Block", &ett_wassp_extapp_config_entry_block, array_length(tlvExtapp_conf_blockTable), tlvExtapp_conf_blockTable},
 	/*TAB_V_CP_CONFIG_BLOCK */
-	{"CP Config Block", &ett_wassp_vns_config_block, sizeof(tlvVnsConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvVnsConfigTable},
+	{"CP Config Block", &ett_wassp_vns_config_block, array_length(tlvVnsConfigTable), tlvVnsConfigTable},
 	/*TAB_TOPOLOGY_ARRAY_BLOCK */
-	{"Topology Array Block",  &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Topology Array Block",  &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_TOPOLOGY_STRUCT_BLOCK */
-	{"Topology Struct Block",   &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Topology Struct Block",   &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_FILTER_CONFIG_STRUCT_BLOCK */
-	{"Filter Config Struct Block",   &ett_wassp_eid_main_tlv_block, sizeof(tlvMainTable) / sizeof(TLV_PARSER_ENTRY), tlvMainTable},
+	{"Filter Config Struct Block",   &ett_wassp_eid_main_tlv_block, array_length(tlvMainTable), tlvMainTable},
 	/*TAB_S_TOPOLOGY_ARRAY_BLOCK, */
-	{"Site Topology Array Block",  &ett_wassp_site_config_block, sizeof(tlvSiteConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvSiteConfigTable},
+	{"Site Topology Array Block",  &ett_wassp_site_config_block, array_length(tlvSiteConfigTable), tlvSiteConfigTable},
 	/*TAB_S_TOPOLOGY_STRUCT_BLOCK,*/
-	{"Site Topology Struct Block",  &ett_wassp_site_config_block, sizeof(tlvSiteConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvSiteConfigTable},
+	{"Site Topology Struct Block",  &ett_wassp_site_config_block, array_length(tlvSiteConfigTable), tlvSiteConfigTable},
 	/*TAB_S_TOPO_MCAST_FILTER_CONFIG_BLOCK,*/
-	{"Site Topology Mcast Filter Config Struct Block",  &ett_wassp_s_topo_m_filter_entry_block, sizeof(tlvSTopoMcastFilterBlock) / sizeof(TLV_PARSER_ENTRY), tlvSTopoMcastFilterBlock},
+	{"Site Topology Mcast Filter Config Struct Block",  &ett_wassp_s_topo_m_filter_entry_block, array_length(tlvSTopoMcastFilterBlock), tlvSTopoMcastFilterBlock},
 	/*TAB_S_TOPO_MCAST_FILTER_RULES_EXT_BLOCK,*/
-	{"Site Topology Mcast Filter Rule Ext Block",  &ett_wassp_s_topo_m_filter_ext_entry_block, sizeof(tlvSTopoMcastFilterRuleBlock) / sizeof(TLV_PARSER_ENTRY), tlvSTopoMcastFilterRuleBlock},
+	{"Site Topology Mcast Filter Rule Ext Block",  &ett_wassp_s_topo_m_filter_ext_entry_block, array_length(tlvSTopoMcastFilterRuleBlock), tlvSTopoMcastFilterRuleBlock},
 	/*TAB_NAC_SERVER_CONFIG_ARRAY,*/
-	{"NAC service config array",  &ett_wassp_site_config_block, sizeof(tlvSiteConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvSiteConfigTable},
+	{"NAC service config array",  &ett_wassp_site_config_block, array_length(tlvSiteConfigTable), tlvSiteConfigTable},
 	/*TAB_NAC_SERVER_CONFIG_BLOCK,*/
-	{"NAC service config Block",  &ett_wassp_site_config_block, sizeof(tlvSiteConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvSiteConfigTable},
+	{"NAC service config Block",  &ett_wassp_site_config_block, array_length(tlvSiteConfigTable), tlvSiteConfigTable},
 	/*TAB_NAC_WEB_AUTH_USER_GROUP_ARRAY,*/
-	{"NAC WEB auth user group config array",  &ett_wassp_site_config_block, sizeof(tlvSiteConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvSiteConfigTable},
+	{"NAC WEB auth user group config array",  &ett_wassp_site_config_block, array_length(tlvSiteConfigTable), tlvSiteConfigTable},
 	/*TAB_NAC_WEB_AUTH_USER_GROUP_BLOCK,*/
-	{"NAC WEB auth user group  Block",  &ett_wassp_site_config_block, sizeof(tlvSiteConfigTable) / sizeof(TLV_PARSER_ENTRY), tlvSiteConfigTable},
+	{"NAC WEB auth user group  Block",  &ett_wassp_site_config_block, array_length(tlvSiteConfigTable), tlvSiteConfigTable},
 };
 
 
@@ -4347,8 +4346,8 @@ static int wassp_type_converter(int in_tlv_type)
 
 
 
-int dissect_wassp_sub_tlv(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *pinfo, int offset, int in_len, int which_tab, int ru_msg_type);
-int dissect_wassp_tlv(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *pinfo, int offset, wassp_ru_msg_t rumsg_type);
+static int dissect_wassp_sub_tlv(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *pinfo, int offset, int in_len, int which_tab, int ru_msg_type, unsigned depth);
+static int dissect_wassp_tlv(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *pinfo, int offset, wassp_ru_msg_t rumsg_type);
 
 
 
@@ -4362,8 +4361,9 @@ static int  dissect_wassp(tvbuff_t *, packet_info *, proto_tree *);
 /* Dissector registration routines */
 void proto_register_wassp(void);
 void proto_reg_handoff_wassp(void);
+static int dissect_wassp_static(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_);
 
-static int g_wassp_ver = 0;
+static int g_wassp_ver;
 static reassembly_table  wassp_reassembled_table;
 static void wassp_defragment_init(void)
 {
@@ -4385,43 +4385,43 @@ static const char* wassp_match_strval(const WASSP_SUBTLV_DECODER_INFO_t *in_ptr,
 }
 
 static void
-port_range_print(char *buf, guint32 temp)
+port_range_print(char *buf, uint32_t temp)
 {
-	g_snprintf(buf, ITEM_LABEL_LENGTH, " %d - %d", (temp & 0xffff), (temp >> 16));
+	snprintf(buf, ITEM_LABEL_LENGTH, " %d - %d", (temp & 0xffff), (temp >> 16));
 }
 
 
 
 
-static void topology_moder_print(char *buf, guint16 temp)
+static void topology_moder_print(char *buf, uint16_t temp)
 {
-	guint16 temp3 = temp & 0xc000;
-	guint16 temp4 = temp & 0x0fff;
+	uint16_t temp3 = temp & 0xc000;
+	uint16_t temp4 = temp & 0x0fff;
 	switch (temp3)
 	{
 	case 0xc000:
 		if (temp4)
-			g_snprintf(buf, ITEM_LABEL_LENGTH, " Routed At Controller  with vlanId = %d  (0x%x)", temp4, temp);
+			snprintf(buf, ITEM_LABEL_LENGTH, " Routed At Controller  with vlanId = %d  (0x%x)", temp4, temp);
 		else
-			g_snprintf(buf, ITEM_LABEL_LENGTH, " Routed At Controller,  Untagged (0x%x)", temp);
+			snprintf(buf, ITEM_LABEL_LENGTH, " Routed At Controller,  Untagged (0x%x)", temp);
 		break;
 	case 0x4000:
 		if (temp4)
-			g_snprintf(buf, ITEM_LABEL_LENGTH, " Bridge At AP with vlanId = %d  (0x%x)", temp4, temp);
+			snprintf(buf, ITEM_LABEL_LENGTH, " Bridge At AP with vlanId = %d  (0x%x)", temp4, temp);
 		else
-			g_snprintf(buf, ITEM_LABEL_LENGTH, " Bridge At AP,  Untagged  (0x%x) ", temp);
+			snprintf(buf, ITEM_LABEL_LENGTH, " Bridge At AP,  Untagged  (0x%x) ", temp);
 		break;
 	case 0x8000:
 		if (temp4)
-			g_snprintf(buf, ITEM_LABEL_LENGTH, " Bridge At Controller with vlanId = %d  (0x%x)  ", temp4, temp);
+			snprintf(buf, ITEM_LABEL_LENGTH, " Bridge At Controller with vlanId = %d  (0x%x)  ", temp4, temp);
 		else
-			g_snprintf(buf, ITEM_LABEL_LENGTH, " Bridge At Controller,  Untagged  (0x%x) ", temp);
+			snprintf(buf, ITEM_LABEL_LENGTH, " Bridge At Controller,  Untagged  (0x%x) ", temp);
 		break;
 	default:
 		if (temp4)
-			g_snprintf(buf, ITEM_LABEL_LENGTH, " Unknown mode with vlanId = %d (0x%x)", temp4, temp);
+			snprintf(buf, ITEM_LABEL_LENGTH, " Unknown mode with vlanId = %d (0x%x)", temp4, temp);
 		else
-			g_snprintf(buf, ITEM_LABEL_LENGTH, " Unknown mode,  Untagged (0x%x) ", temp);
+			snprintf(buf, ITEM_LABEL_LENGTH, " Unknown mode,  Untagged (0x%x) ", temp);
 		break;
 	}
 }
@@ -4429,21 +4429,21 @@ static void topology_moder_print(char *buf, guint16 temp)
 
 
 static void
-maskbit_priority_print(char *buf, guint8 temp)
+maskbit_priority_print(char *buf, uint8_t temp)
 {
-	g_snprintf(buf, ITEM_LABEL_LENGTH, " Type of Service Mask bits  : %d     Priority TxQ : %d", (temp >> 4) & 0xf, temp & 0xf);
+	snprintf(buf, ITEM_LABEL_LENGTH, " Type of Service Mask bits  : %d     Priority TxQ : %d", (temp >> 4) & 0xf, temp & 0xf);
 }
 
 static void
-cos_priority_txq_print(char *buf, guint8 temp)
+cos_priority_txq_print(char *buf, uint8_t temp)
 {
-	g_snprintf(buf, ITEM_LABEL_LENGTH, " Class of Service priority bits  : %d     Class of Service Transmit Queue : %d", (temp >> 4) & 0xf, temp & 0xf);
+	snprintf(buf, ITEM_LABEL_LENGTH, " Class of Service priority bits  : %d     Class of Service Transmit Queue : %d", (temp >> 4) & 0xf, temp & 0xf);
 }
 
 static void
-cos_rate_id_print(char *buf, guint8 temp)
+cos_rate_id_print(char *buf, uint8_t temp)
 {
-	g_snprintf(buf, ITEM_LABEL_LENGTH, " Class of Service Inbound Rate Limit ID  : %d    Class of Service Outbound Rate Limit ID : %d", (temp >> 4) & 0xf, temp & 0xf);
+	snprintf(buf, ITEM_LABEL_LENGTH, " Class of Service Inbound Rate Limit ID  : %d    Class of Service Outbound Rate Limit ID : %d", (temp >> 4) & 0xf, temp & 0xf);
 }
 
 
@@ -4490,7 +4490,7 @@ static void decode_filter_rule_octext_string(proto_tree *tree, tvbuff_t *tvb, in
 			suboffset += 4;
 			proto_tree_add_item(filter_rule_tree, hf_filter_rule_port_range, tvb, suboffset, 4, ENC_BIG_ENDIAN);
 			suboffset += 4;
-			proto_tree_add_item(filter_rule_tree, hf_wassp_ipprotocol, tvb, suboffset, 4, ENC_BIG_ENDIAN);
+			proto_tree_add_item(filter_rule_tree, hf_wassp_ipprotocol, tvb, suboffset, 1, ENC_BIG_ENDIAN);
 			suboffset += 1;
 			proto_tree_add_item(filter_rule_tree, hf_wassp_netmasklength, tvb, suboffset, 1, ENC_BIG_ENDIAN);
 			suboffset += 1;
@@ -4702,7 +4702,7 @@ static int decode_lbs_tag_header(proto_tree *tree, tvbuff_t *tvb, int offset)
 	suboffset += 1;
 	proto_tree_add_item(lbs_header_tree, hf_lsb_tstamp, tvb, suboffset, 4, ENC_BIG_ENDIAN);
 	suboffset += 4;
-	proto_tree_add_item(lbs_header_tree, hf_hf_lsb_rsvd3, tvb, suboffset, 2, ENC_BIG_ENDIAN);
+	proto_tree_add_item(lbs_header_tree, hf_lsb_rsvd3, tvb, suboffset, 2, ENC_BIG_ENDIAN);
 	suboffset += 2;
 	proto_tree_add_item(lbs_header_tree, hf_lsb_rssi, tvb, suboffset, 1, ENC_BIG_ENDIAN);
 	suboffset += 1;
@@ -4737,22 +4737,30 @@ static int decode_lbs_tag_header(proto_tree *tree, tvbuff_t *tvb, int offset)
 
 
 
-int dissect_wassp_sub_tlv(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *pinfo, int offset, int in_len, int which_tab, int ru_msg_type)
+// NOLINTNEXTLINE(misc-no-recursion)
+int dissect_wassp_sub_tlv(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *pinfo, int offset, int in_len, int which_tab, int ru_msg_type, unsigned depth)
 {
 	proto_item *tlvi;
 	proto_item *ti;
 	proto_tree *tmp_tree;
 	const char *label;
-	guint32 value;
-	guint16 tlv_type = EID_PARSE_ERROR;
-	guint16 length = 0, org_offset = offset;
+	uint32_t value;
+	uint16_t tlv_type = EID_PARSE_ERROR;
+	uint16_t length = 0;
+	int org_offset = offset;
 	const WASSP_SUBTLV_DECODER_INFO_t *tmp_decr = NULL;
-	guint32 i, tableNo;
+	uint32_t i, tableNo;
 	int suboffset;
 
 	if (which_tab >= TAB_MAX)
 	{
 		return offset;
+	}
+
+	if (depth >= WASSP_MAX_SUBTLV_DEPTH)
+	{
+		proto_tree_add_expert_remaining(wassp_tree, pinfo, &ei_wassp_subtlv_too_deep, tvb, offset);
+		return (int)tvb_reported_length(tvb);
 	}
 
 	tmp_decr = &wassp_decr_info[which_tab];
@@ -4816,8 +4824,7 @@ int dissect_wassp_sub_tlv(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *pi
 				}
 			}
 
-			tlvi =   proto_tree_add_item(tmp_tree, hf_wassp_tlv_type_sub, tvb, offset + TLV_TYPE, 2, ENC_NA);
-			proto_item_append_text(tlvi, " : %s (%d)", label, tlv_type);
+			proto_tree_add_uint_format_value(tmp_tree, hf_wassp_tlv_type_sub, tvb, offset + TLV_TYPE, 2, tlv_type, "%s (%d)", label, tlv_type);
 			proto_tree_add_item(tmp_tree, hf_wassp_tlv_length, tvb, offset + TLV_LENGTH, 2, ENC_BIG_ENDIAN);
 
 			if (tlv_type == EID_PARSE_ERROR)
@@ -4830,11 +4837,11 @@ int dissect_wassp_sub_tlv(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *pi
 			{
 				if (WASSP_SUBTLV_GET_ENTRY_IDX_TYPE(tmp_decr, tlv_type) != TLV_TYPE_BLOCK_TLV)
 				{
-					proto_tree_add_item(tmp_tree, wassp_type_converter(WASSP_SUBTLV_GET_ENTRY_IDX_TYPE(tmp_decr, tlv_type)), tvb, offset + TLV_VALUE, length - 4, FALSE);
+					proto_tree_add_item(tmp_tree, wassp_type_converter(WASSP_SUBTLV_GET_ENTRY_IDX_TYPE(tmp_decr, tlv_type)), tvb, offset + TLV_VALUE, length - 4, false);
 					if ((which_tab == TAB_CONFIG_SITE) && (tlv_type == EID_SITE_TOPOLOGY_BLOCK))
 					{
 						suboffset = offset + 4;
-						for (i = 0; i < (guint32)(length / 4 - 1); i++)
+						for (i = 0; i < (uint32_t)(length / 4 - 1); i++)
 						{
 							proto_tree_add_item(tmp_tree, hf_wassp_topologykey, tvb, suboffset, 2, ENC_BIG_ENDIAN);
 							suboffset += 2;
@@ -4922,10 +4929,12 @@ int dissect_wassp_sub_tlv(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *pi
 					tableNo = WASSP_SUBTLV_GET_ENTRY_IDX_TABIDX(tmp_decr, tlv_type);
 					if ((tableNo == RADIO_CONFIG_BLOCK) && (ru_msg_type == WASSP_RU_Ack))
 					{
-						offset = dissect_wassp_sub_tlv(tmp_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_RU_ACK_RADIO_CONFIG, ru_msg_type);
+						// We recurse here, but we'll run out of packet before we run out of stack.
+						offset = dissect_wassp_sub_tlv(tmp_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_RU_ACK_RADIO_CONFIG, ru_msg_type, depth + 1);
 					}
 					else
-						offset = dissect_wassp_sub_tlv(tmp_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, tableNo, ru_msg_type);
+						// We recurse here, but we'll run out of packet before we run out of stack.
+						offset = dissect_wassp_sub_tlv(tmp_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, tableNo, ru_msg_type, depth + 1);
 				}
 
 			}
@@ -4939,9 +4948,9 @@ int dissect_wassp_tlv(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *pinfo,
 {
 	proto_item *tlvi = NULL;
 	proto_tree *tlv_tree;
-	guint16 tlv_type = WASSP_RU_UNUSED_0;
-	guint16 length;
-	guint32 value;
+	uint16_t tlv_type = WASSP_RU_UNUSED_0;
+	uint16_t length;
+	uint32_t value;
 	int suboffset;
 	wassp_ru_msg_t ru_msg_type = rumsg_type;
 	const char *label;
@@ -4984,7 +4993,7 @@ int dissect_wassp_tlv(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *pinfo,
 			break;
 
 		case EID_STATUS:                    // 1
-			ru_msg_type = (wassp_ru_msg_t) tvb_get_guint8(tvb, WASSP_HDR_TYPE);
+			ru_msg_type = (wassp_ru_msg_t) tvb_get_uint8(tvb, WASSP_HDR_TYPE);
 
 			/*this is an action TLV*/
 			if (WASSP_RU_SW_Version_Validate_Rsp == ru_msg_type)
@@ -5057,7 +5066,7 @@ int dissect_wassp_tlv(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *pinfo,
 		case EID_DHCP_HOST_NAME:                      // 382
 		case EID_MU_ECP_PW:                           // 385
 		case EID_MU_ECP_TOKEN:                        // 386
-			proto_tree_add_item(tlv_tree, hf_wassp_tlv_value_string, tvb, offset + TLV_VALUE, length - 4, ENC_ASCII|ENC_NA);
+			proto_tree_add_item(tlv_tree, hf_wassp_tlv_value_string, tvb, offset + TLV_VALUE, length - 4, ENC_ASCII);
 			offset += length;
 			break;
 
@@ -5194,16 +5203,14 @@ int dissect_wassp_tlv(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *pinfo,
 		case EID_CONFIG:                       // 10
 		case EID_ALARM:                        // 38
 			/* Dissect SNMP encoded configuration */
-			dissector_try_uint(wassp_dissector_table, WASSP_SNMP, tvb_new_subset_length_caplen(tvb, offset + TLV_VALUE, -1, length - 4), pinfo, tlv_tree);
+			dissector_try_uint(wassp_dissector_table, WASSP_SNMP, tvb_new_subset_length(tvb, offset + TLV_VALUE, length - 4), pinfo, tlv_tree);
 			offset += length;
 			break;
 
 		case EID_RU_STATE:                     // 11
 			proto_tree_add_item(tlv_tree, hf_wassp_tlv_eid_rustate, tvb, offset + TLV_VALUE, length - 4, ENC_BIG_ENDIAN);
 			proto_item_append_text(tlvi, ": %s",
-					       (tvb_get_guint8(tvb, offset + TLV_VALUE) ?
-						wassp_eid_rustate_types.true_string :
-						wassp_eid_rustate_types.false_string));
+					       tfs_get_string(tvb_get_uint8(tvb, offset + TLV_VALUE), &wassp_eid_rustate_types));
 			offset += length;
 			break;
 
@@ -5385,158 +5392,158 @@ int dissect_wassp_tlv(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *pinfo,
 
 		/*  call sub tlv  */
 		case EID_EVENT_BLOCK:                                // 59
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, EVENT_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, EVENT_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_AP_STATS_BLOCK:                             // 65
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, AP_STATS_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, AP_STATS_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_MU_RF_STATS_BLOCK:                          // 66
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, MU_RF_STATS_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, MU_RF_STATS_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_TLV_CONFIG:                                 // 69
 		case EID_BSSID2IP_BLOCK:                             // 92
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, CONFIG_GLOBAL_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, CONFIG_GLOBAL_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_CONFIG_ERROR_BLOCK:                         // 70
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, CONFIG_ERROR_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, CONFIG_ERROR_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_CONFIG_MODIFIED_BLOCK:                      // 71
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_CONFIG_MODIFIED, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_CONFIG_MODIFIED, ru_msg_type, 0);
 			break;
 		case EID_BULK_MU_BLOCK:                              // 78
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, BULK_MU_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, BULK_MU_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_MU_BLOCK:                                   // 79
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, MU_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, MU_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_BULK_VNS_BLOCK:                             // 86
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, BULK_VNS_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, BULK_VNS_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_VNS_BLOCK:                                  // 87
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, VNS_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, VNS_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_SIAPP_PMK_BLOCK:                            // 114
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SIAPP_PMK_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SIAPP_PMK_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_SIAPP_RADIO_CONFIG_BLOCK:                   // 121
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SIAPP_RADIO_CONFIG_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SIAPP_RADIO_CONFIG_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_SIAPP_SIAPP_MU_STATS_BLOCK:                 // 123
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SIAPP_MU_STATS_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SIAPP_MU_STATS_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_SIAPP_THIN_BLOCK:                           // 128
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SIAPP_THIN_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SIAPP_THIN_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_SIAPP_RADIOBLOCK:                           // 132
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SIAPP_MU_STATS_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SIAPP_MU_STATS_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_SIAPP_BLOCK:                                // 134
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SIAPP_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SIAPP_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_SIAPP_LOADBAL_BLOCK:                        // 152
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, VNS_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, VNS_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_SSS_MU_BLOCK:                               // 181
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SSS_MU_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SSS_MU_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_ASSOC_SSID_ARRAY:                           // 204
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_ASSOC_SSID_ARRAY, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_ASSOC_SSID_ARRAY, ru_msg_type, 0);
 			break;
 		case EID_ASSOC_SSID_BLOCK:                           // 205
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_ASSOC_SSID_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_ASSOC_SSID_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_AP_LIST_BLOCK:                              // 206
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_AP_LIST_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_AP_LIST_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_AP_LIST_ARRAY:                              // 207
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_AP_LIST_ARRAY, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_AP_LIST_ARRAY, ru_msg_type, 0);
 			break;
 		case EID_SCAN_PROFILE_BLOCK:                         // 214
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SCAN_PROFILE_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SCAN_PROFILE_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_THREAT_DEF_ARRAY:                           // 216
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_THREAT_DEF_ARRAY, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_THREAT_DEF_ARRAY, ru_msg_type, 0);
 			break;
 		case EID_THREAT_DEF_BLOCK:                           // 217
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_THREAT_DEF_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_THREAT_DEF_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_THREAT_PATTERN_ARRAY:                       // 222
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_THREAT_PATTERN_ARRAY, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_THREAT_PATTERN_ARRAY, ru_msg_type, 0);
 			break;
 		case EID_THREAT_PATTERN_BLOCK:                       // 223
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_THREAT_PATTERN_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_THREAT_PATTERN_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_SURVEILLANCE_DATA_ARRAY:                    // 231
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SURVEILLANCE_DATA_ARRAY, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SURVEILLANCE_DATA_ARRAY, ru_msg_type, 0);
 			break;
 		case EID_SURVEILLANCE_DATA_BLOCK:                    // 232
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SURVEILLANCE_DATA_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_SURVEILLANCE_DATA_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_THREAT_DATA_ARRAY:                          // 239
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_THREAT_DATA_ARRAY, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_THREAT_DATA_ARRAY, ru_msg_type, 0);
 			break;
 		case EID_THREAT_DATA_BLOCK:                          // 240
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_THREAT_DATA_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_THREAT_DATA_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_THREAT_CLASSIFY_ARRAY:                      // 245
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_THREAT_CLASSIFY_ARRAY, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_THREAT_CLASSIFY_ARRAY, ru_msg_type, 0);
 			break;
 		case EID_THREAT_CLASSIFY_BLOCK:                      // 246
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_THREAT_CLASSIFY_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_THREAT_CLASSIFY_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_MU_EVENT_ARRAY:                             // 251
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_MU_EVENT_ARRAY, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_MU_EVENT_ARRAY, ru_msg_type, 0);
 			break;
 		case EID_MU_EVENT_BLOCK:                             // 252
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_MU_EVENT_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_MU_EVENT_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_COUNTRY_ARRAY:                              // 258
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_COUNTRY_ARRAY, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_COUNTRY_ARRAY, ru_msg_type, 0);
 			break;
 		case EID_COUNTRY_BLOCK:                              // 259
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_COUNTRY_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_COUNTRY_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_LOCATOR_LOC_BLOCK:                          // 263
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_LOCATOR_LOC_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_LOCATOR_LOC_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_LOCATOR_LOC_ARRAY:                          // 264
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_LOCATOR_LOC_ARRAY, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_LOCATOR_LOC_ARRAY, ru_msg_type, 0);
 			break;
 		case EID_RSS_DATA_ARRAY:                             // 271
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_RSS_DATA_ARRAY, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_RSS_DATA_ARRAY, ru_msg_type, 0);
 			break;
 		case EID_RSS_DATA_BLOCK:                             // 272
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_RSS_DATA_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_RSS_DATA_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_MCAST_FILTER_BLOCK:                         // 282
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_MCAST_FILTER_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_MCAST_FILTER_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_MCAST_FILTER_BLOCK_ENTRY:                   // 283
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_MCAST_FILTER_BLOCK_ENTRY, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_MCAST_FILTER_BLOCK_ENTRY, ru_msg_type, 0);
 			break;
 		case EID_MU_SESSION_ARRAY:                           // 293
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_MU_SESSION_ARRAY, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_MU_SESSION_ARRAY, ru_msg_type, 0);
 			break;
 		case EID_MU_SESSION_BLOCK:                           // 294
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_MU_SESSION_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_MU_SESSION_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_DETECTED_ROGUE_ARRAY:                       // 317
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_DETECTED_ROGUE_ARRAY, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_DETECTED_ROGUE_ARRAY, ru_msg_type, 0);
 			break;
 		case EID_DETECTED_ROGUE_BLOCK:                       // 318
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_DETECTED_ROGUE_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_DETECTED_ROGUE_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_FILTER_RULES_EXT_BLOCK:                     // 329
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_FILTER_RULES_EXT_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_FILTER_RULES_EXT_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_TOPOLOGY_ARRAY:                             // 379
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_TOPOLOGY_ARRAY_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_TOPOLOGY_ARRAY_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_TOPOLOGY_STRUCT:                            // 380
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_TOPOLOGY_STRUCT_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_TOPOLOGY_STRUCT_BLOCK, ru_msg_type, 0);
 			break;
 		case EID_FILTER_CONFIG_STRUCT:                       // 381
-			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_FILTER_CONFIG_STRUCT_BLOCK, ru_msg_type);
+			offset = dissect_wassp_sub_tlv(tlv_tree, tvb, pinfo, offset + TLV_VALUE, length - TLV_VALUE, TAB_FILTER_CONFIG_STRUCT_BLOCK, ru_msg_type, 0);
 			break;
 
 		case EID_FILTER_RULES:                              // 97
@@ -5587,7 +5594,7 @@ int dissect_wassp_tlv(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *pinfo,
 		default:
 			/* If tlv isn't in the list, then just display the raw data*/
 			proto_tree_add_item(tlv_tree, hf_wassp_tlv_value_octext, tvb, offset + TLV_VALUE, length - 4, ENC_NA);
-			call_dissector(data_handle, tvb_new_subset_length_caplen(tvb, offset + TLV_VALUE, -1, length - 4), pinfo, wassp_tree);
+			call_dissector(data_handle, tvb_new_subset_length(tvb, offset + TLV_VALUE, length - 4), pinfo, wassp_tree);
 			offset += length;
 		}
 
@@ -5603,14 +5610,14 @@ int dissect_wassp_tlv(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *pinfo,
 
 
 static void
-mu_association_status(char *buf, guint8 value)
+mu_association_status(char *buf, uint8_t value)
 {
 	if (value == 1)
-		g_snprintf(buf, ITEM_LABEL_LENGTH, " Success (%d)", value);
+		snprintf(buf, ITEM_LABEL_LENGTH, " Success (%d)", value);
 	else if (value == 2)
-		g_snprintf(buf, ITEM_LABEL_LENGTH, " Reject (%d)", value);
+		snprintf(buf, ITEM_LABEL_LENGTH, " Reject (%d)", value);
 	else
-		g_snprintf(buf, ITEM_LABEL_LENGTH, " Failure (%d)", value);
+		snprintf(buf, ITEM_LABEL_LENGTH, " Failure (%d)", value);
 }
 
 
@@ -5619,7 +5626,7 @@ static int dissect_mu_netflow(proto_tree *tree, tvbuff_t *tvb, int offset)
 {
 	proto_item *ti, *temp;
 	proto_tree *wassp_mu_netflow_tree, *mu_netflow_header_tree;
-	guint16 netflowLen, totalRecord, i;
+	uint16_t netflowLen, totalRecord, i;
 
 	ti = proto_tree_add_item(tree, hf_wassp_mu_netflow_tree, tvb, offset, -1, ENC_NA);
 	wassp_mu_netflow_tree = proto_item_add_subtree(ti, ett_wassp_mu_data_netflow);
@@ -5629,7 +5636,7 @@ static int dissect_mu_netflow(proto_tree *tree, tvbuff_t *tvb, int offset)
 	proto_tree_add_item(mu_netflow_header_tree, hf_wassp_mu_netflow_version, tvb, MU_NETFLOW_HDR_VERSION, 2, ENC_BIG_ENDIAN);
 	proto_tree_add_item(mu_netflow_header_tree, hf_wassp_mu_netflow_length, tvb, MU_NETFLOW_HDR_LENGTH, 2, ENC_BIG_ENDIAN);
 	proto_tree_add_item(mu_netflow_header_tree, hf_wassp_mu_netflow_flags, tvb, MU_NETFLOW_HDR_FLAG, 2, ENC_BIG_ENDIAN);
-	proto_tree_add_item(mu_netflow_header_tree, hf_wassp_mu_netflow_uptime, tvb, MU_NETFLOW_HDR_UPTIME, 4, FALSE);
+	proto_tree_add_item(mu_netflow_header_tree, hf_wassp_mu_netflow_uptime, tvb, MU_NETFLOW_HDR_UPTIME, 4, ENC_TIME_SECS_NSECS);
 	offset += MU_NETFLOW_HEADER_TOTAL_LENGTH;
 
 	netflowLen = tvb_get_ntohs(tvb, MU_NETFLOW_HDR_LENGTH);
@@ -5689,11 +5696,11 @@ static int dissect_wassp_mu(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *
 	proto_tree *wassp_mu_tree, *mu_data_header_tree, *mu_action_field_tree;
 	wassp_mu_msg_t mu_msg_type;
 	char *label;
-	guint16 length = WASSP_MU_HDR_WITHOUT_ASSO_STATUS_LEN;
+	uint16_t length = WASSP_MU_HDR_WITHOUT_ASSO_STATUS_LEN;
 
 	if (tvb_reported_length_remaining(tvb, offset) > 0)
 	{
-		mu_msg_type = (wassp_mu_msg_t)tvb_get_guint8(tvb, offset + WASSP_MU_HDR_TYPE);
+		mu_msg_type = (wassp_mu_msg_t)tvb_get_uint8(tvb, offset + WASSP_MU_HDR_TYPE);
 		ti = proto_tree_add_item(wassp_tree, hf_wassp_mu_data_tree, tvb, offset, -1, ENC_NA);
 		wassp_mu_tree = proto_item_add_subtree(ti, ett_wassp_data);
 		label = (char*)try_val_to_str(mu_msg_type, wassp_mu_header_types);
@@ -5744,7 +5751,7 @@ static int dissect_wassp_mu(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *
 		case WASSP_MU_Data:
 		case WASSP_MU_Eap_Last:
 			/* Dissect the WASSP MU ethernet frame */
-			call_dissector(eth_handle, tvb_new_subset_length_caplen(tvb, offset, -1, plength), pinfo, wassp_mu_tree);
+			call_dissector(eth_handle, tvb_new_subset_length(tvb, offset, plength), pinfo, wassp_mu_tree);
 			offset += plength;
 			break;
 		case WASSP_MU_Roam_Notify:
@@ -5753,7 +5760,7 @@ static int dissect_wassp_mu(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *
 			break;
 		default:
 			/* Dissect the WASSP MU payload as data by default */
-			call_dissector(data_handle, tvb_new_subset_length_caplen(tvb, offset, -1, plength), pinfo, wassp_mu_tree);
+			call_dissector(data_handle, tvb_new_subset_length(tvb, offset, plength), pinfo, wassp_mu_tree);
 			offset += plength;
 			break;
 		}
@@ -5764,117 +5771,114 @@ static int dissect_wassp_mu(proto_tree *wassp_tree, tvbuff_t *tvb, packet_info *
 
 
 
-static void dissect_unfragmented_wassp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint16 plength2, wassp_ru_msg_t ru_msg_type, int offset2)
+static void dissect_unfragmented_wassp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, uint16_t plength2, wassp_ru_msg_t ru_msg_type, int offset2)
 {
 	proto_tree *wassp_tree;
 	int offset = offset2;
-	guint16 plength = plength2;
-	guint16 lsbHeaderMagic = 0;
+	uint16_t plength = plength2;
+	uint16_t lsbHeaderMagic = 0;
 
-	if (tree)
+	wassp_tree = tree;
+	plength -= WASSP_HDR_LEN;
+
+	switch (ru_msg_type)
 	{
-		wassp_tree = tree;
-		plength -= WASSP_HDR_LEN;
-
-		switch (ru_msg_type)
+	case WASSP_RU_Discov:                            // 1
+	case WASSP_RU_Register_Req:                      // 2
+	case WASSP_RU_Register_Rsp:                      // 3
+	case WASSP_RU_Authentication_Req:                // 4
+	case WASSP_RU_Authentication_Rsp:                // 5
+	case WASSP_RU_SW_Version_Validate_Req:           // 6
+	case WASSP_RU_SW_Version_Validate_Rsp:           // 7
+	case WASSP_RU_Config_Req:                        // 8
+	case WASSP_RU_Config_Rsp:                        // 9
+	case WASSP_RU_Ack:                               // 10
+	case WASSP_RU_Config_Status_Notify:              // 11
+	case WASSP_RU_Set_State_Req:                     // 12
+	case WASSP_RU_Set_State_Rsp:                     // 13
+	case WASSP_RU_Poll:                              // 16
+	case WASSP_RU_SNMP_Req:                          // 17
+	case WASSP_RU_SNMP_Rsp:                          // 18
+	case WASSP_BP_Trap_Notify:                       // 19
+	case WASSP_BP_Scan_Req:                          // 20
+	case WASSP_RFM_Notify:                           // 21
+	case WASSP_RU_SNMP_Alarm_Notify:                 // 22
+	case WASSP_RU_SNMP_Set_Alarm_Clear:              // 23
+	case WASSP_RU_SNMP_Set_Log_Status:               // 24
+	case WASSP_RU_SNMP_Get_Log_Req:                  // 25
+	case WASSP_RU_SNMP_Get_Log_Resp:                 // 26
+	case WASSP_SEC_Update_Notify:                    // 27
+	case WASSP_RU_STATS_Req:                         // 28
+	case WASSP_RU_STATS_Rsp:                         // 29
+	case WASSP_RU_UNUSED_30:                         // 30
+	case WASSP_RU_UNUSED_31:                         // 31
+	case WASSP_RU_Get_Req:                           // 32
+	case WASSP_RU_Get_Rsp:                           // 33
+	case WASSP_RU_Alarm_Notify:                      // 34
+	case WASSP_RU_Set_Alarm_Clear:                   // 35
+	case WASSP_RU_Get_Log_Req:                       // 36
+	case WASSP_RU_Get_Log_Rsp:                       // 37
+	case WASSP_RU_UNUSED_38:                         // 38
+	case WASSP_RU_UNUSED_39:                         // 39
+	case WASSP_P_PEER_DOWN_NOTIFY:                   // 40
+	case WASSP_P_LINK_STATE_CHANGE_REQ:              // 41
+	case WASSP_P_LINK_STATE_CHANGE_RSP:              // 42
+	case WASSP_RU_GetIP_Req:                         // 44
+	case WASSP_RU_GetIP_Rsp:                         // 45
+	case WASSP_RU_LAMG_Update_Req:                   // 46
+	case WASSP_RU_LAMG_Update_Rsp:                   // 47
+	case WASSP_RU_Event_Req:                         // 48
+	case WASSP_RU_Event_Rsp:                         // 49
+	case WASSP_RU_BULK_MU_UPDATE_REQ:                // 50
+	case WASSP_RU_BULK_MU_UPDATE_RSP:                // 51
+	case WASSP_ROAMED_MU_FILTER_STATS_REQ:           // 52
+	case WASSP_ROAMED_MU_FILTER_STATS_RESP:          // 53
+	case WASSP_RU_AC_Event_Req:                      // 56
+	case WASSP_RU_AC_Event_Rsp:                      // 57
+	case WASSP_RU_Event_Notify:                      // 58
+	case WASSP_RU_AC_EVENT:                          // 59
+	case WASSP_WIDS_WIPS_Config_Req:                 // 60
+	case WASSP_WIDS_WIPS_Config_Rsp:                 // 61
+	case WASSP_Scan_Data_Notify:                     // 62
+	case WASSP_Scan_Data_Notify_Ack:                 // 63
+	case WASSP_Loc_Data_Notify:                      // 64
+	case WASSP_Loc_Data_Notify_Ack:                  // 65
+	case WASSP_RU_SW_Version_Validate_Ack:           // 66
+	case WASSP_NEIGHBOUR_STATS_Rsp:                  // 67
+	case WASSP_APPL_STATS_RESP:                      // 68
+	case WASSP_AC_Register_Req:                      // 101
+	case WASSP_AC_Register_Rsp:                      // 102
+	case WASSP_AC_Deregister_Req:                    // 103
+	case WASSP_AC_Deregister_Rsp:                    // 104
+		goto tlv_dissect;
+	case WASSP_RU_Stats_Notify:                      // 14
+		/* Dissect SNMP encoded RU statistics */
+		dissector_try_uint(wassp_dissector_table, WASSP_SNMP, tvb_new_subset_length(tvb, offset, plength), pinfo, wassp_tree);
+		offset += plength;
+		goto data_dissect;
+	case WASSP_LBS_TAG_REPORT:                       // 55
+		lsbHeaderMagic = tvb_get_ntohs(tvb, 36);
+		call_dissector(ip_handle, tvb_new_subset_length(tvb, offset, plength), pinfo, wassp_tree);
+		if (lsbHeaderMagic == LBS_HDR_MAGIC)
+			offset = decode_lbs_tag_header(wassp_tree, tvb, offset + 28);
+		else
 		{
-		case WASSP_RU_Discov:                            // 1
-		case WASSP_RU_Register_Req:                      // 2
-		case WASSP_RU_Register_Rsp:                      // 3
-		case WASSP_RU_Authentication_Req:                // 4
-		case WASSP_RU_Authentication_Rsp:                // 5
-		case WASSP_RU_SW_Version_Validate_Req:           // 6
-		case WASSP_RU_SW_Version_Validate_Rsp:           // 7
-		case WASSP_RU_Config_Req:                        // 8
-		case WASSP_RU_Config_Rsp:                        // 9
-		case WASSP_RU_Ack:                               // 10
-		case WASSP_RU_Config_Status_Notify:              // 11
-		case WASSP_RU_Set_State_Req:                     // 12
-		case WASSP_RU_Set_State_Rsp:                     // 13
-		case WASSP_RU_Poll:                              // 16
-		case WASSP_RU_SNMP_Req:                          // 17
-		case WASSP_RU_SNMP_Rsp:                          // 18
-		case WASSP_BP_Trap_Notify:                       // 19
-		case WASSP_BP_Scan_Req:                          // 20
-		case WASSP_RFM_Notify:                           // 21
-		case WASSP_RU_SNMP_Alarm_Notify:                 // 22
-		case WASSP_RU_SNMP_Set_Alarm_Clear:              // 23
-		case WASSP_RU_SNMP_Set_Log_Status:               // 24
-		case WASSP_RU_SNMP_Get_Log_Req:                  // 25
-		case WASSP_RU_SNMP_Get_Log_Resp:                 // 26
-		case WASSP_SEC_Update_Notify:                    // 27
-		case WASSP_RU_STATS_Req:                         // 28
-		case WASSP_RU_STATS_Rsp:                         // 29
-		case WASSP_RU_UNUSED_30:                         // 30
-		case WASSP_RU_UNUSED_31:                         // 31
-		case WASSP_RU_Get_Req:                           // 32
-		case WASSP_RU_Get_Rsp:                           // 33
-		case WASSP_RU_Alarm_Notify:                      // 34
-		case WASSP_RU_Set_Alarm_Clear:                   // 35
-		case WASSP_RU_Get_Log_Req:                       // 36
-		case WASSP_RU_Get_Log_Rsp:                       // 37
-		case WASSP_RU_UNUSED_38:                         // 38
-		case WASSP_RU_UNUSED_39:                         // 39
-		case WASSP_P_PEER_DOWN_NOTIFY:                   // 40
-		case WASSP_P_LINK_STATE_CHANGE_REQ:              // 41
-		case WASSP_P_LINK_STATE_CHANGE_RSP:              // 42
-		case WASSP_RU_GetIP_Req:                         // 44
-		case WASSP_RU_GetIP_Rsp:                         // 45
-		case WASSP_RU_LAMG_Update_Req:                   // 46
-		case WASSP_RU_LAMG_Update_Rsp:                   // 47
-		case WASSP_RU_Event_Req:                         // 48
-		case WASSP_RU_Event_Rsp:                         // 49
-		case WASSP_RU_BULK_MU_UPDATE_REQ:                // 50
-		case WASSP_RU_BULK_MU_UPDATE_RSP:                // 51
-		case WASSP_ROAMED_MU_FILTER_STATS_REQ:           // 52
-		case WASSP_ROAMED_MU_FILTER_STATS_RESP:          // 53
-		case WASSP_RU_AC_Event_Req:                      // 56
-		case WASSP_RU_AC_Event_Rsp:                      // 57
-		case WASSP_RU_Event_Notify:                      // 58
-		case WASSP_RU_AC_EVENT:                          // 59
-		case WASSP_WIDS_WIPS_Config_Req:                 // 60
-		case WASSP_WIDS_WIPS_Config_Rsp:                 // 61
-		case WASSP_Scan_Data_Notify:                     // 62
-		case WASSP_Scan_Data_Notify_Ack:                 // 63
-		case WASSP_Loc_Data_Notify:                      // 64
-		case WASSP_Loc_Data_Notify_Ack:                  // 65
-		case WASSP_RU_SW_Version_Validate_Ack:           // 66
-		case WASSP_NEIGHBOUR_STATS_Rsp:                  // 67
-		case WASSP_APPL_STATS_RESP:                      // 68
-		case WASSP_AC_Register_Req:                      // 101
-		case WASSP_AC_Register_Rsp:                      // 102
-		case WASSP_AC_Deregister_Req:                    // 103
-		case WASSP_AC_Deregister_Rsp:                    // 104
-			goto tlv_dissect;
-		case WASSP_RU_Stats_Notify:                      // 14
-			/* Dissect SNMP encoded RU statistics */
-			dissector_try_uint(wassp_dissector_table, WASSP_SNMP, tvb_new_subset_length_caplen(tvb, offset, -1, plength), pinfo, wassp_tree);
-			offset += plength;
-			goto data_dissect;
-		case WASSP_LBS_TAG_REPORT:                       // 55
-			lsbHeaderMagic = tvb_get_ntohs(tvb, 36);
-			call_dissector(ip_handle, tvb_new_subset_length_caplen(tvb, offset, -1, plength), pinfo, wassp_tree);
-			if (lsbHeaderMagic == LBS_HDR_MAGIC)
-				offset = decode_lbs_tag_header(wassp_tree, tvb, offset + 28);
-			else
-			{
-				return;
-			}
-			goto data_dissect;
-		case WASSP_Data:                            // 15
-			offset = dissect_wassp_mu(wassp_tree, tvb, pinfo, offset, plength);
-			goto data_dissect;
-		default:
-			offset += plength;
-			goto data_dissect;
+			return;
 		}
-tlv_dissect:
-		/* Dissect all RU messages containing TLVs */
-		offset = dissect_wassp_tlv(wassp_tree, tvb, pinfo, offset, ru_msg_type);
-data_dissect:
-		/* Call data dissector on any remaining bytes */
-		call_dissector(data_handle, tvb_new_subset_length_caplen(tvb, offset, -1, -1), pinfo, wassp_tree);
+		goto data_dissect;
+	case WASSP_Data:                            // 15
+		offset = dissect_wassp_mu(wassp_tree, tvb, pinfo, offset, plength);
+		goto data_dissect;
+	default:
+		offset += plength;
+		goto data_dissect;
 	}
+tlv_dissect:
+	/* Dissect all RU messages containing TLVs */
+	offset = dissect_wassp_tlv(wassp_tree, tvb, pinfo, offset, ru_msg_type);
+data_dissect:
+	/* Call data dissector on any remaining bytes */
+	call_dissector(data_handle, tvb_new_subset_remaining(tvb, offset), pinfo, wassp_tree);
 }
 
 
@@ -5887,16 +5891,16 @@ static int dissect_wassp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree )
 	proto_tree *wassp_tree;
 	proto_tree *wassp_header_tree, *ru_discover_header_tree, *wassp_seq_flag_tree;
 	wassp_ru_msg_t ru_msg_type;
-	int offset = 0;
-	guint16  flag = 0, seq_number = 0;
-	guint32  fragment = FALSE, complete = TRUE;
-	guint32  remain_len = 0, length;
+	unsigned offset = 0;
+	uint16_t flag = 0, seq_number = 0;
+	uint32_t fragment = false, complete = true;
+	uint32_t remain_len = 0, length;
 	fragment_head *wassp_frag_msg = NULL;
-	gboolean   save_fragmented;
+	bool       save_fragmented;
 	tvbuff_t *next_tvb = NULL, *combined_tvb = NULL;
-	char *label;
+	const char *label;
 	conversation_t  *conv = NULL;
-	guint32 reassembly_id;
+	uint32_t reassembly_id;
 
 	/**********************************************************************************************************************************************************
 	   UDP Port = 13910 --> Wassp Protocol
@@ -5908,35 +5912,35 @@ static int dissect_wassp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree )
 
 	  RU discover header format:
 		Byte 1    Byte 2   Byte 3 and Byte 4    Byte 5 and Byte 6    Byte 7 and Byte 8   Byte 7 and Byte 8      Byte 9 to Byte 12 if mac, else Byte 9 to Byte 10 for operation
-	  | Version | Type   |   Random Number   | Length of Payload    |  Check Sum       | Conteoller Operation |  Mac or Operation
+	  | Version | Type   |   Random Number   | Length of Payload    |  Check Sum       | Controller Operation |  Mac or Operation
 
 	************************************************************************************************************************************************************/
 
-	col_set_str(pinfo->cinfo, COL_PROTOCOL, PROTO_SHORT_NAME);
+	col_set_str(pinfo->cinfo, COL_PROTOCOL, "WASSP");
 	remain_len = tvb_reported_length_remaining(tvb, WASSP_HDR_VERSION);
 	next_tvb = tvb;
-	ru_msg_type = (wassp_ru_msg_t)tvb_get_guint8(tvb, WASSP_HDR_TYPE);
+	ru_msg_type = (wassp_ru_msg_t)tvb_get_uint8(tvb, WASSP_HDR_TYPE);
 
 	if ( ru_msg_type == WASSP_Data ) // wassp mu header
 	{
-		label = (char*)try_val_to_str(tvb_get_guint8(tvb, WASSP_HDR_LEN + WASSP_MU_HDR_TYPE), wassp_mu_header_types);
+		label = val_to_str_const(tvb_get_uint8(tvb, WASSP_HDR_LEN + WASSP_MU_HDR_TYPE), wassp_mu_header_types, "Unknown WASSP MU Message Type");
 		col_add_str(pinfo->cinfo, COL_INFO, label);
 	}
 	else if (ru_msg_type == WASSP_RU_Discov) /* ap discover header*/
 	{
 		if (tvb_get_ntohs(tvb, RU_HDR_AC_OP) == RU_DISCOVER_OP_MODE)
-			col_add_str(pinfo->cinfo, COL_INFO, "RU Discover Request");
+			col_set_str(pinfo->cinfo, COL_INFO, "RU Discover Request");
 		else
-			col_add_str(pinfo->cinfo, COL_INFO, "RU Discover Response");
+			col_set_str(pinfo->cinfo, COL_INFO, "RU Discover Response");
 	}
-	else if (ru_msg_type != WASSP_Data)
-		col_add_str(pinfo->cinfo, COL_INFO, (char*)try_val_to_str(tvb_get_guint8(tvb, WASSP_HDR_TYPE), wassp_header_types));
 	else
-		col_add_str(pinfo->cinfo, COL_INFO, "Unknown WASSP Message Type");
+	{
+		col_set_str(pinfo->cinfo, COL_INFO, val_to_str_const(tvb_get_uint8(tvb, WASSP_HDR_TYPE), wassp_header_types, "Unknown WASSP Message Type"));
+	}
 
 	save_fragmented = pinfo->fragmented;
 
-	ti = proto_tree_add_item(tree, proto_wassp, tvb, offset, -1, FALSE);
+	ti = proto_tree_add_item(tree, proto_wassp, tvb, offset, -1, ENC_NA);
 	wassp_tree = proto_item_add_subtree(ti, ett_wassp);
 
 	if (ru_msg_type == WASSP_RU_Discov)  /* UDP port = 13907, ap discover tlv, decode AP discover header */
@@ -5984,8 +5988,8 @@ static int dissect_wassp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree )
 
 		if ( flag & RU_WASSP_FLAGS_USE_FRAGMENTATION)
 		{
-			fragment = TRUE;
-			complete = FALSE;
+			fragment = true;
+			complete = false;
 		}
 		offset = WASSP_HDR_LEN;
 	}
@@ -5993,10 +5997,9 @@ static int dissect_wassp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree )
 
 	if (fragment)   /* fragmented */
 	{
-		pinfo->fragmented = TRUE;
+		pinfo->fragmented = true;
 		offset = WASSP_HDR_LEN;
-		conv = find_conversation_pinfo(pinfo, 0);
-		DISSECTOR_ASSERT(conv);
+		conv = find_or_create_conversation(pinfo);
 		reassembly_id = (((conv->conv_index) & 0x00FFFFFF) << 8) + ru_msg_type;
 		wassp_frag_msg = fragment_add_seq_next(&wassp_reassembled_table, tvb, offset, pinfo, reassembly_id, NULL, remain_len - WASSP_HDR_LEN, flag & RU_WASSP_FLAGS_MORE_FRAGMENTS_FOLLOWING);
 		if ( wassp_frag_msg )
@@ -6006,13 +6009,13 @@ static int dissect_wassp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree )
 		{
 			col_append_str(pinfo->cinfo, COL_INFO, " (Message Reassembled)");
 			next_tvb = combined_tvb;
-			complete = TRUE;
+			complete = true;
 			offset = 0;
 		}
 		else
 		{
 			col_append_fstr(pinfo->cinfo, COL_INFO, " (Message fragment %u)", seq_number);
-			next_tvb = tvb_new_subset_length_caplen(tvb, WASSP_HDR_LEN, -1, -1);
+			next_tvb = tvb_new_subset_remaining(tvb, WASSP_HDR_LEN);
 		}
 	}
 
@@ -6037,28 +6040,28 @@ void proto_register_wassp(void)
 			&hf_aeroscout_header,
 			{
 				"Location Base Service Header", "wassp.aeroscout.header", FT_BYTES, BASE_NONE, NULL,
-				0x00, "Aeroscout header", HFILL
+				0x0, "Aeroscout header", HFILL
 			}
 		},
 		{
 			&hf_aeroscout_header_magic_number,
 			{
 				"Header Magic Number", "wassp.aeroscout.header_magic", FT_UINT16, BASE_HEX, NULL,
-				0x00, "Aeroscout header magic number", HFILL
+				0x0, "Aeroscout header magic number", HFILL
 			}
 		},
 		{
 			&hf_aeroscout_request_id,
 			{
 				"Request ID", "wassp.aeroscout.request_id", FT_UINT16, BASE_DEC, NULL,
-				0x00, "Aeroscout Request ID", HFILL
+				0x0, "Aeroscout Request ID", HFILL
 			}
 		},
 		{
 			&hf_aeroscout_code,
 			{
 				"Operation Code", "wassp.aeroscout.code", FT_UINT8, BASE_DEC, NULL,
-				0x00, "Aeroscout Operation Code", HFILL
+				0x0, "Aeroscout Operation Code", HFILL
 			}
 		},
 
@@ -6066,49 +6069,49 @@ void proto_register_wassp(void)
 			&hf_aeroscout_sub_code,
 			{
 				"Operation Sub Code", "wassp.aeroscout.sub_code", FT_UINT8, BASE_DEC, NULL,
-				0x00, "Aeroscout Operation Sub Code", HFILL
+				0x0, "Aeroscout Operation Sub Code", HFILL
 			}
 		},
 		{
 			&hf_aeroscout_datalength,
 			{
 				"Length of Data Payload", "wassp.aeroscout.datalength", FT_UINT16, BASE_DEC, NULL,
-				0x00, "Aeroscout Length of Data Payload", HFILL
+				0x0, "Aeroscout Length of Data Payload", HFILL
 			}
 		},
 		{
 			&hf_lbs_vendor_id,
 			{
 				"Location Base Service Vendor ID", "wassp.lbs.vendor_id", FT_UINT16, BASE_DEC, NULL,
-				0x00, "LBS TAG Vendor ID", HFILL
+				0x0, "LBS TAG Vendor ID", HFILL
 			}
 		},
 		{
 			&hf_lbs_rsvd1,
 			{
 				"LBS Rsvd", "wassp.lbs.rsvd1", FT_UINT16, BASE_HEX, NULL,
-				0x00, "LBS TAG rsvd", HFILL
+				0x0, "LBS TAG rsvd", HFILL
 			}
 		},
 		{
 			&hf_lbs_ap_bssid,
 			{
 				"Location Base Service AccessPoint BSSID", "wassp.lbs.ap_bssid", FT_BYTES, BASE_NONE, NULL,
-				0x00, "LBS TAG ap bssid", HFILL
+				0x0, "LBS TAG ap bssid", HFILL
 			}
 		},
 		{
 			&hf_lbs_rsvd2,
 			{
 				"LBS Rsvd", "wassp.lbs.rsvd2", FT_UINT8, BASE_HEX, NULL,
-				0x00, "LBS TAG rsvd2", HFILL
+				0x0, "LBS TAG rsvd2", HFILL
 			}
 		},
 		{
 			&hf_lbs_rxchan,
 			{
 				"LBS rxchan", "wassp.lbs.rxchan", FT_UINT8, BASE_DEC, NULL,
-				0x00, "LBS TAG rxchan", HFILL
+				0x0, "LBS TAG rxchan", HFILL
 			}
 		},
 
@@ -6116,105 +6119,105 @@ void proto_register_wassp(void)
 			&hf_lsb_tstamp,
 			{
 				"Location Base Service Time Stamp", "wassp.lbs.tstamp", FT_UINT32, BASE_DEC, NULL,
-				0x00, "LBS TAG tstamp", HFILL
+				0x0, "LBS TAG tstamp", HFILL
 			}
 		},
 		{
-			&hf_hf_lsb_rsvd3,
+			&hf_lsb_rsvd3,
 			{
 				"LBS Rsvd", "wassp.lbs.rsvd3", FT_UINT16, BASE_HEX, NULL,
-				0x00, "LBS TAG  rsvd3", HFILL
+				0x0, "LBS TAG  rsvd3", HFILL
 			}
 		},
 		{
 			&hf_lsb_rssi,
 			{
 				"Location Base Service RSSI", "wassp.lbs.rssi", FT_INT8, BASE_DEC, NULL,
-				0x00, "LBS TAG rssi", HFILL
+				0x0, "LBS TAG rssi", HFILL
 			}
 		},
 		{
 			&hf_lsb_rsvd,
 			{
 				"LBS Rsvd", "wassp.lbs.rsvd", FT_UINT8, BASE_HEX, NULL,
-				0x00, "LBS TAG rsvd4", HFILL
+				0x0, "LBS TAG rsvd4", HFILL
 			}
 		},
 		{
 			&hf_lsb_noise_floor,
 			{
 				"LBS Noise Floor", "wassp.lsb.noise_floor", FT_INT8, BASE_DEC, NULL,
-				0x00, "LBS TAG noise floor", HFILL
+				0x0, "LBS TAG noise floor", HFILL
 			}
 		},
 		{
 			&hf_lsb_rsvd4,
 			{
-				"LBS Rsvd", "wassp.lsb.rsvd4", FT_UINT8, BASE_HEX, NULL,
-				0x00, "LBS TAG rsvd5", HFILL
+				"LBS Rsvd", "wassp.lsb.rsvd4", FT_UINT24, BASE_HEX, NULL,
+				0x0, "LBS TAG rsvd5", HFILL
 			}
 		},
 		{
 			&hf_lsb_chan_rate,
 			{
 				"LBS channel Rate", "wassp.lsb.chan_rate", FT_UINT8, BASE_DEC, NULL,
-				0x00, "LBS TAG channel rate", HFILL
+				0x0, "LBS TAG channel rate", HFILL
 			}
 		},
 		{
 			&hf_lsb_rsvd5,
 			{
 				"LBS Rsvd", "wassp.lsb.rsvd5", FT_UINT8, BASE_HEX, NULL,
-				0x00, "LBS TAG rsvd6", HFILL
+				0x0, "LBS TAG rsvd6", HFILL
 			}
 		},
 		{
 			&hf_lsb_wh_fc,
 			{
 				"LBS Wireless Header Frame Control", "wassp.lsb.wh_fc", FT_UINT16, BASE_HEX, NULL,
-				0x00, "LBS TAG Frame Controll", HFILL
+				0x0, "LBS TAG Frame Control", HFILL
 			}
 		},
 		{
 			&hf_lsb_wh_seq,
 			{
 				"LBS Wireless Header Sequence Number", "wassp.hf_lsb_wh_seq", FT_UINT16, BASE_HEX, NULL,
-				0x00, "LBS TAG Sequence Number", HFILL
+				0x0, "LBS TAG Sequence Number", HFILL
 			}
 		},
 		{
 			&hf_lsb_rsvd6,
 			{
 				"LBS Rsvd", "wassp.lsb.rsvd6", FT_UINT16, BASE_HEX, NULL,
-				0x00, "LBS TAG rsvd7", HFILL
+				0x0, "LBS TAG rsvd7", HFILL
 			}
 		},
 		{
 			&hf_lsb_wh_addr2,
 			{
 				"MAC address2", "wassp.data.mu_mac", FT_ETHER, BASE_NONE, NULL,
-				0x00, "Mobile Unit Ethernet address", HFILL
+				0x0, "Mobile Unit Ethernet address", HFILL
 			}
 		},
 		{
 			&hf_lsb_wh_addr3,
 			{
 				"MAC address3", "wassp.data.mu_mac", FT_ETHER, BASE_NONE, NULL,
-				0x00, "Mobile Unit Ethernet address", HFILL
+				0x0, "Mobile Unit Ethernet address", HFILL
 			}
 		},
 		{
 			&hf_lsb_wh_addr4,
 			{
 				"MAC address4", "wassp.data.mu_mac", FT_ETHER, BASE_NONE, NULL,
-				0x00, "Mobile Unit Ethernet address", HFILL
+				0x0, "Mobile Unit Ethernet address", HFILL
 			}
 		},
 		{
 			&hf_wassp_version,
 			{
 				"Version", "wassp.version", FT_UINT8, BASE_DEC, NULL,
-				0x00, "Wassp Protocol Version", HFILL
+				0x0, "Wassp Protocol Version", HFILL
 			}
 		},
 		/* ru discover header */
@@ -6222,63 +6225,63 @@ void proto_register_wassp(void)
 			&hf_ru_rad_num,
 			{
 				"RU Random Number", "wassp.ru_xid", FT_UINT16, BASE_DEC, NULL,
-				0x00, "random number for checking the session", HFILL
+				0x0, "random number for checking the session", HFILL
 			}
 		},
 		{
 			&hf_ru_checksum,
 			{
 				"RU Messages Checksum", "wassp.ru_checksum", FT_UINT16, BASE_DEC, NULL,
-				0x00, "AccessPoint messages checksum", HFILL
+				0x0, "AccessPoint messages checksum", HFILL
 			}
 		},
 		{
 			&hf_ru_ac_op,
 			{
 				"Controller Operation", "wassp.ru_ac_op", FT_UINT16, BASE_DEC, NULL,
-				0x00, "Conteoller operation", HFILL
+				0x0, NULL, HFILL
 			}
 		},
 		{
 			&hf_ru_ac_mode,
 			{
 				"Controller Operation Mode", "wassp.ru_ac_mode", FT_UINT16, BASE_DEC, NULL,
-				0x00, "Conteoller operation mode", HFILL
+				0x0, NULL, HFILL
 			}
 		},
 		{
 			&hf_ru_mac,
 			{
 				"AP MAC address", "wassp.ru_mac", FT_ETHER, BASE_NONE, NULL,
-				0x00, "AP Ethernet address", HFILL
+				0x0, "AP Ethernet address", HFILL
 			}
 		},
 		{
 			&hf_ru_discover_header,
 			{
 				"RU Discover Header", "wassp.ru.header", FT_BYTES, BASE_NONE, NULL ,
-				0x00, "AccessPoint Discover Header", HFILL
+				0x0, "AccessPoint Discover Header", HFILL
 			}
 		},
 		{
 			&hf_wassp_header,
 			{
 				"Wassp Header", "wassp.header", FT_BYTES, BASE_NONE, NULL ,
-				0x00, "Wassp Message Header", HFILL
+				0x0, "Wassp Message Header", HFILL
 			}
 		},
 		{
 			&hf_wassp_type,
 			{
 				"WASSP Type", "wassp.type", FT_UINT8, BASE_DEC,
-				VALS(wassp_header_types), 0x00, "Wassp message type", HFILL
+				VALS(wassp_header_types), 0x0, "Wassp message type", HFILL
 			}
 		},
 		{
 			&hf_wassp_seq_num_flag,
 			{
 				"Sequence Number & Flag", "wassp.seq_num_flag", FT_UINT16, BASE_DEC,  NULL,
-				0x00, "Sequence number and flag for multi-message", HFILL
+				0x0, "Sequence number and flag for multi-message", HFILL
 			}
 		},
 		{
@@ -6299,7 +6302,7 @@ void proto_register_wassp(void)
 			&hf_wassp_data_frag,
 			{
 				"Wassp Data Fragmentation", "wassp.data_frag", FT_BOOLEAN, 6,  NULL,
-				0x2, "Data Fragmentation", HFILL
+				0x2, NULL, HFILL
 			}
 		},
 		{
@@ -6320,14 +6323,14 @@ void proto_register_wassp(void)
 			&hf_wassp_sessionid,
 			{
 				"Session ID", "wassp.session_id", FT_UINT16, BASE_DEC, NULL,
-				0x00, "Concentrator Session ID", HFILL
+				0x0, "Concentrator Session ID", HFILL
 			}
 		},
 		{
 			&hf_wassp_length,
 			{
 				"Length", "wassp.length", FT_UINT16, BASE_DEC, NULL,
-				0x00, "Length of Payload", HFILL
+				0x0, "Length of Payload", HFILL
 			}
 		},
 		/* wassp MU data  ---  start */
@@ -6343,35 +6346,35 @@ void proto_register_wassp(void)
 			&hf_wassp_mu_data_header,
 			{
 				"Wassp MU Data Header", "wassp.mu_data_header", FT_BYTES, BASE_NONE, NULL,
-				0x00, "MU Data Header", HFILL
+				0x0, NULL, HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_type,
 			{
 				"Type", "wassp.data.mu_type", FT_UINT8, BASE_DEC, NULL,
-				0x00, "Wassp MU message type", HFILL
+				0x0, "Wassp MU message type", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_qos,
 			{
 				"QOS", "wassp.data.mu_qos", FT_UINT8, BASE_DEC, NULL,
-				0x00, "Quality of Service identifier", HFILL
+				0x0, "Quality of Service identifier", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_action_ssid,
 			{
 				"Action & SSID/Vlan ID", "wassp.data.mu_action_ssid",  FT_UINT16, BASE_DEC,  NULL,
-				0x00, "Action and where device is currently registered", HFILL
+				0x0, "Action and where device is currently registered", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_action,
 			{
 				"Action", "wassp.data.mu_action",  FT_UINT16, BASE_HEX, VALS(mu_action_field_strings),
-				0xf000, "Notify what knind of action", HFILL
+				0xf000, "Notify what kind of action", HFILL
 			}
 		},
 
@@ -6379,35 +6382,35 @@ void proto_register_wassp(void)
 			&hf_wassp_mu_action_field_value,
 			{
 				"SSID/Vlan ID", "wassp.data.mu_action_field_value",  FT_UINT16, BASE_DEC,  NULL,
-				0xfff, "SSID value or VlanID vlaue", HFILL
+				0x0fff, "SSID value or VlanID value", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_resv0,
 			{
 				"Reserved0", "wassp.data.mu_resv0", FT_UINT16, BASE_HEX, VALS(mu_resv0_strings),
-				0x00, "MU data Reserved0 or Flag", HFILL
+				0x0, "MU data Reserved0 or Flag", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_resv1,
 			{
 				"Reserved1", "wassp.data.mu_resv1", FT_UINT16, BASE_DEC, NULL,
-				0x00, "MU data Reserved 1", HFILL
+				0x0, "MU data Reserved 1", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_assoc_status,
 			{
 				"Association Status", "wassp.data.mu_assoc_status", FT_UINT8, BASE_CUSTOM,  CF_FUNC(mu_association_status),
-				0x00, "MU Association Status", HFILL
+				0x0, "MU Association Status", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_mac,
 			{
 				"MAC address", "wassp.data.mu_mac", FT_ETHER, BASE_NONE, NULL,
-				0x00, "Mobile Unit Ethernet address", HFILL
+				0x0, "Mobile Unit Ethernet address", HFILL
 			}
 		},
 		/*  netflow  */
@@ -6415,147 +6418,147 @@ void proto_register_wassp(void)
 			&hf_wassp_mu_netflow_tree,
 			{
 				"WASSP MU Data NetFlow Tree", "wassp.mu.data.netflow.subtree", FT_NONE, BASE_NONE, NULL,
-				0x00, NULL, HFILL
+				0x0, NULL, HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_header,
 			{
 				"Wassp MU Data NetFlow Header", "wassp.mu_data_netflow_header", FT_BYTES, BASE_NONE, NULL,
-				0x00, "MU Data NetFlow Header", HFILL
+				0x0, NULL, HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_version,
 			{
 				"Version", "wassp.data.mu_netflow_version", FT_UINT16, BASE_DEC, NULL,
-				0x00, "MU NetFlow Version", HFILL
+				0x0, "MU NetFlow Version", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_length,
 			{
 				"Length", "wassp.data.mu_netflow_length", FT_UINT16, BASE_DEC, NULL,
-				0x00, "MU NetFlow Length", HFILL
+				0x0, "MU NetFlow Length", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_flags,
 			{
 				"Flag", "wassp.data.mu_netflow_flag", FT_UINT16, BASE_HEX, NULL,
-				0x00, "MU NetFlow Flag", HFILL
+				0x0, "MU NetFlow Flag", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_uptime,
 			{
 				"UpTime", "wassp.data.mu_netflow_uptime", FT_ABSOLUTE_TIME, ABSOLUTE_TIME_LOCAL, NULL,
-				0x00, "MU NetFlow Up Time", HFILL
+				0x0, "MU NetFlow Up Time", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_record,
 			{
 				"Record", "wassp.data.mu_netflow_record", FT_BYTES, BASE_NONE, NULL,
-				0x00, "MU NetFlow Record", HFILL
+				0x0, "MU NetFlow Record", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_in_bytes,
 			{
 				"InBytes", "wassp.data.mu_netflow_inbytes", FT_UINT32, BASE_DEC, NULL,
-				0x00, "MU NetFlow In Bytes", HFILL
+				0x0, "MU NetFlow In Bytes", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_in_packets,
 			{
 				"InPackets", "wassp.data.mu_netflow_inpackets", FT_UINT32, BASE_DEC, NULL,
-				0x00, "MU NetFlow In Packets", HFILL
+				0x0, "MU NetFlow In Packets", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_ip_protocol_number,
 			{
 				"Protocol", "wassp.data.mu_netflow_protocol", FT_UINT8, BASE_DEC, NULL,
-				0x00, "MU NetFlow IP Protocol", HFILL
+				0x0, "MU NetFlow IP Protocol", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_source_tos,
 			{
 				"Source TOS", "wassp.data.mu_netflow_tos", FT_UINT8, BASE_HEX, NULL,
-				0x00, "MU NetFlow Source TOS", HFILL
+				0x0, "MU NetFlow Source TOS", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_source_port,
 			{
 				"Source Port", "wassp.data.mu_netflow_source_port", FT_INT16, BASE_DEC, NULL,
-				0x00, "MU NetFlow Source Port", HFILL
+				0x0, "MU NetFlow Source Port", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_source_ip,
 			{
 				"IP", "wassp.data.mu_netflow_source_ip", FT_IPv4, BASE_NONE, NULL,
-				0x00, "MU NetFlow Source IP", HFILL
+				0x0, "MU NetFlow Source IP", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_input_snmp,
 			{
 				"In SNMP", "wassp.data.mu_netflow_in_snmp", FT_UINT16, BASE_DEC, NULL,
-				0x00, "MU NetFlow In Snmp", HFILL
+				0x0, "MU NetFlow In Snmp", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_dest_port,
 			{
 				"Dest Port", "wassp.data.mu_netflow_dest_port", FT_INT16, BASE_DEC, NULL,
-				0x00, "MU NetFlow Dest Port", HFILL
+				0x0, "MU NetFlow Dest Port", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_dest_ip,
 			{
 				"Dest IP", "wassp.data.mu_netflow_dest_ip", FT_IPv4, BASE_NONE, NULL,
-				0x00, "MU NetFlow Dest IP", HFILL
+				0x0, "MU NetFlow Dest IP", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_output_snmp,
 			{
 				"Out SNMP", "wassp.data.mu_netflow_out_snmp", FT_UINT16, BASE_DEC, NULL,
-				0x00, "MU NetFlow Out Snmp", HFILL
+				0x0, "MU NetFlow Out Snmp", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_last_time,
 			{
 				"Last Time", "wassp.data.mu_netflow_last_time", FT_UINT32, BASE_DEC, NULL,
-				0x00, "MU NetFlow Last Time", HFILL
+				0x0, "MU NetFlow Last Time", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_first_time,
 			{
 				"First Time", "wassp.data.mu_netflow_first_time", FT_UINT32, BASE_DEC, NULL,
-				0x00, "MU NetFlow First Time", HFILL
+				0x0, "MU NetFlow First Time", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_in_source_mac,
 			{
 				"Source Mac", "wassp.data.mu_netflow_source_mac", FT_ETHER, BASE_NONE, NULL,
-				0x00, "MU NetFlow Source MAC Address", HFILL
+				0x0, "MU NetFlow Source MAC Address", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu_netflow_in_dest_mac,
 			{
 				"Dest Mac", "wassp.data.mu_netflow_dest_mac", FT_ETHER, BASE_NONE, NULL,
-				0x00, "MU NetFlow Dest MAC Address", HFILL
+				0x0, "MU NetFlow Dest MAC Address", HFILL
 			}
 		},
 		/* wassp TLV   */
@@ -6563,84 +6566,84 @@ void proto_register_wassp(void)
 			&hf_wassp_tlv_value,
 			{
 				"Wassp TLV", "wassp.tlv.value", FT_NONE, BASE_NONE, NULL,
-				0x00, "Wassp TLV in hexadecimal", HFILL
+				0x0, NULL, HFILL
 			}
 		},
 		{
 			&hf_wassp_tlv_type_main,
 			{
 				"Type", "wassp.tlv.type", FT_UINT16, BASE_DEC, VALS(wassp_tlv_types),
-				0x00, "Wassp TLV type", HFILL
+				0x0, "Wassp TLV type", HFILL
 			}
 		},
 		{
 			&hf_wassp_tlv_type_sub,
 			{
-				"Type", "wassp.tlv.type", FT_NONE, BASE_NONE, NULL,
-				0x00, "Wassp TLV type", HFILL
+				"Type", "wassp.tlv.type.sub", FT_UINT16, BASE_DEC, NULL,
+				0x0, "Wassp sub TLV type", HFILL
 			}
 		},
 		{
 			&hf_wassp_tlv_length,
 			{
 				"Length", "wassp.tlv.length", FT_UINT16, BASE_DEC, NULL,
-				0x00, "Wassp TLV length", HFILL
+				0x0, "Wassp TLV length", HFILL
 			}
 		},
 		{
 			&hf_wassp_tlv_value_octext,
 			{
 				"value", "wassp.tlv.value_octext", FT_BYTES, BASE_NONE, NULL,
-				0x00, "Wassp TLV Value in hexadecimal", HFILL
+				0x0, "Wassp TLV Value in hexadecimal", HFILL
 			}
 		},
 		{
 			&hf_wassp_tlv_value_string,
 			{
 				"Value", "wassp.tlv.valuestr", FT_STRING, BASE_NONE, NULL,
-				0x00, "Wassp TLV Value in string formst", HFILL
+				0x0, "Wassp TLV Value in string format", HFILL
 			}
 		},
 		{
 			&hf_wassp_tlv_value_ip,
 			{
 				"Value", "wassp.tlv.valueip", FT_IPv4, BASE_NONE, NULL,
-				0x00, "Wassp TLV Value in IP format", HFILL
+				0x0, "Wassp TLV Value in IP format", HFILL
 			}
 		},
 		{
 			&hf_wassp_tlv_value_int,
 			{
 				"Value", "wassp.tlv.valueint", FT_UINT8, BASE_DEC, NULL,
-				0x00, "Wassp TLV Value in an integer", HFILL
+				0x0, "Wassp TLV Value in an integer", HFILL
 			}
 		},
 		{
 			&hf_wassp_tlv_eid_status,
 			{
 				"Status", "wassp.tlv.eid.status", FT_UINT32, BASE_DEC, VALS(wassp_eid_status_types),
-				0x00, "Explicit indication of request's status", HFILL
+				0x0, "Explicit indication of request's status", HFILL
 			}
 		},
 		{
 			&hf_wassp_tlv_eid_action,
 			{
 				"action", "wassp.tlv.eid.action", FT_UINT32, BASE_DEC, VALS(wassp_eid_action_types),
-				0x00, "upgrade action request", HFILL
+				0x0, "upgrade action request", HFILL
 			}
 		},
 		{
 			&hf_wassp_tlv_eid_rustate,
 			{
-				"RU State", "wassp.tlv.eid.rustate", FT_BOOLEAN, FT_UINT8, TFS(&wassp_eid_rustate_types),
-				0x00, "Remote Unit State", HFILL
+				"RU State", "wassp.tlv.eid.rustate", FT_BOOLEAN, BASE_NONE, TFS(&wassp_eid_rustate_types),
+				0x0, "Remote Unit State", HFILL
 			}
 		},
 		{
 			&hf_wassp_ipaddress,
 			{
 				"IPv4 address", "wassp.ipaddress", FT_IPv4, BASE_NONE, NULL,
-				0x00, "IPv4 IP address", HFILL
+				0x0, "IPv4 IP address", HFILL
 			}
 		},
 		/*  fragmentation */
@@ -6655,14 +6658,14 @@ void proto_register_wassp(void)
 			&hf_wassp_fragment_overlap_conflict,
 			{
 				"Conflicting data in fragment overlap",    "wassp.fragment.overlap.conflict", FT_BOOLEAN, BASE_NONE, NULL,
-				0x00, "Overlapping fragments contained conflicting data", HFILL
+				0x0, "Overlapping fragments contained conflicting data", HFILL
 			}
 		},
 		{
 			&hf_wassp_fragment_multiple_tails,
 			{
 				"Multiple tail fragments found",    "wassp.fragment.multipletails", FT_BOOLEAN, BASE_NONE, NULL,
-				0x00, "Several tails were found when defragmenting the packet", HFILL
+				0x0, "Several tails were found when defragmenting the packet", HFILL
 			}
 		},
 		{
@@ -6676,306 +6679,306 @@ void proto_register_wassp(void)
 			&hf_wassp_fragment_error,
 			{
 				"Defragmentation error", "wassp.fragment.error", FT_FRAMENUM, BASE_NONE, NULL,
-				0x00, "Defragmentation error due to illegal fragments", HFILL
+				0x0, "Defragmentation error due to illegal fragments", HFILL
 			}
 		},
 		{
 			&hf_wassp_fragment,
 			{
 				"WASSP Fragment", "wassp.fragment", FT_FRAMENUM, BASE_NONE, NULL,
-				0x00, "wassp Fragmented", HFILL
+				0x0, "wassp Fragmented", HFILL
 			}
 		},
 		{
 			&hf_wassp_fragments,
 			{
 				"WASSP Fragments", "wassp.fragments", FT_NONE, BASE_NONE, NULL,
-				0x00, "wassp more Fragments", HFILL
+				0x0, "wassp more Fragments", HFILL
 			}
 		},
 		{
 			&hf_wassp_fragment_count,
 			{
 				"WASSP Fragment count", "wassp.fragment.count", FT_UINT32, BASE_DEC, NULL,
-				0x00, "Fragment Count", HFILL
+				0x0, NULL, HFILL
 			}
 		},
 		{
 			&hf_wassp_reassembled_in,
 			{
 				"Reassembled WASSP in frame", "wassp.reassembled_in", FT_FRAMENUM, BASE_NONE, NULL,
-				0x00, "This WASSP frame is reassembled in this frame", HFILL
+				0x0, "This WASSP frame is reassembled in this frame", HFILL
 			}
 		},
 		{
 			&hf_wassp_reassembled_length,
 			{
 				"Reassembled WASSP length", "wassp.reassembled.length", FT_UINT32, BASE_DEC, NULL,
-				0x00, "The total length of the reassembled payload", HFILL
+				0x0, "The total length of the reassembled payload", HFILL
 			}
 		},
 		{
 			&hf_wassp_sub_tree,
 			{
 				"WASSP Sub TLV Block", "wassp.subtree", FT_NONE, BASE_NONE, NULL,
-				0x00, "WASSP sub tree", HFILL
+				0x0, "WASSP sub tree", HFILL
 			}
 		},
 		{
 			&hf_wassp_tlv_unknown,
 			{
 				"WASSP unknown tlv", "wassp.tlv.unknown", FT_UINT32, BASE_DEC, NULL,
-				0x00, "Unknown tlv", HFILL
+				0x0, NULL, HFILL
 			}
 		},
 		{
 			&hf_wassp_tlv_invalid,
 			{
 				"WASSP invalid tlv", "wassp.tlv.invalid", FT_UINT32, BASE_DEC, NULL,
-				0x00, "Invalid tlv", HFILL
+				0x0, NULL, HFILL
 			}
 		},
 		{
 			&hf_wassp_topologykey,
 			{
 				"Topology Key", "wassp.topology_key", FT_UINT16, BASE_DEC, NULL,
-				0x00, "Topology ID", HFILL
+				0x0, "Topology ID", HFILL
 			}
 		},
 		{
 			&hf_wassp_vlanid,
 			{
 				"Vlan ID", "wassp.vlan_id", FT_UINT16, BASE_DEC, NULL,
-				0x00, "Vlan Number", HFILL
+				0x0, "Vlan Number", HFILL
 			}
 		},
 		{
 			&hf_wassp_topology_mode,
 			{
 				"Topology Mode", "wassp.topology_mode", FT_UINT16,BASE_CUSTOM,  CF_FUNC(topology_moder_print),
-				0x00, "Wassp Topology Mode", HFILL
+				0x0, "Wassp Topology Mode", HFILL
 			}
 		},
 		{
 			&hf_wassp_in_cir,
 			{
 				"Committed Information Rate(In direction)", "wassp.in_cir", FT_UINT16, BASE_DEC, NULL,
-				0x00, "Committed Information Rate", HFILL
+				0x0, "Committed Information Rate", HFILL
 			}
 		},
 		{
 			&hf_wassp_out_cir,
 			{
 				"Committed Information Rate(out direction)", "wassp.out_cir", FT_UINT16, BASE_DEC, NULL,
-				0x00, "Committed Information Rate", HFILL
+				0x0, "Committed Information Rate", HFILL
 			}
 		},
 		{
 			&hf_wassp_flag_1b,
 			{
 				"Flag (1 byte)", "wassp.flag.1b", FT_UINT8, BASE_HEX, NULL,
-				0x00, "Flag", HFILL
+				0x0, NULL, HFILL
 			}
 		},
 		{
 			&hf_wassp_tos,
 			{
 				"Type of Service", "wassp.tos", FT_UINT8, BASE_HEX, NULL,
-				0x00, "Tos", HFILL
+				0x0, "Tos", HFILL
 			}
 		},
 		{
 			&hf_cos_tos,
 			{
 				"COS Tos", "wassp.cos_tos", FT_UINT8, BASE_HEX, NULL, 0x00,
-				"Tos", HFILL
+				NULL, HFILL
 			}
 		},
 		{
 			&hf_wassp_tos_mask,
 			{
 				"Type of Service Mask", "wassp.tos.mask", FT_UINT8, BASE_HEX, NULL,
-				0x00, "ToS Mask", HFILL
+				0x0, "ToS Mask", HFILL
 			}
 		},
 		{
 			&hf_cos_tos_mask,
 			{
 				"Class of Service ToS Mask", "wassp.cos_tos.mask", FT_UINT8, BASE_HEX, NULL,
-				0x00, "Cos Tos Mask", HFILL
+				0x0, "Cos Tos Mask", HFILL
 			}
 		},
 		{
 			&hf_filter_tos_maskbit_priority,
 			{
 				"Mask bit and Priority", "wassp.mask_bit", FT_UINT8,  BASE_CUSTOM,  CF_FUNC(maskbit_priority_print),
-				0xff, "Mask bit", HFILL
+				0xff, NULL, HFILL
 			}
 		},
 		{
 			&hf_wassp_priority,
 			{
 				"Priority bit", "wassp.priority", FT_BOOLEAN, 8, NULL,
-				0xff, "Priority", HFILL
+				0xff, NULL, HFILL
 			}
 		},
 		{
 			&hf_cos_priority_txq,
 			{
-				"COS Priority and TxQ", "wassp.cos_priority_txq",FT_UINT8,  BASE_CUSTOM,  CF_FUNC(cos_priority_txq_print),
-				0xff, "Cos Priority and Transmit Queue", HFILL
+				"COS Priority and TxQ", "wassp.cos_priority_txq", FT_UINT8,  BASE_CUSTOM,  CF_FUNC(cos_priority_txq_print),
+				0x0, "Cos Priority and Transmit Queue", HFILL
 			}
 		},
 		{
 			&hf_cos_rateid,
 			{
 				"COS In&Out Rate Id", "wassp.rate_id", FT_UINT8,  BASE_CUSTOM,  CF_FUNC(cos_rate_id_print),
-				0xff, "Cos In&Out Rate Id", HFILL
+				0x0, NULL, HFILL
 			}
 		},
 		{
 			&hf_wassp_filter_rule,
 			{
 				"WASSP Filter Rule", "wassp.filter.rule", FT_BYTES, BASE_NONE, NULL,
-				0x00, "Filter Rule", HFILL
+				0x0, NULL, HFILL
 			}
 		},
 		{
 			&hf_wassp_filter_flag,
 			{
 				"WASSP Filter Flag", "wassp.filter.flag", FT_UINT32, BASE_HEX, NULL,
-				0x00, "Filter Flag", HFILL
+				0x0, NULL, HFILL
 			}
 		},
 		{
 			&hf_filter_rule_port_range,
 			{
 				"TCP/UDP Port range", "wassp.port", FT_UINT32, BASE_CUSTOM,  CF_FUNC(port_range_print),
-				0x00, "WASSP TCP/UDP Port", HFILL
+				0x0, "WASSP TCP/UDP Port", HFILL
 			}
 		},
 		{
 			&hf_wassp_ipprotocol,
 			{
 				"IP Protocol", "wassp.ip_protocol", FT_UINT8, BASE_DEC, NULL,
-				0x00, "WASSP IP Protocol", HFILL
+				0x0, "WASSP IP Protocol", HFILL
 			}
 		},
 		{
 			&hf_wassp_netmasklength,
 			{
 				"Netmask Length Bit", "wassp.netmask_length", FT_UINT8, BASE_DEC, NULL,
-				0x00, "WASSP Netmask Length Bit", HFILL
+				0x0, "WASSP Netmask Length Bit", HFILL
 			}
 		},
 		{
 			&hf_wassp_macaddr,
 			{
 				"MAC address", "wassp.mac_address", FT_ETHER, BASE_NONE, NULL,
-				0x00, "WASSP MAC address", HFILL
+				0x0, "WASSP MAC address", HFILL
 			}
 		},
 		{
 			&hf_wassp_macaddr_mask,
 			{
 				"MAC address mask", "wassp.mac_address.mask", FT_ETHER, BASE_NONE, NULL,
-				0x00, "MAC mask", HFILL
+				0x0, NULL, HFILL
 			}
 		},
 		{
 			&hf_wassp_ethernet_type,
 			{
 				"Ethernet Type", "wassp.ethernet_type", FT_UINT16, BASE_HEX, NULL,
-				0x00, "Ethernet Type Field", HFILL
+				0x0, "Ethernet Type Field", HFILL
 			}
 		},
 		{
 			&hf_wassp_reserve,
 			{
 				"Reserve", "wassp.reserve", FT_UINT16, BASE_DEC, NULL,
-				0x00, "Reserve value", HFILL
+				0x0, "Reserve value", HFILL
 			}
 		},
 		{
 			&hf_wassp_freq,
 			{
 				"Freq in MHz", "wassp.freq", FT_UINT16, BASE_DEC, NULL,
-				0x00, "WASSP Freq", HFILL
+				0x0, "WASSP Freq", HFILL
 			}
 		},
 		{
 			&hf_wassp_rss,
 			{
 				"RSS", "wassp.rss", FT_UINT16, BASE_DEC, NULL,
-				0x00, "WASSP RSS", HFILL
+				0x0, "WASSP RSS", HFILL
 			}
 		},
 		{
 			&hf_wassp_rssi,
 			{
 				"RSSI", "wassp.rssi", FT_UINT16, BASE_DEC, NULL,
-				0x00, "WASSP RSSI", HFILL
+				0x0, "WASSP RSSI", HFILL
 			}
 		},
 		{
 			&hf_wassp_threatstate,
 			{
 				"WASSP Threat State", "wassp.threat_state", FT_UINT8, BASE_HEX, VALS(threat_state_strings),
-				0x00, "WASSP Threat State (NA/Active/Inactive)", HFILL
+				0x0, "WASSP Threat State (NA/Active/Inactive)", HFILL
 			}
 		},
 		{
 			&hf_wassp_radioparams,
 			{
 				"Radio Params QOS", "wassp.radio_params", FT_UINT8, BASE_HEX, VALS(radio_params_strings),
-				0x00, "WASSP Radio Params QOS", HFILL
+				0x0, "WASSP Radio Params QOS", HFILL
 			}
 		},
 		{
 			&hf_wassp_channelfreq,
 			{
 				"Channel Frequency", "wassp.channel_freq", FT_UINT16, BASE_DEC, NULL,
-				0x00, "WASSP Channel Frequency", HFILL
+				0x0, "WASSP Channel Frequency", HFILL
 			}
 		},
 		{
 			&hf_wassp_mu,
 			{
 				"Total Mu", "wassp.mu", FT_UINT32, BASE_DEC, NULL,
-				0x00, "WASSP Total Mu", HFILL
+				0x0, "WASSP Total Mu", HFILL
 			}
 		},
 		{
 			&hf_wassp_apprules,
 			{
-				"Number of Application Rules", "wassp.mu", FT_UINT16, BASE_DEC, NULL,
-				0x00, "WASSP number of app rules", HFILL
+				"Number of Application Rules", "wassp.num_apprules", FT_UINT16, BASE_DEC, NULL,
+				0x0, "WASSP number of app rules", HFILL
 			}
 		},
 		{
 			&hf_wassp_displayid,
 			{
 				"Display ID", "wassp.display_id", FT_UINT16, BASE_DEC, NULL,
-				0x00, "WASSP display ID", HFILL
+				0x0, "WASSP display ID", HFILL
 			}
 		},
 		{
 			&hf_wassp_txbytes,
 			{
 				"Tx Bytes", "wassp.tx_bytes", FT_UINT32, BASE_DEC, NULL,
-				0x00, "WASSP Tx Bytes", HFILL
+				0x0, "WASSP Tx Bytes", HFILL
 			}
 		},
 		{
 			&hf_wassp_rxbytes,
 			{
 				"Rx Bytes", "wassp.rx_bytes", FT_UINT32, BASE_DEC, NULL,
-				0x00, "WASSP Rx Bytes", HFILL
+				0x0, "WASSP Rx Bytes", HFILL
 			}
 		},
 	};
 
-	static gint * ett[] =
+	static int * ett[] =
 	{
 		&ett_wassp,
 		&ett_wassp_tlv,
@@ -7028,9 +7031,18 @@ void proto_register_wassp(void)
 
 
 	/* Register wassp protocol */
+	static ei_register_info ei[] = {
+		{ &ei_wassp_subtlv_too_deep, { "wassp.subtlv_too_deep", PI_MALFORMED, PI_ERROR,
+			"Sub-TLVs nested too deeply", EXPFILL }},
+	};
+
 	proto_wassp = proto_register_protocol("Wireless Access Station Session Protocol", "WASSP", "wassp");
 	/* Register wassp protocol fields */
 	proto_register_field_array(proto_wassp, hf, array_length(hf));
+	expert_module_t *expert_wassp = expert_register_protocol(proto_wassp);
+	expert_register_field_array(expert_wassp, ei, array_length(ei));
+	/* Register dissector handle */
+	wassp_handle = register_dissector("wassp", dissect_wassp_static, proto_wassp);
 	/* Register wassp protocol sub-trees */
 	proto_register_subtree_array(ett, array_length(ett));
 	wassp_dissector_table = register_dissector_table("wassp.subd", "WASSP subdissectors", proto_wassp, FT_UINT16, BASE_DEC);
@@ -7038,32 +7050,32 @@ void proto_register_wassp(void)
 }
 
 
-static gboolean
+static bool
 test_wassp(tvbuff_t *tvb)
 {
 	/* Minimum of 8 bytes, first byte (version) has value of 3 */
 	if (tvb_captured_length(tvb) < 8
-			|| tvb_get_guint8(tvb, 0) != 3
-			/* || tvb_get_guint8(tvb, 2) != 0
+			|| tvb_get_uint8(tvb, 0) != 3
+			/* || tvb_get_uint8(tvb, 2) != 0
 			|| tvb_get_ntohs(tvb, 6) > tvb_reported_length(tvb) */
 	   )
 	{
-		return FALSE;
+		return false;
 	}
-	return TRUE;
+	return true;
 }
 
 
 
-static gboolean
+static bool
 dissect_wassp_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
 {
 	if (!test_wassp(tvb))
 	{
-		return FALSE;
+		return false;
 	}
 	dissect_wassp(tvb, pinfo, tree);
-	return TRUE;
+	return true;
 }
 
 static int
@@ -7082,14 +7094,11 @@ dissect_wassp_static(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
 void
 proto_reg_handoff_wassp(void)
 {
-	dissector_handle_t wassp_handle;
-
-	wassp_handle = create_dissector_handle(dissect_wassp_static, proto_wassp);
 	dissector_add_uint_range_with_preference("udp.port", PORT_WASSP_RANGE, wassp_handle);
 	heur_dissector_add("udp", dissect_wassp_heur, "WASSP over UDP", "wassp_udp", proto_wassp, HEURISTIC_DISABLE);
 
-	snmp_handle = find_dissector_add_dependency("snmp", proto_wassp);
-	ieee80211_handle = find_dissector_add_dependency("wlan_withoutfcs", proto_wassp);
+	/* snmp_handle = */ find_dissector_add_dependency("snmp", proto_wassp);
+	/* ieee80211_handle = */ find_dissector_add_dependency("wlan_withoutfcs", proto_wassp);
 	eth_handle = find_dissector("eth_withoutfcs");
 	data_handle = find_dissector("data");
 	ip_handle = find_dissector("ip");

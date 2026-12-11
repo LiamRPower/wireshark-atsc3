@@ -11,14 +11,12 @@
 
 #include "config.h"
 
-#include <stdlib.h>
-#include <stdio.h>
-
 #include <epan/packet.h>
 #include <epan/prefs.h>
 #include <epan/proto_data.h>
-
+#include <wiretap/wtap.h>
 #include <wsutil/strtoi.h>
+#include <wsutil/array.h>
 
 #include "packet-mac-lte.h"
 #include "packet-pdcp-lte.h"
@@ -31,18 +29,24 @@ void proto_register_log3gpp(void);
 void proto_reg_handoff_log3gpp(void);
 
 /* Protocol and registered fields. */
-static int proto_log3gpp = -1;
+static int proto_log3gpp;
 
 
-static int hf_log3gpp_timestamp = -1;
-static int hf_log3gpp_protocol = -1;
-static int hf_log3gpp_direction = -1;
-static int hf_log3gpp_dissector_option = -1;
-static int hf_log3gpp_unparsed_data = -1;
-static int hf_log3gpp_dissected_length = -1;
+static int hf_log3gpp_timestamp;
+static int hf_log3gpp_protocol;
+static int hf_log3gpp_direction;
+static int hf_log3gpp_dissector_option;
+static int hf_log3gpp_unparsed_data;
+static int hf_log3gpp_dissected_length;
 
 /* Protocol subtree. */
-static int ett_log3gpp = -1;
+static int ett_log3gpp;
+
+/* Cached protocol identifiers */
+static int proto_mac_lte;
+static int proto_rlc_lte;
+static int proto_pdcp_lte;
+
 
 /* Variables used to select a version for RRC and NAS */
 static int lte_rrc_prot_version = REL8;
@@ -50,13 +54,13 @@ static int nas_eps_prot_version = REL8;
 
 static const enum_val_t lte_rrc_dissector_version[] = {
   {"FD1", "FD1", FD1},
-  {"Rel8 dec 2008", "Rel8 dec 2008", REL8}, /* Add new dissector version after */
+  {"Rel8", "Rel8 dec 2008", REL8}, /* Add new dissector version after */
   {NULL, NULL, -1}
 };
 
 static const enum_val_t nas_eps_dissector_version[] = {
   {"FD1", "FD1", FD1},
-  {"Rel8 dec 2008", "Rel8 dec 2008", REL8}, /* Add new dissector version after */
+  {"Rel8", "Rel8 dec 2008", REL8}, /* Add new dissector version after */
   {NULL, NULL, -1}
 };
 
@@ -72,11 +76,11 @@ static const value_string direction_vals[] = {
     { 0,   NULL },
 };
 /* Pseudo header functions*/
-typedef gboolean (*pseudo_hdr_func_ptr_t) (char *, packet_info *pinfo, guint16, packet_direction_t);
+typedef bool (*pseudo_hdr_func_ptr_t) (char *, packet_info *pinfo, uint16_t, packet_direction_t);
 
-static gboolean lte_mac_pseudo_hdr(char *, packet_info *pinfo, guint16, packet_direction_t);
-static gboolean lte_rlc_pseudo_hdr(char *, packet_info *pinfo, guint16, packet_direction_t);
-static gboolean lte_pdcp_pseudo_hdr(char *, packet_info *pinfo, guint16, packet_direction_t);
+static bool lte_mac_pseudo_hdr(char *, packet_info *pinfo, uint16_t, packet_direction_t);
+static bool lte_rlc_pseudo_hdr(char *, packet_info *pinfo, uint16_t, packet_direction_t);
+static bool lte_pdcp_pseudo_hdr(char *, packet_info *pinfo, uint16_t, packet_direction_t);
 
 typedef struct
 {
@@ -92,7 +96,7 @@ typedef struct
    the purpose is to match a protocol name with a dissector,
    and to store the dissector handle the first time to avoid looking it up every time.
    This table should contain all 3GPP specified protocols */
-lookup_dissector_element_t dissector_lookup_table[] = {
+static lookup_dissector_element_t dissector_lookup_table[] = {
   {"DATA","data","data",0,0,NULL},
   {"GAN.TCP","umatcp","umatcp",0,0,NULL},
   {"GAN.UDP","umaudp","umaudp",0,0,NULL},
@@ -177,8 +181,8 @@ look_for_dissector(char* protocol_name, packet_direction_t direction, pseudo_hdr
 
     element_ptr = (lookup_dissector_element_t*)bsearch((void*)protocol_name,
         (void*)dissector_lookup_table,
-        sizeof(dissector_lookup_table) / sizeof(lookup_dissector_element_t),
-        sizeof(lookup_dissector_element_t),
+        array_length(dissector_lookup_table),
+        sizeof dissector_lookup_table[0],
         dissector_element_compare);
     if (element_ptr != NULL) {
         if (direction == UPLINK)
@@ -210,8 +214,8 @@ update_dissector_name(const char* protocol_name, packet_direction_t direction, c
 
     element_ptr = (lookup_dissector_element_t*)bsearch((void*)protocol_name,
         (void*)dissector_lookup_table,
-        sizeof(dissector_lookup_table) / sizeof(lookup_dissector_element_t),
-        sizeof(lookup_dissector_element_t),
+        array_length(dissector_lookup_table),
+        sizeof dissector_lookup_table[0],
         dissector_element_compare);
     if (element_ptr != NULL) {
         if (direction == UPLINK)
@@ -238,22 +242,15 @@ update_dissector_name(const char* protocol_name, packet_direction_t direction, c
  * RNTI type (M): "NO_RNTI" or "P_RNTI" or "RA_RNTI" or "C_RNTI" or "SI_RNT" followed by rnti value in decimal format
  * subframe number (M): "SFN" followed by the subframe number in decimal format
  */
-static gboolean
-lte_mac_pseudo_hdr(char* option_str, packet_info* pinfo, guint16 length, packet_direction_t direction)
+static bool
+lte_mac_pseudo_hdr(char* option_str, packet_info* pinfo, uint16_t length, packet_direction_t direction)
 {
     struct mac_lte_info* p_mac_lte_info;
     char* par_opt_field;
     char option[30];
-    static int proto_mac_lte = 0;
-
-    /* look up for protocol handle */
-    if (proto_mac_lte == 0)
-    {
-        proto_mac_lte = proto_get_id_by_filter_name("mac-lte");
-    }
 
     /* Need to copy the string in a local buffer since strtok will modify it */
-    g_strlcpy(option, option_str, 30);
+    (void) g_strlcpy(option, option_str, 30);
 
     /* Only need to set info once per session. */
     p_mac_lte_info = (struct mac_lte_info*)p_get_proto_data(wmem_file_scope(), pinfo, proto_mac_lte, 0);
@@ -263,7 +260,7 @@ lte_mac_pseudo_hdr(char* option_str, packet_info* pinfo, guint16 length, packet_
     }
 
     /* Allocate & zero struct */
-    p_mac_lte_info = (struct mac_lte_info*) wmem_new0(wmem_packet_scope(), mac_lte_info);
+    p_mac_lte_info = (struct mac_lte_info*) wmem_new0(pinfo->pool, mac_lte_info);
 
     /* First mandatory parameter */
     par_opt_field = strtok(option, " ");
@@ -318,7 +315,7 @@ lte_mac_pseudo_hdr(char* option_str, packet_info* pinfo, guint16 length, packet_
     par_opt_field = strtok(NULL, " ");
     if (par_opt_field)
     {
-        ws_strtoi16(par_opt_field, NULL, &p_mac_lte_info->rnti);
+        ws_strtou16(par_opt_field, NULL, &p_mac_lte_info->rnti);
     }
     else
     {
@@ -337,7 +334,7 @@ lte_mac_pseudo_hdr(char* option_str, packet_info* pinfo, guint16 length, packet_
         par_opt_field = strtok(NULL, " ");
         if (par_opt_field != NULL)
         {
-            ws_strtoi16(par_opt_field, NULL, &p_mac_lte_info->subframeNumber);
+            ws_strtou16(par_opt_field, NULL, &p_mac_lte_info->subframeNumber);
         }
     }
     p_mac_lte_info->direction = (direction == UPLINK) ? DIRECTION_UPLINK : DIRECTION_DOWNLINK;
@@ -355,20 +352,14 @@ lte_mac_pseudo_hdr(char* option_str, packet_info* pinfo, guint16 length, packet_
  * UM Sequence nb length (O): "SN_5b" or "SN_10b"
  */
 
-static gboolean
-lte_rlc_pseudo_hdr(char* option_str, packet_info* pinfo, guint16 length, packet_direction_t direction)
+static bool
+lte_rlc_pseudo_hdr(char* option_str, packet_info* pinfo, uint16_t length, packet_direction_t direction)
 {
     struct rlc_lte_info* p_rlc_lte_info;
     char* par_opt_field;
     char option[30];
-    static int proto_rlc_lte = 0;
 
-    /* look up for protocol handle */
-    if (proto_rlc_lte == 0)
-    {
-        proto_rlc_lte = proto_get_id_by_filter_name("rlc-lte");
-    }
-    g_strlcpy(option, option_str, 30);
+    (void) g_strlcpy(option, option_str, 30);
 
     /* Only need to set info once per session. */
     p_rlc_lte_info = (struct rlc_lte_info*)p_get_proto_data(wmem_file_scope(), pinfo, proto_rlc_lte, 0);
@@ -378,7 +369,7 @@ lte_rlc_pseudo_hdr(char* option_str, packet_info* pinfo, guint16 length, packet_
     }
 
     /* Allocate & zero struct */
-    p_rlc_lte_info = (struct rlc_lte_info*) wmem_new0(wmem_packet_scope(), rlc_lte_info);
+    p_rlc_lte_info = (struct rlc_lte_info*) wmem_new0(pinfo->pool, rlc_lte_info);
     /* First mandatory parameter */
     par_opt_field = strtok(option, " ");
     if (par_opt_field == NULL)
@@ -453,27 +444,22 @@ lte_rlc_pseudo_hdr(char* option_str, packet_info* pinfo, guint16 length, packet_
     /* Store info in packet */
     p_add_proto_data(wmem_file_scope(), pinfo, proto_rlc_lte, 0, p_rlc_lte_info);
 
-    return (1);
+    return 1;
 }
 
 /* In the optional string, PDCP info should be set as follow (M = mandatory, O = optional):
  * Plane: "SRB" or "DRB"
  * Sequence number length: "SN_7b" or "SN_12b"
  */
-static gboolean
-lte_pdcp_pseudo_hdr(char* option_str, packet_info* pinfo, guint16 length _U_, packet_direction_t direction)
+static bool
+lte_pdcp_pseudo_hdr(char* option_str, packet_info* pinfo, uint16_t length _U_, packet_direction_t direction)
 {
     struct pdcp_lte_info* p_pdcp_lte_info;
     char* par_opt_field;
     char option[30];
-    static int proto_pdcp_lte = 0;
 
     /* look up for protocol handle */
-    if (proto_pdcp_lte == 0)
-    {
-        proto_pdcp_lte = proto_get_id_by_filter_name("pdcp-lte");
-    }
-    g_strlcpy(option, option_str, 30);
+    (void) g_strlcpy(option, option_str, 30);
 
     /* Only need to set info once per session. */
     p_pdcp_lte_info = (struct pdcp_lte_info*)p_get_proto_data(wmem_file_scope(), pinfo, proto_pdcp_lte, 0);
@@ -483,7 +469,7 @@ lte_pdcp_pseudo_hdr(char* option_str, packet_info* pinfo, guint16 length _U_, pa
     }
 
     /* Allocate & zero struct */
-    p_pdcp_lte_info = (struct pdcp_lte_info*) wmem_new0(wmem_packet_scope(), pdcp_lte_info);
+    p_pdcp_lte_info = (struct pdcp_lte_info*) wmem_new0(pinfo->pool, pdcp_lte_info);
     /* First mandatory parameter */
     par_opt_field = strtok(option, " ");
     if (par_opt_field == NULL)
@@ -527,7 +513,7 @@ lte_pdcp_pseudo_hdr(char* option_str, packet_info* pinfo, guint16 length _U_, pa
     /* Store info in packet */
     p_add_proto_data(wmem_file_scope(), pinfo, proto_pdcp_lte, 0, p_pdcp_lte_info);
 
-    return (1);
+    return 1;
 }
 
 
@@ -539,26 +525,26 @@ dissect_log3gpp(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, void* data 
 {
     proto_tree* prot3gpp_tree = NULL;
     proto_item* ti = NULL;
-    gint        offset = 0;
-    gint        protocol_name_start;
-    gint        protocol_name_length;
-    gint        protocol_option_start;
-    gint        protocol_option_length;
-    gint        timestamp_start;
-    gint        timestamp_length;
+    int         offset = 0;
+    int         protocol_name_start;
+    int         protocol_name_length;
+    int         protocol_option_start;
+    int         protocol_option_length;
+    int         timestamp_start;
+    int         timestamp_length;
     packet_direction_t      direction;
     tvbuff_t* next_tvb;
     dissector_handle_t protocol_handle = 0;
     int sub_dissector_result = 0;
     char* protocol_name;
     char* protocol_option;
-    gboolean is_hex_data;
+    bool is_hex_data;
 
     /* Clear Info */
     col_clear(pinfo->cinfo, COL_INFO);
 
     /* Create root (protocol) tree. */
-    ti = proto_tree_add_item(tree, proto_log3gpp, tvb, offset, -1, FALSE);
+    ti = proto_tree_add_item(tree, proto_log3gpp, tvb, offset, -1, ENC_NA);
     prot3gpp_tree = proto_item_add_subtree(ti, ett_log3gpp);
 
     /*********************************************************************/
@@ -571,8 +557,8 @@ dissect_log3gpp(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, void* data 
     if (prot3gpp_tree) {
         proto_tree_add_double_format_value(prot3gpp_tree, hf_log3gpp_timestamp, tvb,
             offset, timestamp_length,
-            g_ascii_strtod(tvb_format_text(tvb, offset, timestamp_length), NULL),
-            "%s", tvb_format_text(tvb, offset, timestamp_length - 1));
+            g_ascii_strtod(tvb_format_text(pinfo->pool, tvb, offset, timestamp_length), NULL),
+            "%s", tvb_format_text(pinfo->pool, tvb, offset, timestamp_length - 1));
     }
     offset += timestamp_length;
 
@@ -581,12 +567,12 @@ dissect_log3gpp(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, void* data 
     protocol_name_start = offset;
     protocol_name_length = tvb_strsize(tvb, offset);
     if (prot3gpp_tree) {
-        proto_tree_add_item(prot3gpp_tree, hf_log3gpp_protocol, tvb, offset, protocol_name_length, ENC_ASCII | ENC_NA);
+        proto_tree_add_item(prot3gpp_tree, hf_log3gpp_protocol, tvb, offset, protocol_name_length, ENC_ASCII);
     }
     offset += protocol_name_length;
 
     /* Direction */
-    direction = (packet_direction_t)tvb_get_guint8(tvb, offset);
+    direction = (packet_direction_t)tvb_get_uint8(tvb, offset);
     if (prot3gpp_tree) {
         proto_tree_add_item(prot3gpp_tree, hf_log3gpp_direction, tvb, offset, 1, ENC_BIG_ENDIAN);
     }
@@ -596,7 +582,7 @@ dissect_log3gpp(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, void* data 
     protocol_option_start = offset;
     protocol_option_length = tvb_strsize(tvb, offset);
     if (prot3gpp_tree) {
-        proto_tree_add_item(prot3gpp_tree, hf_log3gpp_dissector_option, tvb, offset, protocol_option_length, ENC_ASCII | ENC_NA);
+        proto_tree_add_item(prot3gpp_tree, hf_log3gpp_dissector_option, tvb, offset, protocol_option_length, ENC_ASCII);
     }
     offset += protocol_option_length;
 
@@ -614,7 +600,7 @@ dissect_log3gpp(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, void* data 
     is_hex_data = strcmp(protocol_name, "TXT");
 
     proto_item_append_text(ti, " t=%s   %c   prot=%s",
-        tvb_get_string_enc(wmem_packet_scope(), tvb, timestamp_start, timestamp_length, ENC_UTF_8 | ENC_NA),
+        tvb_get_string_enc(pinfo->pool, tvb, timestamp_start, timestamp_length, ENC_UTF_8 | ENC_NA),
         (direction == 0) ? 'U' : 'D',
         protocol_name);
 
@@ -624,7 +610,7 @@ dissect_log3gpp(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, void* data 
         pseudo_hdr_func_ptr_t func_ptr = NULL;
 
         /* Look up for the optional information */
-        protocol_option = (char*)tvb_get_string_enc(wmem_packet_scope(), tvb, protocol_option_start, protocol_option_length, ENC_UTF_8 | ENC_NA);
+        protocol_option = (char*)tvb_get_string_enc(pinfo->pool, tvb, protocol_option_start, protocol_option_length, ENC_UTF_8 | ENC_NA);
 
         /* look up for the right dissector handle */
         protocol_handle = look_for_dissector(protocol_name, direction, &func_ptr);
@@ -636,7 +622,7 @@ dissect_log3gpp(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, void* data 
         if (protocol_handle != 0)
         {
             /* Dissect the remainder of the frame using chosen protocol handle */
-            next_tvb = tvb_new_subset_length_caplen(tvb, offset, -1, tvb_reported_length(tvb) - offset);
+            next_tvb = tvb_new_subset_remaining(tvb, offset);
 
             /* This part is optional, only for dissector that need pseudo header information */
             if (func_ptr != NULL && strlen(protocol_option) != 0)
@@ -661,17 +647,16 @@ dissect_log3gpp(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, void* data 
 
         if (!is_hex_data)
         {
-            col_add_fstr(pinfo->cinfo, COL_INFO,
-                "%s",
-                tvb_get_string_enc(wmem_packet_scope(), tvb, offset, tvb_reported_length(tvb) - offset, ENC_UTF_8 | ENC_NA));
+            col_add_str(pinfo->cinfo, COL_INFO,
+                (char*)tvb_get_string_enc(pinfo->pool, tvb, offset, tvb_reported_length_remaining(tvb, offset), ENC_UTF_8 | ENC_NA));
         }
         else
         {
             col_add_fstr(pinfo->cinfo, COL_INFO,
                 "Not dissected  ( t=%s   %c   prot=%s)",
-                tvb_get_string_enc(wmem_packet_scope(), tvb, timestamp_start, timestamp_length, ENC_UTF_8 | ENC_NA),
+                tvb_get_string_enc(pinfo->pool, tvb, timestamp_start, timestamp_length, ENC_UTF_8 | ENC_NA),
                 (direction == 0) ? 'U' : 'D',
-                tvb_get_string_enc(wmem_packet_scope(), tvb, protocol_name_start, protocol_name_length, ENC_UTF_8 | ENC_NA));
+                tvb_get_string_enc(pinfo->pool, tvb, protocol_name_start, protocol_name_length, ENC_UTF_8 | ENC_NA));
         }
     }
     else
@@ -680,7 +665,7 @@ dissect_log3gpp(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, void* data 
         proto_item* ti_local = proto_tree_add_uint(prot3gpp_tree,
             hf_log3gpp_dissected_length,
             tvb, 0, 0, tvb_reported_length(tvb) - offset);
-        PROTO_ITEM_SET_GENERATED(ti_local);
+        proto_item_set_generated(ti_local);
     }
     return tvb_reported_length(tvb);
 }
@@ -690,15 +675,20 @@ dissect_log3gpp(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, void* data 
 /******************************************************************************/
 void proto_reg_handoff_log3gpp(void)
 {
-    static gboolean init = FALSE;
+    static bool init = false;
 
-    if (init == FALSE)
+    if (init == false)
     {
         dissector_handle_t log3gpp_handle;
 
         log3gpp_handle = find_dissector("prot3gpp");
         dissector_add_uint("wtap_encap", WTAP_ENCAP_LOG_3GPP, log3gpp_handle);
-        init = TRUE;
+
+        proto_mac_lte = proto_get_id_by_filter_name("mac-lte");
+        proto_rlc_lte = proto_get_id_by_filter_name("rlc-lte");
+        proto_pdcp_lte = proto_get_id_by_filter_name("pdcp-lte");
+
+        init = true;
     }
     if (lte_rrc_prot_version == REL8)
     {
@@ -784,7 +774,7 @@ void proto_register_log3gpp(void)
         },
     };
 
-    static gint *ett[] =
+    static int *ett[] =
     {
         &ett_log3gpp
     };
@@ -804,7 +794,7 @@ void proto_register_log3gpp(void)
                                    "If they are present they should be listed here.",
                                    &lte_rrc_prot_version,
                                    lte_rrc_dissector_version,
-                                   FALSE);
+                                   false);
 
     prefs_register_enum_preference(log3gpp_module,
                                    "nas_eps_release_version",
@@ -813,7 +803,7 @@ void proto_register_log3gpp(void)
                                    "If they are present they should be listed here.",
                                    &nas_eps_prot_version,
                                    nas_eps_dissector_version,
-                                   FALSE);
+                                   false);
 
     /* Allow dissector to find be found by name. */
     register_dissector("prot3gpp", dissect_log3gpp, proto_log3gpp);

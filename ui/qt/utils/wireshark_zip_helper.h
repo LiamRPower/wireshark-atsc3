@@ -1,4 +1,4 @@
-/* wireshark_zip_helper.h
+/** @file
  *
  * Definitions for zip / unzip of files
  *
@@ -16,15 +16,20 @@
 
 #include <QDir>
 
-#ifdef HAVE_MINIZIP
+#if defined(HAVE_MINIZIP) || defined(HAVE_MINIZIPNG)
 
+#ifdef HAVE_MINIZIP
 #include "minizip/zip.h"
+#else
+#include "minizip-ng/zip.h"
+#endif
 
 class WiresharkZipHelper
 {
 public:
-    static bool zip(QString zipFile, QStringList files, QString relativeTo = QString());
-    static bool unzip(QString zipFile, QString directory, bool (*fileCheck)(QString fileName, int fileSize) = Q_NULLPTR, QString (*cleanName)(QString name) = Q_NULLPTR);
+    // Each entry is a source path and the name to use for it inside the archive
+    static bool zip(QString zipFile, const QList<QPair<QString, QString>> &files);
+    static bool unzip(QString zipFile, QString directory, bool (*fileCheck)(QString fileName, uint64_t fileSize) = Q_NULLPTR, QString (*cleanName)(QString name) = Q_NULLPTR);
 
 protected:
     static void addFileToZip(zipFile zf, QString filepath, QString fileInZip);
@@ -34,16 +39,3 @@ protected:
 #endif
 
 #endif // WS_ZIP_HELPER_H
-
-/*
- * Editor modelines  -  https://www.wireshark.org/tools/modelines.html
- *
- * Local variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * vi: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

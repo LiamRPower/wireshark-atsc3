@@ -1,4 +1,4 @@
-/* gsm_map_summary_dialog.h
+/** @file
  *
  * Wireshark - Network traffic analyzer
  * By Gerald Combs <gerald@wireshark.org>
@@ -20,35 +20,42 @@ namespace Ui {
 class GsmMapSummaryDialog;
 }
 
+/**
+ * @brief A dialog for displaying GSM MAP (Mobile Application Part) summary statistics.
+ */
 class GsmMapSummaryDialog : public WiresharkDialog
 {
     Q_OBJECT
 
 public:
+    /**
+     * @brief Constructs a new GsmMapSummaryDialog.
+     * @param parent The parent widget.
+     * @param capture_file The capture file containing the data to summarize.
+     */
     explicit GsmMapSummaryDialog(QWidget &parent, CaptureFile& capture_file);
+
+    /**
+     * @brief Destroys the GsmMapSummaryDialog.
+     */
     ~GsmMapSummaryDialog();
 
 private:
+    /** Pointer to the generated UI elements. */
     Ui::GsmMapSummaryDialog *ui;
 
+    /**
+     * @brief Converts the GSM MAP summary data to an HTML formatted string.
+     * @return The HTML formatted summary string.
+     */
     QString summaryToHtml();
 
 private slots:
-    void updateWidgets();
+    /**
+     * @brief Slot triggered to update the dialog widgets based on the current data state.
+     */
+    void updateWidgets() override;
 
 };
 
 #endif // GSM_MAP_SUMMARY_DIALOG_H
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

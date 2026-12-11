@@ -12,7 +12,7 @@
 
 #include "config.h"
 
-#include <epan/value_string.h>
+#include <wsutil/value_string.h>
 #include "packet-dcerpc-dce122.h"
 
 static const value_string dce_error_vals[] = {
@@ -2353,7 +2353,7 @@ static const value_string dce_error_vals[] = {
     { 701247632, "dacl_From_SecAcl: error allocating extended entry array buffer" },
     { 701247633, "dacl_From_SecAcl: error incorrect ACL manager uuid in secAclP" },
     { 701247634, "dacl_To_SecAcl_ExtendedInfo: error allocating buffer for extended info for secAclEntryP" },
-    { 701247635, "dacl_To_SecAcl: unrecoginzed entry type, .d, found in daclP" },
+    { 701247635, "dacl_To_SecAcl: unrecognized entry type, .d, found in daclP" },
     { 701247636, "dacl_To_SecAcl: error allocating buffer for secAclP entries" },
     { 701247637, "dacl_InitPac: no passwd file entry found for .s" },
     { 701247638, "dacl_InitPac: no group file entry found for .s" },
@@ -3589,13 +3589,13 @@ static const value_string dce_error_vals[] = {
     { 703557645, ".s: .s" },
     { 703557646, "Interpreted vldb entry for .s .d reps, mySite=.d" },
     { 703557647, "NeedSetVol figuring VV" },
-    { 703557648, "NeedSetVol TRUE: no lvp" },
-    { 703557649, "NeedSetVol TRUE: lvp ID .lu,,.lu not .lu,,.lu" },
-    { 703557650, "NeedSetVol TRUE: don't have lv states" },
-    { 703557651, "NeedSetVol TRUE: need set bits .#lx -> .#lx" },
-    { 703557652, "NeedSetVol TRUE: new tknExp time .lu..06lu -> .lu..06lu" },
-    { 703557653, "NeedSetVol TRUE: new Curr time .lu..06lu -> .lu..06lu" },
-    { 703557654, "NeedSetVol TRUE: new PingCurr time .lu..06lu -> .lu..06lu" },
+    { 703557648, "NeedSetVol true: no lvp" },
+    { 703557649, "NeedSetVol true: lvp ID .lu,,.lu not .lu,,.lu" },
+    { 703557650, "NeedSetVol true: don't have lv states" },
+    { 703557651, "NeedSetVol true: need set bits .#lx -> .#lx" },
+    { 703557652, "NeedSetVol true: new tknExp time .lu..06lu -> .lu..06lu" },
+    { 703557653, "NeedSetVol true: new Curr time .lu..06lu -> .lu..06lu" },
+    { 703557654, "NeedSetVol true: new PingCurr time .lu..06lu -> .lu..06lu" },
     { 703557655, "NeedSetVol: no change needed" },
     { 703557656, "SetOpenVol calling SETVV" },
     { 703557657, "SetOpenVol calling SYNC" },
@@ -4414,8 +4414,6 @@ static const value_string dce_error_vals[] = {
     { 704852032, "zlc_Init() returning .ld" },
     { 0, NULL }
 };
-
-#define array_length(x) (sizeof x / sizeof x[0])
 
 value_string_ext dce_error_vals_ext = VALUE_STRING_EXT_INIT(dce_error_vals);
 

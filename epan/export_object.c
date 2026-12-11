@@ -12,6 +12,8 @@
 
 #include <string.h>
 
+#include <wsutil/filesystem.h>
+
 #include "proto.h"
 #include "packet_info.h"
 #include "export_object.h"
@@ -23,7 +25,12 @@ struct register_eo {
     export_object_gui_reset_cb reset_cb; /* function to parse parameters of optional arguments of tap string */
 };
 
-static wmem_tree_t *registered_eo_tables = NULL;
+static wmem_tree_t *registered_eo_tables;
+
+void export_object_init(void)
+{
+    registered_eo_tables = wmem_tree_new(wmem_epan_scope());
+}
 
 int
 register_export_object(const int proto_id, tap_packet_cb export_packet_func, export_object_gui_reset_cb reset_cb)
@@ -37,9 +44,6 @@ register_export_object(const int proto_id, tap_packet_cb export_packet_func, exp
     table->tap_listen_str = wmem_strdup_printf(wmem_epan_scope(), "%s_eo", proto_get_protocol_filter_name(proto_id));
     table->eo_func = export_packet_func;
     table->reset_cb = reset_cb;
-
-    if (registered_eo_tables == NULL)
-        registered_eo_tables = wmem_tree_new(wmem_epan_scope());
 
     wmem_tree_insert_string(registered_eo_tables, proto_get_protocol_filter_name(proto_id), table, 0);
     return register_tap(table->tap_listen_str);
@@ -73,16 +77,16 @@ register_eo_t* get_eo_by_name(const char* name)
     return (register_eo_t*)wmem_tree_lookup_string(registered_eo_tables, name, 0);
 }
 
-void eo_iterate_tables(wmem_foreach_func func, gpointer user_data)
+void eo_iterate_tables(wmem_foreach_func func, void *user_data)
 {
     wmem_tree_foreach(registered_eo_tables, func, user_data);
 }
 
-static GString *eo_rename(GString *gstr, gsize maxlen, int dupn)
+static GString *eo_rename(GString *gstr, size_t maxlen, int dupn)
 {
     GString *gstr_tmp;
-    gchar *tmp_ptr;
-    GString *ext_str;
+    char *tmp_ptr;
+    GString *ext_str = NULL;
 
     gstr_tmp = g_string_new("");
     if (dupn != 0) {
@@ -95,29 +99,27 @@ static GString *eo_rename(GString *gstr, gsize maxlen, int dupn)
             gstr = g_string_truncate(gstr, maxlen - (strlen(gstr_tmp->str) + ext_str->len));
         gstr = g_string_append(gstr, gstr_tmp->str);
         gstr = g_string_append(gstr, ext_str->str);
-        g_string_free(ext_str, TRUE);
     }
     else {
         if ( gstr->len >= (maxlen - strlen(gstr_tmp->str)) )
             gstr = g_string_truncate(gstr, maxlen - strlen(gstr_tmp->str));
         gstr = g_string_append(gstr, gstr_tmp->str);
     }
+
+    if (ext_str) {
+        g_string_free(ext_str, TRUE);
+    }
+
     g_string_free(gstr_tmp, TRUE);
     return gstr;
 }
 
 GString *
-eo_massage_str(const gchar *in_str, gsize maxlen, int dupn)
+eo_massage_str(const char *in_str, size_t maxlen, int dupn)
 {
-    gchar *tmp_ptr;
-    /* The characters in "reject" come from:
-     * https://docs.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions.
-     * Add to the list as necessary for other OS's.
-     */
-    const gchar *reject = "<>:\"/\\|?*"
-        "\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a"
-    "\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14"
-    "\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f";
+    char *tmp_ptr;
+    /* Characters no file system accepts; replaced with %xx below. */
+    const char *reject = WS_FILENAME_RESERVED_CHARS;
     GString *out_str;
 
     out_str = g_string_new("");
@@ -150,6 +152,22 @@ void eo_free_entry(export_object_entry_t *entry)
     g_free(entry->payload_data);
 
     g_free(entry);
+}
+
+unsigned eo_entry_hash(export_object_entry_t *entry)
+{
+    ws_return_val_if(!entry, 0U);
+    return wmem_strong_hash(entry->payload_data, entry->payload_len);
+}
+
+bool eo_entry_equal(export_object_entry_t *entry_a, export_object_entry_t *entry_b)
+{
+    ws_return_val_if(!(entry_a && entry_b), false);
+    return entry_a->payload_len == entry_b->payload_len &&
+        (memcmp(entry_a->payload_data, entry_b->payload_data, entry_a->payload_len) == 0) &&
+        (g_strcmp0(entry_a->hostname, entry_b->hostname) == 0) &&
+        (g_strcmp0(entry_a->content_type, entry_b->content_type) == 0) &&
+        (g_strcmp0(entry_a->filename, entry_b->filename) == 0);
 }
 
 /*

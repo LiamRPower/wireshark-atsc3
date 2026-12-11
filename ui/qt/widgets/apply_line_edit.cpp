@@ -9,12 +9,13 @@
 
 #include <ui/qt/widgets/apply_line_edit.h>
 
-#include <epan/prefs.h>
+#include <ui/qt/utils/font_manager.h>
+#include <ui/qt/utils/zoom_scaling.h>
+#include <ui/qt/utils/theme_manager.h>
+#include <ui/qt/utils/themes/contrast_adapt_icon.h>
 
-#include <ui/qt/utils/color_utils.h>
-
-#include <QRegExp>
-#include <QRegExpValidator>
+#include <QRegularExpression>
+#include <QRegularExpressionValidator>
 #include <QStyle>
 
 ApplyLineEdit::ApplyLineEdit(QString linePlaceholderText, QWidget * parent)
@@ -24,12 +25,16 @@ ApplyLineEdit::ApplyLineEdit(QString linePlaceholderText, QWidget * parent)
     emptyAllowed_ = false;
     regex_ = QString();
 
-    apply_button_ = new StockIconToolButton(parent, "x-filter-apply");
+    apply_button_ = new QToolButton(parent);
+    apply_button_->setIcon(ContrastAdaptIcon("filter-apply"));
     apply_button_->setCursor(Qt::ArrowCursor);
     apply_button_->setEnabled(false);
     apply_button_->setToolTip(tr("Apply changes"));
-    apply_button_->setIconSize(QSize(24, 14));
+    // The apply icon is 21x14 and the button at most 30 wide at zoom level 0.
     apply_button_->setMaximumWidth(30);
+    ZoomScaling::scaleSizeLimits(apply_button_);
+    apply_button_->setIconSize(QSize(21, 14));
+    ZoomScaling::scaleIconSize(apply_button_);
     apply_button_->setStyleSheet(
             "QToolButton {"
             "  border: none;"
@@ -38,7 +43,7 @@ ApplyLineEdit::ApplyLineEdit(QString linePlaceholderText, QWidget * parent)
             "}"
             );
 
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
     setAttribute(Qt::WA_MacSmallSize, true);
     apply_button_->setAttribute(Qt::WA_MacSmallSize, true);
 #endif
@@ -49,9 +54,16 @@ ApplyLineEdit::ApplyLineEdit(QString linePlaceholderText, QWidget * parent)
     connect(this, &ApplyLineEdit::textChanged, this, &ApplyLineEdit::onTextChanged);
 
     connect(this, &ApplyLineEdit::returnPressed, this, &ApplyLineEdit::onSubmitContent);
-    connect(apply_button_, &StockIconToolButton::clicked, this, &ApplyLineEdit::onSubmitContent);
+    connect(apply_button_, &QToolButton::clicked, this, &ApplyLineEdit::onSubmitContent);
 
     handleValidation(QString(linePlaceholderText));
+
+    connect(FontManager::instance(), &FontManager::zoomChanged, this, [this]() {
+        // The paddings are derived from the button size hint, which changes with
+        // the icon size.  This runs after the icon size update because that
+        // connection (scaleIconSize above) was made first.
+        handleValidation(text());
+    });
 
     setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
 }
@@ -90,8 +102,8 @@ bool ApplyLineEdit::isValidText(QString & text, bool ignoreEmptyCheck)
 
     if (regex_.length() > 0)
     {
-        QRegExp rx (regex_);
-        QRegExpValidator v(rx, 0);
+        QRegularExpression rx (regex_);
+        QRegularExpressionValidator v(rx, 0);
 
         int pos = 0;
         if (! rx.isValid() || v.validate(text, pos) != QValidator::Acceptable)
@@ -117,18 +129,18 @@ void ApplyLineEdit::handleValidation(QString newText)
 {
     int frameWidth = style()->pixelMetric(QStyle::PM_DefaultFrameWidth);
 
-    QString style_sheet = QString(
+    QString style_sheet = QStringLiteral(
             "ApplyLineEdit {"
             "  padding-left: %1px;"
             "  padding-right: %2px;"
-            "  background-color: %3;"
             "}"
             )
             .arg(frameWidth + 1)
-            .arg(apply_button_->sizeHint().width() + frameWidth)
-            .arg(isValidText(newText, true) ? QString("") : ColorUtils::fromColorT(prefs.gui_text_invalid).name());
+            .arg(apply_button_->sizeHint().width() + frameWidth);
 
     setStyleSheet(style_sheet);
+    ThemeManager::setValidationState(this,
+            isValidText(newText, true) ? QString() : QStringLiteral("invalid"));
 }
 
 void ApplyLineEdit::resizeEvent(QResizeEvent *)
@@ -154,16 +166,3 @@ void ApplyLineEdit::onSubmitContent()
 
     emit textApplied();
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

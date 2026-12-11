@@ -186,33 +186,35 @@ Notes:
 
 #include "config.h"
 
-#include <glib.h>
 #include <string.h>
 #include <epan/packet.h>
 #include <epan/prefs.h>
 #include <epan/epan_dissect.h>
-#include <epan/ipproto.h>
 #include <epan/tap.h>
 #include <epan/expert.h>
 #include <epan/proto.h>
 #include <epan/proto_data.h>
 #include <epan/conversation_filter.h>
-#include <epan/dissectors/packet-ip.h>
-#include <epan/dissectors/packet-tcp.h>
-#include <epan/etypes.h>
+#include <epan/tfs.h>
+#include <epan/iana-info.h>
+
+#include "packet-ip.h"
+#include "packet-tcp.h"
+#include "packet-tls-utils.h"
 #include <epan/to_str.h>
 #include <epan/stats_tree.h>
 #define F5FILEINFOTAP_SRC
 #include "packet-f5ethtrailer.h"
 #undef F5FILEINFOTAP_SRC
+#include <wsutil/wslog.h>
 
 /* Wireshark ID of the F5ETHTRAILER protocol */
-static int proto_f5ethtrailer = -1;
+static int proto_f5ethtrailer;
 static int tap_f5ethtrailer   = -1;
-static int proto_f5fileinfo   = -1;
+static int proto_f5fileinfo;
 static int tap_f5fileinfo     = -1;
 /** Helper dissector for DPT format noise */
-static int proto_f5ethtrailer_dpt_noise = -1;
+static int proto_f5ethtrailer_dpt_noise;
 
 void proto_reg_handoff_f5ethtrailer(void);
 void proto_register_f5ethtrailer(void);
@@ -220,123 +222,128 @@ void proto_register_f5ethtrailer(void);
 void proto_reg_handoff_f5fileinfo(void);
 void proto_register_f5fileinfo(void);
 
+static dissector_handle_t f5dpt_noise_handle;
+static dissector_handle_t f5dpt_tls_handle;
+
+
 /* Common Fields */
-static gint hf_provider    = -1;
-static gint hf_type        = -1;
-static gint hf_length      = -1;
-static gint hf_version     = -1;
-static gint hf_data        = -1;
-static gint hf_data_str    = -1;
-static gint hf_dpt_unknown = -1;
-static gint hf_trailer_hdr = -1;
+static int hf_provider;
+static int hf_type;
+static int hf_length;
+static int hf_version;
+static int hf_data;
+static int hf_data_str;
+static int hf_dpt_unknown;
+static int hf_trailer_hdr;
+static int hf_orig_fcs;
 /* Low */
-static gint hf_low_id         = -1;
-static gint hf_flags          = -1;
-static gint hf_flags_ingress  = -1;
-static gint hf_flags_hwaction = -1;
-static gint hf_ingress        = -1;
-static gint hf_slot0          = -1;
-static gint hf_slot1          = -1;
-static gint hf_tmm            = -1;
-static gint hf_obj_name_type  = -1;
-static gint hf_obj_data_len   = -1;
-static gint hf_vipnamelen     = -1;
-static gint hf_vip            = -1;
-static gint hf_portnamelen    = -1;
-static gint hf_phys_port      = -1;
-static gint hf_trunknamelen   = -1;
-static gint hf_trunk          = -1;
+static int hf_low_id;
+static int hf_flags;
+static int hf_flags_ingress;
+static int hf_flags_hwaction;
+static int hf_ingress;
+static int hf_slot0;
+static int hf_slot1;
+static int hf_tmm;
+static int hf_obj_name_type;
+static int hf_obj_data_len;
+static int hf_vipnamelen;
+static int hf_vip;
+static int hf_portnamelen;
+static int hf_phys_port;
+static int hf_trunknamelen;
+static int hf_trunk;
 /* Med */
-static gint hf_med_id        = -1;
-static gint hf_flow_id       = -1;
-static gint hf_peer_id       = -1;
-static gint hf_any_flow      = -1;
-static gint hf_cf_flags      = -1;
-static gint hf_cf_flags2     = -1;
-static gint hf_flow_type     = -1;
-static gint hf_ha_unit       = -1;
-static gint hf_ingress_slot  = -1;
-static gint hf_ingress_port  = -1;
-static gint hf_priority      = -1;
-static gint hf_rstcause      = -1;
-static gint hf_rstcause_len  = -1;
-static gint hf_rstcause_ver  = -1;
-static gint hf_rstcause_peer = -1;
-static gint hf_rstcause_val  = -1;
-static gint hf_rstcause_line = -1;
-static gint hf_rstcause_txt  = -1;
+static int hf_med_id;
+static int hf_flow_id;
+static int hf_peer_id;
+static int hf_any_flow;
+static int hf_cf_flags;
+static int hf_cf_flags2;
+static int hf_flow_type;
+static int hf_ha_unit;
+static int hf_reserved;
+static int hf_priority;
+static int hf_rstcause;
+static int hf_rstcause_len;
+static int hf_rstcause_ver;
+static int hf_rstcause_peer;
+static int hf_rstcause_val;
+static int hf_rstcause_line;
+static int hf_rstcause_txt;
 /* High */
-static gint hf_high_id             = -1;
-static gint hf_peer_ipproto        = -1;
-static gint hf_peer_vlan           = -1;
-static gint hf_peer_remote_addr    = -1;
-static gint hf_peer_remote_ip6addr = -1;
-static gint hf_peer_remote_rtdom   = -1;
-static gint hf_peer_local_addr     = -1;
-static gint hf_peer_local_ip6addr  = -1;
-static gint hf_peer_local_rtdom    = -1;
-static gint hf_peer_ipaddr         = -1;
-static gint hf_peer_ip6addr        = -1;
-static gint hf_peer_rtdom          = -1;
-static gint hf_peer_remote_port    = -1;
-static gint hf_peer_local_port     = -1;
-static gint hf_peer_port           = -1;
-static gint hf_peer_nopeer         = -1;
+static int hf_high_id;
+static int hf_peer_ipproto;
+static int hf_peer_vlan;
+static int hf_peer_remote_addr;
+static int hf_peer_remote_ip6addr;
+static int hf_peer_remote_rtdom;
+static int hf_peer_local_addr;
+static int hf_peer_local_ip6addr;
+static int hf_peer_local_rtdom;
+static int hf_peer_ipaddr;
+static int hf_peer_ip6addr;
+static int hf_peer_rtdom;
+static int hf_peer_remote_port;
+static int hf_peer_local_port;
+static int hf_peer_port;
+static int hf_peer_nopeer;
 /* Analysis */
-static gint hf_analysis = -1;
+static int hf_analysis;
 
 /* These fields will be used if pref_pop_other_fields is enabled.
    They will be populated with data from the "high" trailer so that filtering on ip.addr, tcp.port, etc...
    can find peer side flows of the specific flow you're searching for. */
-static gint hf_ip_ipaddr   = -1;
-static gint hf_ip6_ip6addr = -1;
-static gint hf_tcp_tcpport = -1;
-static gint hf_udp_udpport = -1;
+static int hf_ip_ipaddr;
+static int hf_ip6_ip6addr;
+static int hf_tcp_tcpport;
+static int hf_udp_udpport;
 
-static gint hf_dpt_magic = -1;
-static gint hf_dpt_ver   = -1;
-static gint hf_dpt_len   = -1;
+static int hf_dpt_magic;
+static int hf_dpt_ver;
+static int hf_dpt_len;
 
-static expert_field ei_f5eth_flowlost  = EI_INIT;
-static expert_field ei_f5eth_flowreuse = EI_INIT;
-static expert_field ei_f5eth_badlen    = EI_INIT;
-static expert_field ei_f5eth_undecoded = EI_INIT;
+static expert_field ei_f5eth_flowlost;
+static expert_field ei_f5eth_flowreuse;
+static expert_field ei_f5eth_badlen;
+static expert_field ei_f5eth_undecoded;
 
 /* These are the ids of the subtrees that we may be creating */
-static gint ett_f5ethtrailer             = -1;
-static gint ett_f5ethtrailer_unknown     = -1;
-static gint ett_f5ethtrailer_low         = -1;
-static gint ett_f5ethtrailer_low_flags   = -1;
-static gint ett_f5ethtrailer_med         = -1;
-static gint ett_f5ethtrailer_high        = -1;
-static gint ett_f5ethtrailer_rstcause    = -1;
-static gint ett_f5ethtrailer_trailer_hdr = -1;
-static gint ett_f5ethtrailer_obj_names   = -1;
+static int ett_f5ethtrailer;
+static int ett_f5ethtrailer_unknown;
+static int ett_f5ethtrailer_low;
+static int ett_f5ethtrailer_low_flags;
+static int ett_f5ethtrailer_med;
+static int ett_f5ethtrailer_high;
+static int ett_f5ethtrailer_rstcause;
+static int ett_f5ethtrailer_trailer_hdr;
+static int ett_f5ethtrailer_obj_names;
 
 /* For fileinformation */
-static gint hf_fi_command      = -1;
-static gint hf_fi_version      = -1;
-static gint hf_fi_hostname     = -1;
-static gint hf_fi_platform     = -1;
-static gint hf_fi_platformname = -1;
-static gint hf_fi_product      = -1;
+static int hf_fi_command;
+static int hf_fi_version;
+static int hf_fi_hostname;
+static int hf_fi_platform;
+static int hf_fi_platformname;
+static int hf_fi_product;
+static int hf_fi_session;
 
 /* Wireshark preference to show RST cause in info column */
-static gboolean rstcause_in_info = TRUE;
-/** Wireshark prefrence to look at all trailer bytes for f5ethtrailer */
-static gboolean pref_walk_trailer = FALSE;
+static bool rstcause_in_info = true;
+/** Wireshark preference to look at all trailer bytes for f5ethtrailer */
+static bool pref_walk_trailer;
 /* Wireshark preference to enable/disable the population of other dissectors'
  * fields.*/
-static gboolean pref_pop_other_fields = FALSE;
+static bool pref_pop_other_fields;
 /** Wireshark preference to perform analysis */
-static gboolean pref_perform_analysis = TRUE;
+static bool pref_perform_analysis;
 /** Wireshark preference to generate keylog entries from f5ethtrailer TLS data */
-static gboolean pref_generate_keylog = TRUE;
+static bool pref_generate_keylog = true;
 /** Identifiers for taps (when enabled), only the address is important, the
  * values are unused. */
-static gint tap_ip_enabled;
-static gint tap_ipv6_enabled;
-static gint tap_tcp_enabled;
+static bool tap_ip_enabled;
+static bool tap_ipv6_enabled;
+static bool tap_tcp_enabled;
 
 /** Used "in" and "out" map for the true and false for ingress. (Not actually
  * used in field definition, but rather used to display via a format call
@@ -358,7 +365,7 @@ static const value_string f5_flags_hwaction_vs[] = {
     {0, NULL}
 };
 
-static const int *hf_flags__fields[] = {
+static int * const hf_flags__fields[] = {
     &hf_flags_ingress,
     &hf_flags_hwaction,
     NULL,
@@ -384,10 +391,10 @@ static dissector_table_t noise_subdissector_table;
  * @param ptype The Wireshark port_type
  * @return      The IP protocol number corresponding to the port type.
  */
-inline static guint8
+inline static uint8_t
 ptype_to_ipproto(const port_type ptype)
 {
-    guint8 ipproto = 0;
+    uint8_t ipproto = 0;
     switch (ptype) {
     case PT_TCP:
         ipproto = IP_PROTO_TCP;
@@ -414,13 +421,16 @@ ptype_to_ipproto(const port_type ptype)
  * @param pinfo   A pointer to the packet info to look at for the L3 data.
  * @return        True if it is valid IP/IPv6, false otherwise
  */
-static gboolean
-f5_ip_conv_valid(packet_info *pinfo)
+static bool
+f5_ip_conv_valid(packet_info *pinfo, void *user_data _U_)
 {
-    gboolean is_ip = FALSE;
+    bool is_ip = false;
+    bool is_f5ethtrailer = false;
 
     proto_get_frame_protocols(pinfo->layers, &is_ip, NULL, NULL, NULL, NULL, NULL, NULL);
-    return is_ip;
+    is_f5ethtrailer = proto_is_frame_protocol(pinfo->layers, "f5ethtrailer");
+
+    return is_ip && is_f5ethtrailer;
 } /* f5_ip_conv_valid() */
 
 /*-----------------------------------------------------------------------------------------------*/
@@ -432,14 +442,17 @@ f5_ip_conv_valid(packet_info *pinfo)
  * @param pinfo   A pointer to the packet info to look at for the L3/L4 data.
  * @return        True if it is valid IP/IPv6 + TCP, false otherwise
  */
-static gboolean
-f5_tcp_conv_valid(packet_info *pinfo)
+static bool
+f5_tcp_conv_valid(packet_info *pinfo, void *user_data _U_)
 {
-    gboolean is_ip  = FALSE;
-    gboolean is_tcp = FALSE;
+    bool is_ip  = false;
+    bool is_tcp = false;
+    bool is_f5ethtrailer = false;
 
     proto_get_frame_protocols(pinfo->layers, &is_ip, &is_tcp, NULL, NULL, NULL, NULL, NULL);
-    return is_ip && is_tcp;
+    is_f5ethtrailer = proto_is_frame_protocol(pinfo->layers, "f5ethtrailer");
+
+    return is_ip && is_tcp && is_f5ethtrailer;
 } /* f5_tcp_conv_valid() */
 
 /*-----------------------------------------------------------------------------------------------*/
@@ -451,14 +464,17 @@ f5_tcp_conv_valid(packet_info *pinfo)
  * @param pinfo   A pointer to the packet info to look at for the L3/L4 data.
  * @return        True if it is valid IP/IPv6 + UDP, false otherwise
  */
-static gboolean
-f5_udp_conv_valid(packet_info *pinfo)
+static bool
+f5_udp_conv_valid(packet_info *pinfo, void *user_data _U_)
 {
-    gboolean is_ip  = FALSE;
-    gboolean is_udp = FALSE;
+    bool is_ip  = false;
+    bool is_udp = false;
+    bool is_f5ethtrailer = false;
 
     proto_get_frame_protocols(pinfo->layers, &is_ip, NULL, &is_udp, NULL, NULL, NULL, NULL);
-    return is_ip && is_udp;
+    is_f5ethtrailer = proto_is_frame_protocol(pinfo->layers, "f5ethtrailer");
+
+    return is_ip && is_udp && is_f5ethtrailer;
 } /* f5_tcp_conv_valid() */
 
 /*-----------------------------------------------------------------------------------------------*/
@@ -471,23 +487,23 @@ f5_udp_conv_valid(packet_info *pinfo)
  * @return        A filter string for the F5 IP conversation or NULL if no filter can be
  *                  computed.  The caller should free this string with g_free().
  *
- * @attention This function uses g_strdup_printf() rather than the wmem equivalent because the
+ * @attention This function uses ws_strdup_printf() rather than the wmem equivalent because the
  *             caller (menu_dissector_filter_cb()) uses g_free to free the filter string.
  *             (as of WS 1.12).
  */
-static gchar *
-f5_ip_conv_filter(packet_info *pinfo)
+static char *
+f5_ip_conv_filter(packet_info *pinfo, void *user_data _U_)
 {
-    gchar *buf = NULL;
-    gchar src_addr[WS_INET6_ADDRSTRLEN];
-    gchar dst_addr[WS_INET6_ADDRSTRLEN];
+    char *buf = NULL;
+    char src_addr[WS_INET6_ADDRSTRLEN];
+    char dst_addr[WS_INET6_ADDRSTRLEN];
 
     *dst_addr = *src_addr = '\0';
     if (pinfo->net_src.type == AT_IPv4 && pinfo->net_dst.type == AT_IPv4) {
         address_to_str_buf(&pinfo->src, src_addr, WS_INET6_ADDRSTRLEN);
         address_to_str_buf(&pinfo->dst, dst_addr, WS_INET6_ADDRSTRLEN);
         if (*src_addr != '\0' && *dst_addr != '\0') {
-            buf = g_strdup_printf(
+            buf = ws_strdup_printf(
                 "(ip.addr eq %s and ip.addr eq %s) or"
                 " (f5ethtrailer.peeraddr eq %s and f5ethtrailer.peeraddr eq %s)",
                 src_addr, dst_addr, src_addr, dst_addr);
@@ -496,7 +512,7 @@ f5_ip_conv_filter(packet_info *pinfo)
         address_to_str_buf(&pinfo->src, src_addr, WS_INET6_ADDRSTRLEN);
         address_to_str_buf(&pinfo->dst, dst_addr, WS_INET6_ADDRSTRLEN);
         if (*src_addr != '\0' && *dst_addr != '\0') {
-            buf = g_strdup_printf(
+            buf = ws_strdup_printf(
                 "(ipv6.addr eq %s and ipv6.addr eq %s) or"
                 " (f5ethtrailer.peeraddr6 eq %s and f5ethtrailer.peeraddr6 eq %s)",
                 src_addr, dst_addr, src_addr, dst_addr);
@@ -526,23 +542,23 @@ f5_ip_conv_filter(packet_info *pinfo)
  *  be filtered properly.  In the >=11.0.0 case, if you have TCP on one side and UDP on the other
  *  and it should "do the right thing".
  *
- * @attention This function uses g_strdup_printf() rather than the wmem equivalent because the
+ * @attention This function uses ws_strdup_printf() rather than the wmem equivalent because the
  *             caller (menu_dissector_filter_cb()) uses g_free to free the filter string.
  *             (as of WS 1.12).
  */
-static gchar *
-f5_tcp_conv_filter(packet_info *pinfo)
+static char *
+f5_tcp_conv_filter(packet_info *pinfo, void *user_data _U_)
 {
-    gchar *buf = NULL;
-    gchar src_addr[WS_INET6_ADDRSTRLEN];
-    gchar dst_addr[WS_INET6_ADDRSTRLEN];
+    char *buf = NULL;
+    char src_addr[WS_INET6_ADDRSTRLEN];
+    char dst_addr[WS_INET6_ADDRSTRLEN];
 
     *dst_addr = *src_addr = '\0';
     if (pinfo->net_src.type == AT_IPv4 && pinfo->net_dst.type == AT_IPv4) {
         address_to_str_buf(&pinfo->src, src_addr, WS_INET6_ADDRSTRLEN);
         address_to_str_buf(&pinfo->dst, dst_addr, WS_INET6_ADDRSTRLEN);
         if (*src_addr != '\0' && *dst_addr != '\0') {
-            buf = g_strdup_printf(
+            buf = ws_strdup_printf(
                 "(ip.addr eq %s and ip.addr eq %s and tcp.port eq %d and tcp.port eq %d) or"
                 " (f5ethtrailer.peeraddr eq %s and f5ethtrailer.peeraddr eq %s and"
                 " f5ethtrailer.peerport eq %d and f5ethtrailer.peerport eq %d and"
@@ -554,7 +570,7 @@ f5_tcp_conv_filter(packet_info *pinfo)
         address_to_str_buf(&pinfo->src, src_addr, WS_INET6_ADDRSTRLEN);
         address_to_str_buf(&pinfo->dst, dst_addr, WS_INET6_ADDRSTRLEN);
         if (*src_addr != '\0' && *dst_addr != '\0') {
-            buf = g_strdup_printf(
+            buf = ws_strdup_printf(
                 "(ipv6.addr eq %s and ipv6.addr eq %s and tcp.port eq %d and tcp.port eq %d) or"
                 " (f5ethtrailer.peeraddr6 eq %s and f5ethtrailer.peeraddr6 eq %s and"
                 " f5ethtrailer.peerport eq %d and f5ethtrailer.peerport eq %d and"
@@ -586,23 +602,23 @@ f5_tcp_conv_filter(packet_info *pinfo)
  *  be filtered properly.  In the >=11.0.0 case, if you have TCP on one side and UDP on the other
  *  and it should "do the right thing".
  *
- * @attention This function uses g_strdup_printf() rather than the wmem equivalent because the
+ * @attention This function uses ws_strdup_printf() rather than the wmem equivalent because the
  *             caller (menu_dissector_filter_cb()) uses g_free to free the filter string.
  *             (as of WS 1.12).
  */
-static gchar *
-f5_udp_conv_filter(packet_info *pinfo)
+static char *
+f5_udp_conv_filter(packet_info *pinfo, void *user_data _U_)
 {
-    gchar *buf = NULL;
-    gchar src_addr[WS_INET6_ADDRSTRLEN];
-    gchar dst_addr[WS_INET6_ADDRSTRLEN];
+    char *buf = NULL;
+    char src_addr[WS_INET6_ADDRSTRLEN];
+    char dst_addr[WS_INET6_ADDRSTRLEN];
 
     *dst_addr = *src_addr = '\0';
     if (pinfo->net_src.type == AT_IPv4 && pinfo->net_dst.type == AT_IPv4) {
         address_to_str_buf(&pinfo->src, src_addr, WS_INET6_ADDRSTRLEN);
         address_to_str_buf(&pinfo->dst, dst_addr, WS_INET6_ADDRSTRLEN);
         if (*src_addr != '\0' && *dst_addr != '\0') {
-            buf = g_strdup_printf(
+            buf = ws_strdup_printf(
                 "(ip.addr eq %s and ip.addr eq %s and udp.port eq %d and udp.port eq %d) or"
                 " (f5ethtrailer.peeraddr eq %s and f5ethtrailer.peeraddr eq %s and"
                 " f5ethtrailer.peerport eq %d and f5ethtrailer.peerport eq %d and"
@@ -614,7 +630,7 @@ f5_udp_conv_filter(packet_info *pinfo)
         address_to_str_buf(&pinfo->src, src_addr, WS_INET6_ADDRSTRLEN);
         address_to_str_buf(&pinfo->dst, dst_addr, WS_INET6_ADDRSTRLEN);
         if (*src_addr != '\0' && *dst_addr != '\0') {
-            buf = g_strdup_printf(
+            buf = ws_strdup_printf(
                 "(ipv6.addr eq %s and ipv6.addr eq %s and udp.port eq %d and udp.port eq %d) or"
                 " (f5ethtrailer.peeraddr6 eq %s and f5ethtrailer.peeraddr6 eq %s and"
                 " f5ethtrailer.peerport eq %d and f5ethtrailer.peerport eq %d and"
@@ -632,24 +648,24 @@ f5_udp_conv_filter(packet_info *pinfo)
 /*===============================================================================================*/
 /* Stats tree functions */
 
-static int st_node_tmmpktdist              = -1; /**< Tree for packet counts */
-static int st_node_tmmbytedist             = -1; /**< Tree for byte counts (excludes trailer) */
-static const gchar *st_str_tmmdist         = "F5/tmm Distribution";
-static const gchar *st_str_tmmdist_pkts    = "tmm Packet Distribution";
-static const gchar *st_str_tmmdist_bytes   = "tmm Byte Distribution (excludes trailer)";
-static const gchar *st_str_tmm_dir_in      = "direction in";
-static const gchar *st_str_tmm_dir_out     = "direction out";
-static const gchar *st_str_tmm_flow_virt   = "flow with virtual";
-static const gchar *st_str_tmm_flow_novirt = "flow without virtual";
-static const gchar *st_str_tmm_flow_none   = "flow none";
+//static int st_node_tmmpktdist              = -1; /**< Tree for packet counts */
+//static int st_node_tmmbytedist             = -1; /**< Tree for byte counts (excludes trailer) */
+static const char *st_str_tmmdist         = "F5" STATS_TREE_MENU_SEPARATOR "tmm Distribution";
+static const char *st_str_tmmdist_pkts    = "tmm Packet Distribution";
+static const char *st_str_tmmdist_bytes   = "tmm Byte Distribution (excludes trailer)";
+static const char *st_str_tmm_dir_in      = "direction in";
+static const char *st_str_tmm_dir_out     = "direction out";
+static const char *st_str_tmm_flow_virt   = "flow with virtual";
+static const char *st_str_tmm_flow_novirt = "flow without virtual";
+static const char *st_str_tmm_flow_none   = "flow none";
 
 static int st_node_virtpktdist             = -1; /**< Tree for packet counts */
 static int st_node_virtbytedist            = -1; /**< Tree for packet counts (excludes trailer) */
-static const gchar *st_str_virtdist        = "F5/Virtual Server Distribution";
-static const gchar *st_str_virtdist_pkts   = "Virtual Server Packet Distribution";
-static const gchar *st_str_virtdist_bytes  = "Virtual Server Byte Distribution (excludes trailer)";
-static const gchar *st_str_virtdist_noflow = "No flow";
-static const gchar *st_str_virtdist_novirt = "Flow without virtual server name";
+static const char *st_str_virtdist        = "F5" STATS_TREE_MENU_SEPARATOR "Virtual Server Distribution";
+static const char *st_str_virtdist_pkts   = "Virtual Server Packet Distribution";
+static const char *st_str_virtdist_bytes  = "Virtual Server Byte Distribution (excludes trailer)";
+static const char *st_str_virtdist_noflow = "No flow";
+static const char *st_str_virtdist_novirt = "Flow without virtual server name";
 
 /*-----------------------------------------------------------------------------------------------*/
 /**
@@ -663,16 +679,14 @@ static const gchar *st_str_virtdist_novirt = "Flow without virtual server name";
 static void
 f5eth_tmmdist_stats_tree_init(stats_tree *st)
 {
-    st_node_tmmpktdist = stats_tree_create_node(st, st_str_tmmdist_pkts, 0, STAT_DT_INT, TRUE);
-    stat_node_set_flags(st, st_str_tmmdist_pkts, 0, TRUE, ST_FLG_SORT_TOP);
-    st_node_tmmbytedist = stats_tree_create_node(st, st_str_tmmdist_bytes, 0, STAT_DT_INT, TRUE);
+    /* st_node_tmmpktdist = */ stats_tree_create_node(st, st_str_tmmdist_pkts, 0, STAT_DT_INT, true);
+    stat_node_set_flags(st, st_str_tmmdist_pkts, 0, true, ST_FLG_SORT_TOP);
+    /* st_node_tmmbytedist = */ stats_tree_create_node(st, st_str_tmmdist_bytes, 0, STAT_DT_INT, true);
 } /* f5eth_tmmdist_stats_tree_init() */
-
-#define PER_TMM_STAT_NAME_BUF_LEN (sizeof("slot SSS,tmm TTT"))
 
 /*-----------------------------------------------------------------------------------------------*/
 /**
- * @brief Per-packet tmm distrubution statistics
+ * @brief Per-packet tmm distribution statistics
  *
  * @attention This is an interface function to be called from the rest of wireshark.
  *
@@ -686,15 +700,15 @@ f5eth_tmmdist_stats_tree_init(stats_tree *st)
  */
 static tap_packet_status
 f5eth_tmmdist_stats_tree_packet(
-    stats_tree *st, packet_info *pinfo, epan_dissect_t *edt _U_, const void *data)
+    stats_tree *st, packet_info *pinfo, epan_dissect_t *edt _U_, const void *data, tap_flags_t flags _U_)
 {
     const f5eth_tap_data_t *tdata = (const f5eth_tap_data_t *)data;
-    guint32 pkt_len;
+    uint32_t pkt_len;
     int st_node_tot_pkts;
     int st_node_tot_bytes;
     int st_node_tmm_pkts;
     int st_node_tmm_bytes;
-    char tmm_stat_name_buffer[PER_TMM_STAT_NAME_BUF_LEN];
+    char *tmm_stat_name;
 
     if (tdata == NULL)
         return TAP_PACKET_DONT_REDRAW;
@@ -705,65 +719,65 @@ f5eth_tmmdist_stats_tree_packet(
     if(check_f5eth_tap_magic(tdata) == 0) return TAP_PACKET_DONT_REDRAW;
      */
 
-    g_snprintf(tmm_stat_name_buffer, PER_TMM_STAT_NAME_BUF_LEN, "slot %3d,tmm %3d", tdata->slot,
-        tdata->tmm);
+    tmm_stat_name = wmem_strdup_printf(NULL, "slot %3d,tmm %3d", tdata->slot, tdata->tmm);
 
     pkt_len = pinfo->fd->pkt_len - tdata->trailer_len;
 
-    st_node_tot_pkts  = tick_stat_node(st, st_str_tmmdist_pkts, 0, TRUE);
-    st_node_tot_bytes = increase_stat_node(st, st_str_tmmdist_bytes, 0, TRUE, pkt_len);
+    st_node_tot_pkts  = tick_stat_node(st, st_str_tmmdist_pkts, 0, true);
+    st_node_tot_bytes = increase_stat_node(st, st_str_tmmdist_bytes, 0, true, pkt_len);
 
-    st_node_tmm_pkts = tick_stat_node(st, tmm_stat_name_buffer, st_node_tot_pkts, TRUE);
+    st_node_tmm_pkts = tick_stat_node(st, tmm_stat_name, st_node_tot_pkts, true);
     st_node_tmm_bytes =
-        increase_stat_node(st, tmm_stat_name_buffer, st_node_tot_bytes, TRUE, pkt_len);
+        increase_stat_node(st, tmm_stat_name, st_node_tot_bytes, true, pkt_len);
     if (tdata->ingress == 1) {
-        tick_stat_node(st, st_str_tmm_dir_in, st_node_tmm_pkts, FALSE);
-        increase_stat_node(st, st_str_tmm_dir_in, st_node_tmm_bytes, FALSE, pkt_len);
+        tick_stat_node(st, st_str_tmm_dir_in, st_node_tmm_pkts, false);
+        increase_stat_node(st, st_str_tmm_dir_in, st_node_tmm_bytes, false, pkt_len);
         /* Create nodes in case we see no egress packets */
-        increase_stat_node(st, st_str_tmm_dir_out, st_node_tmm_pkts, FALSE, 0);
-        increase_stat_node(st, st_str_tmm_dir_out, st_node_tmm_bytes, FALSE, 0);
+        increase_stat_node(st, st_str_tmm_dir_out, st_node_tmm_pkts, false, 0);
+        increase_stat_node(st, st_str_tmm_dir_out, st_node_tmm_bytes, false, 0);
     } else {
-        tick_stat_node(st, st_str_tmm_dir_out, st_node_tmm_pkts, FALSE);
-        increase_stat_node(st, st_str_tmm_dir_out, st_node_tmm_bytes, FALSE, pkt_len);
+        tick_stat_node(st, st_str_tmm_dir_out, st_node_tmm_pkts, false);
+        increase_stat_node(st, st_str_tmm_dir_out, st_node_tmm_bytes, false, pkt_len);
         /* Create nodes in case we see no ingress packets */
-        increase_stat_node(st, st_str_tmm_dir_in, st_node_tmm_pkts, FALSE, 0);
-        increase_stat_node(st, st_str_tmm_dir_in, st_node_tmm_bytes, FALSE, 0);
+        increase_stat_node(st, st_str_tmm_dir_in, st_node_tmm_pkts, false, 0);
+        increase_stat_node(st, st_str_tmm_dir_in, st_node_tmm_bytes, false, 0);
     }
 
     if (tdata->virtual_name == NULL) {
         if (tdata->flow == 0) {
             /* No flow ID and no virtual name */
-            tick_stat_node(st, st_str_tmm_flow_none, st_node_tmm_pkts, FALSE);
-            increase_stat_node(st, st_str_tmm_flow_none, st_node_tmm_bytes, FALSE, pkt_len);
+            tick_stat_node(st, st_str_tmm_flow_none, st_node_tmm_pkts, false);
+            increase_stat_node(st, st_str_tmm_flow_none, st_node_tmm_bytes, false, pkt_len);
 
             /* Create nodes in case we see no packets without a virtual */
-            increase_stat_node(st, st_str_tmm_flow_novirt, st_node_tmm_pkts, FALSE, 0);
-            increase_stat_node(st, st_str_tmm_flow_novirt, st_node_tmm_bytes, FALSE, 0);
+            increase_stat_node(st, st_str_tmm_flow_novirt, st_node_tmm_pkts, false, 0);
+            increase_stat_node(st, st_str_tmm_flow_novirt, st_node_tmm_bytes, false, 0);
         } else {
             /* Flow ID and no virtual name */
-            tick_stat_node(st, st_str_tmm_flow_novirt, st_node_tmm_pkts, FALSE);
-            increase_stat_node(st, st_str_tmm_flow_novirt, st_node_tmm_bytes, FALSE, pkt_len);
+            tick_stat_node(st, st_str_tmm_flow_novirt, st_node_tmm_pkts, false);
+            increase_stat_node(st, st_str_tmm_flow_novirt, st_node_tmm_bytes, false, pkt_len);
 
             /* Create nodes in case we see no packets with a virtual */
-            increase_stat_node(st, st_str_tmm_flow_none, st_node_tmm_pkts, FALSE, 0);
-            increase_stat_node(st, st_str_tmm_flow_none, st_node_tmm_bytes, FALSE, 0);
+            increase_stat_node(st, st_str_tmm_flow_none, st_node_tmm_pkts, false, 0);
+            increase_stat_node(st, st_str_tmm_flow_none, st_node_tmm_bytes, false, 0);
         }
         /* Create nodes in case we see no packets with a virtual */
-        increase_stat_node(st, st_str_tmm_flow_virt, st_node_tmm_pkts, FALSE, 0);
-        increase_stat_node(st, st_str_tmm_flow_virt, st_node_tmm_bytes, FALSE, 0);
+        increase_stat_node(st, st_str_tmm_flow_virt, st_node_tmm_pkts, false, 0);
+        increase_stat_node(st, st_str_tmm_flow_virt, st_node_tmm_bytes, false, 0);
     } else {
         /* Has a virtual name */
-        tick_stat_node(st, st_str_tmm_flow_virt, st_node_tmm_pkts, FALSE);
-        increase_stat_node(st, st_str_tmm_flow_virt, st_node_tmm_bytes, FALSE, pkt_len);
+        tick_stat_node(st, st_str_tmm_flow_virt, st_node_tmm_pkts, false);
+        increase_stat_node(st, st_str_tmm_flow_virt, st_node_tmm_bytes, false, pkt_len);
 
         /* Create nodes in case we see no packets without a virtual */
-        increase_stat_node(st, st_str_tmm_flow_novirt, st_node_tmm_pkts, FALSE, 0);
-        increase_stat_node(st, st_str_tmm_flow_novirt, st_node_tmm_bytes, FALSE, 0);
+        increase_stat_node(st, st_str_tmm_flow_novirt, st_node_tmm_pkts, false, 0);
+        increase_stat_node(st, st_str_tmm_flow_novirt, st_node_tmm_bytes, false, 0);
         /* Create nodes in case we see no packets without a flow */
-        increase_stat_node(st, st_str_tmm_flow_none, st_node_tmm_pkts, FALSE, 0);
-        increase_stat_node(st, st_str_tmm_flow_none, st_node_tmm_bytes, FALSE, 0);
+        increase_stat_node(st, st_str_tmm_flow_none, st_node_tmm_pkts, false, 0);
+        increase_stat_node(st, st_str_tmm_flow_none, st_node_tmm_bytes, false, 0);
     }
 
+    wmem_free(NULL, tmm_stat_name);
     return TAP_PACKET_REDRAW;
 } /* f5eth_tmmdist_stats_tree_packet() */
 
@@ -776,19 +790,19 @@ f5eth_tmmdist_stats_tree_packet(
 static void
 f5eth_virtdist_stats_tree_init(stats_tree *st)
 {
-    st_node_virtpktdist = stats_tree_create_node(st, st_str_virtdist_pkts, 0, STAT_DT_INT, TRUE);
-    stat_node_set_flags(st, st_str_virtdist_pkts, 0, TRUE, ST_FLG_SORT_TOP);
-    st_node_virtbytedist = stats_tree_create_node(st, st_str_virtdist_bytes, 0, STAT_DT_INT, TRUE);
+    st_node_virtpktdist = stats_tree_create_node(st, st_str_virtdist_pkts, 0, STAT_DT_INT, true);
+    stat_node_set_flags(st, st_str_virtdist_pkts, 0, true, ST_FLG_SORT_TOP);
+    st_node_virtbytedist = stats_tree_create_node(st, st_str_virtdist_bytes, 0, STAT_DT_INT, true);
 
-    stats_tree_create_node(st, st_str_virtdist_noflow, st_node_virtpktdist, STAT_DT_INT, TRUE);
-    stat_node_set_flags(st, st_str_virtdist_noflow, st_node_virtpktdist, TRUE, ST_FLG_SORT_TOP);
-    stats_tree_create_node(st, st_str_virtdist_novirt, st_node_virtpktdist, STAT_DT_INT, TRUE);
-    stat_node_set_flags(st, st_str_virtdist_novirt, st_node_virtpktdist, TRUE, ST_FLG_SORT_TOP);
+    stats_tree_create_node(st, st_str_virtdist_noflow, st_node_virtpktdist, STAT_DT_INT, true);
+    stat_node_set_flags(st, st_str_virtdist_noflow, st_node_virtpktdist, true, ST_FLG_SORT_TOP);
+    stats_tree_create_node(st, st_str_virtdist_novirt, st_node_virtpktdist, STAT_DT_INT, true);
+    stat_node_set_flags(st, st_str_virtdist_novirt, st_node_virtpktdist, true, ST_FLG_SORT_TOP);
 
-    stats_tree_create_node(st, st_str_virtdist_noflow, st_node_virtbytedist, STAT_DT_INT, TRUE);
-    stat_node_set_flags(st, st_str_virtdist_noflow, st_node_virtbytedist, TRUE, ST_FLG_SORT_TOP);
-    stats_tree_create_node(st, st_str_virtdist_novirt, st_node_virtbytedist, STAT_DT_INT, TRUE);
-    stat_node_set_flags(st, st_str_virtdist_novirt, st_node_virtbytedist, TRUE, ST_FLG_SORT_TOP);
+    stats_tree_create_node(st, st_str_virtdist_noflow, st_node_virtbytedist, STAT_DT_INT, true);
+    stat_node_set_flags(st, st_str_virtdist_noflow, st_node_virtbytedist, true, ST_FLG_SORT_TOP);
+    stats_tree_create_node(st, st_str_virtdist_novirt, st_node_virtbytedist, STAT_DT_INT, true);
+    stat_node_set_flags(st, st_str_virtdist_novirt, st_node_virtbytedist, true, ST_FLG_SORT_TOP);
 } /* f5eth_virtdist_stats_tree_init() */
 
 /*-----------------------------------------------------------------------------------------------*/
@@ -804,10 +818,10 @@ f5eth_virtdist_stats_tree_init(stats_tree *st)
  */
 static tap_packet_status
 f5eth_virtdist_stats_tree_packet(
-    stats_tree *st, packet_info *pinfo, epan_dissect_t *edt _U_, const void *data)
+    stats_tree *st, packet_info *pinfo, epan_dissect_t *edt _U_, const void *data, tap_flags_t flags _U_)
 {
     const f5eth_tap_data_t *tdata = (const f5eth_tap_data_t *)data;
-    guint32 pkt_len;
+    uint32_t pkt_len;
 
     if (tdata == NULL)
         return TAP_PACKET_DONT_REDRAW;
@@ -819,25 +833,25 @@ f5eth_virtdist_stats_tree_packet(
 
     pkt_len = pinfo->fd->pkt_len - tdata->trailer_len;
 
-    tick_stat_node(st, st_str_virtdist_pkts, 0, TRUE);
-    increase_stat_node(st, st_str_virtdist_bytes, 0, TRUE, pkt_len);
+    tick_stat_node(st, st_str_virtdist_pkts, 0, true);
+    increase_stat_node(st, st_str_virtdist_bytes, 0, true, pkt_len);
 
     /* We could have low noise (with a virtual name) without medium noise (with the flow ID).
      * That will get treated as a no flow case. */
     if (tdata->virtual_name == NULL) {
         if (tdata->flow == 0) {
             /* No flow ID */
-            tick_stat_node(st, st_str_virtdist_noflow, st_node_virtpktdist, TRUE);
-            increase_stat_node(st, st_str_virtdist_noflow, st_node_virtbytedist, TRUE, pkt_len);
+            tick_stat_node(st, st_str_virtdist_noflow, st_node_virtpktdist, true);
+            increase_stat_node(st, st_str_virtdist_noflow, st_node_virtbytedist, true, pkt_len);
         } else {
             /* Flow ID without virtual name */
-            tick_stat_node(st, st_str_virtdist_novirt, st_node_virtpktdist, TRUE);
-            increase_stat_node(st, st_str_virtdist_novirt, st_node_virtbytedist, TRUE, pkt_len);
+            tick_stat_node(st, st_str_virtdist_novirt, st_node_virtpktdist, true);
+            increase_stat_node(st, st_str_virtdist_novirt, st_node_virtbytedist, true, pkt_len);
         }
     } else {
         /* Has virtual name */
-        tick_stat_node(st, tdata->virtual_name, st_node_virtpktdist, TRUE);
-        increase_stat_node(st, tdata->virtual_name, st_node_virtbytedist, TRUE, pkt_len);
+        tick_stat_node(st, tdata->virtual_name, st_node_virtpktdist, true);
+        increase_stat_node(st, tdata->virtual_name, st_node_virtbytedist, true, pkt_len);
     }
 
     return TAP_PACKET_REDRAW;
@@ -893,12 +907,12 @@ static const char info_format_full_in_noslot[]  = "IN  tmm%-2u: ";
 static const char info_format_full_out_noslot[] = "OUT tmm%-2u: ";
 
 /* Variables used in f5eth_set_info_col functions initialized to defaults */
-static char *info_format_in_only    = NULL; /**< In format in use with in/out only */
-static char *info_format_out_only   = NULL; /**< Out format in use with in/out only */
-static char *info_format_in_noslot  = NULL; /**< In format in use without slot */
-static char *info_format_out_noslot = NULL; /**< Out format in use without slot */
-static char *info_format_in_slot    = NULL; /**< In format in use with slot */
-static char *info_format_out_slot   = NULL; /**< Out format in use with slot */
+static char *info_format_in_only; /**< In format in use with in/out only */
+static char *info_format_out_only; /**< Out format in use with in/out only */
+static char *info_format_in_noslot; /**< In format in use without slot */
+static char *info_format_out_noslot; /**< Out format in use without slot */
+static char *info_format_in_slot; /**< In format in use with slot */
+static char *info_format_out_slot; /**< Out format in use with slot */
 
 /** Info column display format preference types:
   * These correspond to bit flags
@@ -927,15 +941,13 @@ static const enum_val_t f5eth_display_strings[] = {
 static f5eth_info_type_t pref_info_type = full;
 
 /** Preference for the brief in/out characters */
-static const char *pref_brief_inout_chars = NULL;
+static const char *pref_brief_inout_chars;
 
 /** Function pointer prototype for info column set functions */
-typedef void (*f5eth_set_col_info_func)(packet_info *, guint, guint, guint);
+typedef void (*f5eth_set_col_info_func)(packet_info *, unsigned, unsigned, unsigned);
 
 /** Preference for setting platform regex for which platforms to display slot information for. */
-static const char *pref_slots_regex = NULL;
-/** Whether or not to display slot information, set based on platform and regex preference. */
-static gboolean display_slot = TRUE;
+static const char *pref_slots_regex;
 
 /*-----------------------------------------------------------------------------------------------*/
 /**
@@ -947,15 +959,15 @@ static gboolean display_slot = TRUE;
  * @param tmm     The tmm handling the packet
  */
 static void
-f5eth_set_info_col_slot(packet_info *pinfo, guint ingress, guint slot, guint tmm)
+f5eth_set_info_col_slot(packet_info *pinfo, unsigned ingress, unsigned slot, unsigned tmm)
 {
-    gboolean col_writable;
+    bool col_writable;
     /*
      * HTTP and other protocols set writable to false to protect
      * their data.  We don't care.
      */
     col_writable = col_get_writable(pinfo->cinfo, COL_INFO);
-    col_set_writable(pinfo->cinfo, COL_INFO, TRUE);
+    col_set_writable(pinfo->cinfo, COL_INFO, true);
 
     if (ingress != 0) {
         DISSECTOR_ASSERT(info_format_in_slot);
@@ -979,15 +991,15 @@ f5eth_set_info_col_slot(packet_info *pinfo, guint ingress, guint slot, guint tmm
  * @param tmm     The tmm handling the packet
  */
 static void
-f5eth_set_info_col_noslot(packet_info *pinfo, guint ingress, guint slot _U_, guint tmm)
+f5eth_set_info_col_noslot(packet_info *pinfo, unsigned ingress, unsigned slot _U_, unsigned tmm)
 {
-    gboolean col_writable;
+    bool col_writable;
     /*
      * HTTP and other protocols set writable to false to protect
      * their data.  We don't care.
      */
     col_writable = col_get_writable(pinfo->cinfo, COL_INFO);
-    col_set_writable(pinfo->cinfo, COL_INFO, TRUE);
+    col_set_writable(pinfo->cinfo, COL_INFO, true);
 
     if (ingress != 0) {
         col_prepend_fence_fstr(pinfo->cinfo, COL_INFO, info_format_in_noslot, tmm);
@@ -1009,15 +1021,15 @@ f5eth_set_info_col_noslot(packet_info *pinfo, guint ingress, guint slot _U_, gui
  * @param tmm     The tmm handling the packet (unused)
  */
 static void
-f5eth_set_info_col_inout(packet_info *pinfo, guint ingress, guint slot _U_, guint tmm _U_)
+f5eth_set_info_col_inout(packet_info *pinfo, unsigned ingress, unsigned slot _U_, unsigned tmm _U_)
 {
-    gboolean col_writable;
+    bool col_writable;
     /*
      * HTTP and other protocols set writable to false to protect
      * their data.  We don't care.
      */
     col_writable = col_get_writable(pinfo->cinfo, COL_INFO);
-    col_set_writable(pinfo->cinfo, COL_INFO, TRUE);
+    col_set_writable(pinfo->cinfo, COL_INFO, true);
 
     if (ingress != 0) {
         col_prepend_fence_fstr(pinfo->cinfo, COL_INFO, "%s", info_format_in_only);
@@ -1040,14 +1052,13 @@ static f5eth_set_col_info_func f5eth_set_info_col = f5eth_set_info_col_slot;
  *                   after the function returns.)
  */
 static void
-f5eth_process_f5info(const guint8 *platform)
+f5eth_process_f5info(const char *platform)
 {
     /** Always display slot information when there is no platform information in the header or
      *  if there was no regex specified in the preference.  But use the in/out only
      *  function if that is specified in the preference.*/
     if (platform == NULL || platform[0] == '\0' || pref_slots_regex == NULL
         || pref_slots_regex[0] == '\0') {
-        display_slot = TRUE;
         if (pref_info_type == in_out_only || pref_info_type == brief_in_out_only) {
             f5eth_set_info_col = f5eth_set_info_col_inout;
         } else {
@@ -1058,9 +1069,8 @@ f5eth_process_f5info(const guint8 *platform)
 
     /** If the string matches the regex */
     if (g_regex_match_simple(pref_slots_regex, platform, G_REGEX_RAW, (GRegexMatchFlags)0)
-        == TRUE) {
+        == true) {
         /** Then display the slot information (only if in/out only is not selected). */
-        display_slot = TRUE;
         if (pref_info_type == in_out_only || pref_info_type == brief_in_out_only) {
             f5eth_set_info_col = f5eth_set_info_col_inout;
         } else {
@@ -1068,7 +1078,6 @@ f5eth_process_f5info(const guint8 *platform)
         }
     } else {
         /** Else do not display the slot information (only if in/out only is not selected). */
-        display_slot = FALSE;
         if (pref_info_type == in_out_only || pref_info_type == brief_in_out_only) {
             f5eth_set_info_col = f5eth_set_info_col_inout;
         } else {
@@ -1081,7 +1090,7 @@ f5eth_process_f5info(const guint8 *platform)
 /*===============================================================================================*/
 
 /** Magic information for the fileinfo packet that might appear at the beginning of a capture. */
-static const guint8 fileinfomagic1[] = {
+static const uint8_t fileinfomagic1[] = {
     0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0,  0x05, 0xff,
     'F', '5', '-', 'P', 's', 'e', 'u', 'd', 'o', '-', 'p', 'k', 't',   0
 };
@@ -1167,7 +1176,7 @@ static const guint8 fileinfomagic1[] = {
  *
  *  The analysis in this dissector is meant to correlate data in the F5 Ethernet trailer with other
  *  data in the frame (e.g. IP, TCP) and highlight things that don't look right.  They might be
- *  perfectly valid, but in most cases, they are are not.
+ *  perfectly valid, but in most cases, they are not.
  *
  *  How it works:
  *
@@ -1223,21 +1232,21 @@ static const guint8 fileinfomagic1[] = {
  * For fields that are 2 bits wide, they have 0 == false, 1 == true and 3 == unknown.
  */
 struct f5eth_analysis_data_t {
-    guint8 ip_visited : 1;  /**< Did the IPv4 or IPv6 tap look at this packet already? */
-    guint8 tcp_visited : 1; /**< Did the TCP tap look at this packet already? */
-    guint8 ip_istcp : 2;    /**< Is this a TCP (set by ip/ip6 tap on first header) */
-    guint8 ip_isfrag : 2;   /**< Is this packet an IP fragment? */
-    guint8 tcp_synset : 2;  /**< Is the SYN flag set in the TCP header? */
-    guint8 tcp_ackset : 2;  /**< Is the ACK flag set in the TCP header? */
+    uint8_t ip_visited : 1;  /**< Did the IPv4 or IPv6 tap look at this packet already? */
+    uint8_t tcp_visited : 1; /**< Did the TCP tap look at this packet already? */
+    uint8_t ip_istcp : 2;    /**< Is this a TCP (set by ip/ip6 tap on first header) */
+    uint8_t ip_isfrag : 2;   /**< Is this packet an IP fragment? */
+    uint8_t tcp_synset : 2;  /**< Is the SYN flag set in the TCP header? */
+    uint8_t tcp_ackset : 2;  /**< Is the ACK flag set in the TCP header? */
 
-    guint8 pkt_ingress : 2;  /**< Packet is ingress packet */
-    guint8 pkt_has_flow : 2; /**< Packet has associated flow */
-    guint8 pkt_has_peer : 2; /**< Packet has associated peer flow */
+    uint8_t pkt_ingress : 2;  /**< Packet is ingress packet */
+    uint8_t pkt_has_flow : 2; /**< Packet has associated flow */
+    uint8_t pkt_has_peer : 2; /**< Packet has associated peer flow */
 
-    guint8 analysis_done : 1;       /**< Analysis has been performed */
-    guint8 analysis_flowreuse : 1;  /**< Analysis indicates flow reuse */
-    guint8 analysis_flowlost : 1;   /**< Analysis indicates flow lost */
-    guint8 analysis_hasresults : 1; /**< Are there actually any results? */
+    uint8_t analysis_done : 1;       /**< Analysis has been performed */
+    uint8_t analysis_flowreuse : 1;  /**< Analysis indicates flow reuse */
+    uint8_t analysis_flowlost : 1;   /**< Analysis indicates flow lost */
+    uint8_t analysis_hasresults : 1; /**< Are there actually any results? */
 };
 
 /*-----------------------------------------------------------------------------------------------*/
@@ -1275,7 +1284,7 @@ new_f5eth_analysis_data_t(void)
 /** Structure used as the anonymous data in the proto_tree_children_foreach() function */
 struct subtree_search {
     proto_tree *tree; /**< The matching tree that we found */
-    gint hf;          /**< The type of tree that we are looking for. */
+    int hf;          /**< The type of tree that we are looking for. */
 };
 
 /*-----------------------------------------------------------------------------------------------*/
@@ -1286,7 +1295,7 @@ struct subtree_search {
  * @param data A pointer to the subtree_search structure with search criteria and results.
  */
 static void
-compare_subtree(proto_node *pn, gpointer data)
+compare_subtree(proto_node *pn, void *data)
 {
     struct subtree_search *search_struct;
     search_struct = (struct subtree_search *)data;
@@ -1305,7 +1314,7 @@ compare_subtree(proto_node *pn, gpointer data)
  * @return     The tree that was found or NULL if it was not found.
  */
 static proto_tree *
-find_subtree(proto_tree *tree, gint hf)
+find_subtree(proto_tree *tree, int hf)
 {
     struct subtree_search search_struct;
 
@@ -1350,7 +1359,7 @@ perform_analysis(struct f5eth_analysis_data_t *ad)
  * @brief Puts the results of the F5 Ethernet trailer analysis into the protocol tree.
  *
  * @param tvb   A pointer to a TV buffer for the packet.
- * @param pinfo A pointer to the packet info struction for the packet
+ * @param pinfo A pointer to the packet info structure for the packet
  * @param tree  A pointer to the protocol tree structure
  * @param ad    A pointer to the intra-noise information data
  */
@@ -1377,13 +1386,13 @@ render_analysis(
  * @brief Tap call back to retrieve information about the IP headers.
  *
  * @param tapdata UNUSED
- * @param pinfo   Pointer to acket Info data structure
+ * @param pinfo   Pointer to packet Info data structure
  * @param edt     UNUSED
  * @param data    Pointer to ws_ip4 structure
  * @return tap_packet_status
  */
 static tap_packet_status
-ip_tap_pkt(void *tapdata _U_, packet_info *pinfo, epan_dissect_t *edt _U_, const void *data)
+ip_tap_pkt(void *tapdata _U_, packet_info *pinfo, epan_dissect_t *edt _U_, const void *data, tap_flags_t flags _U_)
 {
     struct f5eth_analysis_data_t *ad;
     const ws_ip4 *iph;
@@ -1421,13 +1430,13 @@ ip_tap_pkt(void *tapdata _U_, packet_info *pinfo, epan_dissect_t *edt _U_, const
  * @brief Tap call back to retrieve information about the IPv6 headers.
  *
  * @param tapdata UNUSED
- * @param pinfo   Pointer to acket Info data structure
+ * @param pinfo   Pointer to packet Info data structure
  * @param edt     UNUSED
  * @param data    Pointer to ws_ip6_hdr structure
  * @return tap_packet_status
  */
 static tap_packet_status
-ipv6_tap_pkt(void *tapdata _U_, packet_info *pinfo, epan_dissect_t *edt _U_, const void *data)
+ipv6_tap_pkt(void *tapdata _U_, packet_info *pinfo, epan_dissect_t *edt _U_, const void *data, tap_flags_t flags _U_)
 {
     struct f5eth_analysis_data_t *ad;
     const struct ws_ip6_hdr *ipv6h;
@@ -1468,13 +1477,13 @@ ipv6_tap_pkt(void *tapdata _U_, packet_info *pinfo, epan_dissect_t *edt _U_, con
  * @brief Tap call back to retrieve information about the TCP headers.
  *
  * @param tapdata UNUSED
- * @param pinfo   Pointer to acket Info data structure
+ * @param pinfo   Pointer to packet Info data structure
  * @param edt     UNUSED
  * @param data    Pointer to tcp_info_t structure
  * @return tap_packet_status
  */
 static tap_packet_status
-tcp_tap_pkt(void *tapdata _U_, packet_info *pinfo, epan_dissect_t *edt _U_, const void *data)
+tcp_tap_pkt(void *tapdata _U_, packet_info *pinfo, epan_dissect_t *edt _U_, const void *data, tap_flags_t flags _U_)
 {
     struct f5eth_analysis_data_t *ad;
     const tcp_info_t *tcph;
@@ -1522,8 +1531,8 @@ tcp_tap_pkt(void *tapdata _U_, packet_info *pinfo, epan_dissect_t *edt _U_, cons
 
 /* Used to determine if an address is an IPv4 address represented as an IPv6
  * address. */
-static const guint8 ipv4as6prefix[] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
-static const guint8 f5rtdomprefix[] = {0x26, 0x20, 0, 0, 0x0c, 0x10, 0xf5, 0x01, 0, 0};
+static const uint8_t ipv4as6prefix[] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+static const uint8_t f5rtdomprefix[] = {0x26, 0x20, 0, 0, 0x0c, 0x10, 0xf5, 0x01, 0, 0};
 
 #define F5_IPV6ADDR_LEN 16
 
@@ -1533,15 +1542,15 @@ static const guint8 f5rtdomprefix[] = {0x26, 0x20, 0, 0, 0x0c, 0x10, 0xf5, 0x01,
  *
  * @param tree          Pointer to tree struct
  * @param addrfield     hf_index address will be placed in
- * @param rtdomfield    hf_index route doamin will be placed in
+ * @param rtdomfield    hf_index route domain will be placed in
  * @param tvb           Pointer to tvb
- * @param offset        Offset into the tvb containg the IPv6 address
+ * @param offset        Offset into the tvb containing the IPv6 address
  * @param hidden        Should the protocol item be hidden
  * @return              Pointer to proto_item created
  */
 static proto_item *
 displayIPv6as4(
-    proto_tree *tree, int addrfield, int rtdomfield, tvbuff_t *tvb, int offset, gboolean hidden)
+    proto_tree *tree, int addrfield, int rtdomfield, tvbuff_t *tvb, int offset, bool hidden)
 {
     proto_item *pi = NULL;
 
@@ -1578,7 +1587,7 @@ displayIPv6as4(
 } /* displayIPv6as4() */
 
 /**
- * @brief Render a tree item to dispalay header info for old format trailer blocks
+ * @brief Render a tree item to display header info for old format trailer blocks
  *
  * @attention The old format trailers used a fair amount of magic numbers.  Continuing that
               use for now with the same magic numbers in this function
@@ -1588,11 +1597,11 @@ displayIPv6as4(
  * @param offset    Offset into the tvb
  * @return          Number of bytes consumed
  */
-static gint
-render_f5_legacy_hdr(tvbuff_t *tvb, proto_tree *tree, gint offset)
+static int
+render_f5_legacy_hdr(tvbuff_t *tvb, proto_tree *tree, int offset)
 {
     proto_item *pi = NULL;
-    guint32 trailer_type;
+    uint32_t trailer_type;
 
     pi   = proto_tree_add_item(tree, hf_trailer_hdr, tvb, offset, 3, ENC_NA);
     tree = proto_item_add_subtree(pi, ett_f5ethtrailer_trailer_hdr);
@@ -1615,19 +1624,19 @@ render_f5_legacy_hdr(tvbuff_t *tvb, proto_tree *tree, gint offset)
  * @param tvb               Pointer to the tvb to be processed
  * @param pinfo             Pointer to packet_info struct
  * @param tree              Pointer to protocol tree
- * @param offset            Offset int the the tvb where trailer begins
+ * @param offset            Offset into the tvb where trailer begins
  * @param trailer_length    Length of the trailer data to process
  * @param trailer_ver       Version of the trailer detected
  * @param tdata             Pointer to tap data structure
- * @return                  Number of btyes consumed
+ * @return                  Number of bytes consumed
  */
-static guint
-dissect_high_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint offset,
-    guint8 trailer_length, guint8 trailer_ver, f5eth_tap_data_t *tdata)
+static unsigned
+dissect_high_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset,
+    uint8_t trailer_length, uint8_t trailer_ver, f5eth_tap_data_t *tdata)
 {
     proto_item *pi = NULL;
-    guint o;
-    guint8 ipproto;
+    unsigned o;
+    uint8_t ipproto;
 
     if (trailer_ver != 0 || trailer_length != F5_HIV0_LEN)
         return 0;
@@ -1645,20 +1654,19 @@ dissect_high_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint 
     }
 
     /* Add in the high order structures. */
-    ipproto = tvb_get_guint8(tvb, o);
-    proto_tree_add_item(tree, hf_peer_ipproto, tvb, o, 1, ENC_BIG_ENDIAN);
+    proto_tree_add_item_ret_uint8(tree, hf_peer_ipproto, tvb, o, 1, ENC_BIG_ENDIAN, &ipproto);
     o += 1;
     proto_tree_add_item(tree, hf_peer_vlan, tvb, o, 2, ENC_BIG_ENDIAN);
     o += 2;
 
     /* peer remote address */
     if (pref_pop_other_fields) {
-        displayIPv6as4(tree, hf_ip_ipaddr, -1, tvb, o, TRUE);
+        displayIPv6as4(tree, hf_ip_ipaddr, -1, tvb, o, true);
         pi = proto_tree_add_item(tree, hf_ip6_ip6addr, tvb, o, 16, ENC_NA);
         proto_item_set_hidden(pi);
     }
-    displayIPv6as4(tree, hf_peer_remote_addr, hf_peer_remote_rtdom, tvb, o, FALSE);
-    displayIPv6as4(tree, hf_peer_ipaddr, hf_peer_rtdom, tvb, o, TRUE);
+    displayIPv6as4(tree, hf_peer_remote_addr, hf_peer_remote_rtdom, tvb, o, false);
+    displayIPv6as4(tree, hf_peer_ipaddr, hf_peer_rtdom, tvb, o, true);
     proto_tree_add_item(tree, hf_peer_remote_ip6addr, tvb, o, 16, ENC_NA);
     pi = proto_tree_add_item(tree, hf_peer_ip6addr, tvb, o, 16, ENC_NA);
     proto_item_set_hidden(pi);
@@ -1666,12 +1674,12 @@ dissect_high_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint 
 
     /* peer local address */
     if (pref_pop_other_fields) {
-        displayIPv6as4(tree, hf_ip_ipaddr, -1, tvb, o, TRUE);
+        displayIPv6as4(tree, hf_ip_ipaddr, -1, tvb, o, true);
         pi = proto_tree_add_item(tree, hf_ip6_ip6addr, tvb, o, 16, ENC_NA);
         proto_item_set_hidden(pi);
     }
-    displayIPv6as4(tree, hf_peer_local_addr, hf_peer_local_rtdom, tvb, o, FALSE);
-    displayIPv6as4(tree, hf_peer_ipaddr, hf_peer_rtdom, tvb, o, TRUE);
+    displayIPv6as4(tree, hf_peer_local_addr, hf_peer_local_rtdom, tvb, o, false);
+    displayIPv6as4(tree, hf_peer_ipaddr, hf_peer_rtdom, tvb, o, true);
     proto_tree_add_item(tree, hf_peer_local_ip6addr, tvb, o, 16, ENC_NA);
     pi = proto_tree_add_item(tree, hf_peer_ip6addr, tvb, o, 16, ENC_NA);
     proto_item_set_hidden(pi);
@@ -1728,20 +1736,20 @@ dissect_high_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint 
  * @param tvb               Pointer to the tvb to be processed
  * @param pinfo             Pointer to packet_info struct
  * @param tree              Pointer to protocol tree
- * @param offset            Offset int the the tvb where trailer begins
+ * @param offset            Offset into the tvb where trailer begins
  * @param trailer_length    Length of the trailer data to process
  * @param trailer_ver       Version of the trailer detected
  * @param tdata             Pointer to tap data structure
- * @return                  Number of btyes consumed
+ * @return                  Number of bytes consumed
  */
-static guint
-dissect_med_trailer(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, guint offset,
-    guint8 trailer_length, guint8 trailer_ver, f5eth_tap_data_t *tdata)
+static unsigned
+dissect_med_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset,
+    uint8_t trailer_length, uint8_t trailer_ver, f5eth_tap_data_t *tdata)
 {
     proto_item *pi = NULL;
-    guint o;
-    guint rstcauselen = 0;
-    guint rstcausever = 0xff;
+    unsigned o;
+    unsigned rstcauselen = 0;
+    unsigned rstcausever = 0xff;
 
     switch (trailer_ver) {
     case 0:
@@ -1754,20 +1762,23 @@ dissect_med_trailer(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gui
         if (trailer_length < F5_MEDV1_LENMIN) { /* too small */
             return 0;
         }
-        rstcauselen = tvb_get_guint8(tvb, offset + F5_MEDV1_LENMIN - 1);
+        rstcauselen = tvb_get_uint8(tvb, offset + F5_MEDV1_LENMIN - 1);
         /* check size is valid */
         if (rstcauselen + F5_MEDV1_LENMIN != trailer_length) {
             return 0;
         }
+        if (rstcauselen != 0 && rstcauselen < 9) {
+            return 0; /* too short for an RST cause header */
+        }
         if (rstcauselen)
-            rstcausever = (tvb_get_guint8(tvb, offset + F5_MEDV1_LENMIN) & 0xfe) >> 1;
+            rstcausever = (tvb_get_uint8(tvb, offset + F5_MEDV1_LENMIN) & 0xfe) >> 1;
         /* If we want the RST cause in the summary, we need to do it here,
          * before the tree check below */
         if (rstcauselen && rstcause_in_info) {
             if (rstcausever == 0x00) {
                 col_append_sep_fstr(pinfo->cinfo, COL_INFO, " ", "[F5RST%s: %s]",
-                    tvb_get_guint8(tvb, offset + F5_MEDV1_LENMIN) & 0x01 ? "(peer)" : "",
-                    tvb_get_string_enc(wmem_packet_scope(), tvb, offset + F5_MEDV1_LENMIN + 9,
+                    tvb_get_uint8(tvb, offset + F5_MEDV1_LENMIN) & 0x01 ? "(peer)" : "",
+                    tvb_get_string_enc(pinfo->pool, tvb, offset + F5_MEDV1_LENMIN + 9,
                         rstcauselen - 9, ENC_ASCII));
             }
         }
@@ -1776,20 +1787,23 @@ dissect_med_trailer(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gui
         if (trailer_length < F5_MEDV2_LENMIN) { /* too small */
             return 0;
         }
-        rstcauselen = tvb_get_guint8(tvb, offset + F5_MEDV2_LENMIN - 1);
+        rstcauselen = tvb_get_uint8(tvb, offset + F5_MEDV2_LENMIN - 1);
         /* check size is valid */
         if (rstcauselen + F5_MEDV2_LENMIN != trailer_length) {
             return 0;
         }
+        if (rstcauselen != 0 && rstcauselen < 9) {
+            return 0; /* too short for an RST cause header */
+        }
         if (rstcauselen)
-            rstcausever = (tvb_get_guint8(tvb, offset + F5_MEDV2_LENMIN) & 0x0fe) >> 1;
+            rstcausever = (tvb_get_uint8(tvb, offset + F5_MEDV2_LENMIN) & 0x0fe) >> 1;
         /* If we want the RST cause in the summary, we need to do it here,
          * before the tree check below */
         if (rstcauselen && rstcause_in_info) {
             if (rstcausever == 0x00) {
             col_append_sep_fstr(pinfo->cinfo, COL_INFO, " ", "[F5RST%s: %s]",
-                tvb_get_guint8(tvb, offset + F5_MEDV2_LENMIN) & 0x01 ? "(peer)" : "",
-                    tvb_get_string_enc(wmem_packet_scope(), tvb, offset + F5_MEDV2_LENMIN + 9,
+                tvb_get_uint8(tvb, offset + F5_MEDV2_LENMIN) & 0x01 ? "(peer)" : "",
+                    tvb_get_string_enc(pinfo->pool, tvb, offset + F5_MEDV2_LENMIN + 9,
                         rstcauselen - 9, ENC_ASCII));
             }
         }
@@ -1798,20 +1812,23 @@ dissect_med_trailer(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gui
         if (trailer_length < F5_MEDV3_LENMIN) { /* too small */
             return 0;
         }
-        rstcauselen = tvb_get_gint8(tvb, offset + F5_MEDV3_LENMIN -1);
+        rstcauselen = tvb_get_uint8(tvb, offset + F5_MEDV3_LENMIN -1);
         /* check size is valid */
         if (rstcauselen + F5_MEDV3_LENMIN != trailer_length) {
             return 0;
         }
+        if (rstcauselen != 0 && rstcauselen < 9) {
+            return 0; /* too short for an RST cause header */
+        }
         if (rstcauselen)
-            rstcausever = (tvb_get_gint8(tvb, offset + F5_MEDV3_LENMIN) & 0xfe) >>1;
+            rstcausever = (tvb_get_uint8(tvb, offset + F5_MEDV3_LENMIN) & 0xfe) >>1;
         /* If we want the RST cause in the summary, we need to do it here,
          * before the tree check below */
         if (rstcauselen && rstcause_in_info) {
             if (rstcausever == 0x00) {
             col_append_sep_fstr(pinfo->cinfo, COL_INFO, " ", "[F5RST%s: %s]",
-                tvb_get_gint8(tvb, offset + F5_MEDV3_LENMIN) & 0x01 ? "(peer)" : "",
-                    tvb_get_string_enc(wmem_packet_scope(), tvb, offset + F5_MEDV3_LENMIN + 9,
+                tvb_get_uint8(tvb, offset + F5_MEDV3_LENMIN) & 0x01 ? "(peer)" : "",
+                    tvb_get_string_enc(pinfo->pool, tvb, offset + F5_MEDV3_LENMIN + 9,
                         rstcauselen - 9, ENC_ASCII));
             }
         }
@@ -1822,7 +1839,7 @@ dissect_med_trailer(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gui
 
     /* We do not need to do anything more if we don't have a tree and we are not performing
      * analysis */
-    if (pref_perform_analysis == FALSE && tree == NULL)
+    if (pref_perform_analysis == false && tree == NULL)
         return trailer_length;
 
     o = offset;
@@ -1873,18 +1890,8 @@ dissect_med_trailer(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gui
 
     proto_tree_add_item(tree, hf_ha_unit, tvb, o, 1, ENC_BIG_ENDIAN);
     o += 1;
-    if (trailer_ver == 0 && (trailer_length == F5_MEDV94_LEN || trailer_length == F5_MEDV10_LEN)) {
-        proto_tree_add_item(tree, hf_ingress_slot, tvb, o, 2, ENC_LITTLE_ENDIAN);
-        o += 2;
-        proto_tree_add_item(tree, hf_ingress_port, tvb, o, 2, ENC_LITTLE_ENDIAN);
-        o += 2;
-    } else {
-        /* V11 fixed the byte order of these */
-        proto_tree_add_item(tree, hf_ingress_slot, tvb, o, 2, ENC_BIG_ENDIAN);
-        o += 2;
-        proto_tree_add_item(tree, hf_ingress_port, tvb, o, 2, ENC_BIG_ENDIAN);
-        o += 2;
-    }
+    proto_tree_add_item(tree, hf_reserved, tvb, o, 4, ENC_BIG_ENDIAN);
+    o += 4;
     if (trailer_ver >= 2) {
         proto_tree_add_item(tree, hf_priority, tvb, o, 1, ENC_BIG_ENDIAN);
         o += 1;
@@ -1893,10 +1900,10 @@ dissect_med_trailer(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gui
         if (rstcauselen) {
             proto_tree *rc_tree;
             proto_item *rc_item;
-            guint64 rstcauseval;
-            guint64 rstcauseline;
-            guint startcause;
-            guint8 rstcausepeer;
+            uint64_t rstcauseval;
+            uint64_t rstcauseline;
+            unsigned startcause;
+            uint8_t rstcausepeer;
 
             rc_item = proto_tree_add_item(tree, hf_rstcause, tvb, o, rstcauselen + 1, ENC_NA);
             rc_tree = proto_item_add_subtree(rc_item, ett_f5ethtrailer_rstcause);
@@ -1906,7 +1913,7 @@ dissect_med_trailer(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gui
             startcause = o;
             switch (rstcausever) {
             case 0x00:
-                rstcausepeer = tvb_get_guint8(tvb, o) & 0x1;
+                rstcausepeer = tvb_get_uint8(tvb, o) & 0x1;
 
                 proto_tree_add_item(rc_tree, hf_rstcause_ver, tvb, o, 1, ENC_BIG_ENDIAN);
                 proto_tree_add_item(rc_tree, hf_rstcause_peer, tvb, o, 1, ENC_BIG_ENDIAN);
@@ -1916,17 +1923,17 @@ dissect_med_trailer(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gui
                 rstcauseline = (rstcauseval & 0x000000000000ffffLL);
                 rstcauseval  = (rstcauseval & 0xffffffffffff0000LL) >> 16;
                 proto_tree_add_uint64_format_value(rc_tree, hf_rstcause_val, tvb, o, 6,
-                    rstcauseval, "0x%012" G_GINT64_MODIFIER "x", rstcauseval);
+                    rstcauseval, "0x%012" PRIx64, rstcauseval);
                 proto_tree_add_item(rc_tree, hf_rstcause_line, tvb, o + 6, 2, ENC_BIG_ENDIAN);
                 o += 8;
 
                 proto_item_append_text(rc_item,
-                    ": [%" G_GINT64_MODIFIER "x:%" G_GINT64_MODIFIER "u]%s %s", rstcauseval,
+                    ": [%" PRIx64 ":%" PRIu64 "]%s %s", rstcauseval,
                     rstcauseline, rstcausepeer ? " {peer}" : "",
-                        tvb_get_string_enc(wmem_packet_scope(), tvb, o,
+                        tvb_get_string_enc(pinfo->pool, tvb, o,
                         rstcauselen - (o - startcause), ENC_ASCII));
                 proto_tree_add_item(rc_tree, hf_rstcause_txt, tvb, o,
-                    rstcauselen - (o - startcause), ENC_ASCII | ENC_NA);
+                    rstcauselen - (o - startcause), ENC_ASCII);
                 break;
             default:
                 break;
@@ -1945,23 +1952,23 @@ dissect_med_trailer(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gui
  * @param tvb               Pointer to the tvb to be processed
  * @param pinfo             Pointer to packet_info struct
  * @param tree              Pointer to protocol tree
- * @param offset            Offset int the the tvb where trailer begins
+ * @param offset            Offset into the tvb where trailer begins
  * @param trailer_length    Length of the trailer data to process
  * @param trailer_ver       Version of the trailer detected
  * @param tdata             Pointer to tap data structure
- * @return                  Number of btyes consumed
+ * @return                  Number of bytes consumed
  */
-static guint
-dissect_low_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint offset,
-    guint8 trailer_length, guint8 trailer_ver, f5eth_tap_data_t *tdata)
+static unsigned
+dissect_low_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset,
+    uint8_t trailer_length, uint8_t trailer_ver, f5eth_tap_data_t *tdata)
 {
     proto_item *pi = NULL;
-    guint ingress;
-    guint o;
-    guint vipnamelen        = VIP_NAME_LEN;
-    guint slot_display      = 0;
-    gint slot_display_field = -1;
-    guint tmm;
+    unsigned ingress;
+    unsigned o;
+    unsigned vipnamelen        = VIP_NAME_LEN;
+    unsigned slot_display      = 0;
+    int slot_display_field = -1;
+    unsigned tmm;
 
     switch (trailer_ver) {
     case 0:
@@ -1969,23 +1976,23 @@ dissect_low_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint o
             return 0;
         }
         if (trailer_length == F5_LOWV94_LEN) {
-            slot_display       = tvb_get_guint8(tvb, offset + F5_OFF_LOW_SLOT);
+            slot_display       = tvb_get_uint8(tvb, offset + F5_OFF_LOW_SLOT);
             slot_display_field = hf_slot0;
             /* Analysis doesn't care about the virtual name, only populate if there is a tap
              * active */
             if (have_tap_listener(tap_f5ethtrailer)
-                && tvb_get_guint8(tvb, offset + (F5_LOWV94_LEN - 16)) != 0) {
-                tdata->virtual_name = tvb_get_string_enc(wmem_packet_scope(), tvb,
+                && tvb_get_uint8(tvb, offset + (F5_LOWV94_LEN - 16)) != 0) {
+                tdata->virtual_name = (char*)tvb_get_string_enc(pinfo->pool, tvb,
                     offset + (F5_LOWV94_LEN - 16), 16, ENC_ASCII);
             }
         } else {
-            slot_display       = tvb_get_guint8(tvb, offset + F5_OFF_LOW_SLOT) + 1;
+            slot_display       = tvb_get_uint8(tvb, offset + F5_OFF_LOW_SLOT) + 1;
             slot_display_field = hf_slot1;
             /* Analysis doesn't care about the virtual name, only populate if there is a tap
              * active */
             if (have_tap_listener(tap_f5ethtrailer)
-                && tvb_get_guint8(tvb, offset + (F5_LOWV10_LEN - 16)) != 0) {
-                tdata->virtual_name = tvb_get_string_enc(wmem_packet_scope(), tvb,
+                && tvb_get_uint8(tvb, offset + (F5_LOWV10_LEN - 16)) != 0) {
+                tdata->virtual_name = (char*)tvb_get_string_enc(pinfo->pool, tvb,
                     offset + (F5_LOWV10_LEN - 16), 16, ENC_ASCII);
             }
         }
@@ -1994,17 +2001,17 @@ dissect_low_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint o
         if (trailer_length < F5_LOWV1_LENMIN) { /* too small */
             return 0;
         }
-        vipnamelen = tvb_get_guint8(tvb, offset + F5_LOWV1_LENMIN - 1);
+        vipnamelen = tvb_get_uint8(tvb, offset + F5_LOWV1_LENMIN - 1);
         /* check size is valid */
         if (vipnamelen + F5_LOWV1_LENMIN != trailer_length) {
             return 0;
         }
-        slot_display       = tvb_get_guint8(tvb, offset + F5_OFF_LOW_SLOT) + 1;
+        slot_display       = tvb_get_uint8(tvb, offset + F5_OFF_LOW_SLOT) + 1;
         slot_display_field = hf_slot1;
         /* Analysis doesn't care about the virtual name, only populate if there is a tap active
          */
         if (vipnamelen > 0 && have_tap_listener(tap_f5ethtrailer)) {
-            tdata->virtual_name = tvb_get_string_enc(wmem_packet_scope(), tvb,
+            tdata->virtual_name = (char*)tvb_get_string_enc(pinfo->pool, tvb,
                 offset + F5_LOWV1_LENMIN, vipnamelen, ENC_ASCII);
         }
         break;
@@ -2012,9 +2019,9 @@ dissect_low_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint o
         return 0;
     }
 
-    ingress        = tvb_get_guint8(tvb, offset + F5_OFF_LOW_ING);
+    ingress        = tvb_get_uint8(tvb, offset + F5_OFF_LOW_ING);
     tdata->ingress = ingress == 0 ? 0 : 1;
-    tmm            = tvb_get_guint8(tvb, offset + F5_OFF_LOW_TMM);
+    tmm            = tvb_get_uint8(tvb, offset + F5_OFF_LOW_TMM);
     if (tmm < F5ETH_TAP_TMM_MAX && slot_display < F5ETH_TAP_SLOT_MAX) {
         tdata->tmm  = tmm;
         tdata->slot = slot_display;
@@ -2027,7 +2034,7 @@ dissect_low_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint o
     /* We do not need to do anything more if we don't have a tree and we are not performing
      * analysis and this is not v9.4.  If v9.4, need to continue to get flow
      * information.*/
-    if (pref_perform_analysis == FALSE && tree == NULL
+    if (pref_perform_analysis == false && tree == NULL
         && !(trailer_length == F5_LOWV94_LEN && trailer_ver == 0
              && have_tap_listener(tap_f5ethtrailer))) {
         return trailer_length;
@@ -2040,8 +2047,8 @@ dissect_low_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint o
      * and "OUT", but rather can continue to use typical boolean values.  "IN"
      * and "OUT" are provided as convenience. */
     proto_tree_add_boolean_format_value(tree, hf_ingress, tvb, o, 1, ingress, "%s (%s)",
-            ingress ? tfs_true_false.true_string : tfs_true_false.false_string,
-            ingress ? f5tfs_ing.true_string : f5tfs_ing.false_string);
+            tfs_get_true_false(ingress),
+            tfs_get_string(ingress, &f5tfs_ing));
     o++;
 
     proto_tree_add_uint(tree, slot_display_field, tvb, o, 1, slot_display);
@@ -2078,7 +2085,7 @@ dissect_low_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint o
         proto_item_set_hidden(pi);
         o += 1;
     }
-    pi = proto_tree_add_item(tree, hf_vip, tvb, o, vipnamelen, ENC_ASCII | ENC_NA);
+    pi = proto_tree_add_item(tree, hf_vip, tvb, o, vipnamelen, ENC_ASCII);
     proto_item_prepend_text(pi, "VIP ");
 
     return trailer_length;
@@ -2092,11 +2099,11 @@ dissect_low_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, guint o
  * @param offset    Offset into the tvb
  */
 static void
-render_f5dptv1_tlvhdr(tvbuff_t *tvb, proto_tree *tree, gint offset)
+render_f5dptv1_tlvhdr(tvbuff_t *tvb, proto_tree *tree, int offset)
 {
     proto_item *pi = NULL;
-    guint32 provider;
-    guint32 type;
+    uint32_t provider;
+    uint32_t type;
 
     pi   = proto_tree_add_item(tree, hf_trailer_hdr, tvb, offset, F5_DPT_V1_TLV_HDR_LEN, ENC_NA);
     tree = proto_item_add_subtree(pi, ett_f5ethtrailer_trailer_hdr);
@@ -2127,13 +2134,14 @@ static int
 dissect_dpt_trailer_noise_high(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, void *data)
 {
     proto_item *pi;
-    gint o;
-    gint len;
-    gint ver;
-    guint8 ipproto;
+    int o;
+    int len;
+    int ver;
+    uint8_t ipproto;
     f5eth_tap_data_t *tdata = (f5eth_tap_data_t *)data;
 
-    DISSECTOR_ASSERT(tdata != NULL);
+    if (tdata == NULL)
+        return 0;
     len = tvb_get_ntohs(tvb, F5_DPT_V1_TLV_LENGTH_OFF);
     ver = tvb_get_ntohs(tvb, F5_DPT_V1_TLV_VERSION_OFF);
 
@@ -2164,20 +2172,19 @@ dissect_dpt_trailer_noise_high(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree
     }
 
     /* Add in the high order structures. */
-    ipproto = tvb_get_guint8(tvb, o);
-    proto_tree_add_item(tree, hf_peer_ipproto, tvb, o, 1, ENC_BIG_ENDIAN);
+    proto_tree_add_item_ret_uint8(tree, hf_peer_ipproto, tvb, o, 1, ENC_BIG_ENDIAN, &ipproto);
     o += 1;
     proto_tree_add_item(tree, hf_peer_vlan, tvb, o, 2, ENC_BIG_ENDIAN);
     o += 2;
 
     /* peer remote address */
     if (pref_pop_other_fields) {
-        displayIPv6as4(tree, hf_ip_ipaddr, -1, tvb, o, TRUE);
+        displayIPv6as4(tree, hf_ip_ipaddr, -1, tvb, o, true);
         pi = proto_tree_add_item(tree, hf_ip6_ip6addr, tvb, o, 16, ENC_NA);
         proto_item_set_hidden(pi);
     }
-    displayIPv6as4(tree, hf_peer_remote_addr, hf_peer_remote_rtdom, tvb, o, FALSE);
-    displayIPv6as4(tree, hf_peer_ipaddr, hf_peer_rtdom, tvb, o, TRUE);
+    displayIPv6as4(tree, hf_peer_remote_addr, hf_peer_remote_rtdom, tvb, o, false);
+    displayIPv6as4(tree, hf_peer_ipaddr, hf_peer_rtdom, tvb, o, true);
     proto_tree_add_item(tree, hf_peer_remote_ip6addr, tvb, o, 16, ENC_NA);
     pi = proto_tree_add_item(tree, hf_peer_ip6addr, tvb, o, 16, ENC_NA);
     proto_item_set_hidden(pi);
@@ -2185,12 +2192,12 @@ dissect_dpt_trailer_noise_high(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree
 
     /* peer local address */
     if (pref_pop_other_fields) {
-        displayIPv6as4(tree, hf_ip_ipaddr, -1, tvb, o, TRUE);
+        displayIPv6as4(tree, hf_ip_ipaddr, -1, tvb, o, true);
         pi = proto_tree_add_item(tree, hf_ip6_ip6addr, tvb, o, 16, ENC_NA);
         proto_item_set_hidden(pi);
     }
-    displayIPv6as4(tree, hf_peer_local_addr, hf_peer_local_rtdom, tvb, o, FALSE);
-    displayIPv6as4(tree, hf_peer_ipaddr, hf_peer_rtdom, tvb, o, TRUE);
+    displayIPv6as4(tree, hf_peer_local_addr, hf_peer_local_rtdom, tvb, o, false);
+    displayIPv6as4(tree, hf_peer_ipaddr, hf_peer_rtdom, tvb, o, true);
     proto_tree_add_item(tree, hf_peer_local_ip6addr, tvb, o, 16, ENC_NA);
     pi = proto_tree_add_item(tree, hf_peer_ip6addr, tvb, o, 16, ENC_NA);
     proto_item_set_hidden(pi);
@@ -2248,15 +2255,16 @@ static int
 dissect_dpt_trailer_noise_med(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
     proto_item *pi;
-    gint o;
-    int rstcauselen    = 0;
+    int o;
+    unsigned rstcauselen    = 0;
     int badrstcauselen = 0;
-    guint rstcausever  = 0xff;
-    gint len;
-    gint ver;
+    unsigned rstcausever  = 0xff;
+    int len;
+    int ver;
     f5eth_tap_data_t *tdata = (f5eth_tap_data_t *)data;
 
-    DISSECTOR_ASSERT(tdata != NULL);
+    if (tdata == NULL)
+        return 0;
     len = tvb_get_ntohs(tvb, F5_DPT_V1_TLV_LENGTH_OFF);
     ver = tvb_get_ntohs(tvb, F5_DPT_V1_TLV_VERSION_OFF);
 
@@ -2272,31 +2280,32 @@ dissect_dpt_trailer_noise_med(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
 
     o                = F5_DPT_V1_TLV_HDR_LEN;
     tdata->noise_med = 1;
-    rstcauselen      = tvb_get_guint8(tvb, o + F5_MEDV4_LENMIN - 1);
+    rstcauselen      = tvb_get_uint8(tvb, o + F5_MEDV4_LENMIN - 1);
     /* Check for an invalid reset cause length and do not try to reference any of the data if it is
      * bad
      */
-    if (tvb_reported_length_remaining(tvb, o + F5_MEDV4_LENMIN) < rstcauselen) {
+    if (tvb_reported_length_remaining(tvb, o + F5_MEDV4_LENMIN) < rstcauselen ||
+        (rstcauselen != 0 && rstcauselen < 9)) {
         badrstcauselen = 1;
-        /* Set this to zero to prevent processing of things that utilze it */
+        /* Set this to zero to prevent processing of things that utilize it */
         rstcauselen = 0;
     }
     if (rstcauselen)
-        rstcausever = (tvb_get_guint8(tvb, o + F5_MEDV4_LENMIN) & 0xfe) >> 1;
+        rstcausever = (tvb_get_uint8(tvb, o + F5_MEDV4_LENMIN) & 0xfe) >> 1;
     /* If we want the RST cause in the summary, we need to do it here,
      * before the tree check below */
     if (rstcauselen && rstcause_in_info) {
         if (rstcausever == 0x00) {
             col_append_sep_fstr(pinfo->cinfo, COL_INFO, " ", "[F5RST%s: %s]",
-                tvb_get_guint8(tvb, o + F5_MEDV4_LENMIN) & 0x01 ? "(peer)" : "",
+                tvb_get_uint8(tvb, o + F5_MEDV4_LENMIN) & 0x01 ? "(peer)" : "",
                 tvb_get_string_enc(
-                    wmem_packet_scope(), tvb, o + F5_MEDV4_LENMIN + 9, rstcauselen - 9, ENC_ASCII));
+                    pinfo->pool, tvb, o + F5_MEDV4_LENMIN + 9, rstcauselen - 9, ENC_ASCII));
         }
     }
 
     /* We do not need to do anything more if we don't have a tree and we are not performing
      * analysis */
-    if (pref_perform_analysis == FALSE && tree == NULL)
+    if (pref_perform_analysis == false && tree == NULL)
         return len;
 
     tdata->flow = tvb_get_ntoh64(tvb, o);
@@ -2325,10 +2334,8 @@ dissect_dpt_trailer_noise_med(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
 
     proto_tree_add_item(tree, hf_ha_unit, tvb, o, 1, ENC_BIG_ENDIAN);
     o += 1;
-    proto_tree_add_item(tree, hf_ingress_slot, tvb, o, 2, ENC_BIG_ENDIAN);
-    o += 2;
-    proto_tree_add_item(tree, hf_ingress_port, tvb, o, 2, ENC_BIG_ENDIAN);
-    o += 2;
+    proto_tree_add_item(tree, hf_reserved, tvb, o, 4, ENC_BIG_ENDIAN);
+    o += 4;
     proto_tree_add_item(tree, hf_priority, tvb, o, 1, ENC_BIG_ENDIAN);
     o += 1;
     if (badrstcauselen) {
@@ -2342,10 +2349,10 @@ dissect_dpt_trailer_noise_med(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
     } else if (rstcauselen) {
         proto_tree *rc_tree;
         proto_item *rc_item;
-        guint64 rstcauseval;
-        guint64 rstcauseline;
-        guint startcause;
-        guint8 rstcausepeer;
+        uint64_t rstcauseval;
+        uint64_t rstcauseline;
+        unsigned startcause;
+        uint8_t rstcausepeer;
 
         rc_item = proto_tree_add_item(tree, hf_rstcause, tvb, o, rstcauselen + 1, ENC_NA);
         rc_tree = proto_item_add_subtree(rc_item, ett_f5ethtrailer_rstcause);
@@ -2355,7 +2362,7 @@ dissect_dpt_trailer_noise_med(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
         startcause = o;
         switch (rstcausever) {
         case 0x00:
-            rstcausepeer = tvb_get_guint8(tvb, o) & 0x1;
+            rstcausepeer = tvb_get_uint8(tvb, o) & 0x1;
             proto_tree_add_item(rc_tree, hf_rstcause_ver, tvb, o, 1, ENC_BIG_ENDIAN);
             proto_tree_add_item(rc_tree, hf_rstcause_peer, tvb, o, 1, ENC_BIG_ENDIAN);
             o += 1;
@@ -2364,17 +2371,17 @@ dissect_dpt_trailer_noise_med(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
             rstcauseline = (rstcauseval & 0x000000000000ffffLL);
             rstcauseval  = (rstcauseval & 0xffffffffffff0000LL) >> 16;
             proto_tree_add_uint64_format_value(rc_tree, hf_rstcause_val, tvb, o, 6, rstcauseval,
-                "0x%012" G_GINT64_MODIFIER "x", rstcauseval);
+                "0x%012" PRIx64, rstcauseval);
             proto_tree_add_item(rc_tree, hf_rstcause_line, tvb, o + 6, 2, ENC_BIG_ENDIAN);
             o += 8;
 
             proto_item_append_text(rc_item,
-                ": [%" G_GINT64_MODIFIER "x:%" G_GINT64_MODIFIER "u]%s %s", rstcauseval,
+                ": [%" PRIx64 ":%" PRIu64 "]%s %s", rstcauseval,
                 rstcauseline, rstcausepeer ? " {peer}" : "",
                 tvb_get_string_enc(
-                    wmem_packet_scope(), tvb, o, rstcauselen - (o - startcause), ENC_ASCII));
+                    pinfo->pool, tvb, o, rstcauselen - (o - startcause), ENC_ASCII));
             proto_tree_add_item(rc_tree, hf_rstcause_txt, tvb, o,
-                rstcauselen - (o - startcause), ENC_ASCII | ENC_NA);
+                rstcauselen - (o - startcause), ENC_ASCII);
             /*o = startcause + rstcauselen;*/
             break;
         default:
@@ -2405,18 +2412,19 @@ static const value_string f5_obj_data_types[] = {
 static int
 dissect_dpt_trailer_noise_low(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
-    gint len;
-    gint ver;
+    int len;
+    int ver;
     proto_item *pi;
     proto_item *ti;
-    gint offset;
-    guint flags;
-    guint ingress;
-    guint slot_display  = 0;
-    guint tmm;
+    int offset;
+    unsigned flags;
+    unsigned ingress;
+    unsigned slot_display  = 0;
+    unsigned tmm;
     f5eth_tap_data_t *tdata = (f5eth_tap_data_t *)data;
 
-    DISSECTOR_ASSERT(tdata != NULL);
+    if (tdata == NULL)
+        return 0;
     len = tvb_get_ntohs(tvb, F5_DPT_V1_TLV_LENGTH_OFF);
     ver = tvb_get_ntohs(tvb, F5_DPT_V1_TLV_VERSION_OFF);
 
@@ -2435,7 +2443,7 @@ dissect_dpt_trailer_noise_low(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
     tdata->noise_low = 1;
 
     /* Direction */
-    flags = tvb_get_guint8(tvb, offset);
+    flags = tvb_get_uint8(tvb, offset);
     if (ver == 2) {
         ingress = flags;
     } else {
@@ -2445,14 +2453,14 @@ dissect_dpt_trailer_noise_low(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
      * and "OUT", but rather can continue to use typical boolean values.  "IN"
      * and "OUT" are provided as convenience. */
     pi = proto_tree_add_boolean_format_value(tree, hf_ingress, tvb, offset, 1, ingress,
-        "%s (%s)", ingress ? tfs_true_false.true_string : tfs_true_false.false_string,
-            ingress ? f5tfs_ing.true_string : f5tfs_ing.false_string);
+        "%s (%s)", tfs_get_true_false(ingress),
+            tfs_get_string(ingress, &f5tfs_ing));
     if (ver > 2) {
         /* The old ingress field is now a flag field.  Leave the old ingress field
-         * for backward compatability for users that are accustomed to using
+         * for backward compatibility for users that are accustomed to using
          * "f5ethtrailer.ingress" but mark it as generated to indicate that that
          * field no longer really exists. */
-        PROTO_ITEM_SET_GENERATED(pi);
+        proto_item_set_generated(pi);
         proto_tree_add_bitmask(
             tree, tvb, offset, hf_flags, ett_f5ethtrailer_low_flags, hf_flags__fields,
             ENC_BIG_ENDIAN);
@@ -2461,12 +2469,12 @@ dissect_dpt_trailer_noise_low(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
     offset += 1;
 
     /* Slot */
-    slot_display = tvb_get_guint8(tvb, offset) + 1;
+    slot_display = tvb_get_uint8(tvb, offset) + 1;
     proto_tree_add_uint(tree, hf_slot1, tvb, offset, 1, slot_display);
     offset += 1;
 
     /* TMM */
-    tmm = tvb_get_guint8(tvb, offset);
+    tmm = tvb_get_uint8(tvb, offset);
     if (tmm < F5ETH_TAP_TMM_MAX && slot_display < F5ETH_TAP_SLOT_MAX) {
         tdata->tmm  = tmm;
         tdata->slot = slot_display;
@@ -2481,28 +2489,28 @@ dissect_dpt_trailer_noise_low(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
 
     if (ver < 4) {        /* Low noise versions 2 and 3 */
         /* VIP Name */
-        gint viplen = tvb_get_guint8(tvb, offset);
+        unsigned viplen = tvb_get_uint8(tvb, offset);
         /* Make sure VIP Name Length does not extend past the TVB */
-        if (tvb_reported_length_remaining(tvb, offset) < viplen) {
-            pi = proto_tree_add_item(tree, hf_vip, tvb, offset, 0, ENC_ASCII|ENC_NA);
+        if (tvb_reported_length_remaining(tvb, offset + 1) < viplen) {
+            pi = proto_tree_add_item(tree, hf_vip, tvb, offset, 0, ENC_ASCII);
             expert_add_info(pinfo, pi, &ei_f5eth_badlen);
             /* Cannot go any further */
             return len;
         }
-        gchar *text = tvb_format_text(tvb, offset +1, viplen);
+        char *text = tvb_format_text(pinfo->pool, tvb, offset +1, viplen);
         ti = proto_tree_add_subtree_format(
             tree, tvb, offset, viplen + 1, ett_f5ethtrailer_obj_names, NULL,
             "Virtual Server: %s", text);
         proto_tree_add_item(ti, hf_vipnamelen, tvb, offset, 1, ENC_BIG_ENDIAN);
         offset += 1;
-        proto_tree_add_item(ti, hf_vip, tvb, offset, viplen, ENC_ASCII|ENC_NA);
+        proto_tree_add_item(ti, hf_vip, tvb, offset, viplen, ENC_ASCII);
         if (viplen > 0 && have_tap_listener(tap_f5ethtrailer)) {
             tdata->virtual_name = text;
         }
         offset += viplen;
     } else {           /* Low noise version 4 */
         /* This area now is a data block containing a number of BIG-IP config object names
-         * i.e. Virtual server that handled the packt
+         * i.e. Virtual server that handled the packet
          *     Port that handled the packet
          *     Trunk that handled the packet
          *
@@ -2518,7 +2526,7 @@ dissect_dpt_trailer_noise_low(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
          * <type><len><string><type><len><string>
          */
 
-        gint data_len = tvb_get_gint8(tvb, offset);
+        unsigned data_len = tvb_get_uint8(tvb, offset);
         pi = proto_tree_add_item(tree, hf_data, tvb, offset, 1, ENC_NA);
         proto_item_set_text(pi, "Associated config object names");
         ti = proto_item_add_subtree(pi, ett_f5ethtrailer_obj_names);
@@ -2533,14 +2541,14 @@ dissect_dpt_trailer_noise_low(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
 
         /* Begin parsing the data field and adding items for the strings contained */
         tvbuff_t *data_tvb = tvb_new_subset_length(tvb, offset, data_len);
-        gint data_off = 0;
+        unsigned data_off = 0;
 
         while (data_off < data_len) {
-            gint field_name_len_idx;
-            gint field_name_idx;
-            gchar *text_format;
-            guint8 t = tvb_get_guint8(data_tvb, data_off);
-            guint8 l = tvb_get_guint8(data_tvb, data_off + 1);
+            int field_name_len_idx;
+            int field_name_idx;
+            char *text_format;
+            uint8_t t = tvb_get_uint8(data_tvb, data_off);
+            uint8_t l = tvb_get_uint8(data_tvb, data_off + 1);
 
             switch (t) {
             case 0: /* Virtual Server */
@@ -2578,7 +2586,7 @@ dissect_dpt_trailer_noise_low(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
                 /* Cannot go any further */
                 return len;
             }
-            gchar *text = tvb_format_text(data_tvb, data_off + 2, l);
+            char *text = tvb_format_text(pinfo->pool, data_tvb, data_off + 2, l);
             ti = proto_tree_add_subtree_format(
                 tree, data_tvb, data_off, l + 2, ett_f5ethtrailer_obj_names, NULL,
                 text_format, text);
@@ -2611,11 +2619,14 @@ dissect_dpt_trailer_noise_low(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
 static int
 dissect_dpt_trailer_noise(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
-    guint32 pattern;
+    uint32_t pattern;
+
+    if (data == NULL)
+        return 0;
     pattern = tvb_get_ntohs(tvb, F5_DPT_V1_TLV_TYPE_OFF) << 16
               | tvb_get_ntohs(tvb, F5_DPT_V1_TLV_VERSION_OFF);
     return (
-        dissector_try_uint_new(noise_subdissector_table, pattern, tvb, pinfo, tree, FALSE, data));
+        dissector_try_uint_with_data(noise_subdissector_table, pattern, tvb, pinfo, tree, false, data));
 } /* dissect_dpt_trailer_noise() */
 
 /*---------------------------------------------------------------------------*/
@@ -2632,7 +2643,7 @@ static int
 dissect_dpt_trailer_unknown(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, void *data _U_)
 {
     proto_item *pi;
-    gint len;
+    int len;
 
     len = tvb_get_ntohs(tvb, F5_DPT_V1_TLV_LENGTH_OFF);
 
@@ -2668,12 +2679,16 @@ dissect_dpt_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *d
 {
     proto_item *pi;
     proto_tree *hdr_tree;
-    gint dpt_len;
-    gint dpt_ver;
-    gint o; /* offset*/
+    int dpt_len;
+    int dpt_ver;
+    int o; /* offset*/
 
     dpt_len = tvb_get_ntohs(tvb, F5_DPT_V1_HDR_LENGTH_OFF);
     dpt_ver = tvb_get_ntohs(tvb, F5_DPT_V1_HDR_VERSION_OFF);
+    /* A length smaller than the header (or larger than the data) is bogus;
+     * consume what is there rather than return a value that is too small. */
+    if (dpt_len < F5_DPT_V1_HDR_LEN || (unsigned)dpt_len > tvb_reported_length(tvb))
+        dpt_len = tvb_reported_length(tvb);
 
     /* Render the DPT header */
     pi = proto_tree_add_item(tree, hf_trailer_hdr, tvb, 0, F5_DPT_V1_TLV_HDR_LEN, ENC_NA);
@@ -2698,8 +2713,8 @@ dissect_dpt_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *d
 
     while (tvb_reported_length_remaining(tvb, o) >= F5_DPT_V1_TLV_HDR_LEN) {
         tvbuff_t *tvb_dpt_tlv;
-        gint tvb_dpt_tlv_len;
-        gint provider_id;
+        unsigned tvb_dpt_tlv_len;
+        int provider_id;
 
         tvb_dpt_tlv_len = tvb_get_ntohs(tvb, o + F5_DPT_V1_TLV_LENGTH_OFF);
         /* Report an error if the length specified in the header is either
@@ -2729,8 +2744,8 @@ dissect_dpt_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *d
         }
         provider_id = tvb_get_ntohs(tvb, o + F5_DPT_V1_TLV_PROVIDER_OFF);
         tvb_dpt_tlv = tvb_new_subset_length(tvb, o, tvb_dpt_tlv_len);
-        if (dissector_try_uint_new(
-                provider_subdissector_table, provider_id, tvb_dpt_tlv, pinfo, tree, FALSE, data)
+        if (dissector_try_uint_with_data(
+                provider_subdissector_table, provider_id, tvb_dpt_tlv, pinfo, tree, false, data)
             == 0) {
             /* Render the TLV header as unknown */
             dissect_dpt_trailer_unknown(tvb_dpt_tlv, pinfo, tree, data);
@@ -2747,76 +2762,80 @@ dissect_dpt_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *d
  *
  * @param tvb    The tvbuff containing the packet data for this trailer
  * @param pinfo  The pinfo structure for the frame
- * @param tree   The tree to render the thrailer under
+ * @param tree   The tree to render the trailer under
  * @param data   Pointer to tdata for the trailer
- * @return gint  Number of bytes cosumed by the dissector
+ * @return int   Number of bytes consumed by the dissector
  */
-static gint
+static int
 dissect_old_trailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
-    proto_tree *type_tree   = NULL;
-    proto_item *ti          = NULL;
-    guint offset            = 0;
-    guint processed         = 0;
-    f5eth_tap_data_t *tdata = (f5eth_tap_data_t *)data;
-    guint8 type;
-    guint8 len;
-    guint8 ver;
+    unsigned offset            = 0;
 
     /* While we still have data in the trailer.  For old format trailers, this needs
      * type, length, version (3 bytes) and for new format trailers, the magic header (4 bytes).
      * All old format trailers are at least 4 bytes long, so just check for length of magic.
      */
-    while (tvb_reported_length_remaining(tvb, offset)) {
-        type = tvb_get_guint8(tvb, offset);
-        len = tvb_get_guint8(tvb, offset + F5_OFF_LENGTH) + F5_OFF_VERSION;
-        ver = tvb_get_guint8(tvb, offset + F5_OFF_VERSION);
+    while (tvb_reported_length_remaining(tvb, offset) >= F5_MIN_SANE) {
+        /* length field does not include the type and length bytes.  Add them back in */
+        uint8_t len = tvb_get_uint8(tvb, offset + F5_OFF_LENGTH) + F5_OFF_VERSION;
+        if (len > tvb_reported_length_remaining(tvb, offset)
+            || len < F5_MIN_SANE || len > F5_MAX_SANE) {
+            /* Invalid length - either a malformed trailer, corrupt packet, or not f5ethtrailer */
+            return offset;
+        }
+        uint8_t type = tvb_get_uint8(tvb, offset);
+        uint8_t ver = tvb_get_uint8(tvb, offset + F5_OFF_VERSION);
 
-        if (len <= tvb_reported_length_remaining(tvb, offset) && type >= F5TYPE_LOW
-            && type <= F5TYPE_HIGH && len >= F5_MIN_SANE && len <= F5_MAX_SANE
-            && ver <= F5TRAILER_VER_MAX) {
-            /* Parse out the specified trailer. */
-            switch (type) {
-            case F5TYPE_LOW:
-                ti        = proto_tree_add_item(tree, hf_low_id, tvb, offset, len, ENC_NA);
-                type_tree = proto_item_add_subtree(ti, ett_f5ethtrailer_low);
+        /* Parse out the specified trailer. */
+        proto_tree *type_tree   = NULL;
+        proto_item *ti          = NULL;
+        f5eth_tap_data_t *tdata = (f5eth_tap_data_t *)data;
+        unsigned processed = 0;
 
-                processed = dissect_low_trailer(tvb, pinfo, type_tree, offset, len, ver, tdata);
-                if (processed > 0) {
-                    tdata->trailer_len += processed;
-                    tdata->noise_low = 1;
-                }
-                break;
-            case F5TYPE_MED:
-                ti        = proto_tree_add_item(tree, hf_med_id, tvb, offset, len, ENC_NA);
-                type_tree = proto_item_add_subtree(ti, ett_f5ethtrailer_med);
+        switch (type) {
+        case F5TYPE_LOW:
+            ti        = proto_tree_add_item(tree, hf_low_id, tvb, offset, len, ENC_NA);
+            type_tree = proto_item_add_subtree(ti, ett_f5ethtrailer_low);
 
-                processed = dissect_med_trailer(tvb, pinfo, type_tree, offset, len, ver, tdata);
-                if (processed > 0) {
-                    tdata->trailer_len += processed;
-                    tdata->noise_med = 1;
-                }
-                break;
-            case F5TYPE_HIGH:
-                ti        = proto_tree_add_item(tree, hf_high_id, tvb, offset, len, ENC_NA);
-                type_tree = proto_item_add_subtree(ti, ett_f5ethtrailer_high);
-
-                processed =
-                    dissect_high_trailer(tvb, pinfo, type_tree, offset, len, ver, tdata);
-                if (processed > 0) {
-                    tdata->trailer_len += processed;
-                    tdata->noise_high = 1;
-                }
-                break;
+            processed = dissect_low_trailer(tvb, pinfo, type_tree, offset, len, ver, tdata);
+            if (processed > 0) {
+                tdata->trailer_len += processed;
+                tdata->noise_low = 1;
             }
-            if (processed == 0) {
-                proto_item_set_len(ti, 1);
-                return offset;
+            break;
+        case F5TYPE_MED:
+            ti        = proto_tree_add_item(tree, hf_med_id, tvb, offset, len, ENC_NA);
+            type_tree = proto_item_add_subtree(ti, ett_f5ethtrailer_med);
+
+            processed = dissect_med_trailer(tvb, pinfo, type_tree, offset, len, ver, tdata);
+            if (processed > 0) {
+                tdata->trailer_len += processed;
+                tdata->noise_med = 1;
             }
+            break;
+        case F5TYPE_HIGH:
+            ti        = proto_tree_add_item(tree, hf_high_id, tvb, offset, len, ENC_NA);
+            type_tree = proto_item_add_subtree(ti, ett_f5ethtrailer_high);
+
+            processed =
+                dissect_high_trailer(tvb, pinfo, type_tree, offset, len, ver, tdata);
+            if (processed > 0) {
+                tdata->trailer_len += processed;
+                tdata->noise_high = 1;
+            }
+            break;
+        default:
+            /* Unknown type - malformed trailer, corrupt packet, or not f5ethtrailer - bali out*/
+            return offset;
+        }
+        if (processed == 0) {
+            /* couldn't process trailer - bali out */
+            proto_item_set_len(ti, 1);
+            return offset;
         }
         offset += processed;
     }
-return offset;
+    return offset;
 } /* dissect_old_trailer() */
 
 /*---------------------------------------------------------------------------*/
@@ -2825,9 +2844,9 @@ return offset;
  *
  * @param tvb    The tvbuff containing the packet data for this trailer
  * @param pinfo  The pinfo structure for the frame
- * @param tree   The tree to render the thrailer under
+ * @param tree   The tree to render the trailer under
  * @param data   Pointer to tdata for the trailer
- * @return gint  Number of bytes cosumed by the dissector
+ * @return int   Number of bytes consumed by the dissector
  *
  * New format trailers (BIG-IP 14.0 and later) begin with
  * 4-byte magic number (0xf5deb0f5)
@@ -2851,9 +2870,10 @@ return offset;
 static int
 dissect_f5ethtrailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
 {
-    guint trailer_length;
-    guint offset  = 0;
+    unsigned trailer_length;
+    unsigned offset  = 0;
     found_t found = NONE;
+    bool has_fcs = false;
 
     if (tvb_reported_length(tvb) != tvb_captured_length(tvb)) {
         /* The trailers are really only helpful if we have the entire trailer. If we
@@ -2865,66 +2885,94 @@ dissect_f5ethtrailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
        was able to append f5ethtrailer.  In many cases (and should be) this padding is zeros.
        The f5ethtrailer does not start with a zero, so trim off any leading zeros before
        looking for an f5ethtrailer. */
-    while (tvb_get_gint8(tvb, offset) == 0) {
+    while (tvb_offset_exists(tvb, offset) && tvb_get_int8(tvb, offset) == 0) {
         offset++;
     }
 
     trailer_length = tvb_reported_length_remaining(tvb, offset);
-    if (trailer_length < F5_DPT_V1_HDR_MAGIC_LEN + F5_DPT_V1_HDR_LEN) {
-        /* New format trailers at least have a magic, trailer length, version
-           for 8 bytes.  Old format trailers are at least that long. */
+    if (trailer_length < F5_LOWV1_LENMIN) {
+        /* There must be at least enough bytes for a legacy low ver1 trailer.  New format
+           trailers will be longer */
         return 0;
     }
 
     while (found == NONE) {
         /* Check if this is a new format trailer. */
-        if (tvb_get_ntohl(tvb, offset) == F5_DPT_V1_HDR_MAGIC) {
-            if (tvb_get_ntohs(tvb, offset + F5_DPT_V1_HDR_LENGTH_OFF) > trailer_length) {
-                /* we have the right magic, but the length doesn't match up.
-                assume we're not an f5ethtrailer, or it is corrupt.
-                Either way, don't try and dissect. */
-                return 0;
+        if (tvb_reported_length_remaining(tvb, offset) >= F5_DPT_V1_HDR_MAGIC_LEN + F5_DPT_V1_HDR_LEN) {
+            if (tvb_get_ntohl(tvb, offset) == F5_DPT_V1_HDR_MAGIC) {
+                if (tvb_get_ntohs(tvb, offset + F5_DPT_V1_HDR_LENGTH_OFF) > tvb_reported_length_remaining(tvb, offset)) {
+                    /* we have the right magic, but the length doesn't match up.
+                    assume we're not an f5ethtrailer, or it is corrupt.
+                    Either way, don't try and dissect. */
+                    return 0;
+                }
+                /* Looks like a new format trailer  */
+                found = NEW_FORMAT;
+                goto found_trailer;
             }
-            /* Looks like a new format trailer  */
-            found = NEW_FORMAT;
-            break;
+            /* It's possible to have the trailer added after the FCS has already been added.
+            Let's move in 4 bytes and check there.  However, it is also possible for the FCS
+            to start with a sequence of zeros that would have been already been skipped.  If so,
+            we need to back up.  If there is an FCS display the Original.
+
+            Only add this check for new format trailers.  Old format trailers are becoming less
+            common and likely wouldn't have been added after FCS anyway.
+            If needed, the walk trailer preference would find the old format trailer after an FCS.
+            This seems reasonable enough for old format trailers. */
+            for (unsigned i = 0; i <= offset && i <= 4; i++) {
+                if (tvb_get_ntohl(tvb, offset + 4 - i) == F5_DPT_V1_HDR_MAGIC) {
+                    if (tvb_get_ntohs(tvb, offset + 4 - i + F5_DPT_V1_HDR_LENGTH_OFF) > tvb_reported_length_remaining(tvb, offset + 4 - i)) {
+                        return 0;
+                    }
+                    found = NEW_FORMAT;
+                    has_fcs = true;
+                    offset += 4 - i;
+                    goto found_trailer;
+                }
+            }
         }
+
         /* Not new format? Are we old format? */
-        guint tlv_type, tlv_length, tlv_ver;
+        unsigned tlv_type, tlv_length, tlv_ver;
 
         /* Check for old format trailers */
-        tlv_type = tvb_get_guint8(tvb, offset);
-        tlv_length = tvb_get_guint8(tvb, offset + F5_OFF_LENGTH) + F5_OFF_VERSION;
-        tlv_ver = tvb_get_guint8(tvb, offset + F5_OFF_VERSION);
+        tlv_type = tvb_get_uint8(tvb, offset);
+        tlv_length = tvb_get_uint8(tvb, offset + F5_OFF_LENGTH) + F5_OFF_VERSION;
+        tlv_ver = tvb_get_uint8(tvb, offset + F5_OFF_VERSION);
 
         if ( tlv_length <= trailer_length && tlv_type >= F5TYPE_LOW && tlv_type <= F5TYPE_HIGH &&
             tlv_length >= F5_MIN_SANE && tlv_length <= F5_MAX_SANE &&
             tlv_ver <= F5TRAILER_VER_MAX) {
             /* Found at least one old format TLV */
             found = OLD_FORMAT;
-            break;
+            goto found_trailer;
         }
-        if (!pref_walk_trailer || tvb_reported_length_remaining(tvb, offset) <= F5_DPT_V1_HDR_MAGIC_LEN + F5_DPT_V1_HDR_LEN)
+        if (!pref_walk_trailer || tvb_reported_length_remaining(tvb, offset) <= F5_LOWV1_LENMIN)
             /* Didn't find an f5ethtrailer, and we're not going to keep looking. */
             return 0;
 
         offset++;
     }
 
+found_trailer:
+;
     /* Good to go, start dissection */
     f5eth_tap_data_t *tdata;
     proto_item *trailer_item = NULL;
 
     /* Initialize data structure for taps and analysis */
-    tdata = wmem_new0(wmem_packet_scope(), f5eth_tap_data_t);
+    tdata = wmem_new0(pinfo->pool, f5eth_tap_data_t);
 
     tdata->magic = F5ETH_TAP_MAGIC;
     tdata->slot = F5ETH_TAP_SLOT_MAX;
     tdata->tmm = F5ETH_TAP_TMM_MAX;
 
     if (tree) {
-        trailer_item = proto_tree_add_item(tree, proto_f5ethtrailer, tvb, offset, 0, ENC_NA);
+        trailer_item = proto_tree_add_item(tree, proto_f5ethtrailer, tvb, offset, -1, ENC_NA);
         tree = proto_item_add_subtree(trailer_item, ett_f5ethtrailer);
+        if (has_fcs) {
+            proto_tree_add_item(tree, hf_orig_fcs, tvb, offset - 4, 4, ENC_BIG_ENDIAN);
+        }
     }
 
     if (found == NEW_FORMAT) {
@@ -2939,7 +2987,7 @@ dissect_f5ethtrailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
     tdata->trailer_len = trailer_length;
     proto_item_set_len(trailer_item, trailer_length);
 
-    /* If the analyis preference is enabled, process it */
+    /* If the analysis preference is enabled, process it */
     if (pref_perform_analysis) {
         struct f5eth_analysis_data_t *ad;
 
@@ -2973,6 +3021,12 @@ dissect_f5ethtrailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
     return trailer_length;
 } /* dissect_f5ethtrailer() */
 
+static bool
+dissect_f5ethtrailer_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
+{
+    return dissect_f5ethtrailer(tvb, pinfo, tree, data) > 0;
+}
+
 /*-----------------------------------------------------------------------------------------------*/
 /*  Begin DPT TLS provider */
 /*-----------------------------------------------------------------------------------------------*/
@@ -2983,7 +3037,7 @@ dissect_f5ethtrailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
  *  can be generated we will generate it even if it is wrong.
  *
  *  The diagnostic information provided in F5 Ethernet trailers is state information
- *  inteded for troubleshooting and diagnostics.  This data is not sent on the wire.
+ *  intended for troubleshooting and diagnostics.  This data is not sent on the wire.
  *  It is only appended to frames captured on the BIG-IP, if explicitly requested.  As
  *  such if the data exists in the context, it will be appended to each packet with a
  *  TLS layer.  Filtering of duplicate / appropriate data and interpretation is left
@@ -3012,10 +3066,11 @@ dissect_f5ethtrailer(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
 #define F5TLS_RANDOM_LEN      32
 #define F5TLS_HASH_LEN        64
 #define F5TLS_ZEROS_LEN      256
+#define F5TLS_T2V1_LEN       393
 
 typedef struct _F5TLS_ELEMENT {
-    guchar *data; /* Pointer to a string of bytes wmem_file_scope allocated as needed. */
-    gint len;     /* length of the item stored. */
+    unsigned char *data; /* Pointer to a string of bytes wmem_file_scope allocated as needed. */
+    int len;     /* length of the item stored. */
 } f5tls_element_t;
 
 /*
@@ -3038,13 +3093,13 @@ typedef struct _F5TLS_CONVERSATION_DATA {
  * keylog entries to a unique list.
  */
 typedef struct _F5TLS_PACKET_DATA {
-    gchar *cr_ms;
+    char *cr_ms;
     /* TLS 1.3 keylogs */
-    gchar *cr_erly_traff;
-    gchar *cr_clnt_app;
-    gchar *cr_srvr_app;
-    gchar *cr_clnt_hs;
-    gchar *cr_srvr_hs;
+    char *cr_erly_traff;
+    char *cr_clnt_app;
+    char *cr_srvr_app;
+    char *cr_clnt_hs;
+    char *cr_srvr_hs;
 } f5tls_packet_data_t;
 
 typedef struct _F5TLS_DATA {
@@ -3052,27 +3107,27 @@ typedef struct _F5TLS_DATA {
     f5tls_packet_data_t *pkt;
 } f5tls_data_t;
 
-static int proto_f5ethtrailer_dpt_tls = -1;
+static int proto_f5ethtrailer_dpt_tls;
 
-static gint hf_f5tls_tls = -1;
+static int hf_f5tls_tls;
 
 /* TLS 1.x fields */
-static gint hf_f5tls_secret_len = -1;
-static gint hf_f5tls_mstr_sec   = -1;
-static gint hf_f5tls_clnt_rand  = -1;
-static gint hf_f5tls_srvr_rand  = -1;
+static int hf_f5tls_secret_len;
+static int hf_f5tls_mstr_sec;
+static int hf_f5tls_clnt_rand;
+static int hf_f5tls_srvr_rand;
 
 /* TLS 1.3 fields */
-static gint hf_f5tls_early_traffic_sec  = -1;
-static gint hf_f5tls_clnt_hs_sec  = -1;
-static gint hf_f5tls_srvr_hs_sec  = -1;
-static gint hf_f5tls_clnt_app_sec = -1;
-static gint hf_f5tls_srvr_app_sec = -1;
-static gint hf_f5tls_keylog       = -1;
+static int hf_f5tls_early_traffic_sec;
+static int hf_f5tls_clnt_hs_sec;
+static int hf_f5tls_srvr_hs_sec;
+static int hf_f5tls_clnt_app_sec;
+static int hf_f5tls_srvr_app_sec;
+static int hf_f5tls_keylog;
 
-static gint ett_f5tls     = -1;
-static gint ett_f5tls_std = -1;
-static gint ett_f5tls_ext = -1;
+static int ett_f5tls;
+static int ett_f5tls_std;
+static int ett_f5tls_ext;
 
 static dissector_table_t tls_subdissector_table;
 
@@ -3090,7 +3145,7 @@ typedef enum {
  * looks like the best way to do it.  So, create a single, global field of zeros at file scope.
  * That should cut down on some overhead...
  */
-static guchar f5tls_zeros[F5TLS_ZEROS_LEN];
+static unsigned char f5tls_zeros[F5TLS_ZEROS_LEN];
 
 /*-----------------------------------------------------------------------*/
 /** Get a null terminated hexstring of a byte array
@@ -3098,15 +3153,15 @@ static guchar f5tls_zeros[F5TLS_ZEROS_LEN];
  * @param scope   scope of the wmem allocate buffer
  * @param ba      The byte aray to convert to a hexstring
  * @param ba_len  Number of bytes to convert
- * @return        Null terminated gchar* wmem allocated - no need to free
+ * @return        Null terminated char* wmem allocated - no need to free
  */
-static gchar *
-f5eth_bytes_to_hexstrnz(wmem_allocator_t *scope, const guchar *ba, gint ba_len)
+static char *
+f5eth_bytes_to_hexstrnz(wmem_allocator_t *scope, const unsigned char *ba, int ba_len)
 {
-    gchar *hexstr;
-    gchar *end;
+    char *hexstr;
+    char *end;
 
-    hexstr = (gchar *)wmem_alloc(scope, ba_len * 2 + 1);
+    hexstr = (char *)wmem_alloc(scope, ba_len * 2 + 1);
     end    = bytes_to_hexstr(hexstr, ba, ba_len);
     *end   = '\0';
     return hexstr;
@@ -3124,36 +3179,45 @@ f5eth_bytes_to_hexstrnz(wmem_allocator_t *scope, const guchar *ba, gint ba_len)
  * @param yyyy         Second crypto element in the keylog record (see above)
  * @return             Null terminated keylog record wmem allocated with file scope
  */
-static gchar *
-f5eth_add_tls_keylog(keylog_t keylog_type, f5tls_element_t *xxxx, f5tls_element_t *yyyy)
+static char *
+f5eth_add_tls_keylog(packet_info *pinfo, keylog_t keylog_type, f5tls_element_t *xxxx, f5tls_element_t *yyyy)
 {
-    gchar *xxxx_hex;
-    gchar *yyyy_hex;
+    char *xxxx_hex;
+    char *yyyy_hex;
+    wmem_strbuf_t *secret_buf = wmem_strbuf_create(wmem_file_scope());
 
-    xxxx_hex = f5eth_bytes_to_hexstrnz(wmem_packet_scope(), xxxx->data, xxxx->len);
-    yyyy_hex = f5eth_bytes_to_hexstrnz(wmem_packet_scope(), yyyy->data, yyyy->len);
+    xxxx_hex = f5eth_bytes_to_hexstrnz(pinfo->pool, xxxx->data, xxxx->len);
+    yyyy_hex = f5eth_bytes_to_hexstrnz(pinfo->pool, yyyy->data, yyyy->len);
 
     switch (keylog_type) {
     case CLIENT_RANDOM:
-        return wmem_strdup_printf(wmem_file_scope(), "CLIENT_RANDOM %s %s", xxxx_hex, yyyy_hex);
+        wmem_strbuf_append_printf(secret_buf, "CLIENT_RANDOM %s %s", xxxx_hex, yyyy_hex);
+        break;
     case CLIENT_TRAFFIC_SECRET_0:
-        return wmem_strdup_printf(
-            wmem_file_scope(), "CLIENT_TRAFFIC_SECRET_0 %s %s", xxxx_hex, yyyy_hex);
+        wmem_strbuf_append_printf(secret_buf,
+            "CLIENT_TRAFFIC_SECRET_0 %s %s", xxxx_hex, yyyy_hex);
+        break;
     case SERVER_TRAFFIC_SECRET_0:
-        return wmem_strdup_printf(
-            wmem_file_scope(), "SERVER_TRAFFIC_SECRET_0 %s %s", xxxx_hex, yyyy_hex);
+        wmem_strbuf_append_printf(secret_buf,
+            "SERVER_TRAFFIC_SECRET_0 %s %s", xxxx_hex, yyyy_hex);
+        break;
     case CLIENT_HANDSHAKE_TRAFFIC_SECRET:
-        return wmem_strdup_printf(
-            wmem_file_scope(), "CLIENT_HANDSHAKE_TRAFFIC_SECRET %s %s", xxxx_hex, yyyy_hex);
+        wmem_strbuf_append_printf(secret_buf,
+            "CLIENT_HANDSHAKE_TRAFFIC_SECRET %s %s", xxxx_hex, yyyy_hex);
+        break;
     case SERVER_HANDSHAKE_TRAFFIC_SECRET:
-        return wmem_strdup_printf(
-            wmem_file_scope(), "SERVER_HANDSHAKE_TRAFFIC_SECRET %s %s", xxxx_hex, yyyy_hex);
+        wmem_strbuf_append_printf(secret_buf,
+            "SERVER_HANDSHAKE_TRAFFIC_SECRET %s %s", xxxx_hex, yyyy_hex);
+        break;
     case EARLY_TRAFFIC_SECRET:
-        return wmem_strdup_printf(
-            wmem_file_scope(), "CLIENT_EARLY_TRAFFIC_SECRET %s %s", xxxx_hex, yyyy_hex);
+        wmem_strbuf_append_printf(secret_buf,
+            "CLIENT_EARLY_TRAFFIC_SECRET %s %s", xxxx_hex, yyyy_hex);
+        break;
     default:
         DISSECTOR_ASSERT_NOT_REACHED();
     }
+    tls_keylog_process_lines(tls_get_master_key_map(false), (const uint8_t*)wmem_strbuf_get_str(secret_buf), (unsigned)wmem_strbuf_get_len(secret_buf));
+    return wmem_strbuf_finalize(secret_buf);
 } /* f5eth_add_tls_keylog() */
 
 /*-----------------------------------------------------------------------------------------------*/
@@ -3167,30 +3231,30 @@ f5eth_add_tls_keylog(keylog_t keylog_type, f5tls_element_t *xxxx, f5tls_element_
  * @param len       Length of byte string to convert from the tvb
  * @return          Is the entry different than previously seen
  */
-static gboolean
+static bool
 f5eth_add_tls_element(
-    f5tls_element_t *element, packet_info *pinfo _U_, tvbuff_t *tvb, guint offset, gint len)
+    f5tls_element_t *element, packet_info *pinfo _U_, tvbuff_t *tvb, unsigned offset, int len)
 {
     if (element == NULL || len <= 0 || tvb_memeql(tvb, offset, f5tls_zeros, len) == 0) {
         /* Nothing to do */
-        return FALSE;
+        return false;
     }
 
     if (element->len == len && tvb_memeql(tvb, offset, element->data, len) == 0) {
         /* unchanged */
-        return FALSE;
+        return false;
     }
 
     /* Populate the element structure */
-    element->data = (guchar *)wmem_realloc(wmem_file_scope(), element->data, len);
+    element->data = (unsigned char *)wmem_realloc(wmem_file_scope(), element->data, len);
     element->len  = len;
     tvb_memcpy(tvb, element->data, offset, len);
-    return TRUE;
+    return true;
 
 } /* f5eth_add_tls_element() */
 
 /*----------------------------------------------------------------------*/
-/** TLS <= 1.2 trailer
+/** TLS <= 1.2 trailer - Type 0
  *
  * @param tvb    The tvbuff containing the DPT TLV block (header and data).
  * @param pinfo  The pinfo structure for the frame.
@@ -3202,9 +3266,9 @@ static int
 dissect_dpt_trailer_tls_type0(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
     proto_item *pi;
-    gint len;
-    gint ver;
-    gint o;
+    int len;
+    int ver;
+    int o;
     f5tls_conversation_data_t *conv_data = NULL;
     f5tls_packet_data_t *pdata           = NULL;
 
@@ -3240,7 +3304,7 @@ dissect_dpt_trailer_tls_type0(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
            Assume that by the time the master secret is processed, the client random is
            available on the conversation data. */
         if (!pinfo->fd->visited) {
-            gboolean ms_changed;
+            bool ms_changed;
 
             ms_changed = f5eth_add_tls_element(
                 &conv_data->master_secret, pinfo, tvb, F5_DPT_V1_TLV_HDR_LEN, F5TLS_SECRET_LEN);
@@ -3248,7 +3312,7 @@ dissect_dpt_trailer_tls_type0(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
                 F5_DPT_V1_TLV_HDR_LEN + F5TLS_SECRET_LEN, F5TLS_RANDOM_LEN);
 
             if (conv_data->client_random.len != 0 && ms_changed) {
-                pdata->cr_ms = f5eth_add_tls_keylog(
+                pdata->cr_ms = f5eth_add_tls_keylog(pinfo,
                     CLIENT_RANDOM, &conv_data->client_random, &conv_data->master_secret);
             }
         }
@@ -3268,7 +3332,7 @@ dissect_dpt_trailer_tls_type0(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
 } /* dissect_dpt_trailer_tls_type0() */
 
 /*----------------------------------------------------------------------*/
-/** TLS 1.3 trailer
+/** TLS 1.3 trailer - Type 2
  *
  * @param tvb    The tvbuff containing the DPT TLV block (header and data).
  * @param pinfo  The pinfo structure for the frame.
@@ -3280,10 +3344,10 @@ static int
 dissect_dpt_trailer_tls_type2(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
     proto_item *pi;
-    gint len;
-    gint ver;
-    gint o;
-    gint secret_len;
+    int len;
+    int ver;
+    int o;
+    unsigned secret_len;
     f5tls_conversation_data_t *conv_data = NULL;
     f5tls_packet_data_t *pdata           = NULL;
 
@@ -3301,9 +3365,8 @@ dissect_dpt_trailer_tls_type2(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
 
         o = F5_DPT_V1_TLV_HDR_LEN;
 
-        secret_len = tvb_get_guint8(tvb, o);
         /* Add our fields */
-        pi = proto_tree_add_item(tree, hf_f5tls_secret_len, tvb, o, 1, ENC_NA);
+        pi = proto_tree_add_item_ret_uint(tree, hf_f5tls_secret_len, tvb, o, 1, ENC_NA, &secret_len);
         o += 1;
         if (secret_len == 0) {
             /* nothing to render */
@@ -3314,6 +3377,8 @@ dissect_dpt_trailer_tls_type2(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
         } else {
             if (ver == 1) {
                 proto_tree_add_item(tree, hf_f5tls_early_traffic_sec, tvb, o, secret_len, ENC_NA);
+                o += F5TLS_HASH_LEN;
+            } else if (ver == 0 && len == F5TLS_T2V1_LEN) {
                 o += F5TLS_HASH_LEN;
             }
             proto_tree_add_item(tree, hf_f5tls_clnt_hs_sec, tvb, o, secret_len, ENC_NA);
@@ -3341,17 +3406,19 @@ dissect_dpt_trailer_tls_type2(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
            Assume that if a CRand exists on the conversation that it is the one that matches
            up with the newly set / changed secret. */
         if (!pinfo->fd->visited) {
-            gboolean ets_changed = FALSE;
-            gboolean chs_changed = FALSE;
-            gboolean shs_changed = FALSE;
-            gboolean cap_changed = FALSE;
-            gboolean sap_changed = FALSE;
+            bool ets_changed = false;
+            bool chs_changed = false;
+            bool shs_changed = false;
+            bool cap_changed = false;
+            bool sap_changed = false;
 
             o = F5_DPT_V1_TLV_HDR_LEN + 1;
 
             if (ver == 1) {
                 ets_changed =
                     f5eth_add_tls_element(&conv_data->erly_traf_sec, pinfo, tvb, o, secret_len);
+                o += F5TLS_HASH_LEN;
+            } else if (ver == 0 && len == F5TLS_T2V1_LEN) {
                 o += F5TLS_HASH_LEN;
             }
             chs_changed =
@@ -3370,23 +3437,23 @@ dissect_dpt_trailer_tls_type2(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
 
             if (conv_data->client_random.len != 0) {
                 if (ver == 1 && ets_changed) {
-                    pdata->cr_erly_traff = f5eth_add_tls_keylog(EARLY_TRAFFIC_SECRET,
+                    pdata->cr_erly_traff = f5eth_add_tls_keylog(pinfo, EARLY_TRAFFIC_SECRET,
                         &conv_data->client_random, &conv_data->erly_traf_sec);
                 }
                 if (cap_changed) {
-                    pdata->cr_clnt_app = f5eth_add_tls_keylog(CLIENT_TRAFFIC_SECRET_0,
+                    pdata->cr_clnt_app = f5eth_add_tls_keylog(pinfo, CLIENT_TRAFFIC_SECRET_0,
                         &conv_data->client_random, &conv_data->clnt_ap_sec);
                 }
                 if (sap_changed) {
-                    pdata->cr_srvr_app = f5eth_add_tls_keylog(SERVER_TRAFFIC_SECRET_0,
+                    pdata->cr_srvr_app = f5eth_add_tls_keylog(pinfo, SERVER_TRAFFIC_SECRET_0,
                         &conv_data->client_random, &conv_data->srvr_ap_sec);
                 }
                 if (chs_changed) {
-                    pdata->cr_clnt_hs = f5eth_add_tls_keylog(CLIENT_HANDSHAKE_TRAFFIC_SECRET,
+                    pdata->cr_clnt_hs = f5eth_add_tls_keylog(pinfo, CLIENT_HANDSHAKE_TRAFFIC_SECRET,
                         &conv_data->client_random, &conv_data->clnt_hs_sec);
                 }
                 if (shs_changed) {
-                    pdata->cr_srvr_hs = f5eth_add_tls_keylog(SERVER_HANDSHAKE_TRAFFIC_SECRET,
+                    pdata->cr_srvr_hs = f5eth_add_tls_keylog(pinfo, SERVER_HANDSHAKE_TRAFFIC_SECRET,
                         &conv_data->client_random, &conv_data->srvr_hs_sec);
                 }
             }
@@ -3423,7 +3490,7 @@ dissect_dpt_trailer_tls_type2(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tre
 } /* dissect_dpt_trailer_tls_type2() */
 
 /*----------------------------------------------------------------------*/
-/** TLS extended trailer
+/** TLS extended trailer - Types 1 and 3
  *
  *  Render as <DATA> - No dissection
  *
@@ -3438,7 +3505,7 @@ dissect_dpt_trailer_tls_extended(
     tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, void *data _U_)
 {
     proto_item *pi;
-    gint len;
+    int len;
 
     len = tvb_get_ntohs(tvb, F5_DPT_V1_TLV_LENGTH_OFF);
 
@@ -3468,7 +3535,7 @@ dissect_dpt_trailer_tls_extended(
 static int
 dissect_dpt_trailer_tls(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
 {
-    guint32 pattern;
+    uint32_t pattern;
     conversation_t *conv   = NULL;
     f5tls_data_t *tls_data = NULL;
 
@@ -3476,7 +3543,7 @@ dissect_dpt_trailer_tls(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
        different frames.  After the first pass, the keylog entries are stored
        on the individual packet's data */
     if (pref_generate_keylog) {
-        tls_data = wmem_new0(wmem_packet_scope(), f5tls_data_t);
+        tls_data = wmem_new0(pinfo->pool, f5tls_data_t);
         if (!pinfo->fd->visited) {
             conv           = find_or_create_conversation(pinfo);
             tls_data->conv = (f5tls_conversation_data_t *)conversation_get_proto_data(
@@ -3495,11 +3562,11 @@ dissect_dpt_trailer_tls(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
         }
     }
 
-    /* Combine 2 byte TYPE with 2 byte VERSION into guint32 for the subdissector table lookup */
+    /* Combine 2 byte TYPE with 2 byte VERSION into uint32_t for the subdissector table lookup */
     pattern = tvb_get_ntohs(tvb, F5_DPT_V1_TLV_TYPE_OFF) << 16
               | tvb_get_ntohs(tvb, F5_DPT_V1_TLV_VERSION_OFF);
     return (
-        dissector_try_uint_new(tls_subdissector_table, pattern, tvb, pinfo, tree, FALSE, tls_data));
+        dissector_try_uint_with_data(tls_subdissector_table, pattern, tvb, pinfo, tree, false, tls_data));
 } /* dissect_f5dpt_tls() */
 
 /*-----------------------------------------------------------------------------------------------*/
@@ -3513,13 +3580,11 @@ dissect_dpt_trailer_tls(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
 static void
 proto_init_f5ethtrailer(void)
 {
-    /** Need to set display_slot to TRUE when initially reading a capture.  This covers the
+    /** Need to turn slot display back on when initially reading a capture.  This covers the
      *  situation when a user loads a capture that turns off slot display and then loads a
-     *  different capture that contains trailers, but does not have the F5INFO frame.  In this
-     *  case, we need to turn the slot display back on. */
-    display_slot = TRUE;
-    /* Set the info column function to use based on whether or not an in/out only
-     * preference is chosen. */
+     *  different capture that contains trailers, but does not have the F5INFO frame.
+     *  Set the info column function to use based on whether or not an in/out only
+     *  preference is chosen. */
     switch (pref_info_type) {
     case in_out_only:
     case brief_in_out_only:
@@ -3537,20 +3602,26 @@ proto_init_f5ethtrailer(void)
         error_string = register_tap_listener(
             "ip", &tap_ip_enabled, NULL, TL_REQUIRES_NOTHING, NULL, ip_tap_pkt, NULL, NULL);
         if (error_string) {
-            g_warning("Unable to register tap \"ip\" for f5ethtrailer: %s", error_string->str);
+            ws_warning("Unable to register tap \"ip\" for f5ethtrailer: %s", error_string->str);
             g_string_free(error_string, TRUE);
+        } else {
+            tap_ip_enabled = true;
         }
         error_string = register_tap_listener(
             "ipv6", &tap_ipv6_enabled, NULL, TL_REQUIRES_NOTHING, NULL, ipv6_tap_pkt, NULL, NULL);
         if (error_string) {
-            g_warning("Unable to register tap \"ipv6\" for f5ethtrailer: %s", error_string->str);
+            ws_warning("Unable to register tap \"ipv6\" for f5ethtrailer: %s", error_string->str);
             g_string_free(error_string, TRUE);
+        } else {
+            tap_ipv6_enabled = true;
         }
         error_string = register_tap_listener(
             "tcp", &tap_tcp_enabled, NULL, TL_REQUIRES_NOTHING, NULL, tcp_tap_pkt, NULL, NULL);
         if (error_string) {
-            g_warning("Unable to register tap \"tcp\" for f5ethtrailer: %s", error_string->str);
+            ws_warning("Unable to register tap \"tcp\" for f5ethtrailer: %s", error_string->str);
             g_string_free(error_string, TRUE);
+        } else {
+            tap_tcp_enabled = true;
         }
     }
 }
@@ -3562,9 +3633,18 @@ proto_init_f5ethtrailer(void)
 static void
 f5ethtrailer_cleanup(void)
 {
-    remove_tap_listener(&tap_tcp_enabled);
-    remove_tap_listener(&tap_ipv6_enabled);
-    remove_tap_listener(&tap_ip_enabled);
+    if (tap_tcp_enabled) {
+        remove_tap_listener(&tap_tcp_enabled);
+        tap_tcp_enabled = false;
+    }
+    if (tap_ipv6_enabled) {
+        remove_tap_listener(&tap_ipv6_enabled);
+        tap_ipv6_enabled = false;
+    }
+    if (tap_ip_enabled) {
+        remove_tap_listener(&tap_ip_enabled);
+        tap_ip_enabled = false;
+    }
 }
 
 /**
@@ -3586,7 +3666,8 @@ f5ethtrailer_prefs(void)
     switch (pref_info_type) {
     case brief:
     case brief_in_out_only:
-        if (pref_brief_inout_chars != NULL && strlen(pref_brief_inout_chars) >= 2) {
+        if (pref_brief_inout_chars != NULL && strlen(pref_brief_inout_chars) >= 2 &&
+            pref_brief_inout_chars[0] != '%' && pref_brief_inout_chars[1] != '%') {
             info_format_in_only  = wmem_strdup_printf(NULL, "%c: ", pref_brief_inout_chars[0]);
             info_format_out_only = wmem_strdup_printf(NULL, "%c: ", pref_brief_inout_chars[1]);
             info_format_in_slot =
@@ -3662,7 +3743,11 @@ proto_register_f5ethtrailer(void)
             0x0, NULL, HFILL }
         },
         { &hf_data_str,
-          { "Data", "f5ethtrailer.data", FT_STRING, BASE_NONE, NULL,
+          { "Data", "f5ethtrailer.data.string", FT_STRING, BASE_NONE, NULL,
+            0x0, NULL, HFILL }
+        },
+        { &hf_orig_fcs,
+          { "Original FCS", "f5ethtrailer.orig_fcs", FT_UINT32, BASE_HEX, NULL,
             0x0, NULL, HFILL }
         },
 
@@ -3764,12 +3849,8 @@ proto_register_f5ethtrailer(void)
           { "HA Unit", "f5ethtrailer.haunit", FT_UINT8, BASE_HEX, NULL,
             0x0, NULL, HFILL }
         },
-        { &hf_ingress_slot,
-          { "Ingress Slot", "f5ethtrailer.ingressslot", FT_UINT16, BASE_DEC, NULL,
-            0x0, NULL, HFILL }
-        },
-        { &hf_ingress_port,
-          { "Ingress Port", "f5ethtrailer.ingressport", FT_UINT16, BASE_DEC, NULL,
+        { &hf_reserved,
+          { "Reserved", "f5ethtrailer.reserved", FT_UINT32, BASE_HEX, NULL,
             0x0, NULL, HFILL }
         },
         { &hf_priority,
@@ -3852,7 +3933,7 @@ proto_register_f5ethtrailer(void)
         },
         { &hf_peer_rtdom,
           { "Peer remote or local route domain", "f5ethtrailer.peerrtdom", FT_UINT16,
-            BASE_DEC, NULL, 0x0, "Peer route domain", HFILL }
+            BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_peer_remote_port,
           { "Peer remote port", "f5ethtrailer.peerremoteport", FT_UINT16, BASE_DEC,
@@ -3864,7 +3945,7 @@ proto_register_f5ethtrailer(void)
         },
         { &hf_peer_port,
           { "Peer remote or local port", "f5ethtrailer.peerport", FT_UINT16, BASE_DEC,
-            NULL, 0x0, "Peer port", HFILL }
+            NULL, 0x0, NULL, HFILL }
         },
         { &hf_peer_nopeer,
           { "No peer connection information", "f5ethtrailer.nopeer", FT_NONE, BASE_NONE,
@@ -3892,7 +3973,7 @@ proto_register_f5ethtrailer(void)
 
     /* TLS provider parameters */
         { &hf_f5tls_tls,
-          { "F5 TLS", "f5ethtrailer.tls", FT_NONE, BASE_NONE, NULL,
+          { "F5 TLS", "f5ethtrailer.tls.data", FT_NONE, BASE_NONE, NULL,
             0x0, NULL, HFILL }
         },
         { &hf_f5tls_secret_len,
@@ -3937,7 +4018,7 @@ proto_register_f5ethtrailer(void)
         },
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_f5ethtrailer,
         &ett_f5ethtrailer_unknown,
         &ett_f5ethtrailer_low,
@@ -3965,8 +4046,7 @@ proto_register_f5ethtrailer(void)
                 "This version of Wireshark does not understand how to decode this value", EXPFILL } },
     };
 
-    proto_f5ethtrailer = proto_register_protocol(
-        "F5 Ethernet Trailer Protocol", "F5 Ethernet trailer", "f5ethtrailer");
+    proto_f5ethtrailer = proto_register_protocol("F5 Ethernet Trailer Protocol", "F5 Ethernet trailer", "f5ethtrailer");
 
     expert_f5ethtrailer = expert_register_protocol(proto_f5ethtrailer);
     expert_register_field_array(expert_f5ethtrailer, ei, array_length(ei));
@@ -4013,7 +4093,7 @@ proto_register_f5ethtrailer(void)
         "In/out only removes slot/tmm information.  Brief shortens the string"
         " to >S/T (for in) or <S/T (for out).  See \"Brief in/out characters\""
         " below.",
-        (guint *)&pref_info_type, f5eth_display_strings, TRUE);
+        (int *)&pref_info_type, f5eth_display_strings, true);
 
     prefs_register_string_preference(f5ethtrailer_module, "brief_inout_chars",
         "Brief in/out characters",
@@ -4041,7 +4121,7 @@ proto_register_f5ethtrailer(void)
 
     prefs_register_bool_preference(f5ethtrailer_module, "generate_keylog",
         "Generate KEYLOG records from TLS f5ethtrailer",
-        "If enabled, KEYLOG entires will be added to the TLS decode"
+        "If enabled, KEYLOG entries will be added to the TLS decode"
         " in the f5ethtrailer protocol tree.  It will populate the"
         " f5ethtrailer.tls.keylog field.",
         &pref_generate_keylog);
@@ -4063,10 +4143,14 @@ proto_register_f5ethtrailer(void)
     tls_subdissector_table = register_dissector_table("f5ethtrailer.tls_type_ver",
         "F5 Ethernet Trailer TLS", proto_f5ethtrailer, FT_UINT32, BASE_DEC);
 
+    f5dpt_noise_handle =
+        register_dissector("f5ethtrailer.noise", dissect_dpt_trailer_noise, proto_f5ethtrailer_dpt_noise);
+    f5dpt_tls_handle = register_dissector("f5ethtrailer.tls", dissect_dpt_trailer_tls, proto_f5ethtrailer_dpt_tls);
+
     /* Analyze Menu Items */
-    register_conversation_filter("f5ethtrailer", "F5 TCP", f5_tcp_conv_valid, f5_tcp_conv_filter);
-    register_conversation_filter("f5ethtrailer", "F5 UDP", f5_udp_conv_valid, f5_udp_conv_filter);
-    register_conversation_filter("f5ethtrailer", "F5 IP", f5_ip_conv_valid, f5_ip_conv_filter);
+    register_conversation_filter("f5ethtrailer", "F5 TCP", f5_tcp_conv_valid, f5_tcp_conv_filter, NULL);
+    register_conversation_filter("f5ethtrailer", "F5 UDP", f5_udp_conv_valid, f5_udp_conv_filter, NULL);
+    register_conversation_filter("f5ethtrailer", "F5 IP", f5_ip_conv_valid, f5_ip_conv_filter, NULL);
 
     /* Register the f5ethtrailer tap for statistics */
     tap_f5ethtrailer = register_tap("f5ethtrailer");
@@ -4089,40 +4173,34 @@ proto_register_f5ethtrailer(void)
 void
 proto_reg_handoff_f5ethtrailer(void)
 {
-    dissector_handle_t f5dpt_noise_handle;
-    dissector_handle_t f5dpt_tls_handle;
-
-    heur_dissector_add("eth.trailer", dissect_f5ethtrailer, "F5 Ethernet Trailer",
+    heur_dissector_add("eth.trailer", dissect_f5ethtrailer_heur, "F5 Ethernet Trailer",
             "f5ethtrailer", proto_f5ethtrailer, HEURISTIC_ENABLE);
 
     /* Register helper dissectors */
     /* Noise Provider */
-    f5dpt_noise_handle =
-        create_dissector_handle(dissect_dpt_trailer_noise, proto_f5ethtrailer_dpt_noise);
     dissector_add_uint("f5ethtrailer.provider", F5_DPT_PROVIDER_NOISE, f5dpt_noise_handle);
     dissector_add_uint("f5ethtrailer.noise_type_ver", F5TYPE_LOW << 16 | 2,
-        create_dissector_handle(dissect_dpt_trailer_noise_low, -1));
+        create_dissector_handle(dissect_dpt_trailer_noise_low, proto_f5ethtrailer_dpt_noise));
     dissector_add_uint("f5ethtrailer.noise_type_ver", F5TYPE_LOW << 16 | 3,
-        create_dissector_handle(dissect_dpt_trailer_noise_low, -1));
+        create_dissector_handle(dissect_dpt_trailer_noise_low, proto_f5ethtrailer_dpt_noise));
     dissector_add_uint("f5ethtrailer.noise_type_ver", F5TYPE_LOW << 16 | 4,
-        create_dissector_handle(dissect_dpt_trailer_noise_low, -1));
+        create_dissector_handle(dissect_dpt_trailer_noise_low, proto_f5ethtrailer_dpt_noise));
     dissector_add_uint("f5ethtrailer.noise_type_ver", F5TYPE_MED << 16 | 4,
-        create_dissector_handle(dissect_dpt_trailer_noise_med, -1));
+        create_dissector_handle(dissect_dpt_trailer_noise_med, proto_f5ethtrailer_dpt_noise));
     dissector_add_uint("f5ethtrailer.noise_type_ver", F5TYPE_HIGH << 16 | 1,
-        create_dissector_handle(dissect_dpt_trailer_noise_high, -1));
+        create_dissector_handle(dissect_dpt_trailer_noise_high, proto_f5ethtrailer_dpt_noise));
     /* TLS provider */
-    f5dpt_tls_handle = create_dissector_handle(dissect_dpt_trailer_tls, proto_f5ethtrailer_dpt_tls);
     dissector_add_uint("f5ethtrailer.provider", F5_DPT_PROVIDER_TLS, f5dpt_tls_handle);
-    dissector_add_uint("f5ethtrailer.tls_type_ver", F5_DPT_TLS_PRE13_STD << 16 | 0,
-        create_dissector_handle(dissect_dpt_trailer_tls_type0, -1));
-    dissector_add_uint("f5ethtrailer.tls_type_ver", F5_DPT_TLS_PRE13_EXT << 16 | 0,
-        create_dissector_handle(dissect_dpt_trailer_tls_extended, -1));
-    dissector_add_uint("f5ethtrailer.tls_type_ver", F5_DPT_TLS_13_STD << 16 | 0,
-        create_dissector_handle(dissect_dpt_trailer_tls_type2, -1));
+    dissector_add_uint("f5ethtrailer.tls_type_ver", F5_DPT_TLS_PRE13_STD << 16,
+        create_dissector_handle(dissect_dpt_trailer_tls_type0, proto_f5ethtrailer_dpt_tls));
+    dissector_add_uint("f5ethtrailer.tls_type_ver", F5_DPT_TLS_PRE13_EXT << 16,
+        create_dissector_handle(dissect_dpt_trailer_tls_extended, proto_f5ethtrailer_dpt_tls));
+    dissector_add_uint("f5ethtrailer.tls_type_ver", F5_DPT_TLS_13_STD << 16,
+        create_dissector_handle(dissect_dpt_trailer_tls_type2, proto_f5ethtrailer_dpt_tls));
     dissector_add_uint("f5ethtrailer.tls_type_ver", F5_DPT_TLS_13_STD << 16 | 1,
-        create_dissector_handle(dissect_dpt_trailer_tls_type2, -1));
-    dissector_add_uint("f5ethtrailer.tls_type_ver", F5_DPT_TLS_13_EXT << 16 | 0,
-        create_dissector_handle(dissect_dpt_trailer_tls_extended, -1));
+        create_dissector_handle(dissect_dpt_trailer_tls_type2, proto_f5ethtrailer_dpt_tls));
+    dissector_add_uint("f5ethtrailer.tls_type_ver", F5_DPT_TLS_13_EXT << 16,
+        create_dissector_handle(dissect_dpt_trailer_tls_extended, proto_f5ethtrailer_dpt_tls));
 
     /* These fields are duplicates of other, well-known fields so that
      * filtering on these fields will also pick up data out of the
@@ -4148,11 +4226,58 @@ proto_reg_handoff_f5ethtrailer(void)
 
 /* Platform ID to platform name mapping
  *
- * https://support.f5.com/kb/en-us/products/big-ip_ltm/releasenotes/product/relnote-ltm-11-6-0.html
- * https://support.f5.com/csp/article/K9476
+ * https://my.f5.com/manage/s/article/K9476
+ * https://my.f5.com/manage/s/article/K86001294
+ * https://my.f5.com/manage/s/article/K4309
  */
 
 static const string_string f5info_platform_strings[] = {
+    /* rSeries */
+    {"C128", "F5 r10000 Series (r10600, r10800, r10900)"},
+    {"C129", "F5 r5000 Series (r5600, r5800, r5900)"},
+    {"C130", "F5 r2000 Series (r2600, r2800)"},
+    {"C131", "F5 r4000 Series (r4600, r4800)"},
+    {"C136", "F5 r5920-DF"},
+    {"C137", "F5 r10920-DF"},
+    {"C138", "F5 r12000 Series (r12600-DS, r12800-DS, r12900-DS)"},
+
+    /* VELOS */
+    {"F101", "VELOS CX410 Chassis"},
+    {"R100", "VELOS CX1610 Chassis"},
+
+    /* iSeries */
+    {"C115", "BIG-IP i4000 Series (i4600, i4800)"},
+    {"C116", "BIG-IP i10000 Series (i10600, i10800)"},
+    {"C117", "BIG-IP i2000 Series (i2600, i2800), BIG-IP i850)"},
+    {"C118", "BIG-IP i7000 Series (i7600, i7800)"},
+    {"C119", "BIG-IP i5000 Series (i5600, i5800)"},
+    {"C123", "BIG-IP i11600, i11800"},
+    {"C124", "BIG-IP i11400-DS, i11600-DS, i11800-DS"},
+    {"C125", "BIG-IP i5820-DF"},
+    {"C126", "BIG-IP i7820-DF"},
+    {"D116", "BIG-IP i15000 Series (i15600, i15800)"},
+    {"D120", "BIG-IP i15820-DF"},
+
+    /* Standard series */
+    {"C102", "BIG-IP 1600"},
+    {"C103", "BIG-IP 3600"},
+    {"C106", "BIG-IP 3900, Enterprise Manager 4000"},
+    {"C109", "BIG-IP 5000s, 5050s, 5200v, 5250v, 5250v-F"},
+    {"C112", "BIG-IP 2000 Series (2000s, 2200s)"},
+    {"C113", "BIG-IP 4000 Series (4000s, 4200v)"},
+    {"C114", "BIG-IP 800 (LTM only)"},
+    {"D104", "BIG-IP 6900 Series (6900, 6900S, 6900F, 6900N)"},
+    {"D106", "BIG-IP 8900"},
+    {"D107", "BIG-IP 8950"},
+    {"D110", "BIG-IP 7000 Series (7000s, 7050s, 7055s, 7200v, 7250v, 7255v), BIG-IQ 7000"},
+    {"D111", "BIG-IP 12000 Series (12250v)"},
+    {"D112", "BIG-IP 10050 Series (10150s-NEBS, 10350v (AC), 10350v-NEBS, 10350v-FIPS)"},
+    {"D113", "BIG-IP 10000 Series (10000s, 10050s, 10055, 10200v, 10250v, 10255)"},
+    {"E101", "BIG-IP 11000, BIG-IP 11000 FIPS"},
+    {"E102", "BIG-IP 11050, 11050 NEBS"},
+    {"E103", "BIG-IP 11050N"},
+
+    /* VIPRION */
     {"A100", "VIPRION B4100 Blade"},
     {"A105", "VIPRION B4100N Blade"},
     {"A107", "VIPRION B4200 Blade"},
@@ -4163,42 +4288,21 @@ static const string_string f5info_platform_strings[] = {
     {"A112", "VIPRION B2250 Blade"},
     {"A113", "VIPRION B2150 Blade"},
     {"A114", "VIPRION B4450 Blade"},
-    {"C102", "BIG-IP 1600"},
-    {"C103", "BIG-IP 3600"},
-    {"C106", "BIG-IP 3900, Enterprise Manager 4000"},
-    {"C109", "BIG-IP 5000s, 5050s, 5200v, 5250v, 5250v-F"},
-    {"C112", "BIG-IP 2000 Series (2000s, 2200s)"},
-    {"C113", "BIG-IP 4000 Series (4000s, 4200v)"},
-    {"C114", "BIG-IP 800 (LTM only)"},
-    {"C115", "BIG-IP i4000 Series (i4600, i4800)"},
-    {"C116", "BIG-IP i10000 Series (i10600, i10800)"},
-    {"C117", "BIG-IP i2000 Series (i2600, i2800), BIG-IP i850)"},
-    {"C118", "BIG-IP i7000 Series (i7600, i7800)"},
-    {"C119", "BIG-IP i5000 Series (i5600, i5800)"},
+
+    /* Herculon */
     {"C120", "Herculon i2800"},
     {"C121", "Herculon i5800"},
     {"C122", "Herculon i10800"},
-    {"C123", "BIG-IP i11600, i11800"},
-    {"C124", "BIG-IP i11400-DS, i11600-DS, i11800-DS"},
-    {"C125", "BIG-IP i5820-DF"},
-    {"C126", "BIG-IP i7820-DF"},
-    {"D104", "BIG-IP 6900 Series (6900, 6900S, 6900F, 6900N)"},
-    {"D106", "BIG-IP 8900"},
-    {"D107", "BIG-IP 8950"},
-    {"D110", "BIG-IP 7000 Series (7000s, 7050s, 7055s, 7200v, 7250v, 7255v), BIG-IQ 7000"},
-    {"D111", "BIG-IP 12000 Series (12250v)"},
-    {"D112", "BIG-IP 10050 Series (10150s-NEBS, 10350v (AC), 10350v-NEBS, 10350v-FIPS)"},
-    {"D113", "BIG-IP 10000 Series (10000s, 10050s, 10055, 10200v, 10250v, 10255)"},
-    {"D116", "BIG-IP i15000 Series (i15600, i15800)"},
-    {"E101", "BIG-IP 11000, BIG-IP 11000 FIPS"},
-    {"E102", "BIG-IP 11050, 11050 NEBS"},
-    {"E103", "BIG-IP 11050N"},
-    {"Z100", "Virtual Edition (VE)"},
-    {"Z101", "vCMP Guest"},
+
+    /* Virtualized platforms*/
+    {"Z100", "BIG-IP Virtual Edition (VE)"},
+    {"Z101", "BIG-IP vCMP Guest"},
     {NULL, NULL}
 };
     /* It currently looks like these do not apply. Kept for completeness only */
 #if 0
+    {"A118", "VELOS BX110 Blade"},
+    {"A119", "VELOS BX520 Blade"},
     {"C21",  "FirePass 1200"},
     {"D46",  "FirePass 4100"},
     {"D63",  "BIG-IP 6400-NEBS"},
@@ -4223,56 +4327,56 @@ static const string_string f5info_platform_strings[] = {
  * dissectors have a chance to dissect (and the Ethernet dissector does not
  * waste its time rendering Ethernet information for no reason).
  *
- * TODO:  This should return gint with how many bytes were consumed.
+ * TODO:  This should return int with how many bytes were consumed.
  *
  * @param tvb   Pointer to tvb
  * @param pinfo Pointer to packet info
  * @param tree  Pointer to protocol tree
  * @param data  Pointer to data structure (unused)
- * @return gboolean
+ * @return bool
  */
-static gboolean
+static bool
 dissect_f5fileinfo(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
 {
-    guint offset = 0;
-    const guint8 *object;
-    const gchar *platform = NULL;
-    gint objlen;
+    unsigned offset = 0;
+    const char *object;
+    const char *platform = NULL;
+    const char *platform_name = NULL;
+    unsigned objlen;
     struct f5fileinfo_tap_data *tap_data;
 
     /* Must be the first packet */
     if (pinfo->fd->num > 1)
-        return FALSE;
+        return false;
 
-    if (tvb_captured_length(tvb) >= (gint)sizeof(fileinfomagic1)) {
+    if (tvb_captured_length(tvb) >= (int)sizeof(fileinfomagic1)) {
         if (tvb_memeql(tvb, 0, fileinfomagic1, sizeof(fileinfomagic1)) == 0)
             offset = sizeof(fileinfomagic1);
     }
 
     /* Didn't find the magic at the start of the packet. */
     if (offset == 0)
-        return FALSE;
+        return false;
 
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "FILEINFO");
 
-    tap_data        = wmem_new0(wmem_packet_scope(), struct f5fileinfo_tap_data);
+    tap_data        = wmem_new0(pinfo->pool, struct f5fileinfo_tap_data);
     tap_data->magic = F5FILEINFO_TAP_MAGIC;
 
     while (tvb_captured_length_remaining(tvb, offset)) {
-        object = tvb_get_const_stringz(tvb, offset, &objlen);
+        object = (char*)tvb_get_stringz_enc(pinfo->pool, tvb, offset, &objlen, ENC_ASCII);
 
-        if (objlen <= 0 || object == NULL)
+        if (objlen == 0 || object == NULL)
             break;
 
         if (strncmp(object, "CMD: ", 5) == 0) {
-            proto_tree_add_item(tree, hf_fi_command, tvb, offset + 5, objlen - 5, ENC_ASCII);
+            proto_tree_add_string(tree, hf_fi_command, tvb, offset + 5, objlen - 5, &object[5]);
             col_add_str(pinfo->cinfo, COL_INFO, &object[5]);
         } else if (strncmp(object, "VER: ", 5) == 0) {
-            guint i;
-            const guint8 *c;
+            unsigned i;
+            const char *c;
 
-            proto_tree_add_item(
-                tree, hf_fi_version, tvb, offset + 5, objlen - 5, ENC_ASCII | ENC_NA);
+            proto_tree_add_string(tree, hf_fi_version, tvb, offset + 5, objlen - 5, &object[5]);
             for (c = object; *c && (*c < '0' || *c > '9'); c++);
             for (i = 0; i < 6 && *c; c++) {
                 if (*c < '0' || *c > '9') {
@@ -4282,26 +4386,24 @@ dissect_f5fileinfo(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
                 tap_data->ver[i] = (tap_data->ver[i] * 10) + (*c - '0');
             }
         } else if (strncmp(object, "HOST: ", 6) == 0)
-            proto_tree_add_item(
-                tree, hf_fi_hostname, tvb, offset + 6, objlen - 6, ENC_ASCII | ENC_NA);
+            proto_tree_add_string(tree, hf_fi_hostname, tvb, offset + 6, objlen - 6, &object[6]);
         else if (strncmp(object, "PLAT: ", 6) == 0) {
-            proto_tree_add_item(
-                tree, hf_fi_platform, tvb, offset + 6, objlen - 6, ENC_ASCII | ENC_NA);
-            platform =
-                tvb_get_string_enc(wmem_packet_scope(), tvb, offset + 6, objlen - 6, ENC_ASCII);
-            proto_tree_add_string_format(tree, hf_fi_platformname, tvb, offset + 6, objlen - 6, "",
-                "%s: %s", platform,
-                str_to_str(platform, f5info_platform_strings, "Unknown, please report"));
+            proto_tree_add_string(tree, hf_fi_platform, tvb, offset + 6, objlen - 6, &object[6]);
+            platform = &object[6];
+            platform_name = str_to_str_wmem(pinfo->pool, platform, f5info_platform_strings, "Unknown, please report");
+            proto_tree_add_string_format(tree, hf_fi_platformname, tvb, offset + 6, objlen - 6, platform_name,
+                "%s: %s", platform, platform_name);
         } else if (strncmp(object, "PROD: ", 6) == 0)
-            proto_tree_add_item(
-                tree, hf_fi_product, tvb, offset + 6, objlen - 6, ENC_ASCII | ENC_NA);
+            proto_tree_add_string(tree, hf_fi_product, tvb, offset + 6, objlen - 6, &object[6]);
+        else if (strncmp(object, "SESS: ", 6) == 0)
+            proto_tree_add_string(tree, hf_fi_session, tvb, offset + 6, objlen - 6, &object[6]);
 
         offset += objlen;
     }
     tvb_set_reported_length(tvb, offset);
     tap_queue_packet(tap_f5fileinfo, pinfo, tap_data);
     f5eth_process_f5info(platform);
-    return TRUE;
+    return true;
 } /* dissect_f5fileinfo() */
 
 /**
@@ -4334,6 +4436,10 @@ proto_register_f5fileinfo(void)
           },
           { &hf_fi_product,
             { "Platform product", "f5fileinfo.product", FT_STRINGZ, BASE_NONE,
+              NULL, 0x0, NULL, HFILL }
+          },
+          { &hf_fi_session,
+            { "Session", "f5fileinfo.session", FT_STRINGZ, BASE_NONE,
               NULL, 0x0, NULL, HFILL }
           },
     };

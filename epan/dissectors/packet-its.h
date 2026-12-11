@@ -1,11 +1,8 @@
 /* Do not modify this file. Changes will be overwritten.                      */
 /* Generated automatically by the ASN.1 to Wireshark dissector compiler       */
 /* packet-its.h                                                               */
-/* asn2wrs.py -o its -c ./its.cnf -s ./packet-its-template -D . -O ../.. ITS-Container.asn ITS-ContainerV1.asn ISO_TS_14816.asn ISO_TS_24534-3.asn ISO_TS_17419.asn ISO_TS_14906_Application.asn ISO_TS_19321.asn ISO_TS_19091.asn ETSI_TS_103301.asn CAMv1.asn CAM.asn DENMv1.asn DENM.asn TIS_TPG_Transactions_Descriptions.asn EVCSN-PDU-Descriptions.asn EV-RSR-PDU-Descriptions.asn */
+/* asn2wrs.py -q -L -o its -c ./its.cnf -s ./packet-its-template -D . -O ../.. ETSI-ITS-CDD.asn ITS-ContainerV1.asn ISO_TS_14816.asn ISO_TS_14906_Application.asn DSRC.asn DSRC-region.asn DSRC-addgrp-C.asn GDD.asn ISO19321IVIv2.asn ETSI_TS_103301.asn CAMv1.asn CAM-PDU-Descriptions.asn DENMv1.asn DENM-PDU-Descriptions.asn TIS_TPG_Transactions_Descriptions.asn EVCSN-PDU-Descriptions.asn EV-RSR-PDU-Descriptions.asn CPM-OriginatingStationContainers.asn CPM-PDU-Descriptionsv1.asn CPM-PDU-Descriptions.asn CPM-PerceivedObjectContainer.asn CPM-PerceptionRegionContainer.asn CPM-SensorInformationContainer.asn VAM-PDU-Descriptions.asn IMZM-PDU-Descriptions.asn PIM-PDU-Descriptions.asn AVM-Commons.asn MIM-PDU-Descriptions.asn MVM-PDU-Descriptions.asn */
 
-/* Input file: packet-its-template.h */
-
-#line 1 "./asn1/its/packet-its-template.h"
 /* packet-its-template.h
  *
  * Intelligent Transport Systems Applications dissectors
@@ -21,11 +18,10 @@
 #ifndef __PACKET_ITS_H__
 #define __PACKET_ITS_H__
 
+#include <epan/asn1.h>
 
-/*--- Included file: packet-its-exp.h ---*/
-#line 1 "./asn1/its/packet-its-exp.h"
 
-/* --- Module ITS-Container --- --- ---                                       */
+/* --- Module ETSI-ITS-CDD --- --- ---                                        */
 
 
 /* --- Module ITS-ContainerV1 --- --- ---                                     */
@@ -34,25 +30,22 @@
 /* --- Module AVIAEINumberingAndDataStructures --- --- ---                    */
 
 
-/* --- Module ElectronicRegistrationIdentificationVehicleDataModule --- --- --- */
-
-
-/* --- Module CITSapplMgmtIDs --- --- ---                                     */
-
-
 /* --- Module EfcDsrcApplication --- --- ---                                  */
 
 
+/* --- Module ETSI-ITS-DSRC --- --- ---                                       */
+
+
+/* --- Module ETSI-ITS-DSRC-REGION --- --- ---                                */
+
+
+/* --- Module ETSI-ITS-DSRC-AddGrpC --- --- ---                               */
+
+
+/* --- Module GDD --- --- ---                                                 */
+
+
 /* --- Module IVI --- --- ---                                                 */
-
-
-/* --- Module DSRC --- --- ---                                                */
-
-
-/* --- Module AddGrpC --- --- ---                                             */
-
-
-/* --- Module REGION --- --- ---                                              */
 
 
 /* --- Module SPATEM-PDU-Descriptions --- --- ---                             */
@@ -82,7 +75,7 @@
 /* --- Module DENMv1-PDU-Descriptions --- --- ---                             */
 
 
-/* --- Module DENM-PDU-Descriptions --- --- ---                               */
+/* --- Module DENM-PDU-Description --- --- ---                                */
 
 
 /* --- Module TIS-TPG-Transactions-Descriptions --- --- ---                   */
@@ -94,50 +87,67 @@
 /* --- Module EV-RechargingSpotReservation-PDU-Descriptions --- --- ---       */
 
 
-/*--- End of included file: packet-its-exp.h ---*/
-#line 17 "./asn1/its/packet-its-template.h"
+/* --- Module CPM-OriginatingStationContainers --- --- ---                    */
 
 
-/*--- Included file: packet-its-val.h ---*/
-#line 1 "./asn1/its/packet-its-val.h"
-
-/* --- Module ITS-Container --- --- ---                                       */
+/* --- Module CPM-PDU-Descriptionsv1 --- --- ---                              */
 
 
-/* enumerated values for T_messageID */
-#define ITS_DENM       1
-#define ITS_CAM        2
-#define ITS_POI        3
-#define ITS_SPATEM     4
-#define ITS_MAPEM      5
-#define ITS_IVIM       6
-#define ITS_EV_RSR     7
-#define ITS_TISTPGTRANSACTION   8
-#define ITS_SREM       9
-#define ITS_SSEM      10
-#define ITS_EVCSN     11
-#define ITS_SAEM      12
-#define ITS_RTCMEM    13
+/* --- Module CPM-PDU-Descriptions --- --- ---                                */
+
+
+/* --- Module CPM-PerceivedObjectContainer --- --- ---                        */
+
+
+/* --- Module CPM-PerceptionRegionContainer --- --- ---                       */
+
+
+/* --- Module CPM-SensorInformationContainer --- --- ---                      */
+
+
+/* --- Module VAM-PDU-Descriptions --- --- ---                                */
+
+
+/* --- Module IMZM-PDU-Descriptions --- --- ---                               */
+
+
+/* --- Module PIM-PDU-Descriptions --- --- ---                                */
+
+
+/* --- Module AVM-Commons --- --- ---                                         */
+
+
+/* --- Module MIM-PDU-Descriptions --- --- ---                                */
+
+
+/* --- Module MVM-PDU-Descriptions --- --- ---                                */
+
+
+
+/* --- Module ETSI-ITS-CDD --- --- ---                                        */
+
 
 typedef enum _CauseCodeType_enum {
-  reserved     =   0,
   trafficCondition =   1,
   accident     =   2,
   roadworks    =   3,
+  detectedRoadworks =   4,
   impassability =   5,
-  adverseWeatherCondition_Adhesion =   6,
-  aquaplannning =   7,
+  adhesion     =   6,
+  aquaplaning  =   7,
   hazardousLocation_SurfaceCondition =   9,
   hazardousLocation_ObstacleOnTheRoad =  10,
   hazardousLocation_AnimalOnTheRoad =  11,
   humanPresenceOnTheRoad =  12,
   wrongWayDriving =  14,
-  rescueAndRecoveryWorkInProgress =  15,
+  rescueRecoveryAndMaintenanceWorkInProgress =  15,
   adverseWeatherCondition_ExtremeWeatherCondition =  17,
   adverseWeatherCondition_Visibility =  18,
   adverseWeatherCondition_Precipitation =  19,
+  violence     =  20,
   slowVehicle  =  26,
   dangerousEndOfQueue =  27,
+  publicTransportVehicleApproaching =  28,
   vehicleBreakdown =  91,
   postCrash    =  92,
   humanProblem =  93,
@@ -146,8 +156,32 @@ typedef enum _CauseCodeType_enum {
   hazardousLocation_DangerousCurve =  96,
   collisionRisk =  97,
   signalViolation =  98,
-  dangerousSituation =  99
+  dangerousSituation =  99,
+  railwayLevelCrossing = 100
 } CauseCodeType_enum;
+
+/* enumerated values for MessageId */
+#define ITS_DENM       1
+#define ITS_CAM        2
+#define ITS_POIM       3
+#define ITS_SPATEM     4
+#define ITS_MAPEM      5
+#define ITS_IVIM       6
+#define ITS_RFU1       7
+#define ITS_RFU2       8
+#define ITS_SREM       9
+#define ITS_SSEM      10
+#define ITS_EVCSN     11
+#define ITS_SAEM      12
+#define ITS_RTCMEM    13
+#define ITS_CPM       14
+#define ITS_IMZM      15
+#define ITS_VAM       16
+#define ITS_DSM       17
+#define ITS_MIM       18
+#define ITS_MVM       19
+#define ITS_MCM       20
+#define ITS_PIM       21
 
 /* --- Module ITS-ContainerV1 --- --- ---                                     */
 
@@ -155,25 +189,11 @@ typedef enum _CauseCodeType_enum {
 /* --- Module AVIAEINumberingAndDataStructures --- --- ---                    */
 
 
-/* --- Module ElectronicRegistrationIdentificationVehicleDataModule --- --- --- */
-
-
-/* --- Module CITSapplMgmtIDs --- --- ---                                     */
-
-
 /* --- Module EfcDsrcApplication --- --- ---                                  */
 
 
-/* --- Module IVI --- --- ---                                                 */
+/* --- Module ETSI-ITS-DSRC --- --- ---                                       */
 
-
-/* --- Module DSRC --- --- ---                                                */
-
-#define mapData                        18
-#define rtcmCorrections                28
-#define signalPhaseAndTimingMessage    19
-#define signalRequestMessage           29
-#define signalStatusMessage            30
 
 typedef enum _RegionId_enum {
   noRegion     =   0,
@@ -182,10 +202,16 @@ typedef enum _RegionId_enum {
   addGrpC      =   3
 } RegionId_enum;
 
-/* --- Module AddGrpC --- --- ---                                             */
+/* --- Module ETSI-ITS-DSRC-REGION --- --- ---                                */
 
 
-/* --- Module REGION --- --- ---                                              */
+/* --- Module ETSI-ITS-DSRC-AddGrpC --- --- ---                               */
+
+
+/* --- Module GDD --- --- ---                                                 */
+
+
+/* --- Module IVI --- --- ---                                                 */
 
 
 /* --- Module SPATEM-PDU-Descriptions --- --- ---                             */
@@ -216,7 +242,7 @@ typedef enum _RegionId_enum {
 
 #define defaultValidity                600
 
-/* --- Module DENM-PDU-Descriptions --- --- ---                               */
+/* --- Module DENM-PDU-Description --- --- ---                                */
 
 #define defaultValidity                600
 
@@ -229,14 +255,52 @@ typedef enum _RegionId_enum {
 /* --- Module EV-RechargingSpotReservation-PDU-Descriptions --- --- ---       */
 
 
-/*--- End of included file: packet-its-val.h ---*/
-#line 19 "./asn1/its/packet-its-template.h"
+/* --- Module CPM-OriginatingStationContainers --- --- ---                    */
+
+
+/* --- Module CPM-PDU-Descriptionsv1 --- --- ---                              */
+
+
+/* --- Module CPM-PDU-Descriptions --- --- ---                                */
+
+
+/* --- Module CPM-PerceivedObjectContainer --- --- ---                        */
+
+
+/* --- Module CPM-PerceptionRegionContainer --- --- ---                       */
+
+
+/* --- Module CPM-SensorInformationContainer --- --- ---                      */
+
+
+/* --- Module VAM-PDU-Descriptions --- --- ---                                */
+
+
+/* --- Module IMZM-PDU-Descriptions --- --- ---                               */
+
+
+/* --- Module PIM-PDU-Descriptions --- --- ---                                */
+
+
+/* --- Module AVM-Commons --- --- ---                                         */
+
+
+/* --- Module MIM-PDU-Descriptions --- --- ---                                */
+
+
+/* --- Module MVM-PDU-Descriptions --- --- ---                                */
+
 
 typedef struct its_header {
-    guint32 version;
-    guint32 msgId;
-    guint32 stationId;
+    uint32_t version;
+    uint32_t msgId;
+    uint32_t stationId;
+    uint32_t CpmContainerId;
+    uint32_t CamExtensionContainerId;
 } its_header_t;
+
+
+
 
 enum regext_type_enum {
     Reg_AdvisorySpeed,

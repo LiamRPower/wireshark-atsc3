@@ -12,12 +12,12 @@
 #include "file.h"
 
 #include <epan/tap.h>
-
+#include <wsutil/ws_assert.h>
 #include <ui/service_response_time.h>
 
 #include "rpc_service_response_time_dialog.h"
 #include "scsi_service_response_time_dialog.h"
-#include "wireshark_application.h"
+#include "main_application.h"
 
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
@@ -25,21 +25,23 @@
 static QHash<const QString, register_srt_t *> cfg_str_to_srt_;
 
 extern "C" {
-static void
+static bool
 srt_init(const char *args, void*) {
     QStringList args_l = QString(args).split(',');
     if (args_l.length() > 1) {
-        QString srt = QString("%1,%2").arg(args_l[0]).arg(args_l[1]);
+        QString srt = QStringLiteral("%1,%2").arg(args_l[0]).arg(args_l[1]);
         QString filter;
         if (args_l.length() > 2) {
             filter = QStringList(args_l.mid(2)).join(",");
         }
-        wsApp->emitTapParameterSignal(srt, filter, NULL);
+        mainApp->emitTapParameterSignal(srt, filter, NULL);
     }
+
+    return true;
 }
 }
 
-gboolean register_service_response_tables(const void *, void *value, void*)
+bool register_service_response_tables(const void *, void *value, void*)
 {
     register_srt_t *srt = (register_srt_t*)value;
     const char* short_name = proto_get_protocol_short_name(find_protocol_by_id(get_srt_proto_id(srt)));
@@ -66,7 +68,7 @@ gboolean register_service_response_tables(const void *, void *value, void*)
                 srt_init,
                 tpd_creator);
     g_free(cfg_abbr);
-    return FALSE;
+    return false;
 }
 
 enum {
@@ -101,7 +103,7 @@ public:
         setHidden(procedure_->stats.num < 1);
     }
 
-    bool operator< (const QTreeWidgetItem &other) const
+    bool operator< (const QTreeWidgetItem &other) const override
     {
         if (other.type() != srt_row_type_) return QTreeWidgetItem::operator< (other);
         const SrtRowTreeWidgetItem *other_row = static_cast<const SrtRowTreeWidgetItem *>(&other);
@@ -170,7 +172,7 @@ ServiceResponseTimeDialog::ServiceResponseTimeDialog(QWidget &parent, CaptureFil
     TapParameterDialog(parent, cf, help_topic),
     srt_(srt)
 {
-    QString subtitle = QString("%1 Service Response Time Statistics")
+    QString subtitle = QStringLiteral("%1 Service Response Time Statistics")
             .arg(proto_get_protocol_short_name(find_protocol_by_id(get_srt_proto_id(srt))));
     setWindowSubtitle(subtitle);
     loadGeometry(0, 0, "ServiceResponseTimeDialog");
@@ -183,7 +185,7 @@ ServiceResponseTimeDialog::ServiceResponseTimeDialog(QWidget &parent, CaptureFil
     for (int col = 0; col < NUM_SRT_COLUMNS; col++) {
         header_labels.push_back(service_response_time_get_column_name(col));
     }
-    statsTreeWidget()->setColumnCount(header_labels.count());
+    statsTreeWidget()->setColumnCount(static_cast<int>(header_labels.count()));
     statsTreeWidget()->setHeaderLabels(header_labels);
 
     for (int col = 0; col < statsTreeWidget()->columnCount(); col++) {
@@ -197,15 +199,15 @@ ServiceResponseTimeDialog::ServiceResponseTimeDialog(QWidget &parent, CaptureFil
         setDisplayFilter(filter);
     }
 
-    connect(statsTreeWidget(), SIGNAL(itemChanged(QTreeWidgetItem*,int)),
-            this, SLOT(statsTreeWidgetItemChanged()));
+    connect(statsTreeWidget(), &QTreeWidget::itemChanged,
+            this, &ServiceResponseTimeDialog::statsTreeWidgetItemChanged);
 }
 
 ServiceResponseTimeDialog::~ServiceResponseTimeDialog()
 {
     if (srt_data_.srt_array) {
         free_srt_table(srt_, srt_data_.srt_array);
-        g_array_free(srt_data_.srt_array, TRUE);
+        g_array_free(srt_data_.srt_array, true);
     }
 }
 
@@ -259,7 +261,7 @@ void ServiceResponseTimeDialog::tapDraw(void *srtd_ptr)
 
 void ServiceResponseTimeDialog::endRetapPackets()
 {
-    for (guint i = 0; i < srt_data_.srt_array->len; i++) {
+    for (unsigned i = 0; i < srt_data_.srt_array->len; i++) {
         srt_stat_table *srt_table = g_array_index(srt_data_.srt_array, srt_stat_table*, i);
         addSrtTable(srt_table);
     }
@@ -270,9 +272,9 @@ void ServiceResponseTimeDialog::fillTree()
 {
     if (srt_data_.srt_array) {
         free_srt_table(srt_, srt_data_.srt_array);
-        g_array_free(srt_data_.srt_array, TRUE);
+        g_array_free(srt_data_.srt_array, true);
     }
-    srt_data_.srt_array = g_array_new(FALSE, TRUE, sizeof(srt_stat_table*));
+    srt_data_.srt_array = g_array_new(false, true, sizeof(srt_stat_table*));
     srt_data_.user_data = this;
 
     provideParameterData();
@@ -332,11 +334,11 @@ const QString ServiceResponseTimeDialog::filterExpression()
         QTreeWidgetItem *ti = statsTreeWidget()->selectedItems()[0];
         if (ti->type() == srt_row_type_) {
             SrtTableTreeWidgetItem *srtt_ti = static_cast<SrtTableTreeWidgetItem *>(ti->parent());
-            g_assert(srtt_ti);
+            ws_assert(srtt_ti);
             QString field = srtt_ti->filterField();
             QString value = ti->text(SRT_COLUMN_INDEX);
             if (!field.isEmpty() && !value.isEmpty()) {
-                filter_expr = QString("%1==%2").arg(field).arg(value);
+                filter_expr = QStringLiteral("%1==%2").arg(field).arg(value);
             }
         }
     }
@@ -361,16 +363,3 @@ void ServiceResponseTimeDialog::statsTreeWidgetItemChanged()
     }
     statsTreeWidget()->headerItem()->setText(SRT_COLUMN_PROCEDURE, procedure_title);
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

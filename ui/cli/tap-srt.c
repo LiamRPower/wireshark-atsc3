@@ -17,10 +17,9 @@
 #include <epan/srt_table.h>
 #include <epan/timestamp.h>
 #include <epan/stat_tap_ui.h>
-#include <ui/cmdarg_err.h>
+#include <wsutil/cmdarg_err.h>
+#include <wsutil/nstime.h>
 #include <ui/cli/tshark-tap.h>
-
-#define NANOSECS_PER_SEC 1000000000
 
 typedef struct _srt_t {
 	const char *type;
@@ -29,14 +28,21 @@ typedef struct _srt_t {
 } srt_t;
 
 static void
-draw_srt_table_data(srt_stat_table *rst, gboolean draw_footer)
+draw_srt_table_data(srt_stat_table *rst, bool draw_footer, const char *subfilter)
 {
 	int i;
-	guint64 td;
-	guint64 sum;
+	uint64_t td;
+	uint64_t sum;
 
 	if (rst->num_procs > 0) {
-		printf("Filter: %s\n", rst->filter_string ? rst->filter_string : "");
+		if (rst->filter_string != NULL && subfilter != NULL) {
+			printf("Filter: %s and (%s)\n", rst->filter_string, subfilter);
+		} else if (subfilter != NULL) {
+			/* Print (subfilter) to disambiguate from just rst->filter_string. */
+			printf("Filter: (%s)\n", subfilter);
+		} else {
+			printf("Filter: %s\n", rst->filter_string ? rst->filter_string : "");
+		}
 		printf("Index  %-22s Calls    Min SRT    Max SRT    Avg SRT    Sum SRT\n", (rst->proc_column_name != NULL) ? rst->proc_column_name : "Procedure");
 	}
 	for(i=0;i<rst->num_procs;i++){
@@ -44,22 +50,23 @@ draw_srt_table_data(srt_stat_table *rst, gboolean draw_footer)
 		if(rst->procedures[i].stats.num==0){
 			continue;
 		}
-		/* Scale the average SRT in units of 1us and round to the nearest us.
-		   tot.secs is a time_t which may be 32 or 64 bits (or even floating)
+		/* tot.secs is a time_t which may be 32 or 64 bits (or even floating)
 		   depending uon the platform.  After casting tot.secs to 64 bits, it
 		   would take a capture with a duration of over 136 *years* to
 		   overflow the secs portion of td. */
-		td = ((guint64)(rst->procedures[i].stats.tot.secs))*NANOSECS_PER_SEC + rst->procedures[i].stats.tot.nsecs;
-		sum = (td + 500) / 1000;
-		td = ((td / rst->procedures[i].stats.num) + 500) / 1000;
+		/* Scale the average SRT in units of 1 ns */
+		td = ((uint64_t)(rst->procedures[i].stats.tot.secs))*WS_NSECS_PER_SEC + rst->procedures[i].stats.tot.nsecs;
+		/* Convert to us, rounded to the nearest us. */
+		sum = (td + (WS_NSECS_PER_USEC/2)) / WS_NSECS_PER_USEC;
+		td = ((td / rst->procedures[i].stats.num) + (WS_NSECS_PER_USEC/2)) / WS_NSECS_PER_USEC;
 
 		printf("%5d  %-22s %6u %3d.%06d %3d.%06d %3d.%06d %3d.%06d\n",
 		       i, rst->procedures[i].procedure,
 		       rst->procedures[i].stats.num,
-		       (int)rst->procedures[i].stats.min.secs, (rst->procedures[i].stats.min.nsecs+500)/1000,
-		       (int)rst->procedures[i].stats.max.secs, (rst->procedures[i].stats.max.nsecs+500)/1000,
-		       (int)(td/1000000), (int)(td%1000000),
-		       (int)(sum/1000000), (int)(sum%1000000)
+		       (int)rst->procedures[i].stats.min.secs, (rst->procedures[i].stats.min.nsecs+(WS_NSECS_PER_USEC/2))/WS_NSECS_PER_USEC,
+		       (int)rst->procedures[i].stats.max.secs, (rst->procedures[i].stats.max.nsecs+(WS_NSECS_PER_USEC/2))/WS_NSECS_PER_USEC,
+		       (int)(td/WS_USECS_PER_SEC), (int)(td%WS_USECS_PER_SEC),
+		       (int)(sum/WS_USECS_PER_SEC), (int)(sum%WS_USECS_PER_SEC)
 		);
 	}
 
@@ -70,20 +77,20 @@ draw_srt_table_data(srt_stat_table *rst, gboolean draw_footer)
 static void
 srt_draw(void *arg)
 {
-	guint i = 0;
+	unsigned i = 0;
 	srt_data_t* data = (srt_data_t*)arg;
 	srt_t *ui = (srt_t *)data->user_data;
 	srt_stat_table *srt_table;
-	gboolean need_newline = FALSE;
+	bool need_newline = false;
 
 	printf("\n");
 	printf("===================================================================\n");
 	printf("%s SRT Statistics:\n", ui->type);
 
 	srt_table = g_array_index(data->srt_array, srt_stat_table*, i);
-	draw_srt_table_data(srt_table, data->srt_array->len == 1);
+	draw_srt_table_data(srt_table, data->srt_array->len == 1, ui->filter);
 	if (srt_table->num_procs > 0) {
-		need_newline = TRUE;
+		need_newline = true;
 	}
 
 	for (i = 1; i < data->srt_array->len; i++)
@@ -91,19 +98,19 @@ srt_draw(void *arg)
 		if (need_newline)
 		{
 			printf("\n");
-			need_newline = FALSE;
+			need_newline = false;
 		}
 		srt_table = g_array_index(data->srt_array, srt_stat_table*, i);
-		draw_srt_table_data(srt_table, i == data->srt_array->len-1);
+		draw_srt_table_data(srt_table, i == data->srt_array->len-1, ui->filter);
 		if (srt_table->num_procs > 0) {
-			need_newline = TRUE;
+			need_newline = true;
 		}
 	}
 }
 
 static GArray* global_srt_array;
 
-static void
+static bool
 init_srt_tables(register_srt_t* srt, const char *filter)
 {
 	srt_t *ui;
@@ -121,11 +128,13 @@ init_srt_tables(register_srt_t* srt, const char *filter)
 		g_free(ui);
 		cmdarg_err("Couldn't register srt tap: %s", error_string->str);
 		g_string_free(error_string, TRUE);
-		exit(1);
+		return false;
 	}
+
+	return true;
 }
 
-static void
+static bool
 dissector_srt_init(const char *opt_arg, void* userdata)
 {
 	register_srt_t *srt = (register_srt_t*)userdata;
@@ -135,33 +144,33 @@ dissector_srt_init(const char *opt_arg, void* userdata)
 	srt_table_get_filter(srt, opt_arg, &filter, &err);
 	if (err != NULL)
 	{
-		gchar* cmd_str = srt_table_get_tap_string(srt);
+		char* cmd_str = srt_table_get_tap_string(srt);
 		cmdarg_err("invalid \"-z %s,%s\" argument", cmd_str, err);
 		g_free(cmd_str);
 		g_free(err);
-		exit(1);
+		return false;
 	}
 
 	/* Need to create the SRT array now */
-	global_srt_array = g_array_new(FALSE, TRUE, sizeof(srt_stat_table*));
+	global_srt_array = g_array_new(false, true, sizeof(srt_stat_table*));
 
 	srt_table_dissector_init(srt, global_srt_array);
-	init_srt_tables(srt, filter);
+	return init_srt_tables(srt, filter);
 }
 
 /* Set GUI fields for register_srt list */
-gboolean
+bool
 register_srt_tables(const void *key _U_, void *value, void *userdata _U_)
 {
 	register_srt_t *srt = (register_srt_t*)value;
 	const char* short_name = proto_get_protocol_short_name(find_protocol_by_id(get_srt_proto_id(srt)));
 	stat_tap_ui ui_info;
-	gchar *cli_string;
+	char *cli_string;
 
 	/* XXX - CAMEL dissector hasn't been converted over due seemingly different tap packet
 	   handling functions.  So let the existing TShark CAMEL tap keep its registration */
 	if (strcmp(short_name, "CAMEL") == 0)
-		return FALSE;
+		return false;
 
 	cli_string = srt_table_get_tap_string(srt);
 	ui_info.group = REGISTER_STAT_GROUP_RESPONSE_TIME;
@@ -172,7 +181,7 @@ register_srt_tables(const void *key _U_, void *value, void *userdata _U_)
 	ui_info.params = NULL;
 	register_stat_tap_ui(&ui_info, srt);
 	g_free(cli_string);
-	return FALSE;
+	return false;
 }
 
 /*

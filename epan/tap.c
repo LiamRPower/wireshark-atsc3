@@ -9,6 +9,7 @@
  */
 
 #include <config.h>
+#define WS_LOG_DOMAIN LOG_DOMAIN_EPAN
 
 #include <stdio.h>
 
@@ -25,14 +26,16 @@
 #include <epan/packet_info.h>
 #include <epan/dfilter/dfilter.h>
 #include <epan/tap.h>
+#include <wsutil/wslog.h>
 
-static gboolean tapping_is_active=FALSE;
+static bool tapping_is_active=false;
+static dfilter_t *main_filter;
 
 typedef struct _tap_dissector_t {
 	struct _tap_dissector_t *next;
 	char *name;
 } tap_dissector_t;
-static tap_dissector_t *tap_dissector_list=NULL;
+static tap_dissector_t *tap_dissector_list;
 
 /*
  * This is the list of free and used packets queued for a tap.
@@ -65,7 +68,7 @@ static tap_dissector_t *tap_dissector_list=NULL;
  */
 typedef struct _tap_packet_t {
 	int tap_id;
-	guint32 flags;
+	uint32_t flags;
 	packet_info *pinfo;
 	const void *tap_specific_data;
 } tap_packet_t;
@@ -74,15 +77,15 @@ typedef struct _tap_packet_t {
 
 #define TAP_PACKET_QUEUE_LEN 5000
 static tap_packet_t tap_packet_array[TAP_PACKET_QUEUE_LEN];
-static guint tap_packet_index;
+static unsigned tap_packet_index;
 
 typedef struct _tap_listener_t {
 	struct _tap_listener_t *next;
 	int tap_id;
-	gboolean needs_redraw;
-	gboolean failed;
-	guint flags;
-	gchar *fstring;
+	bool needs_redraw;
+	bool failed;
+	unsigned flags;
+	char *fstring;
 	dfilter_t *code;
 	void *tapdata;
 	tap_reset_cb reset;
@@ -91,19 +94,26 @@ typedef struct _tap_listener_t {
 	tap_finish_cb finish;
 } tap_listener_t;
 
-static tap_listener_t *tap_listener_queue=NULL;
+static tap_listener_t *tap_listener_queue;
+
+static GSList *tap_plugins;
 
 #ifdef HAVE_PLUGINS
-static GSList *tap_plugins = NULL;
-
 void
 tap_register_plugin(const tap_plugin *plug)
 {
 	tap_plugins = g_slist_prepend(tap_plugins, (tap_plugin *)plug);
 }
+#else /* HAVE_PLUGINS */
+void
+tap_register_plugin(const tap_plugin *plug _U_)
+{
+	ws_warning("built without support for binary plugins");
+}
+#endif /* HAVE_PLUGINS */
 
 static void
-call_plugin_register_tap_listener(gpointer data, gpointer user_data _U_)
+call_plugin_register_tap_listener(void *data, void *user_data _U_)
 {
 	tap_plugin *plug = (tap_plugin *)data;
 
@@ -113,14 +123,27 @@ call_plugin_register_tap_listener(gpointer data, gpointer user_data _U_)
 }
 
 /*
- * For all tap plugins, call their register routines.
+ * For all taps, call their register routines.
+ *
+ * The table of register routines is part of the main program, not
+ * part of libwireshark, so it must be passed to us as an argument.
  */
 void
-register_all_plugin_tap_listeners(void)
+register_all_tap_listeners(tap_reg_t const *tap_reg_listeners)
 {
+	/* we register the plugin taps before the other taps because
+         * stats_tree taps plugins will be registered as tap listeners
+         * by stats_tree_stat.c and need to registered before that */
 	g_slist_foreach(tap_plugins, call_plugin_register_tap_listener, NULL);
+
+	if (tap_reg_listeners != NULL)
+	{
+		/* Register all builtin listeners. */
+		for (tap_reg_t const *t = &tap_reg_listeners[0]; t->cb_func != NULL; t++) {
+			t->cb_func();
+		}
+	}
 }
-#endif /* HAVE_PLUGINS */
 
 /* **********************************************************************
  * Init routine only called from epan at application startup
@@ -161,7 +184,7 @@ register_tap(const char *name)
 	int i=0;
 
 	if(tap_dissector_list){
-		/* Check if we allready have the name registered, if it is return the tap_id of that tap.
+		/* Check if we already have the name registered, if it is return the tap_id of that tap.
 		 * After the for loop tdl_prev will point to the last element of the list, add the new one there.
 		 */
 		for (i = 1, tdl = tap_dissector_list; tdl; i++, tdl_prev = tdl, tdl = tdl->next) {
@@ -172,7 +195,7 @@ register_tap(const char *name)
 		tdl = tdl_prev;
 	}
 
-	td=(tap_dissector_t *)g_malloc(sizeof(tap_dissector_t));
+	td=g_new(tap_dissector_t, 1);
 	td->next=NULL;
 	td->name = g_strdup(name);
 
@@ -186,7 +209,7 @@ register_tap(const char *name)
 }
 
 
-/* Everytime the dissector has finished dissecting a packet (and all
+/* Every time the dissector has finished dissecting a packet (and all
    subdissectors have returned) and if the dissector has been made "tappable"
    it will push some data to everyone tapping this layer by a call
    to tap_queue_packet().
@@ -219,7 +242,7 @@ tap_queue_packet(int tap_id, packet_info *pinfo, const void *tap_specific_data)
 	 * rather than having a fixed maximum number of entries?
 	 */
 	if(tap_packet_index >= TAP_PACKET_QUEUE_LEN){
-		g_warning("Too many taps queued");
+		ws_warning("Too many taps queued");
 		return;
 	}
 
@@ -244,6 +267,8 @@ tap_queue_packet(int tap_id, packet_info *pinfo, const void *tap_specific_data)
 void tap_build_interesting (epan_dissect_t *edt)
 {
 	tap_listener_t *tl;
+	bool need_protocols = false;
+	bool need_main_filter = false;
 
 	/* nothing to do, just return */
 	if(!tap_listener_queue){
@@ -256,6 +281,18 @@ void tap_build_interesting (epan_dissect_t *edt)
 		if(tl->code){
 			epan_dissect_prime_with_dfilter(edt, tl->code);
 		}
+		if(tl->flags & TL_REQUIRES_PROTOCOLS){
+			need_protocols = true;
+		}
+		if(tl->flags & TL_LIMIT_TO_DISPLAY_FILTER){
+			need_main_filter = true;
+		}
+	}
+	if (need_main_filter && main_filter) {
+		epan_dissect_prime_with_dfilter(edt, main_filter);
+	}
+	if (need_protocols) {
+		epan_dissect_fake_protocols(edt, false);
 	}
 }
 
@@ -271,7 +308,7 @@ tap_queue_init(epan_dissect_t *edt)
 		return;
 	}
 
-	tapping_is_active=TRUE;
+	tapping_is_active=true;
 
 	tap_packet_index=0;
 
@@ -286,14 +323,14 @@ tap_push_tapped_queue(epan_dissect_t *edt)
 {
 	tap_packet_t *tp;
 	tap_listener_t *tl;
-	guint i;
+	unsigned i;
 
 	/* nothing to do, just return */
 	if(!tapping_is_active){
 		return;
 	}
 
-	tapping_is_active=FALSE;
+	tapping_is_active=false;
 
 	/* nothing to do, just return */
 	if(!tap_packet_index){
@@ -329,18 +366,33 @@ tap_push_tapped_queue(epan_dissect_t *edt)
 					/* If we have a filter, see if the
 					 * packet passes.
 					 */
+					unsigned flags = tl->flags;
+					if((tl->flags & TL_LIMIT_TO_DISPLAY_FILTER) && main_filter) {
+
+						if (!dfilter_apply_edt(main_filter, edt)){
+							/* The packet didn't
+							 * pass the filter. */
+							if (tl->flags & TL_IGNORE_DISPLAY_FILTER)
+								flags |= TL_DISPLAY_FILTER_IGNORED;
+							else
+								continue;
+						}
+					}
 					if(tl->code){
 						if (!dfilter_apply_edt(tl->code, edt)){
 							/* The packet didn't
 							 * pass the filter. */
-							continue;
+							if (tl->flags & TL_IGNORE_DISPLAY_FILTER)
+								flags |= TL_DISPLAY_FILTER_IGNORED;
+							else
+								continue;
 						}
 					}
 
 					/* So call the per-packet routine. */
 					tap_packet_status status;
 
-					status = tl->packet(tl->tapdata, tp->pinfo, edt, tp->tap_specific_data);
+					status = tl->packet(tl->tapdata, tp->pinfo, edt, tp->tap_specific_data, flags);
 
 					switch (status) {
 
@@ -348,11 +400,11 @@ tap_push_tapped_queue(epan_dissect_t *edt)
 						break;
 
 					case TAP_PACKET_REDRAW:
-						tl->needs_redraw=TRUE;
+						tl->needs_redraw=true;
 						break;
 
 					case TAP_PACKET_FAILED:
-						tl->failed=TRUE;
+						tl->failed=true;
 						break;
 					}
 				}
@@ -380,7 +432,7 @@ const void *
 fetch_tapped_data(int tap_id, int idx)
 {
 	tap_packet_t *tp;
-	guint i;
+	unsigned i;
 
 	/* nothing to do, just return */
 	if(!tapping_is_active){
@@ -417,8 +469,8 @@ reset_tap_listeners(void)
 		if(tl->reset){
 			tl->reset(tl->tapdata);
 		}
-		tl->needs_redraw=TRUE;
-		tl->failed=FALSE;
+		tl->needs_redraw=true;
+		tl->failed=false;
 	}
 
 }
@@ -432,7 +484,7 @@ reset_tap_listeners(void)
    changed or not.
 */
 void
-draw_tap_listeners(gboolean draw_all)
+draw_tap_listeners(bool draw_all)
 {
 	tap_listener_t *tl;
 
@@ -442,7 +494,7 @@ draw_tap_listeners(gboolean draw_all)
 				tl->draw(tl->tapdata);
 			}
 		}
-		tl->needs_redraw=FALSE;
+		tl->needs_redraw=false;
 	}
 }
 
@@ -489,12 +541,6 @@ find_tap_id(const char *name)
 static void
 free_tap_listener(tap_listener_t *tl)
 {
-	/* The free_tap_listener is called in the error path of
-	 * register_tap_listener (when the dfilter fails to be registered)
-	 * and the finish callback is set after that.
-	 * If this is changed make sure the finish callback is not called
-	 * twice to prevent double-free errors.
-	 */
 	if (tl->finish) {
 		tl->finish(tl->tapdata);
 	}
@@ -511,14 +557,14 @@ free_tap_listener(tap_listener_t *tl)
  */
 GString *
 register_tap_listener(const char *tapname, void *tapdata, const char *fstring,
-		      guint flags, tap_reset_cb reset, tap_packet_cb packet,
+		      unsigned flags, tap_reset_cb reset, tap_packet_cb packet,
 		      tap_draw_cb draw, tap_finish_cb finish)
 {
 	tap_listener_t *tl;
 	int tap_id;
 	dfilter_t *code=NULL;
 	GString *error_string;
-	gchar *err_msg;
+	df_error_t *df_err;
 
 	tap_id=find_tap_id(tapname);
 	if(!tap_id){
@@ -527,23 +573,29 @@ register_tap_listener(const char *tapname, void *tapdata, const char *fstring,
 		return error_string;
 	}
 
-	tl=(tap_listener_t *)g_malloc0(sizeof(tap_listener_t));
-	tl->needs_redraw=TRUE;
-	tl->failed=FALSE;
+	tl=g_new0(tap_listener_t, 1);
+	tl->needs_redraw=true;
+	tl->failed=false;
+	if (flags & TL_REQUIRES_PROTOCOLS) {
+		/* Requiring protocols implies needing a protocol tree.
+		 * XXX - Warn?
+		 */
+		flags |= TL_REQUIRES_PROTO_TREE;
+	}
 	tl->flags=flags;
-	if(fstring){
-		if(!dfilter_compile(fstring, &code, &err_msg)){
+	if(fstring && *fstring){
+		if(!dfilter_compile(fstring, &code, &df_err)){
 			error_string = g_string_new("");
 			g_string_printf(error_string,
 			    "Filter \"%s\" is invalid - %s",
-			    fstring, err_msg);
-			g_free(err_msg);
-			free_tap_listener(tl);
+			    fstring, df_err->msg);
+			df_error_free(&df_err);
+			g_free(tl);
 			return error_string;
 		}
+		tl->fstring=g_strdup(fstring);
+		tl->code=code;
 	}
-	tl->fstring=g_strdup(fstring);
-	tl->code=code;
 
 	tl->tap_id=tap_id;
 	tl->tapdata=tapdata;
@@ -566,7 +618,7 @@ set_tap_dfilter(void *tapdata, const char *fstring)
 	tap_listener_t *tl=NULL,*tl2;
 	dfilter_t *code=NULL;
 	GString *error_string;
-	gchar *err_msg;
+	df_error_t *df_err;
 
 	if(!tap_listener_queue){
 		return NULL;
@@ -589,21 +641,56 @@ set_tap_dfilter(void *tapdata, const char *fstring)
 			dfilter_free(tl->code);
 			tl->code=NULL;
 		}
-		tl->needs_redraw=TRUE;
+		tl->needs_redraw=true;
 		g_free(tl->fstring);
 		if(fstring){
-			if(!dfilter_compile(fstring, &code, &err_msg)){
+			if(!dfilter_compile(fstring, &code, &df_err)){
 				tl->fstring=NULL;
 				error_string = g_string_new("");
 				g_string_printf(error_string,
 						 "Filter \"%s\" is invalid - %s",
-						 fstring, err_msg);
-				g_free(err_msg);
+						 fstring, df_err->msg);
+				df_error_free(&df_err);
 				return error_string;
 			}
 		}
 		tl->fstring=g_strdup(fstring);
 		tl->code=code;
+	}
+
+	return NULL;
+}
+
+GString *
+set_tap_flags(void *tapdata, unsigned flags)
+{
+	/* This never fails, and hence always returns NULL.
+	 * It could fail on an unknown flag, but that's a
+	 * programming error, not a runtime error (a bad filter
+	 * above can be a runtime error. Also like the above,
+	 * there's no failure notification on an unknown listener.
+	 */
+	tap_listener_t *tl=NULL,*tl2;
+
+	if(!tap_listener_queue){
+		return NULL;
+	}
+
+	if(tap_listener_queue->tapdata==tapdata){
+		tl=tap_listener_queue;
+	} else {
+		for(tl2=tap_listener_queue;tl2->next;tl2=tl2->next){
+			if(tl2->next->tapdata==tapdata){
+				tl=tl2->next;
+				break;
+			}
+
+		}
+	}
+
+	if(tl && tl->flags != flags) {
+		tl->needs_redraw=true;
+		tl->flags=flags;
 	}
 
 	return NULL;
@@ -616,22 +703,18 @@ tap_listeners_dfilter_recompile(void)
 {
 	tap_listener_t *tl;
 	dfilter_t *code;
-	gchar *err_msg;
 
 	for(tl=tap_listener_queue;tl;tl=tl->next){
 		if(tl->code){
 			dfilter_free(tl->code);
 			tl->code=NULL;
 		}
-		tl->needs_redraw=TRUE;
+		tl->needs_redraw=true;
 		code=NULL;
 		if(tl->fstring){
-			if(!dfilter_compile(tl->fstring, &code, &err_msg)){
-				g_free(err_msg);
-				err_msg = NULL;
+			if(!dfilter_compile(tl->fstring, &code, NULL)){
 				/* Not valid, make a dfilter matching no packets */
-				if (!dfilter_compile("frame.number == 0", &code, &err_msg))
-					g_free(err_msg);
+				dfilter_compile("frame.number == 0", &code, NULL);
 			}
 		}
 		tl->code=code;
@@ -662,7 +745,7 @@ remove_tap_listener(void *tapdata)
 
 		}
 		if(!tl) {
-			g_warning("remove_tap_listener(): no listener found with that tap data");
+			ws_warning("no listener found with that tap data");
 			return;
 		}
 	}
@@ -670,54 +753,90 @@ remove_tap_listener(void *tapdata)
 }
 
 /*
- * Return TRUE if we have one or more tap listeners that require dissection,
- * FALSE otherwise.
+ * Return true if we have one or more tap listeners that require dissection,
+ * false otherwise.
  */
-gboolean
+bool
 tap_listeners_require_dissection(void)
 {
 	tap_listener_t *tap_queue = tap_listener_queue;
 
 	while(tap_queue) {
 		if(!(tap_queue->flags & TL_IS_DISSECTOR_HELPER))
-			return TRUE;
+			return true;
 
 		tap_queue = tap_queue->next;
 	}
 
-	return FALSE;
+	return false;
 
 }
 
-/* Returns TRUE there is an active tap listener for the specified tap id. */
-gboolean
+/*
+ * Return true if we have one or more tap listeners that require the columns,
+ * false otherwise.
+ */
+bool
+tap_listeners_require_columns(void)
+{
+	tap_listener_t *tap_queue = tap_listener_queue;
+
+	while(tap_queue) {
+		if(tap_queue->flags & TL_REQUIRES_COLUMNS)
+			return true;
+
+		if(dfilter_requires_columns(tap_queue->code))
+			return true;
+
+		tap_queue = tap_queue->next;
+	}
+
+	return false;
+
+}
+
+/* Returns true there is an active tap listener for the specified tap id. */
+bool
 have_tap_listener(int tap_id)
 {
 	tap_listener_t *tap_queue = tap_listener_queue;
 
 	while(tap_queue) {
 		if(tap_queue->tap_id == tap_id)
-			return TRUE;
+			return true;
 
 		tap_queue = tap_queue->next;
 	}
 
-	return FALSE;
+	return false;
 }
 
 /*
- * Return TRUE if we have any tap listeners with filters, FALSE otherwise.
+ * Return true if we have any tap listeners with filters, false otherwise.
  */
-gboolean
+bool
 have_filtering_tap_listeners(void)
 {
 	tap_listener_t *tl;
 
 	for(tl=tap_listener_queue;tl;tl=tl->next){
 		if(tl->code)
-			return TRUE;
+			return true;
+		if((tl->flags & TL_LIMIT_TO_DISPLAY_FILTER) && main_filter)
+			return true;
 	}
-	return FALSE;
+	return false;
+}
+
+void
+tap_listeners_load_field_references(epan_dissect_t *edt)
+{
+	tap_listener_t *tl;
+
+	for(tl=tap_listener_queue;tl;tl=tl->next){
+		if(tl->code)
+			dfilter_load_field_references_edt(tl->code, edt);
+	}
 }
 
 /*
@@ -725,11 +844,11 @@ have_filtering_tap_listeners(void)
  * an indication of whether the protocol tree, or the columns, are
  * required by any taps.
  */
-guint
+unsigned
 union_of_tap_listener_flags(void)
 {
 	tap_listener_t *tl;
-	guint flags = 0;
+	unsigned flags = 0;
 
 	for(tl=tap_listener_queue;tl;tl=tl->next){
 		flags|=tl->flags;
@@ -749,18 +868,26 @@ void tap_cleanup(void)
 		head_lq = head_lq->next;
 		free_tap_listener(elem_lq);
 	}
+	tap_listener_queue = NULL;
 
 	while(head_dl){
 		elem_dl = head_dl;
 		head_dl = head_dl->next;
 		g_free(elem_dl->name);
-		g_free((gpointer)elem_dl);
+		g_free((void *)elem_dl);
 	}
+	tap_dissector_list = NULL;
 
-#ifdef HAVE_PLUGINS
 	g_slist_free(tap_plugins);
 	tap_plugins = NULL;
-#endif /* HAVE_PLUGINS */
+}
+
+void tap_load_main_filter(dfilter_t *dfcode)
+{
+	/* Does not take ownership. This is not const because too
+	 * much of the dfilter API does not accept a const dfilter_t.
+	 */
+	main_filter = dfcode;
 }
 
 /*

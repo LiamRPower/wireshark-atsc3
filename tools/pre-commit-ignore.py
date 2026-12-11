@@ -1,4 +1,4 @@
-#!/bin/env python
+#!/bin/env python3
 #
 # Wireshark - Network traffic analyzer
 # By Gerald Combs <gerald@wireshark.org>
@@ -6,14 +6,13 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-import sys
-import os
 import fnmatch
+import sys
 
 IGNORE_CONF = "pre-commit-ignore.conf"
 
 if len(sys.argv) > 2:
-    print("Usage: {0} [path/to/ignore.conf]".format(sys.argv[0]))
+    print(f"Usage: {sys.argv[0]} [path/to/ignore.conf]")
     sys.exit(1)
 
 if len(sys.argv) == 2:
@@ -29,8 +28,8 @@ def load_checkignore(path):
             patterns = f.read()
     except OSError as err:
         sys.exit(str(err))
-    ign = [l.strip() for l in patterns.splitlines()]
-    ign = [l for l in ign if l and not l.startswith("#")]
+    ign = [line.strip() for line in patterns.splitlines()]
+    ign = [line for line in ign if line and not line.startswith("#")]
     return ign
 
 ignore_list = load_checkignore(ignore_path)

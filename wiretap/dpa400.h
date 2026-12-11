@@ -1,4 +1,4 @@
-/* dpa400.h
+/** @file
  *
  * Copyright 2018, Dirk Eibach, Guntermann & Drunck GmbH <dirk.eibach@gdsys.cc>
  *
@@ -8,11 +8,17 @@
 #ifndef __DPA400_H__
 #define __DPA400_H__
 
-#include <glib.h>
-
 #include "wtap.h"
 
-wtap_open_return_val dpa400_open(wtap *wth, int *err, gchar **err_info);
+/**
+ * @brief Open a DPA400 file.
+ *
+ * @param wth Pointer to the wtap structure.
+ * @param err Error code if an error occurs.
+ * @param err_info Error message if an error occurs.
+ * @return wtap_open_return_val The result of opening the file.
+ */
+wtap_open_return_val dpa400_open(wtap *wth, int *err, char **err_info);
 
 #endif
 

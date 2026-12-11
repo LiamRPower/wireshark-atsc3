@@ -12,8 +12,6 @@
 
 #include "config.h"
 
-#include <glib.h>
-
 #include "file.h"
 
 #include "epan/addr_resolv.h"
@@ -25,7 +23,8 @@
 #include <QSortFilterProxyModel>
 
 #include "capture_file.h"
-#include "wireshark_application.h"
+#include "main_application.h"
+#include <ui/qt/utils/font_manager.h>
 
 #include <ui/qt/models/astringlist_list_model.h>
 #include <ui/qt/models/resolved_addresses_models.h>
@@ -39,17 +38,23 @@ ResolvedAddressesDialog::ResolvedAddressesDialog(QWidget *parent, QString captur
     file_name_(tr("[no file]"))
 {
     ui->setupUi(this);
+    ui->buttonBox->button(QDialogButtonBox::Help)->setFocusPolicy(Qt::NoFocus);
     setAttribute(Qt::WA_DeleteOnClose, true);
 
     QStringList title_parts = QStringList() << tr("Resolved Addresses");
 
-    if (captureFile.isEmpty()) {
+    copy_bt_ = ui->buttonBox->addButton(tr("Copy"), QDialogButtonBox::ActionRole);
+
+    save_bt_ = ui->buttonBox->addButton(tr("Save as…"), QDialogButtonBox::ActionRole);
+    connect(save_bt_, &QPushButton::clicked, this, &ResolvedAddressesDialog::saveAs);
+
+    if (!captureFile.isEmpty()) {
         file_name_ = captureFile;
         title_parts << file_name_;
     }
-    setWindowTitle(wsApp->windowTitleString(title_parts));
+    setWindowTitle(mainApp->windowTitleString(title_parts));
 
-    ui->plainTextEdit->setFont(wsApp->monospaceFont());
+    ui->plainTextEdit->setFont(FontManager::monospaceFont());
     ui->plainTextEdit->setReadOnly(true);
     ui->plainTextEdit->setWordWrapMode(QTextOption::NoWrap);
 
@@ -79,15 +84,13 @@ ResolvedAddressesDialog::ResolvedAddressesDialog(QWidget *parent, QString captur
     ethTypeModel = new AStringListListSortFilterProxyModel(this);
     EthernetAddressModel * ethModel = new EthernetAddressModel(this);
     ethSortModel->setSourceModel(ethModel);
-    ethSortModel->setColumnToFilter(1);
-    ethSortModel->setColumnToFilter(2);
+    ethSortModel->setColumnsToFilter(QList<int>() << 1 << 2);
     ethSortModel->setFilterCaseSensitivity(Qt::CaseInsensitive);
     ethTypeModel->setSourceModel(ethSortModel);
     ethTypeModel->setColumnToFilter(0);
     ethTypeModel->setColumnToHide(0);
     ui->tblAddresses->setModel(ethTypeModel);
     ui->tblAddresses->resizeColumnsToContents();
-    ui->tblAddresses->horizontalHeader()->setStretchLastSection(true);
     ui->tblAddresses->sortByColumn(1, Qt::AscendingOrder);
     ui->cmbDataType->addItems(ethModel->filterValues());
 
@@ -95,17 +98,19 @@ ResolvedAddressesDialog::ResolvedAddressesDialog(QWidget *parent, QString captur
     portTypeModel = new AStringListListSortFilterProxyModel(this);
     PortsModel * portModel = new PortsModel(this);
     portSortModel->setSourceModel(portModel);
-    portSortModel->setColumnAsNumeric(1);
-    portSortModel->setColumnToFilter(0);
-    portSortModel->setColumnToFilter(1);
+    portSortModel->setColumnAsNumeric(PORTS_COL_PORT);
+    portSortModel->setColumnsToFilter(QList<int>() << PORTS_COL_NAME << PORTS_COL_PROTOCOL);
     portSortModel->setFilterCaseSensitivity(Qt::CaseInsensitive);
     portTypeModel->setSourceModel(portSortModel);
-    portTypeModel->setColumnToFilter(2);
+    portTypeModel->setColumnToFilter(PORTS_COL_PROTOCOL);
+    portTypeModel->setColumnAsNumeric(PORTS_COL_PORT);
     ui->tblPorts->setModel(portTypeModel);
     ui->tblPorts->resizeColumnsToContents();
-    ui->tblPorts->horizontalHeader()->setStretchLastSection(true);
-    ui->tblPorts->sortByColumn(1, Qt::AscendingOrder);
+    ui->tblPorts->sortByColumn(PORTS_COL_PORT, Qt::AscendingOrder);
     ui->cmbPortFilterType->addItems(portModel->filterValues());
+
+    tabChanged(ui->tabWidget->currentIndex());
+    connect(ui->tabWidget, &QTabWidget::currentChanged, this, &ResolvedAddressesDialog::tabChanged);
 }
 
 ResolvedAddressesDialog::~ResolvedAddressesDialog()
@@ -113,13 +118,34 @@ ResolvedAddressesDialog::~ResolvedAddressesDialog()
     delete ui;
 }
 
-void ResolvedAddressesDialog::on_cmbDataType_currentIndexChanged(QString)
+void ResolvedAddressesDialog::tabChanged(int index)
+{
+    QWidget *currentTab = ui->tabWidget->widget(index);
+    ResolvedAddressesView *addressView = nullptr;
+    if (currentTab != nullptr) {
+        addressView = currentTab->findChild<ResolvedAddressesView*>();
+        if (addressView != nullptr) {
+            QMenu* oldMenu = copy_bt_->menu();
+            copy_bt_->setMenu(addressView->createCopyMenu(false, copy_bt_));
+            if (oldMenu != nullptr) {
+                delete oldMenu;
+            }
+        }
+    }
+    foreach (QAbstractButton *button, ui->buttonBox->buttons()) {
+        if (ui->buttonBox->buttonRole(button) == QDialogButtonBox::ActionRole) {
+            button->setEnabled(addressView != nullptr);
+        }
+    }
+}
+
+void ResolvedAddressesDialog::on_cmbDataType_currentIndexChanged(int index)
 {
     if (! ethSortModel)
         return;
 
-    QString filter = ui->cmbDataType->currentText();
-    if (ui->cmbDataType->currentIndex() == 0)
+    QString filter = ui->cmbDataType->itemText(index);
+    if (index == 0)
     {
         filter.clear();
         ethTypeModel->setFilterType(AStringListListSortFilterProxyModel::FilterNone, 0);
@@ -138,19 +164,19 @@ void ResolvedAddressesDialog::on_txtSearchFilter_textChanged(QString)
     ethSortModel->setFilter(filter);
 }
 
-void ResolvedAddressesDialog::on_cmbPortFilterType_currentIndexChanged(QString)
+void ResolvedAddressesDialog::on_cmbPortFilterType_currentIndexChanged(int index)
 {
     if (! portSortModel)
         return;
 
-    QString filter = ui->cmbPortFilterType->currentText();
-    if (ui->cmbPortFilterType->currentIndex() == 0)
+    QString filter = ui->cmbPortFilterType->itemText(index);
+    if (index == 0)
     {
         filter.clear();
-        portTypeModel->setFilterType(AStringListListSortFilterProxyModel::FilterNone, 2);
+        portTypeModel->setFilterType(AStringListListSortFilterProxyModel::FilterNone, PORTS_COL_PROTOCOL);
     }
     else
-        portTypeModel->setFilterType(AStringListListSortFilterProxyModel::FilterByEquivalent, 2);
+        portTypeModel->setFilterType(AStringListListSortFilterProxyModel::FilterByEquivalent, PORTS_COL_PROTOCOL);
     portTypeModel->setFilter(filter);
 }
 
@@ -204,15 +230,22 @@ void ResolvedAddressesDialog::fillBlocks()
     setUpdatesEnabled(true);
 }
 
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */
+void ResolvedAddressesDialog::saveAs()
+{
+    QWidget *currentTab = ui->tabWidget->currentWidget();
+    if (currentTab == nullptr) {
+        return;
+    }
+
+    ResolvedAddressesView *addressView = currentTab->findChild<ResolvedAddressesView*>();
+    if (addressView == nullptr) {
+        return;
+    }
+
+    addressView->saveAs();
+}
+
+void ResolvedAddressesDialog::on_buttonBox_helpRequested()
+{
+    mainApp->helpTopicAction(HELP_STATS_RESOLVED_ADDRESSES_DIALOG);
+}

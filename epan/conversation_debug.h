@@ -1,4 +1,4 @@
-/* conversation_debug.h
+/** @file
  * A file of debug printing stuff for conversation-related things,
  * although really anything can use this so long as it includes this
  * header file and defines DEBUG_CONVERSATION in conversation.c
@@ -11,10 +11,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-
-#ifndef _CONVERSATION_DEBUG_H
-#define _CONVERSATION_DEBUG_H
-
+#pragma once
 #ifdef DEBUG_CONVERSATION
 
 #include <stdio.h>
@@ -26,17 +23,17 @@ extern int _debug_conversation_indent; /* the instance is in conversation.c */
 #define DENDENT() _debug_conversation_indent -= 4
 
 #define DPRINT(arg) \
-          g_printerr("%*.*s%s: ", \
-                     _debug_conversation_indent,_debug_conversation_indent," ", \
-                     G_STRLOC); \
-          g_printerr arg; \
-          g_printerr("\n")
+    g_printerr("%*.*s%s: ", \
+            _debug_conversation_indent,_debug_conversation_indent," ", \
+            G_STRLOC); \
+g_printerr arg; \
+g_printerr("\n")
 
 #define DPRINT2(arg) \
-          g_printerr("%*.*s", \
-                     _debug_conversation_indent,_debug_conversation_indent," "); \
-          g_printerr arg; \
-          g_printerr("\n")
+    g_printerr("%*.*s", \
+            _debug_conversation_indent,_debug_conversation_indent," "); \
+    g_printerr arg; \
+    g_printerr("\n")
 
 #define DINSTR(arg) arg
 
@@ -52,5 +49,3 @@ extern int _debug_conversation_indent; /* the instance is in conversation.c */
 #define DINSTR(arg) (void)0
 
 #endif /* DEBUG_CONVERSATION */
-
-#endif /* _CONVERSATION_DEBUG_H */

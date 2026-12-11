@@ -23,7 +23,6 @@
 #include <epan/expert.h>
 
 #include "tvbuff.h"
-#include "tvbuff-int.h"
 #include "packet-atsc3-common.h"
 
 
@@ -247,7 +246,7 @@ static int hf_si_mmt_atsc3_message_content_bytes_str = -1;
 
 //mmt_atsc3_message descriptor generic fields
 static int  hf_si_mmt_atsc3_message_content_descriptor_tag = -1;
-static guint32 hf_si_mmt_atsc3_message_content_descriptor_length = 0;
+static int hf_si_mmt_atsc3_message_content_descriptor_length = -1;
 
 static int 	hf_si_mmt_atsc3_message_content_descriptor_number_of_assets = -1;
 static guint32 si_mmt_atsc3_message_content_descriptor_number_of_assets = 0;
@@ -479,78 +478,8 @@ static expert_field ei_payload_decompress_failed = EI_INIT;
 static expert_field ei_atsc3_mmt_atsc3_message_content_type_unknown = EI_INIT;
 
 static dissector_handle_t xml_handle;
-static dissector_handle_t rmt_lct_handle;
-static dissector_handle_t rmt_fec_handle;
-
-static gboolean g_codepoint_as_fec_encoding = FALSE;
-static gint     g_ext_192                   = LCT_PREFS_EXT_192_FLUTE;
-static gint     g_ext_193                   = LCT_PREFS_EXT_193_FLUTE;
 
 
-static char* strlcopy(const char* src) {
-	int len = strnlen(src, 16384);
-	char* dest = (char*)calloc(len+1, sizeof(char));
-	return strncpy(dest, src, len);
-}
-
-
-//jjustman-2022-09-12 - hack functions...
-
-static guint32 parseIpAddressIntoIntval(const char* dst_ip_original) {
-	if(!dst_ip_original) {
-		return 0;
-	}
-	guint32 ipAddressAsInteger = 0;
-	char* dst_ip = strlcopy((char*)dst_ip_original);
-
-	char* pch = strtok (dst_ip,".");
-	int offset = 24;
-
-	while (pch != NULL && offset>=0) {
-		guint8 octet = atoi(pch);
-		ipAddressAsInteger |= octet << offset;
-		offset-=8;
-		pch = strtok (NULL, " ,.-");
-	}
-	if(dst_ip) {
-		free(dst_ip);
-	}
-	return ipAddressAsInteger;
-}
-
-static guint16 parsePortIntoIntval(const char* dst_port) {
-	if(!dst_port) {
-		return 0;
-	}
-
-	int dst_port_filter_int = atoi(dst_port);
-	guint16 dst_port_filter = 0;
-	dst_port_filter |= dst_port_filter_int & 0xFFFF;
-
-	return dst_port_filter;
-}
-
-
-static xml_frame_t *__internal_xml_get_first_child_tag(xml_frame_t *frame, const gchar *name)
-{
-    xml_frame_t *tag = NULL;
-
-    xml_frame_t *xml_item = frame->first_child;
-    while (xml_item) {
-        if (xml_item->type == XML_FRAME_TAG) {
-            if (!name) {  /* get the 1st tag */
-                tag = xml_item;
-                break;
-            } else if (xml_item->name_orig_case && !strcmp(xml_item->name_orig_case, name)) {
-                tag = xml_item;
-                break;
-            }
-        }
-        xml_item = xml_item->next_sibling;
-    }
-
-    return tag;
-}
 
 
 static xml_frame_t *__internal_xml_get_sibling_child_tag(xml_frame_t *frame, const gchar *name)
@@ -581,9 +510,6 @@ static int
 dissect_atsc3_mmtp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
 {
     guint8              version;
-    lct_data_exchange_t lct;
-    fec_data_exchange_t fec;
-    int                 len;
 
     /* Offset for subpacket dissection */
     guint offset = 0;
@@ -592,7 +518,6 @@ dissect_atsc3_mmtp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
     proto_item *ti;
     proto_tree *mmtp_tree;
 
-    tvbuff_t *new_tvb;
 
     /* Make entries in Protocol column and Info column on summary display */
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "ATSC3 MMTP");
@@ -601,7 +526,7 @@ dissect_atsc3_mmtp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
     /* ALC header dissection */
     /* --------------------- */
 
-    version = (tvb_get_guint8(tvb, offset) >> 6) & 0x03;
+    version = (tvb_get_uint8(tvb, offset) >> 6) & 0x03;
 
     /* Create subtree for the MMTP protocol */
     ti = proto_tree_add_item(tree, proto_atsc3_mmtp, tvb, offset, -1, ENC_NA);
@@ -728,7 +653,7 @@ dissect_atsc3_mmtp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
             //mpu_du_header is a varlen...
         }
 
-    	col_append_fstr(pinfo->cinfo, COL_INFO, "packet_id: %d, mpu_seq: %d, %s", mmtp_packet_id, mpu_sequence_number, val_to_str(mpu_fragment_type, atsc3_mmtp_mpu_fragment_type_isobmff_box_name, "RSVD: %d"));
+    	col_append_fstr(pinfo->cinfo, COL_INFO, "packet_id: %d, mpu_seq: %d, %s", mmtp_packet_id, mpu_sequence_number, val_to_str(pinfo->pool, mpu_fragment_type, atsc3_mmtp_mpu_fragment_type_isobmff_box_name, "RSVD: %d"));
 
     	if(mpu_timed_flag) {
     		//movie fragment seq num, sample num, offset, priority, dep_counter
@@ -881,7 +806,7 @@ dissect_atsc3_mmtp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
 
 
         	col_append_fstr(pinfo->cinfo, COL_INFO, "%s (0x%04x): packet_id: %5d, si_message_version: %3d",
-        			val_to_str(si_message_id, atsc3_mmtp_si_message_type_strings, "si unknown"), si_message_id, mmtp_packet_id, si_message_version);
+        			val_to_str(pinfo->pool, si_message_id, atsc3_mmtp_si_message_type_strings, "si unknown"), si_message_id, mmtp_packet_id, si_message_version);
 
             //extension
 
@@ -892,7 +817,7 @@ dissect_atsc3_mmtp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
         		//PA_message
         		case PA_message:
         		{
-					proto_tree* pa_message_tree = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_pa_message, NULL, "PA Message");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_pa_message, NULL, "PA Message");
 
         			break;
         		}
@@ -914,14 +839,14 @@ dissect_atsc3_mmtp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
         		case MPI_message_start + 0x0E:
 				{
 
-					proto_tree* mpi_subset = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_mpi_message_subset, NULL, "MPI - Subset");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_mpi_message_subset, NULL, "MPI - Subset");
 					break;
 
 				}
 
         		case MPI_message_end:
         		{
-					proto_tree* mpi_complete = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_mpi_message_complete, NULL, "MPI - Complete");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_mpi_message_complete, NULL, "MPI - Complete");
 
         			break;
         		}
@@ -963,7 +888,7 @@ dissect_atsc3_mmtp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
 				//cri
 				case CRI_message: {
 
-					proto_tree* cri_tree = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_cri_message, NULL, "CRI Message");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_cri_message, NULL, "CRI Message");
 
 					break;
 				}
@@ -972,14 +897,14 @@ dissect_atsc3_mmtp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
 
 				case DCI_message: {
 
-					proto_tree* dci_tree = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_dci_message, NULL, "DCI Message");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_dci_message, NULL, "DCI Message");
 
 					break;
 				}
 
 				case SSWR_message: {
 
-					proto_tree* sswr_tree = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_sswr_message, NULL, "SSWR Message");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_sswr_message, NULL, "SSWR Message");
 
 					break;
 				}
@@ -987,7 +912,7 @@ dissect_atsc3_mmtp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
 
 				case AL_FEC_message: {
 
-					proto_tree* al_fec_tree = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_al_fec_message, NULL, "AL-FEC Message");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_al_fec_message, NULL, "AL-FEC Message");
 
 					break;
 				}
@@ -1011,38 +936,38 @@ dissect_atsc3_mmtp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
 
 				case MC_message: {
 
-					proto_tree* mc_tree = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_mc_message, NULL, "MC Message");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_mc_message, NULL, "MC Message");
 
 					break;
 				}
 				case AC_message: {
 
-					proto_tree* ac_tree = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_ac_message, NULL, "AC Message");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_ac_message, NULL, "AC Message");
 
 					break;
 				}
 				case AF_message: {
 
-					proto_tree* af_tree = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_af_message, NULL, "AF Message");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_af_message, NULL, "AF Message");
 
 					break;
 				}
 				case RQF_message: {
 
-					proto_tree* rqf_tree = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_rqf_message, NULL, "RQF Message");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_rqf_message, NULL, "RQF Message");
 
 					break;
 				}
 				case ADC_message: {
 
-					proto_tree* adc_tree = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_adc_message, NULL, "ADC Message");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_adc_message, NULL, "ADC Message");
 
 					break;
 				}
 
 				case HRB_removal_message: {
 
-					proto_tree* hrbm_removal_tree = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_ls_message, NULL, "HRBM Removal Message");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_ls_message, NULL, "HRBM Removal Message");
 
 
 					proto_tree* hrbm_tree = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_hrbm_message, NULL, "HRBM Message");
@@ -1065,25 +990,25 @@ dissect_atsc3_mmtp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
 
 				case LS_message: {
 
-					proto_tree* ls_tree = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_ls_message, NULL, "LS Message");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_ls_message, NULL, "LS Message");
 
 					break;
 				}
 				case LR_message: {
 
-					proto_tree* lr_tree = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_lr_message, NULL, "LR Message");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_lr_message, NULL, "LR Message");
 
 					break;
 				}
 				case NAMF_message: {
 
-					proto_tree* namf_tree = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_namf_message, NULL, "NAMF Message");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_namf_message, NULL, "NAMF Message");
 
 					break;
 				}
 				case LDC_message: {
 
-					proto_tree* ldc_message = proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_ldc_message, NULL, "LDC Message");
+					proto_tree_add_subtree(mmtp_signalling_information_tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_ldc_message, NULL, "LDC Message");
 
 					break;
 				}
@@ -1124,7 +1049,6 @@ dissect_atsc3_mmtp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
 
 					}
 					//message content length/bytes
-					guint32 si_message_mmt_atsc3_message_content_length = -1;
 
 					proto_tree_add_item_ret_uint(mmtp_signalling_information_tree, hf_si_mmt_atsc3_message_content_length, tvb, offset, 4, ENC_BIG_ENDIAN, &si_message_mmt_atsc3_message_URI_length);
 
@@ -1135,7 +1059,7 @@ dissect_atsc3_mmtp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
 			    		tvbuff_t *next_tvb = NULL;
 
 						gzip_len = tvb_captured_length_remaining(tvb, offset);
-						next_tvb = tvb_uncompress(tvb, offset, gzip_len);
+						next_tvb = tvb_uncompress_zlib(tvb, offset, gzip_len);
 						if (next_tvb) {
 							add_new_data_source(pinfo, next_tvb, "compressed data");
 							proto_tree_add_item(mmtp_signalling_information_tree, hf_si_mmt_atsc3_message_content_bytes_str, next_tvb, 0, -1, ENC_STRING);
@@ -1155,7 +1079,7 @@ dissect_atsc3_mmtp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
 					}
 
 					col_append_fstr(pinfo->cinfo, COL_INFO, ", mmt_atsc3_message type: %s (0x%04x), service: %d, version: %d",
-							val_to_str(si_message_mmt_atsc3_message_content_type, atsc3_mmtp_si_message_mmt_atsc3_message_type_strings, "mmt_atsc3_message type unknown"),
+							val_to_str(pinfo->pool, si_message_mmt_atsc3_message_content_type, atsc3_mmtp_si_message_mmt_atsc3_message_type_strings, "mmt_atsc3_message type unknown"),
 							si_message_mmt_atsc3_message_content_type,
 							si_message_mmt_atsc3_message_service_id,
 							si_message_mmt_atsc3_message_content_version);
@@ -1173,7 +1097,7 @@ dissect_atsc3_mmtp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
 }
 
 
-guint atsc3_mmt_descriptor_decode(tvbuff_t *tvb, guint offset, packet_info *pinfo, proto_tree *tree) {
+guint atsc3_mmt_descriptor_decode(tvbuff_t *tvb, guint offset, packet_info *pinfo _U_, proto_tree *tree) {
 
 	proto_tree* descriptor_tree = proto_tree_add_subtree(tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_mpt_message_complete, NULL, "Descriptor");
 
@@ -1317,12 +1241,12 @@ guint atsc3_mmtp_mp_table_decode(tvbuff_t *tvb, guint offset, packet_info *pinfo
 }
 
 
-guint atsc3_mmt_atsc3_message_descriptor_header_decode(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree) {
+guint atsc3_mmt_atsc3_message_descriptor_header_decode(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree) {
 
 	guint offset = 0;
 
 	//jjustman-2022-09-09 - todo - fix me
-	proto_item* tag_item = proto_tree_add_item(tree, hf_si_mmt_atsc3_message_content_descriptor_tag, tvb, offset, 2, ENC_BIG_ENDIAN);
+	proto_tree_add_item(tree, hf_si_mmt_atsc3_message_content_descriptor_tag, tvb, offset, 2, ENC_BIG_ENDIAN);
 	offset+=2;
 	proto_tree_add_item(tree, hf_si_mmt_atsc3_message_content_descriptor_length, tvb, offset, 2, ENC_BIG_ENDIAN);
 	offset+=2;
@@ -1345,7 +1269,7 @@ guint atsc3_mmt_atsc3_message_descriptor_header_decode(tvbuff_t *tvb, packet_inf
 
 
 //mmtp.si.message_id == 33024
-guint atsc3_mmt_atsc3_message_decode(tvbuff_t* tvb, packet_info *pinfo, proto_tree *tree, guint32 si_message_mmt_atsc3_message_service_id, guint32 si_message_mmt_atsc3_message_content_type) {
+guint atsc3_mmt_atsc3_message_decode(tvbuff_t* tvb, packet_info *pinfo, proto_tree *tree, guint32 si_message_mmt_atsc3_message_service_id _U_, guint32 si_message_mmt_atsc3_message_content_type) {
 
 	guint offset = 0;
 
@@ -1365,7 +1289,7 @@ guint atsc3_mmt_atsc3_message_decode(tvbuff_t* tvb, packet_info *pinfo, proto_tr
 			} else {
 
 				if(TRUE) {
-					atsc3_mmt_atsc3_message_usbd_parse_routecomponent(xml_dissector_frame);
+					atsc3_mmt_atsc3_message_usbd_parse_routecomponent(pinfo->pool, xml_dissector_frame);
 				}
 			}
 
@@ -1413,7 +1337,7 @@ guint atsc3_mmt_atsc3_message_decode(tvbuff_t* tvb, packet_info *pinfo, proto_tr
 		{
 			proto_tree* cad = proto_tree_add_subtree(tree, tvb, offset, tvb_captured_length_remaining(tvb, offset), ett_mmtp_signalling_message_mmt_atsc3_message_cad, NULL, "Caption Asset Descriptor");
 //			offset += atsc3_mmt_atsc3_message_descriptor_header_decode(tvb, pinfo, cad);
-			proto_item* tag_item = proto_tree_add_item(cad, hf_si_mmt_atsc3_message_content_descriptor_tag, tvb, offset, 2, ENC_BIG_ENDIAN);
+			proto_tree_add_item(cad, hf_si_mmt_atsc3_message_content_descriptor_tag, tvb, offset, 2, ENC_BIG_ENDIAN);
 			offset+=2;
 			proto_tree_add_item(cad, hf_si_mmt_atsc3_message_content_descriptor_length, tvb, offset, 2, ENC_BIG_ENDIAN);
 			offset+=2;
@@ -1636,68 +1560,30 @@ guint atsc3_mmt_atsc3_message_decode(tvbuff_t* tvb, packet_info *pinfo, proto_tr
 	return 0;
 }
 
-void atsc3_mmt_atsc3_message_usbd_parse_routecomponent(xml_frame_t* xml_dissector_frame) {
+void atsc3_mmt_atsc3_message_usbd_parse_routecomponent(wmem_allocator_t *scope, xml_frame_t* xml_dissector_frame) {
 
 
 //xml_dissector_frame->first_child->next_sibling -> BundleDescriptionMMT
 	xml_frame_t* ROUTEComponent = __internal_xml_get_sibling_child_tag(xml_dissector_frame->first_child->next_sibling->first_child, "ROUTEComponent");
 	if(ROUTEComponent) {
 		//todo:  add into conversation for this flow...
-		xml_frame_t* routeComponentDestinationIpAddressXml = xml_get_attrib(ROUTEComponent, "sTSIDDestinationIpAddress");
-		xml_frame_t* routeComponentDestinationUdpPortXml = xml_get_attrib(ROUTEComponent, "sTSIDDestinationUdpPort");
-		xml_frame_t* routeComponentSourceIpAddressXml = xml_get_attrib(ROUTEComponent, "sTSIDSourceIpAddress");
-
-
-		//super hack!
-		guint32 routeDestinationIpAddress = 0;
-		guint16 routeDestinationPort = 0;
-		guint32 routeSourceIpAddress = 0;
-
-
-		if(routeComponentDestinationIpAddressXml) {
-			//char destIpAddress[routeComponentDestinationIpAddressXml->value->length + 1];
-			//memset(&destIpAddress, 0, routeComponentDestinationIpAddressXml->value->length + 1);
-			char* destIpAddress = calloc(1, routeComponentDestinationIpAddressXml->value->length + 1);
-
-			memcpy(destIpAddress, routeComponentDestinationIpAddressXml->value->real_data, routeComponentDestinationIpAddressXml->value->length);
-			routeDestinationIpAddress = parseIpAddressIntoIntval(destIpAddress);
-			free(destIpAddress);
-		}
-
-		if(routeComponentDestinationUdpPortXml) {
-			//char destPort[routeComponentDestinationUdpPortXml->value->length + 1];
-			//memset(&destPort, 0, routeComponentDestinationUdpPortXml->value->length + 1);
-			char* destPort = calloc(1, routeComponentDestinationUdpPortXml->value->length + 1);
-
-			memcpy(destPort, routeComponentDestinationUdpPortXml->value->real_data, routeComponentDestinationUdpPortXml->value->length);
-			routeDestinationPort = parsePortIntoIntval(destPort);
-			free(destPort);
-		}
-
-		if(routeComponentSourceIpAddressXml) {
-			//char sourceIpAddress[routeComponentSourceIpAddressXml->value->length + 1];
-			//memset(&sourceIpAddress, 0, routeComponentSourceIpAddressXml->value->length + 1);
-			char* sourceIpAddress = calloc(1, routeComponentSourceIpAddressXml->value->length + 1);
-
-			memcpy(sourceIpAddress, routeComponentSourceIpAddressXml->value->real_data, routeComponentSourceIpAddressXml->value->length);
-			routeSourceIpAddress = parseIpAddressIntoIntval(sourceIpAddress);
-			free(sourceIpAddress);
-		}
+		guint16 routeDestinationPort = atsc3_parse_u16(atsc3_xml_attrib_string(scope, ROUTEComponent, "sTSIDDestinationUdpPort"));
 
 		conversation_t* conv_route = NULL;
 
+		/* Network byte order, as set_address() expects */
 		address addr_1;
-		guint32 v4_addr_1 = htonl(routeSourceIpAddress);
+		ws_in4_addr v4_addr_1 = atsc3_parse_ipv4(atsc3_xml_attrib_string(scope, ROUTEComponent, "sTSIDSourceIpAddress"));
 		set_address(&addr_1, AT_IPv4, 4, &v4_addr_1);
 
 		address addr_2;
-		guint32 v4_addr_2 = htonl(routeDestinationIpAddress);
+		ws_in4_addr v4_addr_2 = atsc3_parse_ipv4(atsc3_xml_attrib_string(scope, ROUTEComponent, "sTSIDDestinationIpAddress"));
 		set_address(&addr_2, AT_IPv4, 4, &v4_addr_2);
 
 		// add ROUTE dissector
 
 
-			conv_route = conversation_new(1, &addr_2, &addr_1, ENDPOINT_UDP, routeDestinationPort, 0, NO_PORT2);
+			conv_route = conversation_new(1, &addr_2, &addr_1, CONVERSATION_UDP, routeDestinationPort, 0, NO_PORT2);
 
 			conversation_add_proto_data(conv_route,  proto_atsc3_route, NULL);
 			conversation_set_dissector(conv_route, atsc3_route_dissector_handle);
@@ -1741,7 +1627,7 @@ void proto_register_atsc3_mmtp(void)
         { &hf_flow_extension_flag, 					{ "Flow Extension Flag", 		"mmtp.flow_extension_flag", 	FT_UINT8, BASE_DEC, NULL, 						0x40, NULL, HFILL }},
         { &hf_compression_flag, 					{ "Compression Flag", 			"mmtp.compression_flag", 		FT_UINT8, BASE_DEC, NULL, 						0x20, NULL, HFILL }},
         { &hf_indiciator_flag, 						{ "Indicator Flag", 			"mmtp.indiciator_flag", 		FT_UINT8, BASE_DEC, NULL, 						0x10, NULL, HFILL }},
-        { &hf_payload_type, 						{ "Payload Type", 				"mmtp.payload_type",			FT_UINT8, BASE_DEC, atsc3_mmtp_payload_type, 	0x0F, NULL, HFILL }},
+        { &hf_payload_type, 						{ "Payload Type", 				"mmtp.payload_type",			FT_UINT8, BASE_DEC, VALS(atsc3_mmtp_payload_type), 	0x0F, NULL, HFILL }},
 
         { &hf_packet_id, 							{ "Packet ID", 					"mmtp.packet_id", 				FT_UINT16, BASE_DEC, NULL, 0x0000, NULL, HFILL }},
 
@@ -1765,9 +1651,9 @@ void proto_register_atsc3_mmtp(void)
 		//type == 0x0 - MPU
 
         { &hf_mpu_payload_length, 					{ "MPU Payload Length", 			"mmtp.mpu.payload_length", 					FT_UINT16, BASE_DEC, NULL, 									0x0000, 		NULL, HFILL }},
-        { &hf_mpu_fragment_type, 					{ "MPU Fragment Type", 				"mmtp.mpu.fragment_type", 					FT_UINT8,  BASE_DEC, atsc3_mmtp_mpu_fragment_type, 			0xF0,   		NULL, HFILL }},
+        { &hf_mpu_fragment_type, 					{ "MPU Fragment Type", 				"mmtp.mpu.fragment_type", 					FT_UINT8,  BASE_DEC, VALS(atsc3_mmtp_mpu_fragment_type), 			0xF0,   		NULL, HFILL }},
         { &hf_mpu_timed_flag, 						{ "Timed Flag", 					"mmtp.mpu.timed_flag", 						FT_UINT8,  BASE_DEC, NULL, 									0x08,   		NULL, HFILL }},
-        { &hf_mpu_fragmentation_indicator, 			{ "Fragmentation Indicator", 		"mmtp.mpu.fragmentation_indicator",			FT_UINT8,  BASE_DEC, atsc3_mmtp_mpu_fragmentation_indiciator, 							0x06,  			NULL, HFILL }},
+        { &hf_mpu_fragmentation_indicator, 			{ "Fragmentation Indicator", 		"mmtp.mpu.fragmentation_indicator",			FT_UINT8,  BASE_DEC, VALS(atsc3_mmtp_mpu_fragmentation_indiciator), 							0x06,  			NULL, HFILL }},
         { &hf_mpu_aggregation_flag, 				{ "Aggregation Flag", 				"mmtp.mpu.aggregation_flag", 				FT_UINT8,  BASE_DEC, NULL, 									0x01,   		NULL, HFILL }},
 
         { &hf_mpu_fragmentation_counter, 			{ "Fragmentation Counter", 			"mmtp.mpu.fragmentation_counter", 			FT_UINT8,  BASE_DEC, NULL, 									0x00,   		NULL, HFILL }},
@@ -1796,7 +1682,7 @@ void proto_register_atsc3_mmtp(void)
 
 		//mmthsample.muli box
         { &hf_mfu_muli_multilayer_box_length, 		{ "Multilayer ISOBMFF Box Length", 	"mmtp.mpu.mmthsample.muli.box_length", 					FT_UINT32,  BASE_DEC, NULL, 								0x00000000, 			NULL, HFILL }},
-		{ &hf_mfu_muli_multilayer_box_fourcc, 		{ "Multilayer ISOBMFF FourCC", 		"mmtp.mpu.mmthsample.muli.box_fourcc", 					FT_STRING,  STR_ASCII, NULL, 								0x00000000, 			NULL, HFILL }},
+		{ &hf_mfu_muli_multilayer_box_fourcc, 		{ "Multilayer ISOBMFF FourCC", 		"mmtp.mpu.mmthsample.muli.box_fourcc", 					FT_STRING,  BASE_NONE, NULL, 								0x00000000, 			NULL, HFILL }},
 
         { &hf_mfu_muli_multilayer_flag, 			{ "Multilayer Flag", 				"mmtp.mpu.mmthsample.muli.multilayer_flag", 			FT_UINT8,  	BASE_DEC, NULL, 								0x80, 			NULL, HFILL }},
         { &hf_mfu_muli_reserved_7, 					{ "reserved_7", 					"mmtp.mpu.mmthsample.muli.reserved_7", 					FT_UINT8,  	BASE_DEC, NULL, 								0x7F, 			NULL, HFILL }},
@@ -1825,7 +1711,7 @@ void proto_register_atsc3_mmtp(void)
 		//////
 		//mmtp_payload_type == 0x2
 
-        { &hf_si_fragmentation_indicator, 			{ "Fragmentation Indicator", 		"mmtp.si.fragmentation_indicator",			FT_UINT8,  BASE_DEC, atsc3_mmtp_si_fragmentation_indiciator, 	0xC0,  			NULL, HFILL }},
+        { &hf_si_fragmentation_indicator, 			{ "Fragmentation Indicator", 		"mmtp.si.fragmentation_indicator",			FT_UINT8,  BASE_DEC, VALS(atsc3_mmtp_si_fragmentation_indiciator), 	0xC0,  			NULL, HFILL }},
         { &hf_si_res_4bits, 						{ "Reserved (0000)", 				"mmtp.si.reserved_4bits",					FT_UINT8,  BASE_DEC, NULL,									 	0x3C,  			NULL, HFILL }},
         { &hf_si_h_length_extension_flag, 			{ "H Len Extension Flag",			"mmtp.si.h_length_extension_flag",			FT_UINT8,  BASE_DEC, NULL,									 	0x02,  			NULL, HFILL }},
         { &hf_si_aggregation_flag, 					{ "Aggregation Flag", 				"mmtp.si.aggregation_flag",					FT_UINT8,  BASE_DEC, NULL,									 	0x01,  			NULL, HFILL }},
@@ -1838,7 +1724,7 @@ void proto_register_atsc3_mmtp(void)
 
 		//signalling message general format
 
-        { &hf_si_message_id,		 				{ "Signalling Message ID", 			"mmtp.si.message_id",		 				FT_UINT16, BASE_DEC, atsc3_mmtp_si_message_type_strings,		0x00,   		NULL, HFILL }},
+        { &hf_si_message_id,		 				{ "Signalling Message ID", 			"mmtp.si.message_id",		 				FT_UINT16, BASE_DEC, VALS(atsc3_mmtp_si_message_type_strings),		0x00,   		NULL, HFILL }},
         { &hf_si_message_version,		 			{ "Signalling Message Version", 	"mmtp.si.message_version",		 			FT_UINT8,  BASE_DEC, NULL, 										0x00,   		NULL, HFILL }},
 
 
@@ -1865,7 +1751,7 @@ void proto_register_atsc3_mmtp(void)
 		{ &hf_si_message_table_mp_table_number_of_assets,			{ "Number of Assets",	"mmtp.si.message.mp_table.number_of_assets",					FT_UINT8,  BASE_DEC, NULL, 		0x00,   		NULL, HFILL }},
 
 
-		{ &hf_si_message_table_mp_table_asset_type,					{ "Asset Type",	"mmtp.si.message.mp_table.asset_type",									FT_STRING,  STR_ASCII, NULL,	0x00,   		NULL, HFILL }},
+		{ &hf_si_message_table_mp_table_asset_type,					{ "Asset Type",	"mmtp.si.message.mp_table.asset_type",									FT_STRING,  BASE_NONE, NULL,	0x00,   		NULL, HFILL }},
 		{ &hf_si_message_table_mp_table_reserved_6,					{ "Reserved_6",		"mmtp.si.message.mp_table.reserved_6",								FT_UINT8, 	BASE_DEC, NULL, 	0xFC,   		NULL, HFILL }},
 		{ &hf_si_message_table_mp_table_default_asset_flag,			{ "Default Asset Flag",	"mmtp.si.message.mp_table.default_asset_flag",					FT_UINT8, 	BASE_DEC, NULL, 	0x02,   		NULL, HFILL }},
 		{ &hf_si_message_table_mp_table_asset_clock_relation_flag,	{ "Asset Clock Relation Flag",	"mmtp.si.message.mp_table.asset_clock_relation_flag",	FT_UINT8,  	BASE_DEC, NULL, 	0x01,   		NULL, HFILL }},
@@ -1884,7 +1770,7 @@ void proto_register_atsc3_mmtp(void)
 		{ &hf_si_message_table_mp_table_asset_location_count,			{ "Asset Location Count",		"mmtp.si.message.mp_table.asset_location.count",	FT_UINT8,  BASE_DEC, NULL, 		0x0,   		NULL, HFILL }},
 
 		//mmt_general_location_info() {
-		{ &hf_si_message_table_mmt_general_location_info_location_type,	{ "Location Type",				"mmtp.si.message.location_info.location_type",		FT_UINT8,  BASE_DEC, atsc3_mmtp_signalling_information_location_type_mapping, 		0x0,   		NULL, HFILL }},
+		{ &hf_si_message_table_mmt_general_location_info_location_type,	{ "Location Type",				"mmtp.si.message.location_info.location_type",		FT_UINT8,  BASE_DEC, VALS(atsc3_mmtp_signalling_information_location_type_mapping), 		0x0,   		NULL, HFILL }},
 		//if (si_message_table_mmt_general_location_info_location_type == 0x00)
 		{ &hf_si_message_table_mmt_general_location_info_packet_id,		{ "Packet ID",					"mmtp.si.message.location_info.packet_id",		FT_UINT16,  BASE_DEC, NULL, 		0x0,   		NULL, HFILL }},
 		//TODO: other location_info values to impl...
@@ -1894,7 +1780,7 @@ void proto_register_atsc3_mmtp(void)
 
 		//identifier_mapping types
 
-		{ &hf_si_message_table_identifier_mapping_type,				{ "Identifier Mapping Type",	"mmtp.si.message.identifier_mapping_type",					FT_UINT8,  BASE_DEC, atsc3_mmtp_signalling_information_identifier_type_mapping,	0x00,   		NULL, HFILL }},
+		{ &hf_si_message_table_identifier_mapping_type,				{ "Identifier Mapping Type",	"mmtp.si.message.identifier_mapping_type",					FT_UINT8,  BASE_DEC, VALS(atsc3_mmtp_signalling_information_identifier_type_mapping),	0x00,   		NULL, HFILL }},
 
 		//asset_id() type
 		{ &hf_si_message_table_identifier_asset_id_type_asset_id_scheme,	{ "Asset ID Scheme",	"mmtp.si.message.asset_id.scheme",			FT_UINT32,  BASE_DEC, NULL,	0x00000000,   		NULL, HFILL }},
@@ -1908,7 +1794,7 @@ void proto_register_atsc3_mmtp(void)
 		{ &hf_si_message_table_mp_table_asset_descriptors_length,	{ "Asset Descriptors Length",	"mmtp.si.message.mp_table.asset_descriptors.length",	FT_UINT16, BASE_DEC, NULL, 		0x0,   		NULL, HFILL }},
 		{ &hf_si_message_table_mp_table_asset_descriptors_bytes,	{ "Asset Descriptors Bytes",	"mmtp.si.message.mp_table.asset_descriptors.bytes",		FT_BYTES,  BASE_NONE, NULL, 	0x0,   		NULL, HFILL }},
 
-		{ &hf_si_message_descriptor_tag,							{ "Descriptor Tag",				"mmtp.si.message.descriptor.tag",						FT_UINT16, BASE_DEC, atsc3_mmtp_signalling_information_descriptor_tags, 		0x0,   		NULL, HFILL }},
+		{ &hf_si_message_descriptor_tag,							{ "Descriptor Tag",				"mmtp.si.message.descriptor.tag",						FT_UINT16, BASE_DEC, VALS(atsc3_mmtp_signalling_information_descriptor_tags), 		0x0,   		NULL, HFILL }},
 		{ &hf_si_message_descriptor_length,							{ "Descriptor Length",			"mmtp.si.message.descriptor.length",					FT_UINT8,  BASE_DEC, NULL, 		0x0,   		NULL, HFILL }},
 
 		//mpu_timestamp_descriptor -
@@ -1925,16 +1811,16 @@ void proto_register_atsc3_mmtp(void)
 		//mmtp.si.message_id == 33024
 
         { &hf_si_mmt_atsc3_message_service_id,			{ "Service ID", 					"mmtp.si.atsc3.service_id",		 				FT_UINT16, 		BASE_DEC, NULL,										0x00,   		NULL, HFILL }},
-        { &hf_si_mmt_atsc3_message_content_type,		{ "Message Content Type", 			"mmtp.si.atsc3.message_content_type",			FT_UINT16, 		BASE_DEC, atsc3_mmtp_si_message_mmt_atsc3_message_type_strings, 										0x00,   		NULL, HFILL }},
+        { &hf_si_mmt_atsc3_message_content_type,		{ "Message Content Type", 			"mmtp.si.atsc3.message_content_type",			FT_UINT16, 		BASE_DEC, VALS(atsc3_mmtp_si_message_mmt_atsc3_message_type_strings), 										0x00,   		NULL, HFILL }},
         { &hf_si_mmt_atsc3_message_content_version,		{ "Message Content Version", 		"mmtp.si.atsc3.message_content_version",		FT_UINT8,  		BASE_DEC, NULL, 										0x00,   		NULL, HFILL }},
         { &hf_si_mmt_atsc3_message_content_compression,	{ "Message Content Compression", 	"mmtp.si.atsc3.message_content_compression",	FT_UINT8,  		BASE_DEC, NULL, 										0x00,   		NULL, HFILL }},
 
 		{ &hf_si_mmt_atsc3_message_URI_length,			{ "Message Content URI Length", 	"mmtp.si.atsc3.message_content_URI_length",		FT_UINT8,  		BASE_DEC, NULL, 										0x00,   		NULL, HFILL }},
-        { &hf_si_mmt_atsc3_message_URI_bytes,			{ "Message Content URI Bytes", 		"mmtp.si.atsc3.message_content_URI_bytes",		FT_STRING,  	STR_ASCII, NULL, 										0x00,   		NULL, HFILL }},
+        { &hf_si_mmt_atsc3_message_URI_bytes,			{ "Message Content URI Bytes", 		"mmtp.si.atsc3.message_content_URI_bytes",		FT_STRING,  	BASE_NONE, NULL, 										0x00,   		NULL, HFILL }},
 
 		{ &hf_si_mmt_atsc3_message_content_length,		{ "Message Content Length", 		"mmtp.si.atsc3.message_content_length",			FT_UINT32,  	BASE_DEC, NULL, 										0x00,   		NULL, HFILL }},
 		{ &hf_si_mmt_atsc3_message_content_bytes,		{ "Message Content Bytes", 			"mmtp.si.atsc3.message_content_bytes",			FT_BYTES,  		BASE_NONE, NULL, 										0x00,   		NULL, HFILL }},
-		{ &hf_si_mmt_atsc3_message_content_bytes_str,	{ "Message Content Bytes", 			"mmtp.si.atsc3.message_content_bytes",			FT_STRING,  	STR_ASCII, NULL, 										0x00,   		NULL, HFILL }},
+		{ &hf_si_mmt_atsc3_message_content_bytes_str,	{ "Message Content Bytes", 			"mmtp.si.atsc3.message_content_bytes",			FT_STRING,  	BASE_NONE, NULL, 										0x00,   		NULL, HFILL }},
 
 	    { &hf_si_mmt_atsc3_message_content_descriptor_tag,				{ "Descriptor Tag", 	"mmtp.si.atsc3.message_content.descriptor_tag",			FT_UINT16, 		BASE_DEC, NULL,										0x00,   		NULL, HFILL }},
 	    { &hf_si_mmt_atsc3_message_content_descriptor_length,			{ "Descriptor Length",	"mmtp.si.atsc3.message_content.descriptor_length",		FT_UINT16, 		BASE_DEC, NULL, 										0x00,   		NULL, HFILL }},
@@ -1946,7 +1832,7 @@ void proto_register_atsc3_mmtp(void)
 
 		//mmt_atsc3_message VSPD:
 
-		{ &hf_si_mmt_atsc3_message_descriptor_vspd_codec_code,						{ "Codec Code", 										"mmtp.si.atsc3.vspd.codec_code",					FT_STRING,  	STR_ASCII, NULL, 0x00,   		NULL, HFILL }},
+		{ &hf_si_mmt_atsc3_message_descriptor_vspd_codec_code,						{ "Codec Code", 										"mmtp.si.atsc3.vspd.codec_code",					FT_STRING,  	BASE_NONE, NULL, 0x00,   		NULL, HFILL }},
 
         { &hf_si_mmt_atsc3_message_descriptor_vspd_temporal_scalability_present,	{ "Temporal Scalability Present", 						"mmtp.si.atsc3.vspd.temporal_scalability_present",	FT_UINT8,  		BASE_DEC, NULL, 0x80,   		NULL, HFILL }},
         { &hf_si_mmt_atsc3_message_descriptor_vspd_scalability_info_present,		{ "Scalability Information Present", 					"mmtp.si.atsc3.vspd.scalability_info_present",		FT_UINT8,  		BASE_DEC, NULL, 0x40,   		NULL, HFILL }},
@@ -1962,7 +1848,7 @@ void proto_register_atsc3_mmtp(void)
 		//mmt_atsc3_message CAD:
 
         { &hf_si_mmt_atsc3_message_descriptor_cad_language_length,	{ "Language Length",	"mmtp.si.atsc3.cad.langauge_length",	FT_UINT8,  		BASE_DEC,	NULL, 0x00,   		NULL, HFILL }},
-		{ &hf_si_mmt_atsc3_message_descriptor_cad_language_byte,	{ "Language Bytes", 	"mmtp.si.atsc3.cad.language_bytes",		FT_STRING,  	STR_ASCII,  NULL, 0x00000000,   		NULL, HFILL }},
+		{ &hf_si_mmt_atsc3_message_descriptor_cad_language_byte,	{ "Language Bytes", 	"mmtp.si.atsc3.cad.language_bytes",		FT_STRING,  	BASE_NONE,  NULL, 0x00000000,   		NULL, HFILL }},
 
         { &hf_si_mmt_atsc3_message_descriptor_cad_role,				{ "Role", 				"mmtp.si.atsc3.cad.role",				FT_UINT8,  		BASE_DEC,	NULL, 0xF0,   		NULL, HFILL }},
         { &hf_si_mmt_atsc3_message_descriptor_cad_aspect_ratio,		{ "Aspect Ratio", 		"mmtp.si.atsc3.cad.aspect_ratio",		FT_UINT8,  		BASE_DEC,	NULL, 0x0F,   		NULL, HFILL }},
@@ -1973,7 +1859,7 @@ void proto_register_atsc3_mmtp(void)
 
 
 		//mmt_atsc3_message ASPD:
-		{ &hf_si_mmt_atsc3_message_descriptor_aspd_codec_code,						{ "Codec Code", 										"mmtp.si.atsc3.aspd.codec_code",					FT_STRING,  	STR_ASCII,  NULL, 0x00000000,   		NULL, HFILL }},
+		{ &hf_si_mmt_atsc3_message_descriptor_aspd_codec_code,						{ "Codec Code", 										"mmtp.si.atsc3.aspd.codec_code",					FT_STRING,  	BASE_NONE,  NULL, 0x00000000,   		NULL, HFILL }},
         { &hf_si_mmt_atsc3_message_descriptor_aspd_num_presentations,				{ "Num Presentations", 									"mmtp.si.atsc3.aspd.num_presentations",				FT_UINT8,  		BASE_DEC,	NULL, 0x00,   		NULL, HFILL }},
         { &hf_si_mmt_atsc3_message_descriptor_aspd_multi_stream_info_present,		{ "Multi Stream Info Present", 							"mmtp.si.atsc3.aspd.multi_stream_info_present",		FT_UINT8,  		BASE_DEC, 	NULL, 0x80,   		NULL, HFILL }},
 
@@ -2008,7 +1894,7 @@ void proto_register_atsc3_mmtp(void)
 		//language_present
         { &hf_si_mmt_atsc3_message_descriptor_aspd_num_languages_minus_1,		{ "Num languages minus 1", 				"mmtp.si.atsc3.aspd.num_languages_minus_1",					FT_UINT8, 	 		BASE_DEC,	NULL, 0x00,   		NULL, HFILL }},
         { &hf_si_mmt_atsc3_message_descriptor_aspd_language_length,				{ "Language Length", 					"mmtp.si.atsc3.aspd.language_length",						FT_UINT8, 	 		BASE_DEC,	NULL, 0x00,   		NULL, HFILL }},
-        { &hf_si_mmt_atsc3_message_descriptor_aspd_language_bytes,				{ "Language Bytes", 					"mmtp.si.atsc3.aspd.language_bytes",						FT_STRING, 	 		STR_ASCII,	NULL, 0x00,   		NULL, HFILL }},
+        { &hf_si_mmt_atsc3_message_descriptor_aspd_language_bytes,				{ "Language Bytes", 					"mmtp.si.atsc3.aspd.language_bytes",						FT_STRING, 	 		BASE_NONE,	NULL, 0x00,   		NULL, HFILL }},
 
         { &hf_si_mmt_atsc3_message_descriptor_aspd_accessibility,				{ "Accessibility", 						"mmtp.si.atsc3.aspd.accessibility",							FT_UINT8, 	 		BASE_DEC,	NULL, 0x00,   		NULL, HFILL }},
         { &hf_si_mmt_atsc3_message_descriptor_aspd_role,						{ "Role", 								"mmtp.si.atsc3.aspd.role",									FT_UINT8, 	 		BASE_DEC,	NULL, 0x00,   		NULL, HFILL }},
@@ -2090,7 +1976,7 @@ void proto_register_atsc3_mmtp(void)
           { "Payload", "alc.payload", FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }},
 
         { &hf_payload_str,
-          { "Payload", "alc.payload", FT_STRING, STR_ASCII, NULL, 0x0, NULL, HFILL }}
+          { "Payload", "alc.payload", FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }}
     };
 
     /* Setup protocol subtree array */
@@ -2144,7 +2030,6 @@ void proto_register_atsc3_mmtp(void)
 
     };
 
-    module_t *module;
     expert_module_t* expert_rmt_alc;
 
     /* Register the protocol name and description */
@@ -2158,7 +2043,7 @@ void proto_register_atsc3_mmtp(void)
     expert_register_field_array(expert_rmt_alc, ei, array_length(ei));
 
     /* Register preferences */
-    module = prefs_register_protocol(proto_atsc3_mmtp, NULL);
+    prefs_register_protocol(proto_atsc3_mmtp, NULL);
 
 }
 

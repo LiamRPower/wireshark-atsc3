@@ -10,12 +10,13 @@
 #include <ui/qt/models/percent_bar_delegate.h>
 
 #include <ui/qt/utils/color_utils.h>
+#include <ui/qt/utils/theme_styler.h>
 
 #include <QApplication>
 #include <QPainter>
 
 static const int bar_em_width_ = 8;
-static const double bar_blend_ = 0.15;
+static const double bar_blend_ = 0.25;
 
 void PercentBarDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
                                const QModelIndex &index) const
@@ -45,9 +46,11 @@ void PercentBarDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
         value = 100.0;
     }
 
-    if (QApplication::style()->objectName().contains("vista")) {
-        // QWindowsVistaStyle::drawControl does this internally. Unfortunately there
-        // doesn't appear to be a more general way to do this.
+    if (ThemeStyler::baseStyleName() == QLatin1String("windowsvista")) {
+        // The windowsvista style draws selected items in the normal text color
+        // on a light selection background. Unfortunately there doesn't appear to
+        // be a more general way to do this. ThemeStyler has the windows11 style
+        // draw them in HighlightedText on Highlight, as other styles do.
         option_vi.palette.setColor(QPalette::All, QPalette::HighlightedText,
                                option_vi.palette.color(QPalette::Active, QPalette::Text));
     }
@@ -55,14 +58,16 @@ void PercentBarDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
     QPalette::ColorGroup cg = option_vi.state & QStyle::State_Enabled
                               ? QPalette::Normal : QPalette::Disabled;
     QColor text_color = option_vi.palette.color(cg, QPalette::Text);
-    QColor bar_color = ColorUtils::alphaBlend(option_vi.palette.windowText(),
-                                              option_vi.palette.window(), bar_blend_);
+    QColor bar_color = option_vi.features.testFlag(QStyleOptionViewItem::Alternate) ?
+                       option_vi.palette.color(cg, QPalette::AlternateBase) :
+                       option_vi.palette.color(cg, QPalette::Base);
+    bar_color = ColorUtils::alphaBlend(text_color, bar_color, bar_blend_);
 
     if (cg == QPalette::Normal && !(option_vi.state & QStyle::State_Active))
         cg = QPalette::Inactive;
     if (option_vi.state & QStyle::State_Selected) {
         text_color = option_vi.palette.color(cg, QPalette::HighlightedText);
-        bar_color = ColorUtils::alphaBlend(option_vi.palette.color(cg, QPalette::Window),
+        bar_color = ColorUtils::alphaBlend(text_color,
                                            option_vi.palette.color(cg, QPalette::Highlight),
                                            bar_blend_);
     }
@@ -89,16 +94,3 @@ QSize PercentBarDelegate::sizeHint(const QStyleOptionViewItem &option,
     return QSize(option.fontMetrics.height() * bar_em_width_,
                  QStyledItemDelegate::sizeHint(option, index).height());
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

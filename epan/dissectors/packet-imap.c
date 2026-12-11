@@ -16,47 +16,46 @@
 
 #include <epan/packet.h>
 #include <epan/strutil.h>
-#include <wsutil/strtoi.h>
 #include "packet-tls.h"
 #include "packet-tls-utils.h"
-#include <ui/tap-credentials.h>
+#include <epan/credentials.h>
 #include <tap.h>
 
 void proto_register_imap(void);
 void proto_reg_handoff_imap(void);
 
-static int proto_imap = -1;
-static int hf_imap_isrequest = -1;
-static int hf_imap_line = -1;
-static int hf_imap_request = -1;
-static int hf_imap_request_tag = -1;
-static int hf_imap_response = -1;
-static int hf_imap_response_tag = -1;
-static int hf_imap_request_command = -1;
-static int hf_imap_response_command = -1;
-static int hf_imap_tag = -1;
-static int hf_imap_command = -1;
-static int hf_imap_response_status = -1;
-static int hf_imap_request_folder = -1;
-static int hf_imap_request_username = -1;
-static int hf_imap_request_password = -1;
-static int hf_imap_request_uid = -1;
-static int hf_imap_response_in = -1;
-static int hf_imap_response_to = -1;
-static int hf_imap_time = -1;
+static int proto_imap;
+static int hf_imap_isrequest;
+static int hf_imap_line;
+static int hf_imap_request;
+static int hf_imap_request_tag;
+static int hf_imap_response;
+static int hf_imap_response_tag;
+static int hf_imap_request_command;
+static int hf_imap_response_command;
+static int hf_imap_tag;
+static int hf_imap_command;
+static int hf_imap_response_status;
+static int hf_imap_request_folder;
+static int hf_imap_request_username;
+static int hf_imap_request_password;
+static int hf_imap_request_uid;
+static int hf_imap_response_in;
+static int hf_imap_response_to;
+static int hf_imap_time;
 
-static gint ett_imap = -1;
-static gint ett_imap_reqresp = -1;
+static int ett_imap;
+static int ett_imap_reqresp;
 
-static int credentials_tap = -1;
+static int credentials_tap;
 
 static dissector_handle_t imap_handle;
 static dissector_handle_t tls_handle;
 static dissector_handle_t imf_handle;
 
-static gboolean imap_ssl_heuristic = TRUE;
+static bool imap_ssl_heuristic = true;
 
-/* patterns used for tvb_ws_mempbrk_pattern_guint8 */
+/* patterns used for tvb_ws_mempbrk_pattern_uint8 */
 static ws_mempbrk_pattern pbrk_whitespace;
 
 #define TCP_PORT_IMAP     143
@@ -66,19 +65,19 @@ static ws_mempbrk_pattern pbrk_whitespace;
 
 struct simple_token_info
 {
-  guint8* token;
-  int token_start_offset;
-  int token_end_offset;
+  uint8_t* token;
+  unsigned token_start_offset;
+  unsigned token_end_offset;
 };
 
 typedef struct imap_state {
-  gboolean  ssl_requested;
-  gint      ssl_heur_tries_left;
+  bool      ssl_requested;
+  int       ssl_heur_tries_left;
 } imap_state_t;
 
 typedef struct imap_request_key {
-  gchar* tag;
-  guint32 conversation;
+  char* tag;
+  uint32_t conversation;
 } imap_request_key_t;
 
 typedef struct imap_request_val {
@@ -86,15 +85,15 @@ typedef struct imap_request_val {
 } imap_request_val_t;
 
 typedef struct {
-  guint32 req_num;
-  guint32 rep_num;
+  uint32_t req_num;
+  uint32_t rep_num;
   nstime_t req_time;
 } imap_request_info_t;
 
-static wmem_map_t *imap_requests = NULL;
+static wmem_map_t *imap_requests;
 
-static gint
-imap_request_equal(gconstpointer v, gconstpointer w)
+static int
+imap_request_equal(const void *v, const void *w)
 {
   const imap_request_key_t *v1 = (const imap_request_key_t*)v;
   const imap_request_key_t *v2 = (const imap_request_key_t*)w;
@@ -106,19 +105,19 @@ imap_request_equal(gconstpointer v, gconstpointer w)
   return 0;
 }
 
-static guint
-imap_request_hash(gconstpointer v)
+static unsigned
+imap_request_hash(const void *v)
 {
   const imap_request_key_t *key = (const imap_request_key_t*)v;
-  guint val;
+  unsigned val;
 
-  val = (guint)(wmem_str_hash(key->tag) * 37 + key->conversation * 765);
+  val = (unsigned)(wmem_str_hash(key->tag) * 37 + key->conversation * 765);
 
   return val;
 }
 
 static void
-imap_match_request(packet_info *pinfo, proto_tree *tree, imap_request_key_t *request_key, gboolean is_request)
+imap_match_request(packet_info *pinfo, proto_tree *tree, imap_request_key_t *request_key, bool is_request)
 {
   imap_request_key_t  *new_request_key;
   imap_request_val_t  *request_val;
@@ -196,52 +195,56 @@ imap_match_request(packet_info *pinfo, proto_tree *tree, imap_request_key_t *req
 
 }
 
-static gboolean
+static bool
 dissect_imap_fetch(tvbuff_t *tvb, packet_info *pinfo,
                             proto_tree* main_tree, proto_tree* imap_tree, proto_tree** reqresp_tree,
-                            int fetch_offset, int offset, int* next_offset, gboolean* first_line)
+                            unsigned fetch_offset, unsigned offset, unsigned* next_offset, bool* first_line)
 {
   tvbuff_t       *next_tvb;
-  gboolean need_more = TRUE;
+  bool need_more = true;
 
   //All information in encapsulated in () so make sure there are existing and matching parenthesis
-  int first_parenthesis = tvb_find_guint8(tvb, fetch_offset, -1, '(');
-  if (first_parenthesis >= 0)
+  unsigned first_parenthesis;
+  unsigned paren_linelen, paren_next_offset;
+  /* The size field of a literal ends the line that holds the parenthesis:
+   * do not search the rest of the buffer for it. */
+  if (tvb_find_uint8_remaining(tvb, fetch_offset, '(', &first_parenthesis) &&
+      tvb_find_line_end_remaining(tvb, first_parenthesis, &paren_linelen, &paren_next_offset))
   {
-    int remaining_size = tvb_reported_length_remaining(tvb, first_parenthesis + 1);
+    unsigned remaining_size = paren_next_offset - first_parenthesis - 1;
     if (remaining_size > 0)
     {
       //look for the size field
-      int size_start = tvb_find_guint8(tvb, first_parenthesis, remaining_size, '{');
-      if (size_start >= 0)
+      unsigned size_start;
+      if (tvb_find_uint8_length(tvb, first_parenthesis, remaining_size, '{', &size_start))
       {
-        int size_end = tvb_find_guint8(tvb, size_start + 1, remaining_size - (size_start - first_parenthesis), '}');
-        if (size_end > 0)
+        unsigned size_end;
+        if (tvb_find_uint8_length(tvb, size_start + 1, remaining_size - (size_start - first_parenthesis), '}', &size_end))
         {
           //Have a size field, convert it to an integer to see how long the contents are
-          guint32 size = 0;
-          guint8* size_str = tvb_get_string_enc(wmem_packet_scope(), tvb, size_start + 1, size_end - size_start - 1, ENC_ASCII);
-          if (ws_strtou32(size_str, NULL, &size))
+          uint32_t size = 0;
+          if (tvb_get_string_uint(tvb, size_start + 1, size_end - size_start - 1, ENC_STR_DEC, &size, NULL))
           {
-            int remaining = tvb_reported_length_remaining(tvb, size_end + size);
+            unsigned avail = tvb_reported_length_remaining(tvb, size_end);
+            unsigned remaining = (size < avail) ? avail - size : 0;
             if (remaining > 0)
             {
               //Look for the ) after the size field
-              int parenthesis_end = tvb_find_guint8(tvb, size_end + size, remaining, ')');
-              if (parenthesis_end >= 0)
+              unsigned parenthesis_end;
+              if (tvb_find_uint8_length(tvb, size_end + size, remaining, ')', &parenthesis_end))
               {
-                need_more = FALSE;
+                need_more = false;
 
                 // Put the line into the protocol tree.
-                proto_item *ti = proto_tree_add_item(imap_tree, hf_imap_line, tvb, offset, *next_offset - offset, ENC_ASCII | ENC_NA);
+                proto_item *ti = proto_tree_add_item(imap_tree, hf_imap_line, tvb, offset, *next_offset - offset, ENC_ASCII);
                 *reqresp_tree = proto_item_add_subtree(ti, ett_imap_reqresp);
 
                 //no need to overwrite column information since subdissector was called
-                *first_line = FALSE;
+                *first_line = false;
 
                 next_tvb = tvb_new_subset_length(tvb, *next_offset, size);
                 call_dissector(imf_handle, next_tvb, pinfo, main_tree);
-                if ((int)(*next_offset + size) > *next_offset)
+                if ((*next_offset + size) > *next_offset)
                   (*next_offset) += size;
               }
             }
@@ -251,13 +254,13 @@ dissect_imap_fetch(tvbuff_t *tvb, packet_info *pinfo,
       else
       {
         //See if there is no size field, just and end of line
-        int linelen = tvb_find_line_end(tvb, first_parenthesis, -1, next_offset, TRUE);
-        if (linelen >= 0)
+        unsigned linelen;
+        if (tvb_find_line_end_remaining(tvb, first_parenthesis, &linelen, next_offset))
         {
-          need_more = FALSE;
+          need_more = false;
 
           // Put the line into the protocol tree.
-          proto_item *ti = proto_tree_add_item(imap_tree, hf_imap_line, tvb, offset, *next_offset - offset, ENC_ASCII | ENC_NA);
+          proto_item *ti = proto_tree_add_item(imap_tree, hf_imap_line, tvb, offset, *next_offset - offset, ENC_ASCII);
           *reqresp_tree = proto_item_add_subtree(ti, ett_imap_reqresp);
         }
       }
@@ -268,35 +271,35 @@ dissect_imap_fetch(tvbuff_t *tvb, packet_info *pinfo,
 }
 
 /* Heuristic to detect plaintext or TLS ciphertext IMAP */
-static gboolean
+static bool
 check_imap_heur(tvbuff_t *tvb)
 {
   if (!tvb_bytes_exist(tvb, 0, IMAP_HEUR_LEN)) {
-    return TRUE;
+    return true;
   }
 
   if (!tvb_ascii_isprint(tvb, 0, IMAP_HEUR_LEN))
-    return FALSE;
+    return false;
 
-  return TRUE;
+  return true;
 }
 
 static int
 dissect_imap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-  gboolean        is_request;
+  bool            is_request;
   proto_tree      *imap_tree, *reqresp_tree;
   proto_item      *ti, *hidden_item;
-  gint            offset = 0;
-  gint            uid_offset = 0;
-  gint            folder_offset = 0;
-  gint            next_offset;
-  int             linelen, tokenlen, uidlen, uid_tokenlen, folderlen, folder_tokenlen;
-  int             next_token, uid_next_token, folder_next_token;
-  guchar          *tokenbuf = NULL;
-  guchar          *command_token;
-  int             commandlen;
-  gboolean        first_line = TRUE;
+  unsigned        offset = 0;
+  unsigned        uid_offset = 0;
+  unsigned        folder_offset = 0;
+  unsigned        next_offset;
+  unsigned        linelen, tokenlen, uidlen, uid_tokenlen, folderlen, folder_tokenlen;
+  unsigned        next_token, uid_next_token, folder_next_token;
+  const char     *tokenbuf = NULL;
+  const char     *command_token = NULL;
+  unsigned        commandlen;
+  bool            first_line = true;
   imap_request_key_t request_key;
 
   conversation_t *conversation;
@@ -306,7 +309,7 @@ dissect_imap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
   session_state = (imap_state_t *)conversation_get_proto_data(conversation, proto_imap);
   if (!session_state) {
     session_state = wmem_new0(wmem_file_scope(), imap_state_t);
-    session_state->ssl_requested = FALSE;
+    session_state->ssl_requested = false;
     if (imap_ssl_heuristic)
       session_state->ssl_heur_tries_left = 2;
     else
@@ -347,16 +350,15 @@ dissect_imap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
   col_set_str(pinfo->cinfo, COL_PROTOCOL, "IMAP");
 
   if (pinfo->match_uint == pinfo->destport)
-    is_request = TRUE;
+    is_request = true;
   else
-    is_request = FALSE;
+    is_request = false;
 
   /*
    * Put the first line from the buffer into the summary
    * (but leave out the line terminator).
    */
-  linelen = tvb_find_line_end(tvb, offset, -1, &next_offset, TRUE);
-  if (linelen == -1)
+  if (!tvb_find_line_end_remaining(tvb, offset, &linelen, &next_offset))
   {
     pinfo->desegment_offset = 0;
     pinfo->desegment_len = DESEGMENT_ONE_MORE_SEGMENT;
@@ -378,12 +380,11 @@ dissect_imap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
     /*
      * Find the end of each line
      *
-     * Note that "tvb_find_line_end()" will return a value that is
+     * Note that "tvb_find_line_end_remaining()" will return a value that is
      * not longer than what's in the buffer, so the "tvb_get_ptr()"
      * call won't throw an exception.
      */
-    linelen = tvb_find_line_end(tvb, offset, -1, &next_offset, TRUE);
-    if (linelen == -1)
+    if (!tvb_find_line_end_remaining(tvb, offset, &linelen, &next_offset))
     {
       pinfo->desegment_offset = offset;
       pinfo->desegment_len = DESEGMENT_ONE_MORE_SEGMENT;
@@ -394,30 +395,31 @@ dissect_imap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
      * Check that the line doesn't begin with '*', because that's a continuation line.
      * Otherwise if a tag is present then extract tokens.
      */
-    if (tvb_get_guint8(tvb, offset) == '*') {
-      gboolean show_line = TRUE;
+    if (tvb_get_uint8(tvb, offset) == '*') {
+      bool show_line = true;
 
       //find up to NUM_LOOKAHEAD_TOKENS tokens
-      int start_offset;
-      int next_pattern = offset, token_count = 0;
+      unsigned start_offset;
+      unsigned next_pattern = offset, token_count = 0;
       struct simple_token_info tokens[NUM_LOOKAHEAD_TOKENS];
+      bool found;
       do
       {
         start_offset = next_pattern+1;
-        next_pattern = tvb_ws_mempbrk_pattern_guint8(tvb, start_offset, next_offset - start_offset, &pbrk_whitespace, NULL);
+        found = tvb_ws_mempbrk_uint8_length(tvb, start_offset, next_offset - start_offset, &pbrk_whitespace, &next_pattern, NULL);
         if (next_pattern > start_offset)
         {
-          tokens[token_count].token = tvb_get_string_enc(wmem_packet_scope(), tvb, start_offset, next_pattern-start_offset, ENC_ASCII);
+          tokens[token_count].token = tvb_get_string_enc(pinfo->pool, tvb, start_offset, next_pattern-start_offset, ENC_ASCII);
           tokens[token_count].token_start_offset = start_offset;
           tokens[token_count].token_end_offset = next_pattern;
           token_count++;
         }
-      } while ((next_pattern != -1) && (token_count < NUM_LOOKAHEAD_TOKENS));
+      } while ((found != false) && (token_count < NUM_LOOKAHEAD_TOKENS));
 
       if (token_count >= 2)
       {
-        gboolean need_more = FALSE;
-        for (int token = 0; token < token_count; token++)
+        bool need_more = false;
+        for (unsigned token = 0; token < token_count; token++)
         {
           if (!tvb_strncaseeql(tvb, tokens[token].token_start_offset, "FETCH", tokens[token].token_end_offset - tokens[token].token_start_offset))
           {
@@ -426,7 +428,7 @@ dissect_imap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
                                            tokens[token].token_end_offset, offset, &next_offset, &first_line);
             if (!need_more)
             {
-              show_line = FALSE;
+              show_line = false;
             }
             break;
           }
@@ -441,17 +443,17 @@ dissect_imap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
       }
 
       if (show_line)
-        proto_tree_add_item(imap_tree, hf_imap_line, tvb, offset, next_offset - offset, ENC_ASCII | ENC_NA);
+        proto_tree_add_item(imap_tree, hf_imap_line, tvb, offset, next_offset - offset, ENC_ASCII);
 
     } else {
 
       if (first_line) {
-        col_add_fstr(pinfo->cinfo, COL_INFO, "%s: %s", is_request ? "Request" : "Response", tvb_format_text(tvb, offset, linelen));
-        first_line = FALSE;
+        col_add_fstr(pinfo->cinfo, COL_INFO, "%s: %s", is_request ? "Request" : "Response", tvb_format_text(pinfo->pool, tvb, offset, linelen));
+        first_line = false;
       }
 
       // Put the line into the protocol tree.
-      ti = proto_tree_add_item(imap_tree, hf_imap_line, tvb, offset, next_offset - offset, ENC_ASCII | ENC_NA);
+      ti = proto_tree_add_item(imap_tree, hf_imap_line, tvb, offset, next_offset - offset, ENC_ASCII);
       reqresp_tree = proto_item_add_subtree(ti, ett_imap_reqresp);
 
       /*
@@ -469,10 +471,9 @@ dissect_imap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
        * Extract the first token, and, if there is a first
        * token, add it as the request or reply tag.
        */
-      tokenlen = tvb_get_token_len(tvb, offset, linelen, &next_token, FALSE);
-      if (tokenlen != 0) {
-        guint8* tag = tvb_get_string_enc(wmem_packet_scope(), tvb, offset, tokenlen, ENC_ASCII);
-        request_key.tag = wmem_ascii_strdown(wmem_packet_scope(), tag, strlen(tag));
+      if (tvb_get_token_len_length(tvb, offset, linelen, &tokenlen, &next_token)) {
+        const char* tag = (const char*)tvb_get_string_enc(pinfo->pool, tvb, offset, tokenlen, ENC_ASCII);
+        request_key.tag = wmem_ascii_strdown(pinfo->pool, tag, strlen(tag));
 
         proto_tree_add_string(reqresp_tree, (is_request) ? hf_imap_request_tag : hf_imap_response_tag, tvb, offset, tokenlen, tag);
         hidden_item = proto_tree_add_string(reqresp_tree, hf_imap_tag, tvb, offset, tokenlen, tag);
@@ -486,11 +487,10 @@ dissect_imap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
        * Extract second token, and, if there is a second
        * token, and it's not uid, add it as the request or reply command.
        */
-      tokenlen = tvb_get_token_len(tvb, offset, linelen, &next_token, FALSE);
-      if (tokenlen != 0) {
+      if (tvb_get_token_len_length(tvb, offset, linelen, &tokenlen, &next_token)) {
 
-        tokenbuf = tvb_get_string_enc(wmem_packet_scope(), tvb, offset, tokenlen, ENC_ASCII);
-        tokenbuf = wmem_ascii_strdown(wmem_packet_scope(), tokenbuf, tokenlen);
+        tokenbuf = (const char*)tvb_get_string_enc(pinfo->pool, tvb, offset, tokenlen, ENC_ASCII);
+        tokenbuf = wmem_ascii_strdown(pinfo->pool, tokenbuf, tokenlen);
 
         if (is_request && !tvb_strncaseeql(tvb, offset, "UID", tokenlen)) {
           proto_tree_add_item(reqresp_tree, hf_imap_request_uid, tvb, offset, tokenlen, ENC_ASCII|ENC_NA);
@@ -500,22 +500,21 @@ dissect_imap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
            */
           uidlen = linelen - (next_token - offset);
           uid_offset = next_token;
-          uid_tokenlen = tvb_get_token_len(tvb, next_token, uidlen, &uid_next_token, FALSE);
-          if (uid_tokenlen != 0) {
-            proto_tree_add_item(reqresp_tree, hf_imap_request_command, tvb, uid_offset, uid_tokenlen, ENC_ASCII|ENC_NA);
-            hidden_item = proto_tree_add_item(reqresp_tree, hf_imap_command, tvb, offset, tokenlen, ENC_ASCII | ENC_NA);
+          if (tvb_get_token_len_length(tvb, next_token, uidlen, &uid_tokenlen, &uid_next_token)) {
+            proto_tree_add_item(reqresp_tree, hf_imap_request_command, tvb, uid_offset, uid_tokenlen, ENC_ASCII);
+            hidden_item = proto_tree_add_item(reqresp_tree, hf_imap_command, tvb, offset, tokenlen, ENC_ASCII);
             proto_item_set_hidden(hidden_item);
 
             /*
              * Save command string to do specialized processing.
              */
             commandlen = uid_tokenlen;
-            command_token = tvb_get_string_enc(wmem_packet_scope(), tvb, next_token, commandlen, ENC_ASCII);
-            command_token = wmem_ascii_strdown(wmem_packet_scope(), command_token, commandlen);
+            command_token = (const char*)tvb_get_string_enc(pinfo->pool, tvb, next_token, commandlen, ENC_ASCII);
+            command_token = wmem_ascii_strdown(pinfo->pool, command_token, commandlen);
 
             folderlen = linelen - (uid_next_token - offset);
             folder_offset = uid_next_token;
-            folder_tokenlen = tvb_get_token_len(tvb, uid_next_token, folderlen, &folder_next_token, FALSE);
+            tvb_get_token_len_length(tvb, uid_next_token, folderlen, &folder_tokenlen, &folder_next_token);
           }
         } else {
           /*
@@ -523,19 +522,19 @@ dissect_imap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
            */
           proto_tree_add_item(reqresp_tree, (is_request) ? hf_imap_request_command : hf_imap_response_status, tvb, offset, tokenlen, ENC_ASCII|ENC_NA);
           if (is_request) {
-            hidden_item = proto_tree_add_item(reqresp_tree, hf_imap_command, tvb, offset, tokenlen, ENC_ASCII | ENC_NA);
+            hidden_item = proto_tree_add_item(reqresp_tree, hf_imap_command, tvb, offset, tokenlen, ENC_ASCII);
             proto_item_set_hidden(hidden_item);
 
             /*
              * Save command string to do specialized processing.
              */
             commandlen = tokenlen;
-            command_token = tvb_get_string_enc(wmem_packet_scope(), tvb, offset, commandlen, ENC_ASCII);
-            command_token = wmem_ascii_strdown(wmem_packet_scope(), command_token, commandlen);
+            command_token = (const char*)tvb_get_string_enc(pinfo->pool, tvb, offset, commandlen, ENC_ASCII);
+            command_token = wmem_ascii_strdown(pinfo->pool, command_token, commandlen);
 
             folderlen = linelen - (next_token - offset);
             folder_offset = next_token;
-            folder_tokenlen = tvb_get_token_len(tvb, next_token, folderlen, &folder_next_token, FALSE);
+            tvb_get_token_len_length(tvb, next_token, folderlen, &folder_tokenlen, &folder_next_token);
           }
         }
 
@@ -556,7 +555,7 @@ dissect_imap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
              * so parse out the folder name.
              */
             if (folder_tokenlen != 0)
-              proto_tree_add_item(reqresp_tree, hf_imap_request_folder, tvb, folder_offset, folder_tokenlen, ENC_ASCII | ENC_NA);
+              proto_tree_add_item(reqresp_tree, hf_imap_request_folder, tvb, folder_offset, folder_tokenlen, ENC_ASCII);
           }
           else if ((linelen > 0) && strncmp(command_token, "copy", commandlen) == 0) {
             /*
@@ -565,30 +564,40 @@ dissect_imap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
              */
             folderlen = linelen - (folder_next_token - offset);
             folder_offset = folder_next_token;
-            folder_tokenlen = tvb_get_token_len(tvb, folder_offset, folderlen, &folder_next_token, FALSE);
+            tvb_get_token_len_length(tvb, folder_offset, folderlen, &folder_tokenlen , &folder_next_token);
 
             if (folder_tokenlen != 0)
-              proto_tree_add_item(reqresp_tree, hf_imap_request_folder, tvb, folder_offset, folder_tokenlen, ENC_ASCII | ENC_NA);
+              proto_tree_add_item(reqresp_tree, hf_imap_request_folder, tvb, folder_offset, folder_tokenlen, ENC_ASCII);
           }
           else if (strncmp(command_token, "starttls", commandlen) == 0) {
             /* If next response is OK, then TLS should be commenced. */
-            session_state->ssl_requested = TRUE;
+            session_state->ssl_requested = true;
           }
           else if (strncmp(command_token, "login", commandlen) == 0) {
-            int usernamelen = linelen - (next_token - offset);
-            int username_offset = next_token;
-            int username_next_token;
-            int username_tokenlen = tvb_get_token_len(tvb, next_token, usernamelen, &username_next_token, FALSE);
-            guint8* username = tvb_get_string_enc(wmem_packet_scope(), tvb, username_offset + 1, username_tokenlen - 2, ENC_ASCII | ENC_NA);
+            unsigned usernamelen = linelen - (next_token - offset);
+            unsigned username_offset = next_token;
+            unsigned username_next_token;
+            unsigned username_tokenlen = 0;
+            tvb_get_token_len_length(tvb, next_token, usernamelen, &username_tokenlen, &username_next_token);
+            char *username = (char*)tvb_get_string_enc(pinfo->pool, tvb, username_offset, username_tokenlen, ENC_ASCII | ENC_NA);
             proto_tree_add_string(reqresp_tree, hf_imap_request_username, tvb, username_offset, username_tokenlen, username);
 
-            int passwordlen = linelen - (username_next_token - offset);
-            int password_offset = username_next_token;
-            int password_tokenlen = tvb_get_token_len(tvb, username_next_token, passwordlen, NULL, FALSE);
-            guint8* password = tvb_get_string_enc(wmem_packet_scope(), tvb, password_offset + 1, password_tokenlen - 2, ENC_ASCII | ENC_NA);
+            unsigned passwordlen = linelen - (username_next_token - offset);
+            unsigned password_offset = username_next_token;
+            unsigned password_tokenlen = 0;
+            tvb_get_token_len_length(tvb, username_next_token, passwordlen, &password_tokenlen, NULL);
+            const char* password;
+            if (password_tokenlen >= 2 &&
+                tvb_get_uint8(tvb, password_offset) == '"' &&
+                tvb_get_uint8(tvb, password_offset + password_tokenlen - 1) == '"') {
+              /* strip the quotes */
+              password = (char*)tvb_get_string_enc(pinfo->pool, tvb, password_offset + 1, password_tokenlen - 2, ENC_ASCII | ENC_NA);
+            } else {
+              password = (char*)tvb_get_string_enc(pinfo->pool, tvb, password_offset, password_tokenlen, ENC_ASCII | ENC_NA);
+            }
             proto_tree_add_string(reqresp_tree, hf_imap_request_password, tvb, password_offset, password_tokenlen, password);
 
-            tap_credential_t* auth = wmem_new0(wmem_packet_scope(), tap_credential_t);
+            tap_credential_t* auth = wmem_new0(pinfo->pool, tap_credential_t);
             auth->num = auth->username_num = pinfo->num;
             auth->password_hf_id = hf_imap_request_password;
             auth->username = username;
@@ -599,13 +608,13 @@ dissect_imap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
 
         if (!is_request) {
           //See if there is the response command
-          int command_next_token;
-          int command_offset = next_token;
+          unsigned command_next_token;
+          unsigned command_offset = next_token;
           commandlen = linelen - (next_token-offset);
-          commandlen = tvb_get_token_len(tvb, next_token, commandlen, &command_next_token, FALSE);
+          tvb_get_token_len_length(tvb, next_token, commandlen, &commandlen , &command_next_token);
           if (commandlen > 0) {
-            proto_tree_add_item(reqresp_tree, hf_imap_response_command, tvb, command_offset, commandlen, ENC_ASCII | ENC_NA);
-            hidden_item = proto_tree_add_item(reqresp_tree, hf_imap_command, tvb, command_offset, commandlen, ENC_ASCII | ENC_NA);
+            proto_tree_add_item(reqresp_tree, hf_imap_response_command, tvb, command_offset, commandlen, ENC_ASCII);
+            hidden_item = proto_tree_add_item(reqresp_tree, hf_imap_command, tvb, command_offset, commandlen, ENC_ASCII);
             proto_item_set_hidden(hidden_item);
           }
         }
@@ -618,8 +627,8 @@ dissect_imap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
             if (session_state->ssl_heur_tries_left > 0) {
               session_state->ssl_heur_tries_left = 0;
             }
+             session_state->ssl_requested = false;
           }
-          session_state->ssl_requested = FALSE;
         }
       }
 
@@ -635,7 +644,7 @@ dissect_imap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
 
   // If there is only lines that begin with *, at least show the first one
   if (first_line) {
-    col_add_fstr(pinfo->cinfo, COL_INFO, "%s: %s", is_request ? "Request" : "Response", tvb_format_text(tvb, 0, linelen));
+    col_add_fstr(pinfo->cinfo, COL_INFO, "%s: %s", is_request ? "Request" : "Response", tvb_format_text(pinfo->pool, tvb, 0, linelen));
   }
 
   return tvb_captured_length(tvb);
@@ -649,7 +658,7 @@ proto_register_imap(void)
     { &hf_imap_isrequest,
       { "Request", "imap.isrequest",
          FT_BOOLEAN, BASE_NONE, NULL, 0x0,
-         "TRUE if IMAP request, FALSE otherwise", HFILL }
+         "true if IMAP request, false otherwise", HFILL }
     },
     { &hf_imap_line,
       { "Line", "imap.line",
@@ -740,7 +749,7 @@ proto_register_imap(void)
     },
   };
 
-  static gint *ett[] = {
+  static int *ett[] = {
     &ett_imap,
     &ett_imap_reqresp,
   };

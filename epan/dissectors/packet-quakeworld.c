@@ -25,44 +25,46 @@
 void proto_register_quakeworld(void);
 void proto_reg_handoff_quakeworld(void);
 
-static int proto_quakeworld = -1;
+static dissector_handle_t quakeworld_handle;
 
-static int hf_quakeworld_s2c = -1;
-static int hf_quakeworld_c2s = -1;
-static int hf_quakeworld_connectionless = -1;
-static int hf_quakeworld_game = -1;
-static int hf_quakeworld_connectionless_marker = -1;
-static int hf_quakeworld_connectionless_text = -1;
-static int hf_quakeworld_connectionless_command = -1;
-static int hf_quakeworld_connectionless_arguments = -1;
-static int hf_quakeworld_connectionless_connect_version = -1;
-static int hf_quakeworld_connectionless_connect_qport = -1;
-static int hf_quakeworld_connectionless_connect_challenge = -1;
-static int hf_quakeworld_connectionless_connect_infostring = -1;
-static int hf_quakeworld_connectionless_connect_infostring_key_value = -1;
-static int hf_quakeworld_connectionless_connect_infostring_key = -1;
-static int hf_quakeworld_connectionless_connect_infostring_value = -1;
-static int hf_quakeworld_connectionless_rcon_password = -1;
-static int hf_quakeworld_connectionless_rcon_command = -1;
-static int hf_quakeworld_game_seq1 = -1;
-static int hf_quakeworld_game_rel1 = -1;
-static int hf_quakeworld_game_seq2 = -1;
-static int hf_quakeworld_game_rel2 = -1;
-static int hf_quakeworld_game_qport = -1;
+static int proto_quakeworld;
 
-static gint ett_quakeworld = -1;
-static gint ett_quakeworld_connectionless = -1;
-static gint ett_quakeworld_connectionless_text = -1;
-static gint ett_quakeworld_connectionless_arguments = -1;
-static gint ett_quakeworld_connectionless_connect_infostring = -1;
-static gint ett_quakeworld_connectionless_connect_infostring_key_value = -1;
-static gint ett_quakeworld_game = -1;
-static gint ett_quakeworld_game_seq1 = -1;
-static gint ett_quakeworld_game_seq2 = -1;
-static gint ett_quakeworld_game_clc = -1;
-static gint ett_quakeworld_game_svc = -1;
+static int hf_quakeworld_s2c;
+static int hf_quakeworld_c2s;
+static int hf_quakeworld_connectionless;
+static int hf_quakeworld_game;
+static int hf_quakeworld_connectionless_marker;
+static int hf_quakeworld_connectionless_text;
+static int hf_quakeworld_connectionless_command;
+static int hf_quakeworld_connectionless_arguments;
+static int hf_quakeworld_connectionless_connect_version;
+static int hf_quakeworld_connectionless_connect_qport;
+static int hf_quakeworld_connectionless_connect_challenge;
+static int hf_quakeworld_connectionless_connect_infostring;
+static int hf_quakeworld_connectionless_connect_infostring_key_value;
+static int hf_quakeworld_connectionless_connect_infostring_key;
+static int hf_quakeworld_connectionless_connect_infostring_value;
+static int hf_quakeworld_connectionless_rcon_password;
+static int hf_quakeworld_connectionless_rcon_command;
+static int hf_quakeworld_game_seq1;
+static int hf_quakeworld_game_rel1;
+static int hf_quakeworld_game_seq2;
+static int hf_quakeworld_game_rel2;
+static int hf_quakeworld_game_qport;
 
-static expert_field ei_quakeworld_connectionless_command_invalid = EI_INIT;
+static int ett_quakeworld;
+static int ett_quakeworld_connectionless;
+static int ett_quakeworld_connectionless_text;
+static int ett_quakeworld_connectionless_arguments;
+static int ett_quakeworld_connectionless_connect_infostring;
+static int ett_quakeworld_connectionless_connect_infostring_key_value;
+static int ett_quakeworld_game;
+static int ett_quakeworld_game_seq1;
+static int ett_quakeworld_game_seq2;
+static int ett_quakeworld_game_clc;
+static int ett_quakeworld_game_svc;
+
+static expert_field ei_quakeworld_connectionless_command_invalid;
 
 /*
 	helper functions, they may ave to go somewhere else
@@ -74,12 +76,12 @@ static expert_field ei_quakeworld_connectionless_command_invalid = EI_INIT;
 #define MAX_TEXT_SIZE	2048
 
 static const char *
-COM_Parse (const char *data, int data_len, int* token_start, int* token_len)
+COM_Parse (wmem_allocator_t* allocator, const char *data, int data_len, const char **token, int* token_start, int* token_len)
 {
 	int c;
-	char* com_token = (char*)wmem_alloc(wmem_packet_scope(), data_len+1);
+	const char *begin;
 
-	com_token[0] = '\0';
+	*token = "";
 	*token_start = 0;
 	*token_len = 0;
 
@@ -88,7 +90,7 @@ COM_Parse (const char *data, int data_len, int* token_start, int* token_len)
 
 	/* skip whitespace */
 skipwhite:
-	while (TRUE) {
+	while (true) {
 		c = *data;
 		if (c == '\0')
 			return NULL;	/* end of file; */
@@ -111,37 +113,37 @@ skipwhite:
 	if (c == '\"') {
 		data++;
 		(*token_start)++;
+		begin = data;
 		while (*token_len < data_len) {
-			c = *data++;
+			c = *data;
 			if ((c=='\"') || (c=='\0')) {
-				com_token[*token_len] = '\0';
+				*token = wmem_strndup(allocator, begin, *token_len);
+				if (c == '\"')
+					data++;
 				return data;
 			}
-			com_token[*token_len] = c;
+			data++;
 			(*token_len)++;
 		}
-	}
-
-	if (*token_len == data_len) {
-		com_token[*token_len] = '\0';
+		*token = wmem_strndup(allocator, begin, *token_len);
 		return data;
 	}
 
 	/* parse a regular word */
+	begin = data;
 	do {
-		com_token[*token_len] = c;
 		data++;
 		(*token_len)++;
 		c = *data;
 	} while (( c != ' ') && (!g_ascii_iscntrl(c)) && (*token_len < data_len));
 
-	com_token[*token_len] = '\0';
+	*token = wmem_strndup(allocator, begin, *token_len);
 	return data;
 }
 
 
 #define			MAX_ARGS 80
-static	int		cmd_argc = 0;
+static	int		cmd_argc;
 static	const char	*cmd_argv[MAX_ARGS];
 static	const char	*cmd_null_string = "";
 static	int		cmd_argv_start[MAX_ARGS];
@@ -184,15 +186,16 @@ Cmd_Argv_length(int arg)
 
 
 static void
-Cmd_TokenizeString(const char* text, int text_len)
+Cmd_TokenizeString(wmem_allocator_t* allocator, const char* text, int text_len)
 {
 	int start;
+	const char *com_token;
 	int com_token_start;
 	int com_token_length;
 	cmd_argc = 0;
 
 	start = 0;
-	while (start < text_len) {
+	while (start < text_len && cmd_argc < MAX_ARGS) {
 
 		/* skip whitespace up to a \n */
 		while (*text && *text <= ' ' && *text != '\n' && start < text_len) {
@@ -209,16 +212,14 @@ Cmd_TokenizeString(const char* text, int text_len)
 		if ((!*text) || (start == text_len))
 			return;
 
-		text = COM_Parse (text, text_len-start, &com_token_start, &com_token_length);
+		text = COM_Parse (allocator, text, text_len-start, &com_token, &com_token_start, &com_token_length);
 		if (!text)
 			return;
 
-		if (cmd_argc < MAX_ARGS) {
-			cmd_argv[cmd_argc] = (char*)text;
-			cmd_argv_start[cmd_argc] = start + com_token_start;
-			cmd_argv_length[cmd_argc] = com_token_length;
-			cmd_argc++;
-		}
+		cmd_argv[cmd_argc] = com_token;
+		cmd_argv_start[cmd_argc] = start + com_token_start;
+		cmd_argv_length[cmd_argc] = com_token_length;
+		cmd_argc++;
 
 		start += com_token_start + com_token_length;
 	}
@@ -228,10 +229,10 @@ Cmd_TokenizeString(const char* text, int text_len)
 static void
 dissect_id_infostring(tvbuff_t *tvb, proto_tree* tree,
 	int offset, char* infostring,
-	gint ett_key_value, int hf_key_value, int hf_key, int hf_value)
+	int ett_key_value, int hf_key_value, int hf_key, int hf_value)
 {
 	char     *newpos     = infostring;
-	gboolean end_of_info = FALSE;
+	bool end_of_info = false;
 
 	/* to look at all the key/value pairs, we destroy infostring */
 	while(!end_of_info) {
@@ -265,7 +266,7 @@ dissect_id_infostring(tvbuff_t *tvb, proto_tree* tree,
 		;
 		valueend = valuepos + valuelength;
 		if (*valueend == '\0') {
-			end_of_info = TRUE;
+			end_of_info = true;
 		}
 		*(keyvaluesep) = '=';
 		*(valueend) = '\0';
@@ -277,7 +278,7 @@ dissect_id_infostring(tvbuff_t *tvb, proto_tree* tree,
 			sub_item = proto_tree_add_string(tree,
 				hf_key_value,
 				tvb,
-				offset + (gint)(keypos-infostring),
+				offset + (int)(keypos-infostring),
 				keylength + 1 + valuelength, keypos);
 			sub_tree = proto_item_add_subtree(
 				sub_item,
@@ -286,12 +287,12 @@ dissect_id_infostring(tvbuff_t *tvb, proto_tree* tree,
 			proto_tree_add_string(sub_tree,
 					      hf_key,
 					      tvb,
-					      offset + (gint)(keypos-infostring),
+					      offset + (int)(keypos-infostring),
 					      keylength, keypos);
 			proto_tree_add_string(sub_tree,
 					      hf_value,
 					      tvb,
-					      offset + (gint)(valuepos-infostring),
+					      offset + (int)(valuepos-infostring),
 					      valuelength, valuepos);
 		}
 		newpos = valueend + 1;
@@ -310,8 +311,7 @@ static const value_string names_direction[] = {
 
 /* I took this name and value directly out of the QW source. */
 #define PORT_MASTER 27500 /* Not IANA registered */
-static guint gbl_quakeworldServerPort=PORT_MASTER;
-
+static range_t *gbl_quakeworldServerPorts;
 
 /* out of band message id bytes (taken out of quakeworldsource/client/protocol.h */
 
@@ -339,13 +339,13 @@ dissect_quakeworld_ConnectionlessPacket(tvbuff_t *tvb, packet_info *pinfo,
 	proto_tree	*cl_tree;
 	proto_tree	*text_tree = NULL;
 	proto_item	*pi = NULL;
-	guint8		*text;
-	int		len;
+	const char	*text;
+	unsigned	len;
 	int		offset;
-	guint32		marker;
+	uint32_t	marker;
 	int		command_len;
-	const char	*command = "";
-	gboolean	command_finished = FALSE;
+	const char	*command;
+	bool	command_finished = false;
 
 	marker = tvb_get_ntohl(tvb, 0);
 	cl_tree = proto_tree_add_subtree(tree, tvb, 0, -1, ett_quakeworld_connectionless, NULL, "Connectionless");
@@ -356,21 +356,17 @@ dissect_quakeworld_ConnectionlessPacket(tvbuff_t *tvb, packet_info *pinfo,
 	/* all the rest of the packet is just text */
 	offset = 4;
 
-	text = tvb_get_stringz_enc(wmem_packet_scope(), tvb, offset, &len, ENC_ASCII|ENC_NA);
 	/* actually, we should look for a eol char and stop already there */
-
-	if (cl_tree) {
-		proto_item *text_item;
-		text_item = proto_tree_add_string(cl_tree, hf_quakeworld_connectionless_text,
-						  tvb, offset, len, text);
-		text_tree = proto_item_add_subtree(text_item, ett_quakeworld_connectionless_text);
-	}
+	proto_item *text_item;
+	text_item = proto_tree_add_item_ret_string_and_length(cl_tree, hf_quakeworld_connectionless_text,
+					  tvb, offset, -1, ENC_ASCII, pinfo->pool, (const uint8_t**)&text, &len);
+	text_tree = proto_item_add_subtree(text_item, ett_quakeworld_connectionless_text);
 
 	if (direction == DIR_C2S) {
 		/* client to server commands */
 		const char *c;
 
-		Cmd_TokenizeString(text, len);
+		Cmd_TokenizeString(pinfo->pool, text, len);
 		c = Cmd_Argv(0);
 
 		/* client to sever commands */
@@ -384,12 +380,12 @@ dissect_quakeworld_ConnectionlessPacket(tvbuff_t *tvb, packet_info *pinfo,
 			command = "Log";
 			command_len = 3;
 		} else if (strcmp(c,"connect") == 0) {
-			guint32 version = 0;
-			guint16 qport = 0;
-			guint32 challenge = 0;
-			gboolean version_valid = TRUE;
-			gboolean qport_valid = TRUE;
-			gboolean challenge_valid = TRUE;
+			uint32_t version = 0;
+			uint16_t qport = 0;
+			uint32_t challenge = 0;
+			bool version_valid = true;
+			bool qport_valid = true;
+			bool challenge_valid = true;
 			const char *infostring;
 			proto_tree *argument_tree = NULL;
 			command = "Connect";
@@ -400,11 +396,11 @@ dissect_quakeworld_ConnectionlessPacket(tvbuff_t *tvb, packet_info *pinfo,
 					tvb, offset, command_len, command);
 				argument_item = proto_tree_add_string(text_tree,
 					hf_quakeworld_connectionless_arguments,
-					tvb, offset + Cmd_Argv_start(1), len + 1 - Cmd_Argv_start(1),
+					tvb, offset + Cmd_Argv_start(1), len - Cmd_Argv_start(1),
 					text + Cmd_Argv_start(1));
 				argument_tree = proto_item_add_subtree(argument_item,
 								       ett_quakeworld_connectionless_arguments);
-				command_finished=TRUE;
+				command_finished=true;
 			}
 			version_valid = ws_strtou32(Cmd_Argv(1), NULL, &version);
 			qport_valid = ws_strtou16(Cmd_Argv(2), NULL, &qport);
@@ -440,7 +436,7 @@ dissect_quakeworld_ConnectionlessPacket(tvbuff_t *tvb, packet_info *pinfo,
 				info_tree = proto_item_add_subtree(
 					info_item, ett_quakeworld_connectionless_connect_infostring);
 				dissect_id_infostring(tvb, info_tree, offset + Cmd_Argv_start(4),
-					wmem_strdup(wmem_packet_scope(), infostring),
+					wmem_strdup(pinfo->pool, infostring),
 					ett_quakeworld_connectionless_connect_infostring_key_value,
 					hf_quakeworld_connectionless_connect_infostring_key_value,
 					hf_quakeworld_connectionless_connect_infostring_key,
@@ -466,7 +462,7 @@ dissect_quakeworld_ConnectionlessPacket(tvbuff_t *tvb, packet_info *pinfo,
 					text + Cmd_Argv_start(1));
 				argument_tree =	proto_item_add_subtree(argument_item,
 								       ett_quakeworld_connectionless_arguments);
-				command_finished=TRUE;
+				command_finished=true;
 			}
 			password = Cmd_Argv(1);
 			if (argument_tree) {
@@ -478,8 +474,8 @@ dissect_quakeworld_ConnectionlessPacket(tvbuff_t *tvb, packet_info *pinfo,
 			}
 			remaining[0] = '\0';
 			for (i=2; i<Cmd_Argc() ; i++) {
-				g_strlcat (remaining, Cmd_Argv(i), MAX_TEXT_SIZE+1);
-				g_strlcat (remaining, " ", MAX_TEXT_SIZE+1);
+				(void) g_strlcat (remaining, Cmd_Argv(i), MAX_TEXT_SIZE+1);
+				(void) g_strlcat (remaining, " ", MAX_TEXT_SIZE+1);
 			}
 			if (text_tree) {
 				proto_tree_add_string(argument_tree,
@@ -572,14 +568,14 @@ dissect_quakeworld_GamePacket(tvbuff_t *tvb, packet_info *pinfo,
 	proto_tree *tree, int direction)
 {
 	proto_tree	*game_tree = NULL;
-	guint32		seq1;
-	guint32		seq2;
+	uint32_t		seq1;
+	uint32_t		seq2;
 	int		rel1;
 	int		rel2;
 	int		offset;
-	guint		rest_length;
+	unsigned		rest_length;
 
-	direction = (pinfo->destport == gbl_quakeworldServerPort) ?
+	direction = value_is_in_range(gbl_quakeworldServerPorts, pinfo->destport) ?
 			DIR_C2S : DIR_S2C;
 
 	game_tree = proto_tree_add_subtree(tree, tvb, 0, -1, ett_quakeworld_game, NULL, "Game");
@@ -592,7 +588,7 @@ dissect_quakeworld_GamePacket(tvbuff_t *tvb, packet_info *pinfo,
 	if (game_tree) {
 		proto_tree *seq1_tree = proto_tree_add_subtree_format(game_tree,
 							    tvb, offset, 4, ett_quakeworld_game_seq1, NULL, "Current Sequence: %u (%s)",
-							    seq1, val_to_str(rel1,names_reliable,"%u"));
+							    seq1, val_to_str(pinfo->pool, rel1,names_reliable,"%u"));
 		proto_tree_add_uint(seq1_tree, hf_quakeworld_game_seq1,
 				    tvb, offset, 4, seq1);
 		proto_tree_add_boolean(seq1_tree, hf_quakeworld_game_rel1,
@@ -606,7 +602,7 @@ dissect_quakeworld_GamePacket(tvbuff_t *tvb, packet_info *pinfo,
 	if (game_tree) {
 		proto_tree *seq2_tree = proto_tree_add_subtree_format(game_tree,
 							    tvb, offset, 4, ett_quakeworld_game_seq2, NULL, "Acknowledge Sequence: %u (%s)",
-							    seq2, val_to_str(rel2,names_reliable,"%u"));
+							    seq2, val_to_str(pinfo->pool, rel2,names_reliable,"%u"));
 		proto_tree_add_uint(seq2_tree, hf_quakeworld_game_seq2, tvb, offset, 4, seq2);
 		proto_tree_add_boolean(seq2_tree, hf_quakeworld_game_rel2, tvb, offset+3, 1, rel2);
 	}
@@ -614,7 +610,7 @@ dissect_quakeworld_GamePacket(tvbuff_t *tvb, packet_info *pinfo,
 
 	if (direction == DIR_C2S) {
 		/* client to server */
-		guint16 qport = tvb_get_letohs(tvb, offset);
+		uint16_t qport = tvb_get_letohs(tvb, offset);
 		if (game_tree) {
 			proto_tree_add_uint(game_tree, hf_quakeworld_game_qport, tvb, offset, 2, qport);
 		}
@@ -648,11 +644,11 @@ dissect_quakeworld(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* da
 	proto_tree	*quakeworld_tree = NULL;
 	int		direction;
 
-	direction = (pinfo->destport == gbl_quakeworldServerPort) ?
+	direction = value_is_in_range(gbl_quakeworldServerPorts, pinfo->destport) ?
 			DIR_C2S : DIR_S2C;
 
 	col_set_str(pinfo->cinfo, COL_PROTOCOL, "QUAKEWORLD");
-	col_add_str(pinfo->cinfo, COL_INFO, val_to_str(direction,
+	col_add_str(pinfo->cinfo, COL_INFO, val_to_str(pinfo->pool, direction,
 			names_direction, "%u"));
 
 	if (tree) {
@@ -665,7 +661,7 @@ dissect_quakeworld(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* da
 					   hf_quakeworld_s2c :
 					   hf_quakeworld_c2s,
 					   tvb, 0, 0, 1,
-					   "Direction: %s", val_to_str(direction, names_direction, "%u"));
+					   "Direction: %s", val_to_str(pinfo->pool, direction, names_direction, "%u"));
 	}
 
 	if (tvb_get_ntohl(tvb, 0) == 0xffffffff) {
@@ -693,7 +689,7 @@ static void
 apply_quakeworld_prefs(void)
 {
     /* Port preference used to determine client/server */
-    gbl_quakeworldServerPort = prefs_get_uint_value("quakeworld", "udp.port");
+    gbl_quakeworldServerPorts = prefs_get_range_value("quakeworld", "udp.port");
 }
 
 void
@@ -724,7 +720,7 @@ proto_register_quakeworld(void)
 			NULL, HFILL }},
 		{ &hf_quakeworld_connectionless_text,
 			{ "Text", "quakeworld.connectionless.text",
-			FT_STRING, BASE_NONE, NULL, 0x0,
+			FT_STRINGZ, BASE_NONE, NULL, 0x0,
 			NULL, HFILL }},
 		{ &hf_quakeworld_connectionless_command,
 			{ "Command", "quakeworld.connectionless.command",
@@ -791,7 +787,7 @@ proto_register_quakeworld(void)
 			FT_UINT32, BASE_DEC, NULL, 0x0,
 			"QuakeWorld Client Port", HFILL }}
 	};
-	static gint *ett[] = {
+	static int *ett[] = {
 		&ett_quakeworld,
 		&ett_quakeworld_connectionless,
 		&ett_quakeworld_connectionless_text,
@@ -814,6 +810,9 @@ proto_register_quakeworld(void)
 	proto_register_field_array(proto_quakeworld, hf, array_length(hf));
 	proto_register_subtree_array(ett, array_length(ett));
 
+	/* Register the dissector handle */
+	quakeworld_handle = register_dissector("quakeworld", dissect_quakeworld, proto_quakeworld);
+
 	/* Register a configuration option for port */
 	prefs_register_protocol(proto_quakeworld, apply_quakeworld_prefs);
 
@@ -825,9 +824,6 @@ proto_register_quakeworld(void)
 void
 proto_reg_handoff_quakeworld(void)
 {
-	dissector_handle_t quakeworld_handle;
-
-	quakeworld_handle = create_dissector_handle(dissect_quakeworld, proto_quakeworld);
 	dissector_add_uint_with_preference("udp.port", PORT_MASTER, quakeworld_handle);
         apply_quakeworld_prefs();
 }

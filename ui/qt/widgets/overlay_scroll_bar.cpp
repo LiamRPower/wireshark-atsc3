@@ -13,8 +13,12 @@
 
 #include <QMouseEvent>
 #include <QPainter>
+#include <QProxyStyle>
 #include <QResizeEvent>
 #include <QStyleOptionSlider>
+
+#include <QApplication>
+#include <QStyleFactory>
 
 // To do:
 // - We could graph something useful (e.g. delay times) in packet_map_img_.
@@ -33,7 +37,7 @@
 
 class OsbProxyStyle : public QProxyStyle
 {
-  public:
+public:
     // Disable transient behavior. Mainly for macOS but possibly applies to
     // other platforms. If we want to enable transience we'll have to
     // handle the following at a minimum:
@@ -48,7 +52,7 @@ class OsbProxyStyle : public QProxyStyle
     // packet map child. This might make the packet list geometry a bit
     // wonky, however.
 
-    virtual int styleHint(StyleHint hint, const QStyleOption *option = NULL, const QWidget *widget = NULL, QStyleHintReturn *returnData = NULL) const {
+    virtual int styleHint(StyleHint hint, const QStyleOption *option = NULL, const QWidget *widget = NULL, QStyleHintReturn *returnData = NULL) const override {
         if (hint == SH_ScrollBar_Transient) return false;
 
         return QProxyStyle::styleHint(hint, option, widget, returnData);
@@ -64,21 +68,23 @@ OverlayScrollBar::OverlayScrollBar(Qt::Orientation orientation, QWidget *parent)
     packet_count_(-1),
     start_pos_(-1),
     end_pos_(-1),
-    positions_(QList<int>())
+    positions_(QList<int>()),
+    row_height_(devicePixelRatio())
 {
     style_ = new OsbProxyStyle();
     setStyle(style_);
 
     child_style_ = new OsbProxyStyle();
+    updateChildStyle();
     child_sb_.raise();
     child_sb_.installEventFilter(this);
-    child_sb_.setStyle(child_style_);
 
     // XXX Do we need to connect anything else?
     connect(this, &OverlayScrollBar::rangeChanged, this, &OverlayScrollBar::setChildRange);
     connect(this, &OverlayScrollBar::valueChanged, &child_sb_, &QScrollBar::setValue);
 
     connect(&child_sb_, &QScrollBar::valueChanged, this, &OverlayScrollBar::setValue);
+    connect(&child_sb_, &QScrollBar::actionTriggered, this, &OverlayScrollBar::actionTriggered);
 }
 
 OverlayScrollBar::~OverlayScrollBar()
@@ -93,7 +99,12 @@ QSize OverlayScrollBar::sizeHint() const
                  QScrollBar::sizeHint().height());
 }
 
-void OverlayScrollBar::setNearOverlayImage(QImage &overlay_image, int packet_count, int start_pos, int end_pos, QList<int> positions)
+int OverlayScrollBar::sliderPosition()
+{
+    return child_sb_.sliderPosition();
+}
+
+void OverlayScrollBar::setNearOverlayImage(QImage& overlay_image, int packet_count, int start_pos, int end_pos, QList<int> positions, int rowHeight)
 {
     int old_width = packet_map_img_.width();
     packet_map_img_ = overlay_image;
@@ -101,6 +112,7 @@ void OverlayScrollBar::setNearOverlayImage(QImage &overlay_image, int packet_cou
     start_pos_ = start_pos;
     end_pos_ = end_pos;
     positions_ = positions;
+    row_height_ = rowHeight > devicePixelRatio() ? rowHeight : devicePixelRatio();
 
     if (old_width != packet_map_img_.width()) {
         qreal dp_ratio = devicePixelRatio();
@@ -138,6 +150,9 @@ void OverlayScrollBar::resizeEvent(QResizeEvent *event)
 
     child_sb_.move(packet_map_width_, 0);
     child_sb_.resize(child_sb_.sizeHint().width(), height());
+#ifdef Q_OS_MACOS
+    child_sb_.setPageStep(height());
+#endif
 }
 
 void OverlayScrollBar::paintEvent(QPaintEvent *event)
@@ -166,17 +181,12 @@ void OverlayScrollBar::paintEvent(QPaintEvent *event)
         {
             foreach (int selected_pos_, positions_)
             {
-                if (selected_pos_ >= 0 && selected_pos_ < packet_map_img_.height()) {
+                int pmiHeight = packet_map_img_.height();
+                if (selected_pos_ >= 0 && selected_pos_ < pmiHeight) {
                     pm_painter.save();
-                    int no_pos = near_dest.height() * selected_pos_ / packet_map_img_.height();
-                    int height = dp_ratio;
-                    if ((selected_pos_ + 1) < packet_map_img_.height())
-                    {
-                        int nx_pos =  near_dest.height() * ( selected_pos_ + 1 ) / packet_map_img_.height();
-                        height = (nx_pos - no_pos + 1) > dp_ratio ? nx_pos - no_pos + 1 : dp_ratio;
-                    }
+                    int no_pos = near_dest.height() * selected_pos_ / pmiHeight;
                     pm_painter.setBrush(palette().highlight().color());
-                    pm_painter.drawRect(0, no_pos, pm_size.width(), height);
+                    pm_painter.drawRect(0, no_pos, pm_size.width(), row_height_);
                     pm_painter.restore();
                 }
             }
@@ -225,6 +235,9 @@ bool OverlayScrollBar::eventFilter(QObject *watched, QEvent *event)
             painter.drawImage(groove_rect.left(), groove_rect.top(), marked_map);
         }
     }
+    else if (event->type() == QEvent::ApplicationPaletteChange) {
+        updateChildStyle();
+    }
 
     return ret;
 }
@@ -236,22 +249,20 @@ void OverlayScrollBar::mouseReleaseEvent(QMouseEvent *event)
     if (pm_r.contains(event->pos()) && geometry().height() > 0 && packet_count_ > 0 && pageStep() > 0) {
         double map_ratio = double(end_pos_ - start_pos_) / geometry().height();
         int clicked_packet = (event->pos().y() * map_ratio) + start_pos_;
-        double packet_to_sb_value = double(maximum() - minimum()) / packet_count_;
+        /* The first packet is at minimum(). The last packet is at
+         * maximum() + pageStep(). (maximum() corresponds to the first
+         * packet shown when the scrollbar at at the maximum position.)
+         * https://doc.qt.io/qt-6/qscrollbar.html#details
+         */
+        double packet_to_sb_value = double(maximum() + pageStep() - minimum()) / packet_count_;
         int top_pad = pageStep() / 4; // Land near, but not at, the top.
 
-        setValue((clicked_packet * packet_to_sb_value) + top_pad);
+        setValue((clicked_packet * packet_to_sb_value) - top_pad);
     }
 }
 
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */
+void OverlayScrollBar::updateChildStyle()
+{
+    child_style_->setBaseStyle(QStyleFactory::create(qApp->style()->name()));
+    child_sb_.setStyle(child_style_);
+}

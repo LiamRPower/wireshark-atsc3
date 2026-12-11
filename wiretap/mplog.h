@@ -1,4 +1,4 @@
-/* mplog.h
+/** @file
  *
  * File format support for Micropross mplog files
  * Copyright (c) 2016 by Martin Kaiser <martin@kaiser.cx>
@@ -13,9 +13,16 @@
 #ifndef _MPLOG_H
 #define _MPLOG_H
 
-#include <glib.h>
 #include <wiretap/wtap.h>
 
-wtap_open_return_val mplog_open(wtap *wth, int *err, gchar **err_info);
+/**
+ * @brief Open a TTL Logfile for reading.
+ *
+ * @param wth Pointer to the wtap structure.
+ * @param err Error code if an error occurs.
+ * @param err_info Error information if an error occurs.
+ * @return wtap_open_return_val The result of opening the file.
+ */
+wtap_open_return_val mplog_open(wtap *wth, int *err, char **err_info);
 
 #endif /* _MPLOG_H */

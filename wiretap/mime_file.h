@@ -1,4 +1,4 @@
-/* mime_file.h
+/** @file
  *
  * MIME file format decoder for the Wiretap library.
  *
@@ -9,9 +9,16 @@
 #ifndef __W_JPEG_JFIF_H__
 #define __W_JPEG_JFIF_H__
 
-#include <glib.h>
 #include "wtap.h"
 
-wtap_open_return_val mime_file_open(wtap *wth, int *err, gchar **err_info);
+/**
+ * @brief Open a MIME file for reading.
+ *
+ * @param wth Pointer to the wtap structure.
+ * @param err Error code if an error occurs.
+ * @param err_info Error information if an error occurs.
+ * @return wtap_open_return_val Return value indicating success or failure.
+ */
+wtap_open_return_val mime_file_open(wtap *wth, int *err, char **err_info);
 
 #endif

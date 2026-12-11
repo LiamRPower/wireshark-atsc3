@@ -1,5 +1,5 @@
--- 3GPP TS 36.331 V15.9.0 (2020-03)
---
+-- 3GPP TS 36.331 V19.3.0 (2026-06)
+
 EUTRA-InterNodeDefinitions DEFINITIONS AUTOMATIC TAGS ::=
 
 BEGIN
@@ -12,6 +12,7 @@ IMPORTS
 	ARFCN-ValueEUTRA-r9,
 	CellIdentity,
 	C-RNTI,
+	DAPS-PowerCoordinationInfo-r16,
 	DL-DCCH-Message,
 	DRB-Identity,
 	DRB-ToReleaseList,
@@ -40,6 +41,7 @@ IMPORTS
 	P-Max,
 	PowerCoordinationInfo-r12,
 	SidelinkUEInformation-r12,
+
 	SL-CommConfig-r12,
 	SL-DiscConfig-r12,
 	SubframeAssignment-r15,
@@ -73,6 +75,7 @@ IMPORTS
 	SystemInformationBlockType1,
 	SystemInformationBlockType1-v890-IEs,
 	SystemInformationBlockType2,
+	TDM-PatternConfig-r15,
 	UEAssistanceInformation-r11,
 	UECapabilityInformation,
 	UE-CapabilityRAT-ContainerList,
@@ -123,7 +126,8 @@ HandoverPreparationInformation-r8-IEs ::= SEQUENCE {
 HandoverPreparationInformation-v920-IEs	::= SEQUENCE {
 	ue-ConfigRelease-r9					ENUMERATED {
 										rel9, rel10, rel11, rel12, v10j0, v11e0,
-										v1280, rel13, ..., rel14, rel15}		OPTIONAL,	-- Cond HO2
+										v1280, rel13, ..., rel14, rel15, rel16, rel17, rel18,
+										 rel19}							OPTIONAL,	-- Cond HO2
 	nonCriticalExtension				HandoverPreparationInformation-v9d0-IEs		OPTIONAL
 }
 
@@ -147,7 +151,7 @@ HandoverPreparationInformation-v10j0-IEs ::= SEQUENCE {
 HandoverPreparationInformation-v10x0-IEs ::= SEQUENCE {
 	-- Following field is only for late non-critical extensions from REL-10 to REL-12
 	lateNonCriticalExtension			OCTET STRING					OPTIONAL,
-	nonCriticalExtension				HandoverPreparationInformation-v13c0-IEs 		OPTIONAL
+	nonCriticalExtension				HandoverPreparationInformation-v13c0-IEs		OPTIONAL
 }
 
 HandoverPreparationInformation-v13c0-IEs ::= SEQUENCE {
@@ -192,7 +196,27 @@ HandoverPreparationInformation-v1530-IEs ::= SEQUENCE {
 
 HandoverPreparationInformation-v1540-IEs ::= SEQUENCE {
 	sourceRB-ConfigIntra5GC-r15		OCTET STRING						OPTIONAL,	--Cond HO4
-	nonCriticalExtension				SEQUENCE {}						OPTIONAL
+	nonCriticalExtension				HandoverPreparationInformation-v1610-IEs	OPTIONAL
+}
+
+HandoverPreparationInformation-v1610-IEs ::= SEQUENCE {
+	as-Context-v1610			AS-Context-v1610						OPTIONAL,	--Cond HO5
+	nonCriticalExtension		HandoverPreparationInformation-v1620-IEs	OPTIONAL
+}
+
+HandoverPreparationInformation-v1620-IEs ::= SEQUENCE {
+	as-Context-v1620			AS-Context-v1620						OPTIONAL,	--Cond HO2
+	nonCriticalExtension		HandoverPreparationInformation-v1630-IEs	OPTIONAL
+}
+
+HandoverPreparationInformation-v1630-IEs ::= SEQUENCE {
+	as-Context-v1630			AS-Context-v1630						OPTIONAL,	--Cond HO2
+	nonCriticalExtension		HandoverPreparationInformation-v1700-IEs		OPTIONAL
+}
+
+HandoverPreparationInformation-v1700-IEs ::= SEQUENCE {
+	as-Config-v1700			AS-Config-v1700						OPTIONAL,	--Cond HO5
+	nonCriticalExtension		SEQUENCE {}								OPTIONAL
 }
 
 
@@ -220,7 +244,7 @@ SCG-Config-v12i0a-IEs ::=				SEQUENCE {
 }
 
 SCG-Config-v12i0b-IEs ::=				SEQUENCE {
-	scg-RadioConfig-v12i0				SCG-ConfigPartSCG-v12f0			OPTIONAL,	-- Need ON
+	scg-RadioConfig-v12i0				SCG-ConfigPartSCG-v12f0			OPTIONAL,
 	nonCriticalExtension				SEQUENCE {}						OPTIONAL
 }
 
@@ -407,8 +431,13 @@ UERadioPagingInformation-r12-IEs ::= SEQUENCE {
 
 UERadioPagingInformation-v1310-IEs ::= SEQUENCE {
 	supportedBandListEUTRAForPaging-r13		SEQUENCE (SIZE (1..maxBands)) OF FreqBandIndicator-r11 OPTIONAL,
-	nonCriticalExtension					SEQUENCE {}								OPTIONAL
+	nonCriticalExtension					UERadioPagingInformation-v1610-IEs		OPTIONAL
 
+}
+
+UERadioPagingInformation-v1610-IEs ::= SEQUENCE {
+	accessStratumRelease-r16				ENUMERATED {true}						OPTIONAL,
+	nonCriticalExtension					SEQUENCE {}								OPTIONAL
 }
 
 
@@ -440,6 +469,8 @@ AS-Config ::=				SEQUENCE {
 	[[	as-Config-v1550						AS-Config-v1550					OPTIONAL
 	]],
 	[[	as-ConfigNR-v1570					AS-ConfigNR-v1570				OPTIONAL
+	]],
+	[[	as-ConfigNR-v1620					AS-ConfigNR-v1620				OPTIONAL
 	]]
 }
 
@@ -493,6 +524,14 @@ AS-Config-v1550 ::=			SEQUENCE {
 	p-MaxEUTRA-r15				P-Max		OPTIONAL
 }
 
+AS-ConfigNR-v1620 ::=			SEQUENCE {
+	tdm-PatternConfig2-r16		TDM-PatternConfig-r15
+}
+
+AS-Config-v1700 ::=				SEQUENCE {
+	scg-State-r17					ENUMERATED { deactivated }		OPTIONAL
+}
+
 
 AS-Context ::=							SEQUENCE {
 	reestablishmentInfo						ReestablishmentInfo			OPTIONAL	-- Cond HO
@@ -503,7 +542,7 @@ AS-Context-v1130 ::=					SEQUENCE {
 											InDeviceCoexIndication-r11)	OPTIONAL,	-- Cond HO2
 	mbmsInterestIndication-r11				OCTET STRING (CONTAINING
 											MBMSInterestIndication-r11)	OPTIONAL,	-- Cond HO2
-	powerPrefIndication-r11					OCTET STRING (CONTAINING
+	ueAssistanceInformation-r11					OCTET STRING (CONTAINING
 											UEAssistanceInformation-r11)	OPTIONAL,	-- Cond HO2
 	...,
 	[[	sidelinkUEInformation-r12				OCTET STRING (CONTAINING
@@ -518,6 +557,29 @@ AS-Context-v1130 ::=					SEQUENCE {
 AS-Context-v1320 ::=					SEQUENCE {
 	wlanConnectionStatusReport-r13			OCTET STRING (CONTAINING
 											WLANConnectionStatusReport-r13)	OPTIONAL	-- Cond HO2
+}
+
+AS-Context-v1610 ::=					SEQUENCE {
+	sidelinkUEInformationNR-r16				OCTET STRING	OPTIONAL, -- Cond HO3
+	ueAssistanceInformationNR-r16			OCTET STRING	OPTIONAL, -- Cond HO3
+	configRestrictInfoDAPS-r16				ConfigRestrictInfoDAPS-r16		OPTIONAL -- Cond HO2
+}
+
+AS-Context-v1620 ::=					SEQUENCE {
+	ueAssistanceInformationNR-SCG-r16		OCTET STRING	OPTIONAL  -- Cond HO2
+}
+
+AS-Context-v1630 ::=					SEQUENCE {
+	configRestrictInfoDAPS-v1630			ConfigRestrictInfoDAPS-v1630		OPTIONAL -- Cond HO2
+}
+
+ConfigRestrictInfoDAPS-r16 ::=		SEQUENCE {
+	maxSCH-TB-BitsDL-r16					INTEGER (1..100)			OPTIONAL,	-- Cond HO2
+	maxSCH-TB-BitsUL-r16					INTEGER (1..100)			OPTIONAL	-- Cond HO2
+}
+
+ConfigRestrictInfoDAPS-v1630 ::=	SEQUENCE {
+	daps-PowerCoordinationInfo-r16		DAPS-PowerCoordinationInfo-r16	OPTIONAL	-- Cond HO2
 }
 
 

@@ -14,7 +14,7 @@
 
 #include <epan/prefs.h>
 
-#include "wireshark_application.h"
+#include "main_application.h"
 
 EnabledProtocolsDialog::EnabledProtocolsDialog(QWidget *parent) :
     GeometryStateDialog(parent),
@@ -28,7 +28,7 @@ EnabledProtocolsDialog::EnabledProtocolsDialog(QWidget *parent) :
     proxyModel_->setSourceModel(enabled_protocols_model_);
     ui->protocol_tree_->setModel(proxyModel_);
 
-    setWindowTitle(wsApp->windowTitleString(tr("Enabled Protocols")));
+    setWindowTitle(mainApp->windowTitleString(tr("Enabled Protocols")));
 
     // Some protocols have excessively long names. Instead of calling
     // resizeColumnToContents, pick a reasonable-ish em width and apply it.
@@ -36,12 +36,14 @@ EnabledProtocolsDialog::EnabledProtocolsDialog(QWidget *parent) :
     ui->protocol_tree_->setColumnWidth(EnabledProtocolsModel::colProtocol, one_em * 18);
 
     ui->cmbSearchType->addItem(tr("Everywhere"), QVariant::fromValue(EnabledProtocolsProxyModel::EveryWhere));
-    ui->cmbSearchType->addItem(tr("Only Protocols"), QVariant::fromValue(EnabledProtocolsProxyModel::OnlyProtocol));
+    ui->cmbSearchType->addItem(tr("Only Protocol"), QVariant::fromValue(EnabledProtocolsProxyModel::OnlyProtocol));
     ui->cmbSearchType->addItem(tr("Only Description"), QVariant::fromValue(EnabledProtocolsProxyModel::OnlyDescription));
-    ui->cmbSearchType->addItem(tr("Only enabled protocols"), QVariant::fromValue(EnabledProtocolsProxyModel::EnabledItems));
-    ui->cmbSearchType->addItem(tr("Only disabled protocols"), QVariant::fromValue(EnabledProtocolsProxyModel::DisabledItems));
 
-    ui->cmbProtocolType->addItem(tr("any protocol"), QVariant::fromValue(EnabledProtocolItem::Any));
+    ui->cmbEnabled->addItem(tr("all"), QVariant::fromValue(EnabledProtocolsProxyModel::EveryWhere));
+    ui->cmbEnabled->addItem(tr("enabled"), QVariant::fromValue(EnabledProtocolsProxyModel::EnabledItems));
+    ui->cmbEnabled->addItem(tr("disabled"), QVariant::fromValue(EnabledProtocolsProxyModel::DisabledItems));
+
+    ui->cmbProtocolType->addItem(tr("protocols"), QVariant::fromValue(EnabledProtocolItem::Any));
     ui->cmbProtocolType->addItem(tr("non-heuristic protocols"), QVariant::fromValue(EnabledProtocolItem::Standard));
     ui->cmbProtocolType->addItem(tr("heuristic protocols"), QVariant::fromValue(EnabledProtocolItem::Heuristic));
 
@@ -83,12 +85,15 @@ void EnabledProtocolsDialog::on_disable_all_button__clicked()
 
 void EnabledProtocolsDialog::searchFilterChange()
 {
-    EnabledProtocolsProxyModel::SearchType type = EnabledProtocolsProxyModel::EveryWhere;
+    EnabledProtocolsProxyModel::SearchTypes type = EnabledProtocolsProxyModel::EveryWhere;
     EnabledProtocolItem::EnableProtocolType protocol = EnabledProtocolItem::Any;
     QString search_re = ui->search_line_edit_->text();
 
     if (ui->cmbSearchType->currentData().canConvert<EnabledProtocolsProxyModel::SearchType>())
         type = ui->cmbSearchType->currentData().value<EnabledProtocolsProxyModel::SearchType>();
+
+    if (ui->cmbEnabled->currentData().canConvert<EnabledProtocolsProxyModel::SearchType>())
+        type |= ui->cmbEnabled->currentData().value<EnabledProtocolsProxyModel::SearchType>();
 
     if (ui->cmbProtocolType->currentData().canConvert<EnabledProtocolItem::EnableProtocolType>())
         protocol = ui->cmbProtocolType->currentData().value<EnabledProtocolItem::EnableProtocolType>();
@@ -109,6 +114,11 @@ void EnabledProtocolsDialog::on_cmbSearchType_currentIndexChanged(int)
     searchFilterChange();
 }
 
+void EnabledProtocolsDialog::on_cmbEnabled_currentIndexChanged(int)
+{
+    searchFilterChange();
+}
+
 void EnabledProtocolsDialog::on_cmbProtocolType_currentIndexChanged(int)
 {
     searchFilterChange();
@@ -121,18 +131,5 @@ void EnabledProtocolsDialog::on_buttonBox_accepted()
 
 void EnabledProtocolsDialog::on_buttonBox_helpRequested()
 {
-    wsApp->helpTopicAction(HELP_ENABLED_PROTOCOLS_DIALOG);
+    mainApp->helpTopicAction(HELP_ENABLED_PROTOCOLS_DIALOG);
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

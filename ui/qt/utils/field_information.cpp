@@ -18,12 +18,12 @@ FieldInformation::FieldInformation(field_info *fi, QObject * parent)
     parent_fi_ = NULL;
 }
 
-FieldInformation::FieldInformation(proto_node *node, QObject * parent)
+FieldInformation::FieldInformation(const ProtoNode *node, QObject * parent)
 :QObject(parent)
 {
     fi_ = NULL;
-    if (node) {
-        fi_ = node->finfo;
+    if (node && node->isValid()) {
+        fi_ = node->protoNode()->finfo;
     }
     parent_fi_ = NULL;
 }
@@ -48,7 +48,7 @@ bool FieldInformation::isLink() const
 {
     if (fi_ && fi_->hfinfo) {
         if ((fi_->hfinfo->type == FT_FRAMENUM) ||
-                (FI_GET_FLAG(fi_, FI_URL) && IS_FT_STRING(fi_->hfinfo->type))) {
+                (FI_GET_FLAG(fi_, FI_URL) && FT_IS_STRING(fi_->hfinfo->type))) {
             return true;
         }
     }
@@ -136,33 +136,42 @@ const QString FieldInformation::moduleName()
     return module_name;
 }
 
+QString FieldInformation::toString()
+{
+    QByteArray display_label;
+
+    display_label.resize(80); // Arbitrary.
+    int label_len = proto_item_fill_display_label(fi_, display_label.data(), static_cast<int>(display_label.size())-1);
+    display_label.resize(label_len);
+
+    if (display_label.isEmpty()) {
+        return "[no value for field]";
+    }
+    return QString(display_label);
+}
+
 QString FieldInformation::url()
 {
     QString url;
-    if (flag(FI_URL) && headerInfo().isValid && IS_FT_STRING(fi_->hfinfo->type)) {
-        gchar *url_str;
-        url_str = fvalue_to_string_repr(NULL, &fi_->value, FTREPR_DISPLAY, fi_->hfinfo->display);
-        if (url_str) {
-            url = url_str;
-        }
-        wmem_free(NULL, url_str);
+    if (flag(FI_URL) && headerInfo().isValid && FT_IS_STRING(fi_->hfinfo->type)) {
+        url = toString();
     }
     return url;
 }
 
 FieldInformation::Position FieldInformation::position() const
 {
-    Position pos = {-1, -1};
+    Position pos = {0, 0};
     if (fi_ && fi_->ds_tvb)
     {
-        int len = (int) tvb_captured_length(fi_->ds_tvb);
+        unsigned len = tvb_captured_length(fi_->ds_tvb);
 
         pos.start = fi_->start;
         pos.length = fi_->length;
 
-        if (pos.start < 0 || pos.length < 0 || pos.start >= len)
+        if (pos.start >= len)
         {
-            if (fi_->appendix_start >= 0 && fi_->appendix_length > 0 && fi_->appendix_start < len)
+            if (fi_->appendix_length > 0 && fi_->appendix_start < len)
             {
                 pos.start = fi_->appendix_start;
                 pos.length = fi_->appendix_length;
@@ -175,7 +184,7 @@ FieldInformation::Position FieldInformation::position() const
 
 FieldInformation::Position FieldInformation::appendix() const
 {
-    Position pos = {-1, -1};
+    Position pos = {0, 0};
     if (fi_ && fi_->ds_tvb)
     {
         pos.start = fi_->appendix_start;
@@ -203,15 +212,3 @@ const QByteArray FieldInformation::printableData()
 
     return data;
 }
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

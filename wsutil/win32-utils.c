@@ -9,13 +9,13 @@
  */
 
 #include <config.h>
+#include <wsutil/array.h>
 
 #include "win32-utils.h"
 
-#include <log.h>
-
 #include <tchar.h>
-#include <VersionHelpers.h>
+#include <versionhelpers.h>
+#include <shlwapi.h>
 
 /* Quote the argument element if necessary, so that it will get
  * reconstructed correctly in the C runtime startup code.  Note that
@@ -28,24 +28,24 @@
  * correctly in the command-line string passed to CreateProcess()
  * if that string is constructed by gluing those strings together.
  */
-gchar *
-protect_arg (const gchar *argv)
+char *
+protect_arg (const char *argv)
 {
-    gchar *new_arg;
-    const gchar *p = argv;
-    gchar *q;
-    gint len = 0;
-    gboolean need_dblquotes = FALSE;
+    char *new_arg;
+    const char *p = argv;
+    char *q;
+    int len = 0;
+    bool need_dblquotes = false;
 
     while (*p) {
         if (*p == ' ' || *p == '\t')
-            need_dblquotes = TRUE;
+            need_dblquotes = true;
         else if (*p == '"')
             len++;
         else if (*p == '\\') {
-            const gchar *pp = p;
+            const char *pp = p;
 
-            while (*pp && *pp == '\\')
+            while (*pp == '\\')
                 pp++;
             if (*pp == '"')
                 len++;
@@ -54,7 +54,7 @@ protect_arg (const gchar *argv)
         p++;
     }
 
-    q = new_arg = g_malloc (len + need_dblquotes*2 + 1);
+    q = new_arg = g_malloc (len + (need_dblquotes ? 2 : 0) + 1);
     p = argv;
 
     if (need_dblquotes)
@@ -64,9 +64,9 @@ protect_arg (const gchar *argv)
         if (*p == '"')
             *q++ = '\\';
         else if (*p == '\\') {
-            const gchar *pp = p;
+            const char *pp = p;
 
-            while (*pp && *pp == '\\')
+            while (*pp == '\\')
                 pp++;
             if (*pp == '"')
                 *q++ = '\\';
@@ -80,6 +80,28 @@ protect_arg (const gchar *argv)
     *q++ = '\0';
 
     return new_arg;
+}
+
+#define PIPE_STR "\\pipe\\"
+
+bool
+win32_is_pipe_name(const char *pipe_name)
+{
+    char *pncopy, *pos;
+    /* Under Windows, named pipes _must_ have the form
+     * "\\<server>\pipe\<pipename>".  <server> may be "." for localhost.
+     * https://learn.microsoft.com/en-us/windows/win32/ipc/pipe-names
+     */
+    pncopy = g_strdup(pipe_name);
+    if ((pos = strstr(pncopy, "\\\\")) == pncopy) {
+        pos = strchr(pncopy + 3, '\\');
+        if (pos && g_ascii_strncasecmp(pos, PIPE_STR, strlen(PIPE_STR)) != 0)
+            pos = NULL;
+    }
+
+    g_free(pncopy);
+
+    return (pos != NULL);
 }
 
 /*
@@ -119,8 +141,8 @@ win32strerror(DWORD error)
                             (LPTSTR)&utf16_message, ERRBUF_SIZE, NULL);
     if (retval == 0) {
         /* Failed. */
-        tempmsg = g_strdup_printf("Couldn't get error message for error (%lu) (because %lu)",
-                                  error, GetLastError());
+        tempmsg = ws_strdup_printf("Couldn't get error message for error (%lu) (because %lu)",
+                                   error, GetLastError());
         msg = g_intern_string(tempmsg);
         g_free(tempmsg);
         return msg;
@@ -130,13 +152,13 @@ win32strerror(DWORD error)
     LocalFree(utf16_message);
     if (utf8_message == NULL) {
         /* Conversion failed. */
-        tempmsg = g_strdup_printf("Couldn't convert error message for error to UTF-8 (%lu) (because %lu)",
-                                  error, GetLastError());
+        tempmsg = ws_strdup_printf("Couldn't convert error message for error to UTF-8 (%lu) (because %lu)",
+                                   error, GetLastError());
         msg = g_intern_string(tempmsg);
         g_free(tempmsg);
         return msg;
     }
-    tempmsg = g_strdup_printf("%s (%lu)", utf8_message, error);
+    tempmsg = ws_strdup_printf("%s (%lu)", utf8_message, error);
     g_free(utf8_message);
     msg = g_intern_string(tempmsg);
     g_free(tempmsg);
@@ -145,48 +167,79 @@ win32strerror(DWORD error)
 
 /*
  * Generate a string for a Win32 exception code.
+ * It appears that:
+ *
+ *    1) Windows exception codes are NT status codes;
+ *
+ *    2) if you load ntdll.dll as a module, and then
+ *       use FormatError() with FORMAT_MESSAGE_FROM_HMODULE and the
+ *       module handle for ntdll.dll, you can get Microsoft's error
+ *       string for NT status codes.
  */
 const char *
 win32strexception(DWORD exception)
 {
-    static char errbuf[ERRBUF_SIZE+1];
-    static const struct exception_msg {
-        int code;
-        char *msg;
-    } exceptions[] = {
-        { EXCEPTION_ACCESS_VIOLATION, "Access violation" },
-        { EXCEPTION_ARRAY_BOUNDS_EXCEEDED, "Array bounds exceeded" },
-        { EXCEPTION_BREAKPOINT, "Breakpoint" },
-        { EXCEPTION_DATATYPE_MISALIGNMENT, "Data type misalignment" },
-        { EXCEPTION_FLT_DENORMAL_OPERAND, "Denormal floating-point operand" },
-        { EXCEPTION_FLT_DIVIDE_BY_ZERO, "Floating-point divide by zero" },
-        { EXCEPTION_FLT_INEXACT_RESULT, "Floating-point inexact result" },
-        { EXCEPTION_FLT_INVALID_OPERATION, "Invalid floating-point operation" },
-        { EXCEPTION_FLT_OVERFLOW, "Floating-point overflow" },
-        { EXCEPTION_FLT_STACK_CHECK, "Floating-point stack check" },
-        { EXCEPTION_FLT_UNDERFLOW, "Floating-point underflow" },
-        { EXCEPTION_GUARD_PAGE, "Guard page violation" },
-        { EXCEPTION_ILLEGAL_INSTRUCTION, "Illegal instruction" },
-        { EXCEPTION_IN_PAGE_ERROR, "Page-in error" },
-        { EXCEPTION_INT_DIVIDE_BY_ZERO, "Integer divide by zero" },
-        { EXCEPTION_INT_OVERFLOW, "Integer overflow" },
-        { EXCEPTION_INVALID_DISPOSITION, "Invalid disposition" },
-        { EXCEPTION_INVALID_HANDLE, "Invalid handle" },
-        { EXCEPTION_NONCONTINUABLE_EXCEPTION, "Non-continuable exception" },
-        { EXCEPTION_PRIV_INSTRUCTION, "Privileged instruction" },
-        { EXCEPTION_SINGLE_STEP, "Single-step complete" },
-        { EXCEPTION_STACK_OVERFLOW, "Stack overflow" },
-        { 0, NULL }
-    };
-#define N_EXCEPTIONS    (sizeof exceptions / sizeof exceptions[0])
-    int i;
+    HMODULE ntdll_hmodule;
+    DWORD retval;
+    WCHAR *utf16_message;
+    char *utf8_message;
+    char *tempmsg;
+    const char *msg;
 
-    for (i = 0; i < N_EXCEPTIONS; i++) {
-        if (exceptions[i].code == exception)
-            return exceptions[i].msg;
+    ntdll_hmodule = LoadLibraryA("ntdll.dll");
+    if (ntdll_hmodule == NULL) {
+        /* Couldn't load ntdll.dll; give up */
+        tempmsg = ws_strdup_printf("{EXCEPTION} Unknown - couldn't load ntdll.dll: %s(code 0x%08lx)",
+                                   win32strerror(GetLastError()), exception);
+        msg = g_intern_string(tempmsg);
+        g_free(tempmsg);
+        return msg;
     }
-    g_snprintf(errbuf, (gulong)sizeof errbuf, "Exception 0x%08x", exception);
-    return errbuf;
+
+    /*
+     * XXX - what language ID to use?
+     *
+     * For UN*Xes, g_strerror() may or may not return localized strings.
+     *
+     * We currently don't have localized strings, except for GUI items,
+     * but we might want to do so.  On the other hand, if most of these
+     * messages are going to be read by Wireshark developers, English
+     * might be a better choice, so the developer doesn't have to get
+     * the message translated if it's in a language they don't happen
+     * to understand.  Then again, we're including the error number,
+     * so the developer can just look that up.
+     */
+    retval = FormatMessageW(FORMAT_MESSAGE_FROM_HMODULE | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_MAX_WIDTH_MASK,
+                            ntdll_hmodule, exception,
+                            MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+                            (LPTSTR)&utf16_message, ERRBUF_SIZE, NULL);
+    if (retval == 0) {
+        /* Failed. */
+        tempmsg = ws_strdup_printf("{EXCEPTION} Unknown - couldn't get error message for status: %s(code 0x%08lx)",
+                                   win32strerror(GetLastError()), exception);
+        msg = g_intern_string(tempmsg);
+        g_free(tempmsg);
+        FreeLibrary(ntdll_hmodule);
+        return msg;
+    }
+
+    utf8_message = g_utf16_to_utf8(utf16_message, -1, NULL, NULL, NULL);
+    LocalFree(utf16_message);
+    if (utf8_message == NULL) {
+        /* Conversion failed. */
+        tempmsg = ws_strdup_printf("{EXCEPTION} Unknown - couldn't convert error message for error to UTF-8: %s(code 0x%08lx))",
+                                   win32strerror(GetLastError()), exception);
+        msg = g_intern_string(tempmsg);
+        g_free(tempmsg);
+        FreeLibrary(ntdll_hmodule);
+        return msg;
+    }
+    tempmsg = ws_strdup_printf("%s(code 0x%08lx)", utf8_message, exception);
+    g_free(utf8_message);
+    msg = g_intern_string(tempmsg);
+    g_free(tempmsg);
+    FreeLibrary(ntdll_hmodule);
+    return msg;
 }
 
 // This appears to be the closest equivalent to SIGPIPE on Windows.
@@ -199,7 +252,7 @@ static void win32_kill_child_on_exit(HANDLE child_handle) {
         cjo_handle = CreateJobObject(NULL, NULL);
 
         if (!cjo_handle) {
-            g_log(LOG_DOMAIN_CAPTURE, G_LOG_LEVEL_DEBUG, "Could not create child cleanup job object: %s",
+            ws_log(LOG_DOMAIN_CAPTURE, LOG_LEVEL_DEBUG, "Could not create child cleanup job object: %s",
                 win32strerror(GetLastError()));
             return;
         }
@@ -209,22 +262,25 @@ static void win32_kill_child_on_exit(HANDLE child_handle) {
         BOOL sijo_ret = SetInformationJobObject(cjo_handle, JobObjectExtendedLimitInformation,
             &cjo_jel_info, sizeof(cjo_jel_info));
         if (!sijo_ret) {
-            g_log(LOG_DOMAIN_CAPTURE, G_LOG_LEVEL_DEBUG, "Could not set child cleanup limits: %s",
+            ws_log(LOG_DOMAIN_CAPTURE, LOG_LEVEL_DEBUG, "Could not set child cleanup limits: %s",
                 win32strerror(GetLastError()));
         }
     }
 
     BOOL aptjo_ret = AssignProcessToJobObject(cjo_handle, child_handle);
     if (!aptjo_ret) {
-        g_log(LOG_DOMAIN_CAPTURE, G_LOG_LEVEL_DEBUG, "Could not assign child cleanup process: %s",
+        ws_log(LOG_DOMAIN_CAPTURE, LOG_LEVEL_DEBUG, "Could not assign child cleanup process: %s",
             win32strerror(GetLastError()));
     }
 }
 
-BOOL win32_create_process(const char *application_name, const char *command_line, LPSECURITY_ATTRIBUTES process_attributes, LPSECURITY_ATTRIBUTES thread_attributes, BOOL inherit_handles, DWORD creation_flags, LPVOID environment, const char *current_directory, LPSTARTUPINFO startup_info, LPPROCESS_INFORMATION process_information)
+BOOL win32_create_process(const char *application_name, const char *command_line, LPSECURITY_ATTRIBUTES process_attributes, LPSECURITY_ATTRIBUTES thread_attributes, size_t n_inherit_handles, HANDLE *inherit_handles, DWORD creation_flags, LPVOID environment, const char *current_directory, LPSTARTUPINFO startup_info, LPPROCESS_INFORMATION process_information)
 {
     gunichar2 *wappname = NULL, *wcurrentdirectory = NULL;
     gunichar2 *wcommandline = g_utf8_to_utf16(command_line, -1, NULL, NULL, NULL);
+    LPPROC_THREAD_ATTRIBUTE_LIST attribute_list = NULL;
+    STARTUPINFOEX startup_infoex;
+    size_t i;
     // CREATE_SUSPENDED: Suspend the child so that we can cleanly call
     //     AssignProcessToJobObject.
     DWORD wcreationflags = creation_flags|CREATE_SUSPENDED;
@@ -232,7 +288,7 @@ BOOL win32_create_process(const char *application_name, const char *command_line
     //     e.g. if we're running under "Run As", ConEmu, or Visual Studio. On Windows
     //     <= 7 our child process needs to break away from it so that we can cleanly
     //     call AssignProcessToJobObject on *our* job.
-    //     Windows >= 8 supports nested jobs so this isn't neccessary there.
+    //     Windows >= 8 supports nested jobs so this isn't necessary there.
     //     https://blogs.msdn.microsoft.com/winsdk/2014/09/22/job-object-insanity/
     //
     if (! IsWindowsVersionOrGreater(6, 2, 0)) { // Windows 8
@@ -245,19 +301,95 @@ BOOL win32_create_process(const char *application_name, const char *command_line
     if (current_directory) {
         wcurrentdirectory = g_utf8_to_utf16(current_directory, -1, NULL, NULL, NULL);
     }
+    if (n_inherit_handles > 0) {
+        size_t attr_size = 0;
+        BOOL success;
+        success = InitializeProcThreadAttributeList(NULL, 1, 0, &attr_size);
+        if (success || (GetLastError() == ERROR_INSUFFICIENT_BUFFER)) {
+            attribute_list = g_malloc(attr_size);
+            success = InitializeProcThreadAttributeList(attribute_list, 1, 0, &attr_size);
+        }
+        if (success && (attribute_list != NULL)) {
+            success = UpdateProcThreadAttribute(attribute_list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                inherit_handles, n_inherit_handles * sizeof(HANDLE), NULL, NULL);
+        }
+        if (!success && (attribute_list != NULL)) {
+            DeleteProcThreadAttributeList(attribute_list);
+            g_free(attribute_list);
+            attribute_list = NULL;
+        }
+    }
+    memset(&startup_infoex, 0, sizeof(startup_infoex));
+    startup_infoex.StartupInfo = *startup_info;
+    startup_infoex.StartupInfo.cb = sizeof(startup_infoex);
+    startup_infoex.lpAttributeList = attribute_list;
+    wcreationflags |= EXTENDED_STARTUPINFO_PRESENT;
+    for (i = 0; i < n_inherit_handles; i++) {
+        SetHandleInformation(inherit_handles[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    }
     BOOL cp_res = CreateProcess(wappname, wcommandline, process_attributes, thread_attributes,
-        inherit_handles, wcreationflags, environment, wcurrentdirectory, startup_info,
-        process_information);
+        (n_inherit_handles > 0) ? true : false, wcreationflags, environment, wcurrentdirectory,
+        &startup_infoex.StartupInfo, process_information);
+    /* While this function makes the created process inherit only the explicitly
+     * listed handles, there can be other functions (in 3rd party libraries)
+     * that create processes inheriting all inheritable handles. To minimize
+     * number of unwanted handle duplicates (handle duplicate can extend object
+     * lifetime, e.g. pipe write end) created that way clear the inherit flag.
+     */
+    for (i = 0; i < n_inherit_handles; i++) {
+        SetHandleInformation(inherit_handles[i], HANDLE_FLAG_INHERIT, 0);
+    }
     if (cp_res) {
         win32_kill_child_on_exit(process_information->hProcess);
         ResumeThread(process_information->hThread);
     }
     // XXX Else try again if CREATE_BREAKAWAY_FROM_JOB and GetLastError() == ERROR_ACCESS_DENIED?
 
+    if (attribute_list) {
+        DeleteProcThreadAttributeList(attribute_list);
+        g_free(attribute_list);
+    }
     g_free(wappname);
     g_free(wcommandline);
     g_free(wcurrentdirectory);
     return cp_res;
+}
+
+char*
+win32_command_for_ext(const char* fileExtension)
+{
+    char *associatedExe = NULL;
+    DWORD bufferSize = 0;
+
+    HRESULT hr = AssocQueryStringA(
+        ASSOCF_INIT_IGNOREUNKNOWN,
+        ASSOCSTR_COMMAND,
+        fileExtension,
+        "open",
+        associatedExe,
+        &bufferSize
+    );
+
+    if (!bufferSize) {
+        return NULL;
+    }
+
+    associatedExe = (char*)g_malloc(bufferSize);
+    hr = AssocQueryStringA(
+        ASSOCF_INIT_IGNOREUNKNOWN,
+        ASSOCSTR_COMMAND, // ASSOCSTR_EXECUTABLE might miss arguments
+        fileExtension,
+        "open",
+        associatedExe,
+        &bufferSize
+    );
+
+    if (!SUCCEEDED(hr)) {
+        g_free(associatedExe);
+        return NULL;
+    }
+
+    return associatedExe;
 }
 
 /*

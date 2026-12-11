@@ -1,4 +1,4 @@
-/* traffic_table_dialog.h
+/** @file
  *
  * Wireshark - Network traffic analyzer
  * By Gerald Combs <gerald@wireshark.org>
@@ -24,160 +24,153 @@
 
 #include <QMenu>
 #include <QTreeWidgetItem>
+#include <QVBoxLayout>
 
 class QCheckBox;
 class QDialogButtonBox;
 class QPushButton;
 class QTabWidget;
 class QTreeWidget;
+class TrafficTab;
+class TrafficTypesList;
 
 namespace Ui {
 class TrafficTableDialog;
 }
 
-class TrafficTableTreeWidgetItem : public QTreeWidgetItem
-{
-public:
-    TrafficTableTreeWidgetItem(QTreeWidget *tree) : QTreeWidgetItem(tree)  {}
-    TrafficTableTreeWidgetItem(QTreeWidget *parent, const QStringList &strings)
-                   : QTreeWidgetItem (parent, strings)  {}
-    virtual QVariant colData(int col, bool resolve_names) const = 0;
-};
-
-class TrafficTableTreeWidget : public QTreeWidget
-{
-    Q_OBJECT
-public:
-    explicit TrafficTableTreeWidget(QWidget *parent, register_ct_t* table);
-
-    // String, int, or double data for each column in a row.
-    // Passing -1 returns titles.
-    QList<QVariant> rowData(int row) const;
-
-    bool hasNameResolution() const;
-
-public slots:
-    void setNameResolutionEnabled(bool enable);
-
-    // Title string plus optional count
-    const QString &trafficTreeTitle() { return title_; }
-    conv_hash_t* trafficTreeHash() {return &hash_;}
-
-protected:
-    register_ct_t* table_;
-    QString title_;
-    conv_hash_t hash_;
-    bool resolve_names_;
-    QMenu ctx_menu_;
-
-    // When adding rows, resize to contents up to this number.
-    int resizeThreshold() const { return 200; }
-    void contextMenuEvent(QContextMenuEvent *event);
-
-private:
-    virtual void updateItems() {}
-
-private slots:
-    // Updates all items
-    void updateItemsForSettingChange();
-
-signals:
-    void titleChanged(QWidget *tree, const QString &text);
-    void filterAction(QString filter, FilterAction::Action action, FilterAction::ActionType type);
-};
-
+/**
+ * @brief Base dialog for traffic-statistics tables (Conversations, Endpoints, etc.),
+ *        providing a shared tab bar, filter controls, name resolution toggle, and
+ *        copy/export infrastructure that concrete subclasses build upon.
+ */
 class TrafficTableDialog : public WiresharkDialog
 {
     Q_OBJECT
-    Q_PROPERTY(bool absolute_start_time READ absoluteStartTime)
-    Q_PROPERTY(bool nanosecond_timestamps READ nanosecondTimestamps)
 
 public:
-    /** Create a new conversation window.
-     *
-     * @param parent Parent widget.
-     * @param cf Capture file. No statistics will be calculated if this is NULL.
-     * @param filter Display filter to apply.
-     * @param table_name If valid, add this protocol and bring it to the front.
+    /**
+     * @brief Creates a new traffic table dialog.
+     * @param parent     Parent widget.
+     * @param cf         Capture file to compute statistics from; no statistics are
+     *                   calculated if this is @c NULL.
+     * @param table_name Protocol table name to add and bring to the front on open;
+     *                   use the default if the name is not known in advance.
      */
-    explicit TrafficTableDialog(QWidget &parent, CaptureFile &cf, const char *filter = NULL, const QString &table_name = tr("Unknown"));
+    explicit TrafficTableDialog(QWidget &parent, CaptureFile &cf,
+                                 const QString &table_name = tr("Unknown"));
+
+    /**
+     * @brief Destroys the dialog and releases all associated resources.
+     */
     ~TrafficTableDialog();
 
-    /** Use absolute start times.
-     * @return true if the "Absolute start time" checkbox is checked, false otherwise.
-     */
-    bool absoluteStartTime();
-
-    /** Use nanosecond timestamps.
-     * @return true if the current capture file uses nanosecond timestamps, false otherwise.
-     */
-    bool nanosecondTimestamps() { return nanosecond_timestamps_; }
-
-public slots:
-
 signals:
+    /**
+     * @brief Emitted when the user triggers a filter action from a table context menu.
+     * @param filter The filter expression to apply.
+     * @param action The action to perform (apply, prepare, etc.).
+     * @param type   The action type (selected, not selected, etc.).
+     */
     void filterAction(QString filter, FilterAction::Action action, FilterAction::ActionType type);
-    void openFollowStreamDialog(follow_type_t type);
+
+    /**
+     * @brief Emitted to request that a Follow Stream dialog be opened for the given protocol.
+     * @param proto_id Protocol ID of the stream to follow.
+     */
+    void openFollowStreamDialog(int proto_id);
+
+    /**
+     * @brief Emitted to request that a TCP stream graph be opened.
+     * @param graph_type TCP stream graph type constant (e.g. time-sequence, throughput).
+     */
     void openTcpStreamGraph(int graph_type);
 
 protected:
-    Ui::TrafficTableDialog *ui;
+    Ui::TrafficTableDialog *ui;   /**< Qt Designer-generated UI object. */
+    QPushButton            *copy_bt_; /**< "Copy" button for exporting table contents. */
 
-//    CaptureFile &cap_file_;
-    QString filter_;
-    QMenu traffic_type_menu_;
-    QPushButton *copy_bt_;
-    QMap<int, TrafficTableTreeWidget *> proto_id_to_tree_;
-
-    const QList<int> defaultProtos() const;
-    static gboolean fillTypeMenuFunc(const void *key, void *value, void *userdata);
-    void fillTypeMenu(QList<int> &enabled_protos);
-    // Adds a conversation tree. Returns true if the tree was freshly created, false if it was cached.
-    virtual bool addTrafficTable(register_ct_t*) { return false; }
+    /**
+     * @brief Inserts a ProgressFrame into the dialog layout and connects it to
+     *        the capture-file read progress signal.
+     * @param parent QObject to use as the ProgressFrame's parent.
+     */
     void addProgressFrame(QObject *parent);
 
-    // UI getters
+    /**
+     * @brief Returns the dialog's button box.
+     * @return Pointer to the internal QDialogButtonBox.
+     */
     QDialogButtonBox *buttonBox() const;
-    QTabWidget *trafficTableTabWidget() const;
+
+    /**
+     * @brief Returns the "Limit to display filter" check box.
+     * @return Pointer to the internal QCheckBox.
+     */
     QCheckBox *displayFilterCheckBox() const;
-    QCheckBox *nameResolutionCheckBox() const;
+
+    /**
+     * @brief Returns the "Absolute time" check box.
+     * @return Pointer to the internal QCheckBox.
+     */
     QCheckBox *absoluteTimeCheckBox() const;
-    QPushButton *enabledTypesPushButton() const;
+
+    /**
+     * @brief Returns the main vertical layout of the dialog for subclass use.
+     * @return Pointer to the internal QVBoxLayout.
+     */
+    QVBoxLayout *getVerticalLayout() const;
+
+    /**
+     * @brief Returns the traffic tab widget that hosts per-protocol statistics tabs.
+     * @return Pointer to the internal TrafficTab widget.
+     */
+    TrafficTab *trafficTab() const;
+
+    /**
+     * @brief Returns the protocol selector list widget.
+     * @return Pointer to the internal TrafficTypesList widget.
+     */
+    TrafficTypesList *trafficList() const;
 
 protected slots:
+    /**
+     * @brief Called when the active statistics tab changes; subclasses may override
+     *        to update toolbar or button states for the newly visible tab.
+     */
     virtual void currentTabChanged();
-    void updateWidgets();
-
-private:
-    QString window_name_;
-    bool nanosecond_timestamps_;
-
-    QList<QVariant> curTreeRowData(int row) const;
-
 
 private slots:
+    /**
+     * @brief Toggles name resolution on all visible traffic tables.
+     * @param checked @c true to enable name resolution; @c false to disable it.
+     */
     void on_nameResolutionCheckBox_toggled(bool checked);
-    void on_displayFilterCheckBox_toggled(bool checked);
-    void setTabText(QWidget *tree, const QString &text);
-    void toggleTable();
+
+    /**
+     * @brief Restricts or unrestricts statistics to packets matching the current
+     *        display filter.
+     * @param checked @c true to limit results to the display filter.
+     */
+    void displayFilterCheckBoxToggled(bool checked);
+
+    /**
+     * @brief Toggles whether aggregated statistics show a summary-only view.
+     * @param checked @c true to show summary only; @c false to show full detail.
+     */
+    void aggregationSummaryOnlyCheckBoxToggled(bool checked);
+
+    /**
+     * @brief Responds to capture lifecycle events (start, stop, etc.) to enable
+     *        or disable controls appropriately.
+     * @param e The capture event to handle.
+     */
     void captureEvent(CaptureEvent e);
 
-    void copyAsCsv();
-    void copyAsYaml();
+    /**
+     * @brief Pure virtual slot; subclasses must implement this to open the
+     *        correct help page for their specific traffic table dialog.
+     */
     virtual void on_buttonBox_helpRequested() = 0;
 };
 
 #endif // TRAFFIC_TABLE_DIALOG_H
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

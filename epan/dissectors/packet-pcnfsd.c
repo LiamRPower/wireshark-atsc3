@@ -26,35 +26,36 @@ Protocol information comes from the book
 void proto_register_pcnfsd(void);
 void proto_reg_handoff_pcnfsd(void);
 
-static int proto_pcnfsd = -1;
-static int hf_pcnfsd_procedure_v1 = -1;
-static int hf_pcnfsd_procedure_v2 = -1;
-static int hf_pcnfsd_auth_client = -1;
-static int hf_pcnfsd_auth_ident_obscure = -1;
-static int hf_pcnfsd_auth_ident_clear = -1;
-static int hf_pcnfsd_auth_password_obscure = -1;
-static int hf_pcnfsd_auth_password_clear = -1;
-static int hf_pcnfsd_comment = -1;
-static int hf_pcnfsd_status = -1;
-static int hf_pcnfsd_uid = -1;
-static int hf_pcnfsd_gid = -1;
-static int hf_pcnfsd_gids_count = -1;
-static int hf_pcnfsd_homedir = -1;
-static int hf_pcnfsd_def_umask = -1;
-static int hf_pcnfsd_mapreq = -1;
-static int hf_pcnfsd_mapreq_status = -1;
-static int hf_pcnfsd_username = -1;
+static int proto_pcnfsd;
+static int hf_pcnfsd_procedure_v1;
+static int hf_pcnfsd_procedure_v2;
+static int hf_pcnfsd_auth_client;
+static int hf_pcnfsd_auth_ident_obscure;
+static int hf_pcnfsd_auth_ident_clear;
+static int hf_pcnfsd_auth_password;
+static int hf_pcnfsd_auth_password_obscure;
+static int hf_pcnfsd_auth_password_clear;
+static int hf_pcnfsd_comment;
+static int hf_pcnfsd_status;
+static int hf_pcnfsd_uid;
+static int hf_pcnfsd_gid;
+static int hf_pcnfsd_gids_count;
+static int hf_pcnfsd_homedir;
+static int hf_pcnfsd_def_umask;
+static int hf_pcnfsd_mapreq;
+static int hf_pcnfsd_mapreq_status;
+static int hf_pcnfsd_username;
 
 
-static gint ett_pcnfsd = -1;
-static gint ett_pcnfsd_auth_ident = -1;
-static gint ett_pcnfsd_auth_password = -1;
-static gint ett_pcnfsd_gids = -1;
+static int ett_pcnfsd;
+static int ett_pcnfsd_auth_ident;
+static int ett_pcnfsd_auth_password;
+static int ett_pcnfsd_gids;
 
 static int
-dissect_pcnfsd_username(tvbuff_t *tvb, int offset, proto_tree *tree)
+dissect_pcnfsd_username(tvbuff_t *tvb, packet_info* pinfo, unsigned offset, proto_tree *tree)
 {
-    return dissect_rpc_string(tvb, tree, hf_pcnfsd_username, offset, NULL);
+    return dissect_rpc_string(tvb, pinfo, tree, hf_pcnfsd_username, offset, NULL);
 }
 
 #define MAP_REQ_UID     0
@@ -72,25 +73,23 @@ static const value_string names_mapreq[] =
 };
 
 static int
-dissect_pcnfsd2_dissect_mapreq_arg_item(tvbuff_t *tvb, int offset,
-    packet_info *pinfo _U_, proto_tree *tree, void* data _U_)
+dissect_pcnfsd2_dissect_mapreq_arg_item(tvbuff_t *tvb, unsigned offset, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
     proto_tree_add_item(tree, hf_pcnfsd_mapreq, tvb, offset, 4, ENC_BIG_ENDIAN);
     offset += 4;
 
     offset = dissect_rpc_uint32(tvb, tree, hf_pcnfsd_uid, offset);
 
-    offset = dissect_pcnfsd_username(tvb, offset, tree);
+    offset = dissect_pcnfsd_username(tvb, pinfo, offset, tree);
 
     return offset;
 }
 
 static int
-dissect_pcnfsd2_mapid_call(tvbuff_t *tvb, packet_info *pinfo,
-    proto_tree *tree, void* data _U_)
+dissect_pcnfsd2_mapid_call(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-    int offset = 0;
-    offset = dissect_rpc_string(tvb, tree, hf_pcnfsd_comment, offset, NULL);
+    unsigned offset = 0;
+    offset = dissect_rpc_string(tvb, pinfo, tree, hf_pcnfsd_comment, offset, NULL);
 
     offset = dissect_rpc_list(tvb, pinfo, tree, offset,
           dissect_pcnfsd2_dissect_mapreq_arg_item, NULL);
@@ -111,8 +110,7 @@ static const value_string names_maprstat[] =
 };
 
 static int
-dissect_pcnfsd2_dissect_mapreq_res_item(tvbuff_t *tvb, int offset,
-    packet_info *pinfo _U_, proto_tree *tree, void* data _U_)
+dissect_pcnfsd2_dissect_mapreq_res_item(tvbuff_t *tvb, unsigned offset, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
     proto_tree_add_item(tree, hf_pcnfsd_mapreq, tvb, offset, 4, ENC_BIG_ENDIAN);
     offset += 4;
@@ -122,17 +120,16 @@ dissect_pcnfsd2_dissect_mapreq_res_item(tvbuff_t *tvb, int offset,
 
     offset = dissect_rpc_uint32(tvb, tree, hf_pcnfsd_uid, offset);
 
-    offset = dissect_pcnfsd_username(tvb, offset, tree);
+    offset = dissect_pcnfsd_username(tvb, pinfo, offset, tree);
 
     return offset;
 }
 
 static int
-dissect_pcnfsd2_mapid_reply(tvbuff_t *tvb, packet_info *pinfo,
-    proto_tree *tree, void* data _U_)
+dissect_pcnfsd2_mapid_reply(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-    int offset = 0;
-    offset = dissect_rpc_string(tvb, tree, hf_pcnfsd_comment, offset, NULL);
+    unsigned offset = 0;
+    offset = dissect_rpc_string(tvb, pinfo, tree, hf_pcnfsd_comment, offset, NULL);
 
     offset = dissect_rpc_list(tvb, pinfo, tree, offset,
           dissect_pcnfsd2_dissect_mapreq_res_item, NULL);
@@ -141,57 +138,78 @@ dissect_pcnfsd2_mapid_reply(tvbuff_t *tvb, packet_info *pinfo,
 }
 
 /* "NFS Illustrated 14.7.13 */
-static char *
-pcnfsd_decode_obscure(const char* data, int len)
+static wmem_strbuf_t*
+pcnfsd_decode_obscure(wmem_allocator_t *pool, const char* data, size_t len)
 {
-    char *decoded_buf;
-    char *decoded_data;
+    wmem_strbuf_t *decoded_buf;
 
-    decoded_buf = (char *)wmem_alloc(wmem_packet_scope(), len);
-    decoded_data = decoded_buf;
-    for ( ; len>0 ; len--, data++, decoded_data++) {
-        *decoded_data = (*data ^ 0x5b) & 0x7f;
+    decoded_buf = wmem_strbuf_new_sized(pool, len + 1);
+    for ( ; len>0 ; len--, data++) {
+        /* dissect_rpc_string/dissect_rpc_opaque_data already called
+         * tvb_get_string_enc(..., ENC_ASCII), which replaced any non-ASCII
+         * with UTF-8 REPLACEMENT CHARACTER, so leave unchanged any byte
+         * with the high bit set.
+         * XXX - It might be easier to get the raw bytes and deobfuscate
+         * prior to making UTF-8.
+         */
+        if (*data & 0x80) {
+            wmem_strbuf_append_c(decoded_buf, *data);
+        } else {
+            wmem_strbuf_append_c(decoded_buf, *data ^ 0x5b);
+        }
     }
+    /* Return the wmem_strbuf_t for clarity, since the deobfuscation can
+     * place an internal '\0' byte. (We could just use the original string
+     * length, but this makes it more apparent.) */
     return decoded_buf;
 }
 
 
 /* "NFS Illustrated" 14.7.13 */
 static int
-dissect_pcnfsd2_auth_call(tvbuff_t *tvb, packet_info *pinfo _U_,
-    proto_tree *tree, void* data _U_)
+dissect_pcnfsd2_auth_call(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-    int         newoffset;
+    unsigned    newoffset;
     const char *ident         = NULL;
-    const char *ident_decoded;
+    wmem_strbuf_t *ident_decoded;
     proto_item *ident_item;
     proto_tree *ident_tree;
     const char *password      = NULL;
+    wmem_strbuf_t *password_decoded;
     proto_item *password_item = NULL;
     proto_tree *password_tree = NULL;
-    int offset = 0;
+    unsigned offset = 0;
 
-    offset = dissect_rpc_string(tvb, tree,
+    offset = dissect_rpc_string(tvb, pinfo, tree,
         hf_pcnfsd_auth_client, offset, NULL);
 
     ident_tree = proto_tree_add_subtree(tree, tvb,
                 offset, -1, ett_pcnfsd_auth_ident, &ident_item, "Authentication Ident");
 
-    newoffset = dissect_rpc_string(tvb, ident_tree,
+    /* XXX - Because this is obfuscated with a XOR pattern, it really needs
+     * to retrieve the raw bytes and XOR them first; the obfuscation can place
+     * a '\0' in the middle of the string if the unobfuscated identity or
+     * password has a '[' (ASCII 0x5b) , so the counted string length in the
+     * frame should be used, not strlen().
+     */
+    newoffset = dissect_rpc_string(tvb, pinfo, ident_tree,
         hf_pcnfsd_auth_ident_obscure, offset, &ident);
     proto_item_set_len(ident_item, newoffset-offset);
 
-    if (ident) {
+    if (ident && ident_tree) {
         /* Only attempt to decode the ident if it has been specified */
         if (strcmp(ident, RPC_STRING_EMPTY) != 0)
-            ident_decoded = pcnfsd_decode_obscure(ident, (int)strlen(ident));
+            ident_decoded = pcnfsd_decode_obscure(pinfo->pool, ident, strlen(ident));
         else
-            ident_decoded = ident;
+            ident_decoded = wmem_strbuf_new(pinfo->pool, ident);
 
-        if (ident_tree)
-            proto_tree_add_string(ident_tree,
-                hf_pcnfsd_auth_ident_clear,
-                tvb, offset+4, (gint)strlen(ident_decoded), ident_decoded);
+        proto_tree_add_string(ident_tree,
+            hf_pcnfsd_auth_ident_clear,
+            tvb, offset+4,
+            (int)wmem_strbuf_get_len(ident_decoded),
+            wmem_strbuf_get_str(ident_decoded));
+
+        wmem_strbuf_destroy(ident_decoded);
     }
     if (ident_item) {
         proto_item_set_text(ident_item, "Authentication Ident: %s",
@@ -200,24 +218,30 @@ dissect_pcnfsd2_auth_call(tvbuff_t *tvb, packet_info *pinfo _U_,
 
     offset = newoffset;
 
-    password_tree = proto_tree_add_subtree(tree, tvb,
-                offset, -1, ett_pcnfsd_auth_password, NULL, "Authentication Password");
+    password_item = proto_tree_add_string_format(tree, hf_pcnfsd_auth_password,
+                                          tvb, 0, 0, "", "Authentication Password");
+    password_tree = proto_item_add_subtree(password_item, ett_pcnfsd_auth_password);
 
-    newoffset = dissect_rpc_string(tvb, password_tree,
+    newoffset = dissect_rpc_string(tvb, pinfo, password_tree,
         hf_pcnfsd_auth_password_obscure, offset, &password);
     if (password_item) {
         proto_item_set_len(password_item, newoffset-offset);
     }
 
-    if (password) {
+    if (password && password_tree) {
         /* Only attempt to decode the password if it has been specified */
         if (strcmp(password, RPC_STRING_EMPTY))
-            pcnfsd_decode_obscure(password, (int)strlen(password));
+            password_decoded = pcnfsd_decode_obscure(pinfo->pool, password, strlen(password));
+        else
+            password_decoded = wmem_strbuf_new(pinfo->pool, password);
 
-        if (password_tree)
-            proto_tree_add_string(password_tree,
-                hf_pcnfsd_auth_password_clear,
-                tvb, offset+4, (gint)strlen(password), password);
+        proto_tree_add_string(password_tree,
+            hf_pcnfsd_auth_password_clear,
+            tvb, offset+4,
+            (int)wmem_strbuf_get_len(password_decoded),
+            wmem_strbuf_get_str(password_decoded));
+
+        wmem_strbuf_destroy(password_decoded);
     }
     if (password_item) {
         proto_item_set_text(password_item, "Authentication Password: %s",
@@ -226,7 +250,7 @@ dissect_pcnfsd2_auth_call(tvbuff_t *tvb, packet_info *pinfo _U_,
 
     offset = newoffset;
 
-    offset = dissect_rpc_string(tvb, tree,
+    offset = dissect_rpc_string(tvb, pinfo, tree,
         hf_pcnfsd_comment, offset, NULL);
 
     return offset;
@@ -235,13 +259,12 @@ dissect_pcnfsd2_auth_call(tvbuff_t *tvb, packet_info *pinfo _U_,
 
 /* "NFS Illustrated" 14.7.13 */
 static int
-dissect_pcnfsd2_auth_reply(tvbuff_t *tvb, packet_info *pinfo _U_,
-    proto_tree *tree, void* data _U_)
+dissect_pcnfsd2_auth_reply(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
     int         gids_count;
     proto_tree *gtree;
     int         gids_i;
-    int offset = 0;
+    unsigned offset = 0;
 
     offset = dissect_rpc_uint32(tvb, tree, hf_pcnfsd_status, offset);
     offset = dissect_rpc_uint32(tvb, tree, hf_pcnfsd_uid, offset);
@@ -257,11 +280,11 @@ dissect_pcnfsd2_auth_reply(tvbuff_t *tvb, packet_info *pinfo _U_,
         offset = dissect_rpc_uint32(tvb, gtree,
                 hf_pcnfsd_gid, offset);
     }
-    offset = dissect_rpc_string(tvb, tree,
+    offset = dissect_rpc_string(tvb, pinfo, tree,
         hf_pcnfsd_homedir, offset, NULL);
     /* should be signed int32 */
     offset = dissect_rpc_uint32(tvb, tree, hf_pcnfsd_def_umask, offset);
-    offset = dissect_rpc_string(tvb, tree,
+    offset = dissect_rpc_string(tvb, pinfo, tree,
         hf_pcnfsd_comment, offset, NULL);
 
     return offset;
@@ -353,6 +376,9 @@ proto_register_pcnfsd(void)
         { &hf_pcnfsd_auth_ident_clear, {
                 "Clear Ident", "pcnfsd.auth.ident.clear", FT_STRING, BASE_NONE,
                 NULL, 0, "Authentication Clear Ident", HFILL }},
+        { &hf_pcnfsd_auth_password, {
+                "Password", "pcnfsd.auth.password", FT_STRING, BASE_NONE,
+                NULL, 0, NULL, HFILL }},
         { &hf_pcnfsd_auth_password_obscure, {
                 "Obscure Password", "pcnfsd.auth.password.obscure", FT_STRING, BASE_NONE,
                 NULL, 0, "Authentication Obscure Password", HFILL }},
@@ -364,7 +390,7 @@ proto_register_pcnfsd(void)
                 NULL, 0, NULL, HFILL }},
         { &hf_pcnfsd_status, {
                 "Reply Status", "pcnfsd.status", FT_UINT32, BASE_DEC,
-                NULL, 0, "Status", HFILL }},
+                NULL, 0, NULL, HFILL }},
         { &hf_pcnfsd_uid, {
                 "User ID", "pcnfsd.uid", FT_UINT32, BASE_DEC,
                 NULL, 0, NULL, HFILL }},
@@ -391,15 +417,14 @@ proto_register_pcnfsd(void)
                 NULL, 0, "pcnfsd.username", HFILL }},
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_pcnfsd,
         &ett_pcnfsd_auth_ident,
         &ett_pcnfsd_auth_password,
         &ett_pcnfsd_gids
     };
 
-    proto_pcnfsd = proto_register_protocol("PC NFS",
-                                           "PCNFSD", "pcnfsd");
+    proto_pcnfsd = proto_register_protocol("PC NFS", "PCNFSD", "pcnfsd");
     proto_register_field_array(proto_pcnfsd, hf, array_length(hf));
     proto_register_subtree_array(ett, array_length(ett));
 }

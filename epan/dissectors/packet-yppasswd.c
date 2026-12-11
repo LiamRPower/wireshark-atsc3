@@ -16,30 +16,30 @@
 void proto_register_yppasswd(void);
 void proto_reg_handoff_yppasswd(void);
 
-static int proto_yppasswd = -1;
-static int hf_yppasswd_procedure_v1 = -1;
-static int hf_yppasswd_status = -1;
-static int hf_yppasswd_oldpass = -1;
-static int hf_yppasswd_newpw = -1;
-static int hf_yppasswd_newpw_name = -1;
-static int hf_yppasswd_newpw_passwd = -1;
-static int hf_yppasswd_newpw_uid = -1;
-static int hf_yppasswd_newpw_gid = -1;
-static int hf_yppasswd_newpw_gecos = -1;
-static int hf_yppasswd_newpw_dir = -1;
-static int hf_yppasswd_newpw_shell = -1;
+static int proto_yppasswd;
+static int hf_yppasswd_procedure_v1;
+static int hf_yppasswd_status;
+static int hf_yppasswd_oldpass;
+static int hf_yppasswd_newpw;
+static int hf_yppasswd_newpw_name;
+static int hf_yppasswd_newpw_passwd;
+static int hf_yppasswd_newpw_uid;
+static int hf_yppasswd_newpw_gid;
+static int hf_yppasswd_newpw_gecos;
+static int hf_yppasswd_newpw_dir;
+static int hf_yppasswd_newpw_shell;
 
-static gint ett_yppasswd = -1;
-static gint ett_yppasswd_newpw = -1;
+static int ett_yppasswd;
+static int ett_yppasswd_newpw;
 
 static int
-dissect_yppasswd_call(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, void* data _U_)
+dissect_yppasswd_call(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
 	proto_item *lock_item = NULL;
 	proto_tree *lock_tree = NULL;
-	int offset = 0;
+	unsigned offset = 0;
 
-	offset = dissect_rpc_string(tvb, tree, hf_yppasswd_oldpass,
+	offset = dissect_rpc_string(tvb, pinfo, tree, hf_yppasswd_oldpass,
 			offset, NULL);
 
 	lock_item = proto_tree_add_item(tree, hf_yppasswd_newpw, tvb,
@@ -47,19 +47,19 @@ dissect_yppasswd_call(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, v
 
 	lock_tree = proto_item_add_subtree(lock_item, ett_yppasswd_newpw);
 
-	offset = dissect_rpc_string(tvb, lock_tree,
+	offset = dissect_rpc_string(tvb, pinfo, lock_tree,
 			hf_yppasswd_newpw_name, offset, NULL);
-	offset = dissect_rpc_string(tvb, lock_tree,
+	offset = dissect_rpc_string(tvb, pinfo, lock_tree,
 			hf_yppasswd_newpw_passwd, offset, NULL);
 	offset = dissect_rpc_uint32(tvb, lock_tree,
 			hf_yppasswd_newpw_uid, offset);
 	offset = dissect_rpc_uint32(tvb, lock_tree,
 			hf_yppasswd_newpw_gid, offset);
-	offset = dissect_rpc_string(tvb, lock_tree,
+	offset = dissect_rpc_string(tvb, pinfo, lock_tree,
 			hf_yppasswd_newpw_gecos, offset, NULL);
-	offset = dissect_rpc_string(tvb, lock_tree,
+	offset = dissect_rpc_string(tvb, pinfo, lock_tree,
 			hf_yppasswd_newpw_dir, offset, NULL);
-	offset = dissect_rpc_string(tvb, lock_tree,
+	offset = dissect_rpc_string(tvb, pinfo, lock_tree,
 			hf_yppasswd_newpw_shell, offset, NULL);
 
 	return offset;
@@ -138,7 +138,7 @@ proto_register_yppasswd(void)
 
 	};
 
-	static gint *ett[] = {
+	static int *ett[] = {
 		&ett_yppasswd,
 		&ett_yppasswd_newpw,
 	};

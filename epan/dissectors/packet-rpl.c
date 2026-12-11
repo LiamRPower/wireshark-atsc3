@@ -12,52 +12,57 @@
 #include "config.h"
 
 #include <epan/packet.h>
+#include <epan/expert.h>
+#include <epan/proto_data.h>
 
-#include <epan/llcsaps.h>
 #include "packet-llc.h"
 
 void proto_register_rpl(void);
 void proto_reg_handoff_rpl(void);
 
-static int proto_rpl          = -1;
+static int proto_rpl;
 
-static int hf_rpl_type        = -1;
-static int hf_rpl_len         = -1;
-static int hf_rpl_corrval     = -1;
-static int hf_rpl_respval     = -1;
-static int hf_rpl_maxframe    = -1;
-static int hf_rpl_connclass   = -1;
-static int hf_rpl_lmac        = -1;
-static int hf_rpl_smac        = -1;
-static int hf_rpl_sap         = -1;
-static int hf_rpl_equipment   = -1;
-static int hf_rpl_memsize     = -1;
-static int hf_rpl_bsmversion  = -1;
-static int hf_rpl_adapterid   = -1;
-static int hf_rpl_shortname   = -1;
-static int hf_rpl_laddress    = -1;
-static int hf_rpl_xaddress    = -1;
-static int hf_rpl_sequence    = -1;
-static int hf_rpl_config      = -1;
-static int hf_rpl_flags       = -1;
-static int hf_rpl_data        = -1;
-static int hf_rpl_ec          = -1;
+static expert_field ei_rpl_nesting_too_deep;
 
-static gint ett_rpl           = -1;
-static gint ett_rpl_0004      = -1;
-static gint ett_rpl_0008      = -1;
-static gint ett_rpl_4003      = -1;
-static gint ett_rpl_4006      = -1;
-static gint ett_rpl_4007      = -1;
-static gint ett_rpl_4009      = -1;
-static gint ett_rpl_400a      = -1;
-static gint ett_rpl_400b      = -1;
-static gint ett_rpl_400c      = -1;
-static gint ett_rpl_4011      = -1;
-static gint ett_rpl_4018      = -1;
-static gint ett_rpl_c005      = -1;
-static gint ett_rpl_c014      = -1;
-static gint ett_rpl_unkn      = -1;
+#define RPL_MAX_NESTING 8
+
+static int hf_rpl_type;
+static int hf_rpl_len;
+static int hf_rpl_corrval;
+static int hf_rpl_respval;
+static int hf_rpl_maxframe;
+static int hf_rpl_connclass;
+static int hf_rpl_lmac;
+static int hf_rpl_smac;
+static int hf_rpl_sap;
+static int hf_rpl_equipment;
+static int hf_rpl_memsize;
+static int hf_rpl_bsmversion;
+static int hf_rpl_adapterid;
+static int hf_rpl_shortname;
+static int hf_rpl_laddress;
+static int hf_rpl_xaddress;
+static int hf_rpl_sequence;
+static int hf_rpl_config;
+static int hf_rpl_flags;
+static int hf_rpl_data;
+static int hf_rpl_ec;
+
+static int ett_rpl;
+static int ett_rpl_0004;
+static int ett_rpl_0008;
+static int ett_rpl_4003;
+static int ett_rpl_4006;
+static int ett_rpl_4007;
+static int ett_rpl_4009;
+static int ett_rpl_400a;
+static int ett_rpl_400b;
+static int ett_rpl_400c;
+static int ett_rpl_4011;
+static int ett_rpl_4018;
+static int ett_rpl_c005;
+static int ett_rpl_c014;
+static int ett_rpl_unkn;
 
 static dissector_handle_t rpl_handle;
 
@@ -83,19 +88,24 @@ static const value_string rpl_type_vals[] = {
 };
 
 static void
+// NOLINTNEXTLINE(misc-no-recursion)
 dissect_rpl_container(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
 {
-	guint16 len, type, sublen, subtyp;
+	uint16_t len, type, sublen, subtyp;
 	proto_tree *rpl_container_tree;
-	guint16 offset;
-	gint ett_type;
-	gint length, reported_length;
+	uint16_t offset;
+	int ett_type;
+	int reported_length;
+	unsigned nesting = p_get_proto_depth(pinfo, proto_rpl);
 
-	len = tvb_get_ntohs(tvb, 0);
-	proto_tree_add_item(tree, hf_rpl_len, tvb, 0, 2, ENC_BIG_ENDIAN);
+	if (nesting >= RPL_MAX_NESTING) {
+		proto_tree_add_expert_remaining(tree, pinfo, &ei_rpl_nesting_too_deep, tvb, 0);
+		return;
+	}
 
-	type = tvb_get_ntohs(tvb, 2);
-	proto_tree_add_item(tree, hf_rpl_type, tvb, 2, 2, ENC_BIG_ENDIAN);
+	proto_tree_add_item_ret_uint16(tree, hf_rpl_len, tvb, 0, 2, ENC_BIG_ENDIAN, &len);
+
+	proto_tree_add_item_ret_uint16(tree, hf_rpl_type, tvb, 2, 2, ENC_BIG_ENDIAN, &type);
 	offset = 4;
 
 	switch (type) {
@@ -127,16 +137,17 @@ dissect_rpl_container(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
 					val_to_str_const(subtyp,
 						rpl_type_vals,
 						"Unknown Type"));
-				length = tvb_captured_length_remaining(tvb, offset);
-				if (length > sublen)
-					length = sublen;
 				reported_length = tvb_reported_length_remaining(tvb, offset);
 				if (reported_length > sublen)
 					reported_length = sublen;
-				if ( length > 0) {
-				  dissect_rpl_container(tvb_new_subset_length_caplen(tvb,
-					offset, length, reported_length),
+				if ( reported_length > 0) {
+				  p_set_proto_depth(pinfo, proto_rpl, nesting + 1);
+				  increment_dissection_depth(pinfo);
+				  dissect_rpl_container(tvb_new_subset_length(tvb,
+					offset, reported_length),
 					pinfo, rpl_container_tree);
+				  decrement_dissection_depth(pinfo);
+				  p_set_proto_depth(pinfo, proto_rpl, nesting);
 				  offset += reported_length;
 				} else {
 				  /* no more data, exit the loop */
@@ -239,6 +250,7 @@ dissect_rpl_container(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
 		default:
 			call_data_dissector(tvb_new_subset_remaining(tvb, 4), pinfo,
 				tree);
+			return;
 			break;
 	}
 	if (tvb_reported_length(tvb) > offset)
@@ -248,7 +260,7 @@ dissect_rpl_container(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
 static int
 dissect_rpl(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-	guint16 rpl_len, rpl_type;
+	uint16_t rpl_len, rpl_type;
 	proto_item *ti;
 	proto_tree *rpl_tree;
 	tvbuff_t *next_tvb;
@@ -365,7 +377,12 @@ proto_register_rpl(void)
 				"RPL EC", HFILL }},
 	};
 
-	static gint *ett[] = {
+	static ei_register_info ei[] = {
+		{ &ei_rpl_nesting_too_deep, { "rpl.nesting_too_deep", PI_MALFORMED, PI_ERROR,
+			"RPL containers nested too deeply", EXPFILL }},
+	};
+
+	static int *ett[] = {
 		&ett_rpl,
 		&ett_rpl_0004,
 		&ett_rpl_0008,
@@ -383,9 +400,10 @@ proto_register_rpl(void)
 		&ett_rpl_unkn
 	};
 
-	proto_rpl = proto_register_protocol("Remote Program Load",
-	    "RPL", "rpl");
+	proto_rpl = proto_register_protocol("Remote Program Load", "RPL", "rpl");
 	proto_register_field_array(proto_rpl, hf, array_length(hf));
+	expert_module_t *expert_rpl = expert_register_protocol(proto_rpl);
+	expert_register_field_array(expert_rpl, ei, array_length(ei));
 	proto_register_subtree_array(ett, array_length(ett));
 	rpl_handle = register_dissector("rpl", dissect_rpl, proto_rpl);
 }

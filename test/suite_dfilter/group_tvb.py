@@ -2,21 +2,11 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-import unittest
-import fixtures
-from suite_dfilter.dfiltertest import *
+# from suite_dfilter.dfiltertest import *
 
 
-@fixtures.uses_fixtures
-class case_tvb(unittest.TestCase):
+class TestDfilterProtocol:
     trace_file = "http.pcap"
-
-    def test_eq_1(self, checkDFilterCount):
-        # We expect 0 because even though this byte
-        # string matches the 'eth' protocol, protocols cannot
-        # work in an '==' comparison yet.
-        dfilter = "eth == 00:e0:81:00:b0:28:00:09:6b:88:f6:c9:08:00"
-        checkDFilterCount(dfilter, 0)
 
     def test_slice_1(self, checkDFilterCount):
         dfilter = "ip[0:2] == 45:00"
@@ -28,16 +18,6 @@ class case_tvb(unittest.TestCase):
 
     def test_slice_3(self, checkDFilterCount):
         dfilter = "ip[2:2] == 00:c1"
-        checkDFilterCount(dfilter, 1)
-
-    @unittest.skip("This doesn't work yet in Wireshark")
-    def test_slice_4(self, checkDFilterCount):
-        dfilter = "ip[-5] == 0x86"
-        checkDFilterCount(dfilter, 0)
-
-    @unittest.skip("This doesn't work yet in Wireshark")
-    def test_slice_5(self, checkDFilterCount):
-        dfilter = "ip[-1] == 0x86"
         checkDFilterCount(dfilter, 1)
 
     def test_contains_1(self, checkDFilterCount):
@@ -60,4 +40,14 @@ class case_tvb(unittest.TestCase):
         dfilter = 'http contains "HEAD"'
         checkDFilterCount(dfilter, 1)
 
+    def test_protocol_1(self, checkDFilterSucceed):
+        dfilter = 'frame contains aa.bb.ff'
+        checkDFilterSucceed(dfilter)
 
+    def test_protocol_2(self, checkDFilterFail):
+        dfilter = 'frame contains aa.bb.hh'
+        checkDFilterFail(dfilter, '"aa.bb.hh" is not a valid byte string')
+
+    def test_protocol_3(self, checkDFilterFail):
+        dfilter = 'ip.port == 5'
+        checkDFilterFail(dfilter, '"ip.port" is not a valid protocol or protocol field')

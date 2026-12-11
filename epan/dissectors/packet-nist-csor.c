@@ -1,11 +1,8 @@
 /* Do not modify this file. Changes will be overwritten.                      */
 /* Generated automatically by the ASN.1 to Wireshark dissector compiler       */
 /* packet-nist-csor.c                                                         */
-/* asn2wrs.py -b -p nist-csor -c ./nist-csor.cnf -s ./packet-nist-csor-template -D . -O ../.. aes1.asn */
+/* asn2wrs.py -b -q -L -p nist-csor -c ./nist-csor.cnf -s ./packet-nist-csor-template -D . -O ../.. aes1.asn */
 
-/* Input file: packet-nist-csor-template.c */
-
-#line 1 "./asn1/nist-csor/packet-nist-csor-template.c"
 /* packet-nist-csor.c
  *
  * Wireshark - Network traffic analyzer
@@ -20,60 +17,42 @@
 #include <epan/packet.h>
 #include <epan/oids.h>
 #include <epan/asn1.h>
+#include <wsutil/array.h>
 
 #include "packet-nist-csor.h"
 #include "packet-ber.h"
 #include "packet-pkix1explicit.h"
 #include "packet-pkix1implicit.h"
 
-#define PNAME  "NIST_CSOR"
-#define PSNAME "NIST_CSOR"
-#define PFNAME "nist_csor"
-
 void proto_register_nist_csor(void);
 void proto_reg_handoff_nist_csor(void);
 
 /* Initialize the protocol and registered fields */
-static int proto_nist_csor = -1;
-
-/*--- Included file: packet-nist-csor-hf.c ---*/
-#line 1 "./asn1/nist-csor/packet-nist-csor-hf.c"
-static int hf_nist_csor_CFBParameters_PDU = -1;   /* CFBParameters */
-static int hf_nist_csor_AES_IV_PDU = -1;          /* AES_IV */
-static int hf_nist_csor_ShakeOutputLen_PDU = -1;  /* ShakeOutputLen */
-static int hf_nist_csor_aes_IV = -1;              /* AES_IV */
-static int hf_nist_csor_numberOfBits = -1;        /* NumberOfBits */
-
-/*--- End of included file: packet-nist-csor-hf.c ---*/
-#line 31 "./asn1/nist-csor/packet-nist-csor-template.c"
+static int proto_nist_csor;
+static int hf_nist_csor_CFBParameters_PDU;        /* CFBParameters */
+static int hf_nist_csor_AES_IV_PDU;               /* AES_IV */
+static int hf_nist_csor_ShakeOutputLen_PDU;       /* ShakeOutputLen */
+static int hf_nist_csor_aes_IV;                   /* AES_IV */
+static int hf_nist_csor_numberOfBits;             /* NumberOfBits */
 
 /* Initialize the subtree pointers */
-
-/*--- Included file: packet-nist-csor-ett.c ---*/
-#line 1 "./asn1/nist-csor/packet-nist-csor-ett.c"
-static gint ett_nist_csor_CFBParameters = -1;
-
-/*--- End of included file: packet-nist-csor-ett.c ---*/
-#line 34 "./asn1/nist-csor/packet-nist-csor-template.c"
-
-/*--- Included file: packet-nist-csor-fn.c ---*/
-#line 1 "./asn1/nist-csor/packet-nist-csor-fn.c"
+static int ett_nist_csor_CFBParameters;
 
 
-int
-dissect_nist_csor_AES_IV(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_ber_octet_string(implicit_tag, actx, tree, tvb, offset, hf_index,
-                                       NULL);
+unsigned
+dissect_nist_csor_AES_IV(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_octet_string(implicit_tag, actx, tree, tvb, offset,
+                                                   16, 16, hf_index, NULL);
 
   return offset;
 }
 
 
 
-int
-dissect_nist_csor_NumberOfBits(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
-                                                NULL);
+unsigned
+dissect_nist_csor_NumberOfBits(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_integer(implicit_tag, actx, tree, tvb, offset,
+                                                            1U, 128U, hf_index, NULL);
 
   return offset;
 }
@@ -85,8 +64,8 @@ static const ber_sequence_t CFBParameters_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-int
-dissect_nist_csor_CFBParameters(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+unsigned
+dissect_nist_csor_CFBParameters(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    CFBParameters_sequence, hf_index, ett_nist_csor_CFBParameters);
 
@@ -95,8 +74,8 @@ dissect_nist_csor_CFBParameters(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, in
 
 
 
-int
-dissect_nist_csor_ShakeOutputLen(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+unsigned
+dissect_nist_csor_ShakeOutputLen(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                                 NULL);
 
@@ -106,30 +85,27 @@ dissect_nist_csor_ShakeOutputLen(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, i
 /*--- PDUs ---*/
 
 static int dissect_CFBParameters_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_nist_csor_CFBParameters(FALSE, tvb, offset, &asn1_ctx, tree, hf_nist_csor_CFBParameters_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_nist_csor_CFBParameters(false, tvb, offset, &asn1_ctx, tree, hf_nist_csor_CFBParameters_PDU);
   return offset;
 }
 static int dissect_AES_IV_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_nist_csor_AES_IV(FALSE, tvb, offset, &asn1_ctx, tree, hf_nist_csor_AES_IV_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_nist_csor_AES_IV(false, tvb, offset, &asn1_ctx, tree, hf_nist_csor_AES_IV_PDU);
   return offset;
 }
 static int dissect_ShakeOutputLen_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_nist_csor_ShakeOutputLen(FALSE, tvb, offset, &asn1_ctx, tree, hf_nist_csor_ShakeOutputLen_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_nist_csor_ShakeOutputLen(false, tvb, offset, &asn1_ctx, tree, hf_nist_csor_ShakeOutputLen_PDU);
   return offset;
 }
 
-
-/*--- End of included file: packet-nist-csor-fn.c ---*/
-#line 35 "./asn1/nist-csor/packet-nist-csor-template.c"
 
 
 /*--- proto_register_nist-csor ----------------------------------------------*/
@@ -137,9 +113,6 @@ void proto_register_nist_csor(void) {
 
   /* List of fields */
   static hf_register_info hf[] = {
-
-/*--- Included file: packet-nist-csor-hfarr.c ---*/
-#line 1 "./asn1/nist-csor/packet-nist-csor-hfarr.c"
     { &hf_nist_csor_CFBParameters_PDU,
       { "CFBParameters", "nist-csor.CFBParameters_element",
         FT_NONE, BASE_NONE, NULL, 0,
@@ -160,24 +133,15 @@ void proto_register_nist_csor(void) {
       { "numberOfBits", "nist-csor.numberOfBits",
         FT_UINT32, BASE_DEC, NULL, 0,
         NULL, HFILL }},
-
-/*--- End of included file: packet-nist-csor-hfarr.c ---*/
-#line 43 "./asn1/nist-csor/packet-nist-csor-template.c"
   };
 
   /* List of subtrees */
-  static gint *ett[] = {
-
-/*--- Included file: packet-nist-csor-ettarr.c ---*/
-#line 1 "./asn1/nist-csor/packet-nist-csor-ettarr.c"
+  static int *ett[] = {
     &ett_nist_csor_CFBParameters,
-
-/*--- End of included file: packet-nist-csor-ettarr.c ---*/
-#line 48 "./asn1/nist-csor/packet-nist-csor-template.c"
   };
 
   /* Register protocol */
-  proto_nist_csor = proto_register_protocol(PNAME, PSNAME, PFNAME);
+  proto_nist_csor = proto_register_protocol("NIST_CSOR", "NIST_CSOR", "nist_csor");
 
   /* Register fields and subtrees */
   proto_register_field_array(proto_nist_csor, hf, array_length(hf));
@@ -187,9 +151,6 @@ void proto_register_nist_csor(void) {
 
 /*--- proto_reg_handoff_nist_csor -------------------------------------------*/
 void proto_reg_handoff_nist_csor(void) {
-
-/*--- Included file: packet-nist-csor-dis-tab.c ---*/
-#line 1 "./asn1/nist-csor/packet-nist-csor-dis-tab.c"
   register_ber_oid_dissector("2.16.840.1.101.3.4.1.2", dissect_AES_IV_PDU, proto_nist_csor, "id-aes128-CBC");
   register_ber_oid_dissector("2.16.840.1.101.3.4.1.3", dissect_AES_IV_PDU, proto_nist_csor, "id-aes128-OFB");
   register_ber_oid_dissector("2.16.840.1.101.3.4.1.4", dissect_CFBParameters_PDU, proto_nist_csor, "id-aes128-CFB");
@@ -202,9 +163,6 @@ void proto_reg_handoff_nist_csor(void) {
   register_ber_oid_dissector("2.16.840.1.101.3.4.2.17", dissect_ShakeOutputLen_PDU, proto_nist_csor, "id-shake128-len");
   register_ber_oid_dissector("2.16.840.1.101.3.4.2.18", dissect_ShakeOutputLen_PDU, proto_nist_csor, "id-shake256-len");
 
-
-/*--- End of included file: packet-nist-csor-dis-tab.c ---*/
-#line 62 "./asn1/nist-csor/packet-nist-csor-template.c"
   oid_add_from_string("id-data","1.2.840.113549.1.7.1");
 
 /* AES  */

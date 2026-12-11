@@ -19,10 +19,8 @@
 #include <epan/packet.h>
 #include "wimax-int.h"
 
-extern gint proto_wimax;
-
-static gint proto_wimax_hack_decoder = -1;
-static gint ett_wimax_hack_decoder = -1;
+static int proto_wimax_hack_decoder;
+static int ett_wimax_hack_decoder;
 
 static const value_string vals_flags[] =
 {
@@ -38,18 +36,18 @@ static const value_string vals_values[] =
 	{0, NULL}
 };
 
-/* static gint hf_hack_burst = -1; */
-static gint hf_hack_num_of_hacks = -1;
-static gint hf_hack_half_slot_flag = -1;
-static gint hf_hack_subchannel = -1;
-static gint hf_hack_symboloffset = -1;
-static gint hf_hack_value = -1;
+/* static int hf_hack_burst; */
+static int hf_hack_num_of_hacks;
+static int hf_hack_half_slot_flag;
+static int hf_hack_subchannel;
+static int hf_hack_symboloffset;
+static int hf_hack_value;
 
 
 static int dissect_wimax_hack_decoder(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-	gint offset = 0;
-	guint length, num_of_hacks, i;
+	int offset = 0;
+	unsigned length, num_of_hacks, i;
 	proto_item *hack_item = NULL;
 	proto_tree *hack_tree = NULL;
 
@@ -63,10 +61,8 @@ static int dissect_wimax_hack_decoder(tvbuff_t *tvb, packet_info *pinfo, proto_t
 		hack_item = proto_tree_add_protocol_format(tree, proto_wimax_hack_decoder, tvb, offset, length, "HARQ ACK Burst (%u bytes)", length);
 		/* add HARQ ACK Burst subtree */
 		hack_tree = proto_item_add_subtree(hack_item, ett_wimax_hack_decoder);
-		/* get the number of HARQ ACKs */
-		num_of_hacks =  tvb_get_guint8(tvb, offset);
-		/* display the number of HARQ ACKs */
-		proto_tree_add_item(hack_tree, hf_hack_num_of_hacks, tvb, offset++, 1, ENC_BIG_ENDIAN);
+		/* the number of HARQ ACKs */
+		proto_tree_add_item_ret_uint(hack_tree, hf_hack_num_of_hacks, tvb, offset++, 1, ENC_BIG_ENDIAN, &num_of_hacks);
 		/* display the HARQ ACKs */
 		for(i = 0; i < num_of_hacks; i++)
 		{
@@ -114,14 +110,14 @@ void wimax_proto_register_wimax_hack(void)
 	};
 
 	/* Setup protocol subtree array */
-	static gint *ett[] =
+	static int *ett[] =
 		{
 			&ett_wimax_hack_decoder,
 		};
 
 	proto_wimax_hack_decoder = proto_wimax;
 
-	register_dissector("wimax_hack_burst_handler", dissect_wimax_hack_decoder, -1);
+	register_dissector("wimax_hack_burst_handler", dissect_wimax_hack_decoder, proto_wimax_hack_decoder);
 	proto_register_field_array(proto_wimax_hack_decoder, hf, array_length(hf));
 
 	proto_register_subtree_array(ett, array_length(ett));

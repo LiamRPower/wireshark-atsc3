@@ -15,25 +15,30 @@
 
 #include <epan/packet.h>
 #include <epan/expert.h>
+#include <epan/exceptions.h>
+#include <epan/proto_data.h>
 
-#include <wiretap/wtap.h>
 #include <wiretap/pcap-encap.h>
 
-#include <epan/dissectors/packet-pcap_pktdata.h>
+#include "packet-pcap_pktdata.h"
 
 void proto_register_pcap_pktdata(void);
 void proto_reg_handoff_pcap_pktdata(void);
 
-static int proto_pcap_pktdata = -1;
+static int proto_pcap_pktdata;
 
-static int hf_pcap_pktdata_pseudoheader = -1;
-static int hf_pcap_pktdata_pseudoheader_bluetooth_direction = -1;
-static int hf_pcap_pktdata_undecoded_data = -1;
+static int hf_pcap_pktdata_pseudoheader;
+static int hf_pcap_pktdata_pseudoheader_bluetooth_direction;
+static int hf_pcap_pktdata_undecoded_data;
 
-static gint ett_pcap_pktdata_pseudoheader = -1;
+static int ett_pcap_pktdata_pseudoheader;
 
-static expert_field ei_pcap_pktdata_linktype_unknown = EI_INIT;
-static expert_field ei_pcap_pktdata_cant_generate_phdr = EI_INIT;
+static expert_field ei_pcap_pktdata_linktype_unknown;
+static expert_field ei_pcap_pktdata_cant_generate_phdr;
+static expert_field ei_pcap_pktdata_nesting;
+
+/* Maximum nesting of pcap_pktdata inside itself (PPI, PKTAP, ...) in one packet */
+#define PCAP_PKTDATA_MAX_NESTING 4
 
 static dissector_table_t wtap_encap_table;
 
@@ -171,7 +176,7 @@ const value_string link_type_vals[] = {
     { 205,  "C_HDLC_WITH_DIR" },
     { 206,  "FRELAY_WITH_DIR" },
     { 207,  "LAPB_WITH_DIR" },          /* LAPB with direction pseudo-header */
-    { 209,  "IPMB_LINUX" },
+    { 209,  "I2C_LINUX" },
     { 210,  "FLEXRAY" },                /* FlexRay automotive bus */
     { 211,  "MOST" },                   /* Media Oriented Systems Transport */
     { 212,  "LIN" },                    /* Local Interconnect Network */
@@ -180,7 +185,7 @@ const value_string link_type_vals[] = {
     { 215,  "IEEE802_15_4_NONASK_PHY" },
     { 216,  "LINUX_EVDEV" },            /* Linux evdev messages */
     { 217,  "GSMTAP_UM" },              /* "gsmtap" header followed by GSM Um interface packets */
-    { 218,  "GSMTAP_UM" },              /* "gsmtap" header followed by GSM Abis interface packets */
+    { 218,  "GSMTAP_Abis" },            /* "gsmtap" header followed by GSM Abis interface packets */
     { 219,  "MPLS" },                   /* MPLS label (stack?) as the link-layer header */
     { 220,  "USB_LINUX_MMAPPED" },
     { 221,  "DECT" },                   /* DECT packets, with a pseudo-header */
@@ -246,6 +251,24 @@ const value_string link_type_vals[] = {
     { 281,  "DSA_TAG_BRCM" },
     { 282,  "DSA_TAG_BRCM_PREPEND" },
     { 283,  "IEEE802_15_4_TAP" },
+    { 284,  "DSA_TAG_DSA" },
+    { 285,  "DSA_TAG_EDSA" },
+    { 286,  "ELEE" },
+    { 288,  "USB_2_0" },
+    { 289,  "ATSC_ALP" },
+    { 290,  "ETW" },
+    { 291,  "NETANALYZER_NG" },
+    { 292,  "ZBOSS_NCP" },
+    { 293,  "USB_2_0_LOW_SPEED" },
+    { 294,  "USB_2_0_FULL_SPEED" },
+    { 295,  "USB_2_0_HIGH_SPEED" },
+    { 296,  "AUERSWALD_LOG" },
+    { 297,  "ZWAVE_TAP" },
+    { 298,  "SILABS_DEBUG_CHANNEL" },
+    { 299,  "FIRA_UCI" },
+    { 300,  "MDB" },
+    { 301,  "DECT_NR" },
+    { 304,  "DECT_NR_TAP" },
     { 0, NULL }
 };
 
@@ -258,29 +281,40 @@ static const value_string pseudoheader_bluetooth_direction_vals[] = {
 static int
 dissect_pcap_pktdata(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
-    gint         offset = 0;
-    guint32     *link_type;
+    volatile int offset = 0;
+    uint32_t    *link_type;
     tvbuff_t    *next_tvb;
     proto_item  *pseudoheader_item;
     proto_tree  *pseudoheader_tree = NULL;
     proto_item  *packet_item;
     struct eth_phdr eth;
     void        *phdr;
+    int          pkt_encap, saved_pkt_encap;
 
-    DISSECTOR_ASSERT(data);
+    if (!data)
+        return 0;
 
-    link_type = (guint32 *) data;
+    link_type = (uint32_t *) data;
+
+    /*
+     * PPI and PKTAP carry a LINKTYPE_ value that can name PPI or PKTAP
+     * again, so bound the nesting per packet.
+     */
+    if (p_get_proto_depth(pinfo, proto_pcap_pktdata) >= PCAP_PKTDATA_MAX_NESTING) {
+        proto_tree_add_expert_remaining(tree, pinfo, &ei_pcap_pktdata_nesting, tvb, 0);
+        return tvb_captured_length(tvb);
+    }
 
     /*
      * We're passed a pointer to a LINKTYPE_ value.
      * Find the Wiretap encapsulation for that value.
      */
-    pinfo->rec->rec_header.packet_header.pkt_encap = wtap_pcap_encap_to_wtap_encap(*link_type);
+    pkt_encap = wtap_pcap_encap_to_wtap_encap(*link_type);
 
     /*
      * Do we know that type?
      */
-    if (pinfo->rec->rec_header.packet_header.pkt_encap == WTAP_ENCAP_UNKNOWN) {
+    if (pkt_encap == WTAP_ENCAP_UNKNOWN) {
         /*
          * Nothing we know.
          * Just report that and give up.
@@ -304,19 +338,19 @@ dissect_pcap_pktdata(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
      * pseudo-header from the bytes at the beginning of the
      * packet data.
      */
-    if (wtap_encap_requires_phdr(pinfo->rec->rec_header.packet_header.pkt_encap)) {
+    if (wtap_encap_requires_phdr(pkt_encap)) {
         /*
          * It does.  Do we have code to do that?
          */
-        switch (pinfo->rec->rec_header.packet_header.pkt_encap) {
+        switch (pkt_encap) {
 
         case WTAP_ENCAP_BLUETOOTH_H4_WITH_PHDR:
             pseudoheader_item = proto_tree_add_item(tree, hf_pcap_pktdata_pseudoheader, tvb, offset, 4, ENC_NA);
             pseudoheader_tree = proto_item_add_subtree(pseudoheader_item, ett_pcap_pktdata_pseudoheader);
             proto_tree_add_item(pseudoheader_tree, hf_pcap_pktdata_pseudoheader_bluetooth_direction, tvb, offset, 4, ENC_BIG_ENDIAN);
-            if (tvb_get_guint32(tvb, offset, ENC_BIG_ENDIAN) == 0)
+            if (tvb_get_uint32(tvb, offset, ENC_BIG_ENDIAN) == 0)
                 pinfo->p2p_dir = P2P_DIR_SENT;
-            else if (tvb_get_guint32(tvb, offset, ENC_BIG_ENDIAN) == 1)
+            else if (tvb_get_uint32(tvb, offset, ENC_BIG_ENDIAN) == 1)
                 pinfo->p2p_dir = P2P_DIR_RECV;
             else
                 pinfo->p2p_dir = P2P_DIR_UNKNOWN;
@@ -360,7 +394,7 @@ dissect_pcap_pktdata(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
          * These also require a pseudo-header, but it's not constructed
          * from packet data.
          */
-        switch (pinfo->rec->rec_header.packet_header.pkt_encap) {
+        switch (pkt_encap) {
 
         case WTAP_ENCAP_ETHERNET:
             eth.fcs_len = -1;    /* Unknown whether we have an FCS */
@@ -375,7 +409,23 @@ dissect_pcap_pktdata(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
 
     next_tvb = tvb_new_subset_remaining(tvb, offset);
 
-    offset = dissector_try_uint_new(wtap_encap_table, pinfo->rec->rec_header.packet_header.pkt_encap, next_tvb, pinfo, tree, TRUE, phdr);
+    saved_pkt_encap = pinfo->rec->rec_header.packet_header.pkt_encap;
+    pinfo->rec->rec_header.packet_header.pkt_encap = pkt_encap;
+    /* XXX - Some dissectors that expect a pseudo header, instead of looking
+     * at the data parameter passed in and interpreting it as a pseudo header,
+     * look at pinfo->pseudo_header. That probably won't work; they might,
+     * e.g., end up intepreting a eth_phdr as some other kind of phdr from
+     * the union.
+     */
+    p_set_proto_depth(pinfo, proto_pcap_pktdata, p_get_proto_depth(pinfo, proto_pcap_pktdata) + 1);
+    increment_dissection_depth(pinfo);
+    TRY {
+        offset = dissector_try_uint_with_data(wtap_encap_table, pinfo->rec->rec_header.packet_header.pkt_encap, next_tvb, pinfo, tree, true, phdr);
+    } FINALLY {
+        decrement_dissection_depth(pinfo);
+        p_set_proto_depth(pinfo, proto_pcap_pktdata, p_get_proto_depth(pinfo, proto_pcap_pktdata) - 1);
+        pinfo->rec->rec_header.packet_header.pkt_encap = saved_pkt_encap;
+    } ENDTRY;
 
     return offset;
 }
@@ -401,12 +451,13 @@ proto_register_pcap_pktdata(void)
         },
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_pcap_pktdata_pseudoheader,
     };
 
     static ei_register_info ei[] = {
         { &ei_pcap_pktdata_linktype_unknown, { "pcap_pktdata.linktype_unknown", PI_UNDECODED, PI_NOTE, "That link-layer header type is not supported", EXPFILL }},
+        { &ei_pcap_pktdata_nesting, { "pcap_pktdata.nesting_too_deep", PI_MALFORMED, PI_ERROR, "Too many nested link-layer headers", EXPFILL }},
         { &ei_pcap_pktdata_cant_generate_phdr, { "pcap_pktdata.cant_generate_phdr", PI_UNDECODED, PI_NOTE, "No pseudo-header can be generated for that link-layer header type", EXPFILL }},
     };
 

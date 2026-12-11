@@ -1,4 +1,4 @@
-/* ruby_marshal.h
+/** @file
  *
  * Copyright 2018, Dario Lombardo <lomato@gmail.com>
  *
@@ -9,15 +9,21 @@
 #ifndef __RUBY_MARSHAL_H__
 #define __RUBY_MARSHAL_H__
 
-#include <glib.h>
-
 #include "wtap.h"
 
 // Current Ruby Marshal library version
 #define RUBY_MARSHAL_MAJOR 4
 #define RUBY_MARSHAL_MINOR 8
 
-wtap_open_return_val ruby_marshal_open(wtap *wth, int *err, gchar **err_info);
+/**
+ * @brief Opens a file for reading using Ruby Marshal format.
+ *
+ * @param wth Pointer to the wtap structure.
+ * @param err Pointer to an integer that will hold any error code if an error occurs.
+ * @param err_info Pointer to a character pointer that will hold any error information if an error occurs.
+ * @return wtap_open_return_val The result of opening the file, indicating success or failure.
+ */
+wtap_open_return_val ruby_marshal_open(wtap *wth, int *err, char **err_info);
 
 #endif
 

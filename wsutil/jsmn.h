@@ -1,4 +1,5 @@
-/*
+/** @file
+
 Copyright (c) 2010 Serge A. Zaitsev
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -22,6 +23,12 @@ THE SOFTWARE.
 
 #ifndef __JSMN_H_
 #define __JSMN_H_
+
+#include "ws_symbol_export.h"
+/* Defining JSMN_PARENT_LINKS configures jsmn to have each node store a link
+   to its parent node. This greatly improve parsing performance for large files
+   while only consuming an extra 'int' per node. */
+#define JSMN_PARENT_LINKS
 
 #include <stddef.h>
 
@@ -82,13 +89,13 @@ typedef struct {
 /**
  * Create JSON parser over an array of tokens
  */
-void jsmn_init(jsmn_parser *parser);
+WS_DLL_PUBLIC void jsmn_init(jsmn_parser *parser);
 
 /**
  * Run JSON parser. It parses a JSON data string into and array of tokens, each describing
  * a single JSON object.
  */
-int jsmn_parse(jsmn_parser *parser, const char *js, size_t len,
+WS_DLL_PUBLIC int jsmn_parse(jsmn_parser *parser, const char *js, size_t len,
 		jsmntok_t *tokens, unsigned int num_tokens);
 
 #ifdef __cplusplus

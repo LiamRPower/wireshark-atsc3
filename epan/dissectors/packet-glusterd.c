@@ -1,4 +1,4 @@
-/* packet-gluster_glusterd.c
+/* packet-glusterd.c
  * Routines for Gluster Daemon Management dissection
  * Copyright 2012, Niels de Vos <ndevos@redhat.com>
  * With contributions from:
@@ -14,7 +14,6 @@
  * References to source files point in general to the glusterfs sources.
  * There is currently no RFC or other document where the protocol is
  * completely described. The glusterfs sources can be found at:
- * - http://git.gluster.com/?p=glusterfs.git
  * - https://github.com/gluster/glusterfs
  *
  * The coding-style is roughly the same as the one use in the Linux kernel,
@@ -32,35 +31,35 @@ void proto_register_gluster_gd_mgmt(void);
 void proto_reg_handoff_gluster_gd_mgmt(void);
 
 /* Initialize the protocol and registered fields */
-static gint proto_glusterd = -1;
-static gint proto_gd_mgmt = -1;
-static gint proto_gd_brick = -1;
-static gint proto_gd_friend = -1;
+static int proto_glusterd;
+static int proto_gd_mgmt;
+static int proto_gd_brick;
+static int proto_gd_friend;
 
 /* programs and procedures */
-static gint hf_gd_mgmt_proc = -1;
-static gint hf_gd_mgmt_2_proc = -1;
-static gint hf_gd_mgmt_3_proc = -1;
-static gint hf_gd_mgmt_brick_2_proc = -1;
-static gint hf_glusterd_friend_proc = -1;
+static int hf_gd_mgmt_proc;
+static int hf_gd_mgmt_2_proc;
+static int hf_gd_mgmt_3_proc;
+static int hf_gd_mgmt_brick_2_proc;
+static int hf_glusterd_friend_proc;
 
 /* fields used by multiple programs/procedures */
-static gint hf_glusterd_dict = -1;
-static gint hf_glusterd_op = -1;
-static gint hf_glusterd_op_ret = -1;
-static gint hf_glusterd_op_errstr = -1;
-static gint hf_glusterd_uuid = -1;
-static gint hf_glusterd_tnx_id = -1;
-static gint hf_glusterd_hostname = -1;
-static gint hf_glusterd_port = -1;
-static gint hf_glusterd_vols = -1;
-static gint hf_glusterd_buf = -1;
-static gint hf_glusterd_name = -1;
+static int hf_glusterd_dict;
+static int hf_glusterd_op;
+static int hf_glusterd_op_ret;
+static int hf_glusterd_op_errstr;
+static int hf_glusterd_uuid;
+static int hf_glusterd_tnx_id;
+static int hf_glusterd_hostname;
+static int hf_glusterd_port;
+static int hf_glusterd_vols;
+static int hf_glusterd_buf;
+static int hf_glusterd_name;
 
 /* Initialize the subtree pointers */
-static gint ett_gd_mgmt = -1;
-static gint ett_gd_brick = -1;
-static gint ett_gd_friend = -1;
+static int ett_gd_mgmt;
+static int ett_gd_brick;
+static int ett_gd_friend;
 
 /* the UUID is the same as a GlusterFS GFID, except it's encoded per byte */
 static int
@@ -109,11 +108,11 @@ static int
 gluster_gd_mgmt_probe_reply(tvbuff_t *tvb, packet_info *pinfo,
 							proto_tree *tree, void* data)
 {
-	int offset = 0;
+	unsigned offset = 0;
 
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
-	offset = dissect_rpc_string(tvb, tree, hf_glusterd_hostname, offset,
+	offset = dissect_rpc_string(tvb, pinfo, tree, hf_glusterd_hostname, offset,
 								NULL);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_port, offset);
 	offset = gluster_dissect_common_reply(tvb, offset, pinfo, tree, data);
@@ -122,13 +121,13 @@ gluster_gd_mgmt_probe_reply(tvbuff_t *tvb, packet_info *pinfo,
 }
 
 static int
-gluster_gd_mgmt_probe_call(tvbuff_t *tvb, packet_info *pinfo _U_,
+gluster_gd_mgmt_probe_call(tvbuff_t *tvb, packet_info *pinfo,
 							proto_tree *tree, void* data _U_)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
-	offset = dissect_rpc_string(tvb, tree, hf_glusterd_hostname, offset,
+	offset = dissect_rpc_string(tvb, pinfo, tree, hf_glusterd_hostname, offset,
 								NULL);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_port, offset);
 
@@ -139,11 +138,11 @@ static int
 gluster_gd_mgmt_friend_add_reply(tvbuff_t *tvb,
 					packet_info *pinfo, proto_tree *tree, void* data)
 {
-	int offset = 0;
+	unsigned offset = 0;
 
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
-	offset = dissect_rpc_string(tvb, tree, hf_glusterd_hostname, offset,
+	offset = dissect_rpc_string(tvb, pinfo, tree, hf_glusterd_hostname, offset,
 								NULL);
 	offset = gluster_dissect_common_reply(tvb, offset, pinfo, tree, data);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_port, offset);
@@ -153,16 +152,16 @@ gluster_gd_mgmt_friend_add_reply(tvbuff_t *tvb,
 
 static int
 gluster_gd_mgmt_friend_add_call(tvbuff_t *tvb,
-				packet_info *pinfo _U_, proto_tree *tree, void* data _U_)
+				packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-	int offset = 0;
+	unsigned offset = 0;
 
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
-	offset = dissect_rpc_string(tvb, tree, hf_glusterd_hostname, offset,
+	offset = dissect_rpc_string(tvb, pinfo, tree, hf_glusterd_hostname, offset,
 								NULL);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_port, offset);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_vols, offset);
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_vols, offset);
 
 	return offset;
 }
@@ -172,7 +171,7 @@ static int
 gluster_gd_mgmt_cluster_lock_reply(tvbuff_t *tvb,
 					packet_info *pinfo, proto_tree *tree, void* data)
 {
-	int offset = 0;
+	unsigned offset = 0;
 
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
@@ -193,25 +192,25 @@ static int
 gluster_gd_mgmt_stage_op_reply(tvbuff_t *tvb, packet_info *pinfo,
 							proto_tree *tree, void* data)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
 	offset = gluster_dissect_common_reply(tvb, offset, pinfo, tree, data);
-	offset = dissect_rpc_string(tvb, tree, hf_glusterd_op_errstr, offset,
+	offset = dissect_rpc_string(tvb, pinfo, tree, hf_glusterd_op_errstr, offset,
 								NULL);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_dict, offset);
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_dict, offset);
 	return offset;
 }
 
 static int
 gluster_gd_mgmt_stage_op_call(tvbuff_t *tvb,
-				packet_info *pinfo _U_,	proto_tree *tree, void* data _U_)
+				packet_info *pinfo,	proto_tree *tree, void* data _U_)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_op, offset);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_dict, offset);
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_dict, offset);
 
 	return offset;
 }
@@ -220,25 +219,25 @@ static int
 gluster_gd_mgmt_commit_op_reply(tvbuff_t *tvb, packet_info *pinfo,
 							proto_tree *tree, void* data)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
 	offset = gluster_dissect_common_reply(tvb, offset, pinfo, tree, data);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_buf, offset);
-	offset = dissect_rpc_string(tvb, tree, hf_glusterd_op_errstr, offset,
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_buf, offset);
+	offset = dissect_rpc_string(tvb, pinfo, tree, hf_glusterd_op_errstr, offset,
 								NULL);
 	return offset;
 }
 
 static int
 gluster_gd_mgmt_commit_op_call(tvbuff_t *tvb,
-				packet_info *pinfo _U_, proto_tree *tree, void* data _U_)
+				packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_op, offset);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_buf,
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_buf,
 								offset);
 
 	return offset;
@@ -248,7 +247,7 @@ static int
 gluster_gd_mgmt_friend_update_reply(tvbuff_t *tvb,
 					packet_info *pinfo, proto_tree *tree, void* data)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_op, offset);
@@ -259,12 +258,12 @@ gluster_gd_mgmt_friend_update_reply(tvbuff_t *tvb,
 
 static int
 gluster_gd_mgmt_friend_update_call(tvbuff_t *tvb,
-				packet_info *pinfo _U_, proto_tree *tree, void* data _U_)
+				packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_vols,
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_vols,
 								offset);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_port, offset);
 
@@ -276,7 +275,7 @@ static int
 glusterd_mgmt_2_cluster_lock_reply(tvbuff_t *tvb,
 					packet_info *pinfo, proto_tree *tree, void* data)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
 	offset = gluster_dissect_common_reply(tvb, offset, pinfo, tree, data);
@@ -296,27 +295,27 @@ static int
 glusterd_mgmt_2_stage_op_reply(tvbuff_t *tvb, packet_info *pinfo,
 							proto_tree *tree, void* data)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_op, offset);
 	offset = gluster_dissect_common_reply(tvb, offset, pinfo, tree, data);
-	offset = dissect_rpc_string(tvb, tree, hf_glusterd_op_errstr, offset,
+	offset = dissect_rpc_string(tvb, pinfo, tree, hf_glusterd_op_errstr, offset,
 								NULL);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_dict, offset);
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_dict, offset);
 
 	return offset;
 }
 
 static int
 glusterd_mgmt_2_stage_op_call(tvbuff_t *tvb,
-				packet_info *pinfo _U_, proto_tree *tree, void* data _U_)
+				packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_op, offset);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_dict, offset);
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_dict, offset);
 
 	return offset;
 }
@@ -325,13 +324,13 @@ static int
 glusterd_mgmt_2_commit_op_reply(tvbuff_t *tvb, packet_info *pinfo,
 							proto_tree *tree, void* data)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_op, offset);
 	offset = gluster_dissect_common_reply(tvb, offset, pinfo, tree, data);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_buf, offset);
-	offset = dissect_rpc_string(tvb, tree, hf_glusterd_op_errstr, offset,
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_buf, offset);
+	offset = dissect_rpc_string(tvb, pinfo, tree, hf_glusterd_op_errstr, offset,
 								NULL);
 
 	return offset;
@@ -339,29 +338,29 @@ glusterd_mgmt_2_commit_op_reply(tvbuff_t *tvb, packet_info *pinfo,
 
 static int
 glusterd_mgmt_2_commit_op_call(tvbuff_t *tvb,
-				packet_info *pinfo _U_, proto_tree *tree, void* data _U_)
+				packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_op, offset);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_buf, offset);
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_buf, offset);
 
 	return offset;
 }
 
 /* glusterd_mgmt_3_lock_call is used for LOCK and UNLOCK */
 static int
-glusterd_mgmt_3_lock_call(tvbuff_t *tvb, packet_info *pinfo _U_,
+glusterd_mgmt_3_lock_call(tvbuff_t *tvb, packet_info *pinfo,
 					proto_tree *tree, void* data _U_)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_tnx_id,
 								offset);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_op, offset);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_dict, offset);
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_dict, offset);
 
 	return offset;
 }
@@ -370,25 +369,25 @@ static int
 glusterd_mgmt_3_lock_reply(tvbuff_t *tvb, packet_info *pinfo,
 					proto_tree *tree, void* data)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_tnx_id,
 								offset);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_dict, offset);
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_dict, offset);
 	offset = gluster_dissect_common_reply(tvb, offset, pinfo, tree, data);
 	return offset;
 }
 
 static int
 glusterd_mgmt_3_pre_val_call(tvbuff_t *tvb,
-				packet_info *pinfo _U_,	proto_tree *tree, void* data _U_)
+				packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_op, offset);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_dict, offset);
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_dict, offset);
 
 	return offset;
 }
@@ -397,14 +396,14 @@ static int
 glusterd_mgmt_3_pre_val_reply(tvbuff_t *tvb, packet_info *pinfo,
 							proto_tree *tree, void* data)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_op, offset);
 	offset = gluster_dissect_common_reply(tvb, offset, pinfo, tree, data);
-	offset = dissect_rpc_string(tvb, tree, hf_glusterd_op_errstr, offset,
+	offset = dissect_rpc_string(tvb, pinfo, tree, hf_glusterd_op_errstr, offset,
 								NULL);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_dict, offset);
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_dict, offset);
 	return offset;
 }
 
@@ -412,27 +411,27 @@ static int
 glusterd_mgmt_3_commit_reply(tvbuff_t *tvb, packet_info *pinfo,
 							proto_tree *tree, void* data)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_op, offset);
 	offset = gluster_dissect_common_reply(tvb, offset, pinfo, tree, data);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_dict, offset);
-	offset = dissect_rpc_string(tvb, tree, hf_glusterd_op_errstr, offset,
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_dict, offset);
+	offset = dissect_rpc_string(tvb, pinfo, tree, hf_glusterd_op_errstr, offset,
 								NULL);
 	return offset;
 }
 
 static int
 glusterd_mgmt_3_post_val_call(tvbuff_t *tvb,
-				packet_info *pinfo _U_,	proto_tree *tree, void* data _U_)
+				packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_gd_mgmt_dissect_uuid(tvb, tree, hf_glusterd_uuid,
 								offset);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_op, offset);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_op_ret, offset);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_dict, offset);
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_dict, offset);
 
 	return offset;
 }
@@ -444,24 +443,24 @@ static int
 glusterd_brick_2_common_reply(tvbuff_t *tvb, packet_info *pinfo,
 							proto_tree *tree, void* data)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = gluster_dissect_common_reply(tvb, offset, pinfo, tree, data);
-	offset = dissect_rpc_string(tvb, tree, hf_glusterd_op_errstr, offset,
+	offset = dissect_rpc_string(tvb, pinfo, tree, hf_glusterd_op_errstr, offset,
 								NULL);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_dict, offset);
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_dict, offset);
 
 	return offset;
 }
 
 static int
 glusterd_brick_2_common_call(tvbuff_t *tvb,
-				packet_info *pinfo _U_, proto_tree *tree, void* data _U_)
+				packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-	int offset = 0;
-	offset = dissect_rpc_string(tvb, tree, hf_glusterd_name, offset,
+	unsigned offset = 0;
+	offset = dissect_rpc_string(tvb, pinfo, tree, hf_glusterd_name, offset,
 									NULL);
 	offset = dissect_rpc_uint32(tvb, tree, hf_glusterd_op, offset);
-	offset = gluster_rpc_dissect_dict(tree, tvb, hf_glusterd_dict, offset);
+	offset = gluster_rpc_dissect_dict(tree, pinfo, tvb, hf_glusterd_dict, offset);
 
 	return offset;
 }
@@ -862,7 +861,7 @@ proto_register_gluster_gd_mgmt(void)
 	};
 
 	/* Setup protocol subtree array */
-	static gint *ett[] = {
+	static int *ett[] = {
 		&ett_gd_mgmt,
 		&ett_gd_brick,
 		&ett_gd_friend

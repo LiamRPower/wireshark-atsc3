@@ -10,26 +10,28 @@
 
 #include "config.h"
 
+#include <epan/tfs.h>
+#include <wsutil/array.h>
 #include "packet-nfs.h"
 
 void proto_register_klm(void);
 void proto_reg_handoff_klm(void);
 
-static int proto_klm = -1;
-static int hf_klm_procedure_v1 = -1;
-static int hf_klm_exclusive = -1;
-static int hf_klm_lock = -1;
-static int hf_klm_servername = -1;
-static int hf_klm_pid = -1;
-static int hf_klm_offset = -1;
-static int hf_klm_len = -1;
-static int hf_klm_stats = -1;
-static int hf_klm_holder = -1;
-static int hf_klm_block = -1;
+static int proto_klm;
+static int hf_klm_procedure_v1;
+static int hf_klm_exclusive;
+static int hf_klm_lock;
+static int hf_klm_servername;
+static int hf_klm_pid;
+static int hf_klm_offset;
+static int hf_klm_len;
+static int hf_klm_stats;
+static int hf_klm_holder;
+static int hf_klm_block;
 
-static gint ett_klm = -1;
-static gint ett_klm_lock = -1;
-static gint ett_klm_holder = -1;
+static int ett_klm;
+static int ett_klm_lock;
+static int ett_klm_holder;
 
 #define KLMPROC_TEST   1
 #define KLMPROC_LOCK   2
@@ -88,7 +90,7 @@ dissect_lock(tvbuff_t *tvb, packet_info* pinfo, proto_tree *tree, int offset, rp
 
 	lock_tree = proto_item_add_subtree(lock_item, ett_klm_lock);
 
-	offset = dissect_rpc_string(tvb, lock_tree,
+	offset = dissect_rpc_string(tvb, pinfo, lock_tree,
 			hf_klm_servername, offset, NULL);
 
 	offset = dissect_nfs3_fh(tvb, offset, pinfo, lock_tree,"fh", NULL, civ);
@@ -120,7 +122,7 @@ dissect_klm_stat_reply(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, 
 static int
 dissect_klm_lock_call(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = dissect_rpc_bool( tvb, tree,
 			hf_klm_block, offset);
 
@@ -135,8 +137,8 @@ dissect_klm_lock_call(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void*
 static int
 dissect_klm_test_reply(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, void* data _U_)
 {
-	gint32	stats;
-	int offset = 0;
+	int32_t	stats;
+	unsigned offset = 0;
 
 	stats = tvb_get_ntohl(tvb, offset);
 
@@ -153,7 +155,7 @@ dissect_klm_test_reply(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, 
 static int
 dissect_klm_test_call(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
 {
-	int offset = 0;
+	unsigned offset = 0;
 	offset = dissect_rpc_bool( tvb, tree,
 			hf_klm_exclusive, offset);
 
@@ -234,7 +236,7 @@ proto_register_klm(void)
 
 	};
 
-	static gint *ett[] = {
+	static int *ett[] = {
 		&ett_klm,
 		&ett_klm_lock,
 		&ett_klm_holder,

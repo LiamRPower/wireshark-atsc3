@@ -11,8 +11,6 @@
 
 #include "config.h"
 
-#include <stdio.h>
-
 #include <epan/packet.h>
 #include <epan/expert.h>
 #include <epan/proto_data.h>
@@ -20,15 +18,18 @@
 void proto_register_teap(void);
 void proto_reg_handoff_teap(void);
 
-static int proto_teap = -1;
+static int proto_teap;
 
-static gint ett_teap = -1;
-static gint ett_teap_tlv = -1;
-static gint ett_pac_attr_tlv = -1;
+static int ett_teap;
+static int ett_teap_tlv;
+static int ett_pac_attr_tlv;
 
-static expert_field ei_teap_bad_length = EI_INIT;
+static expert_field ei_teap_bad_length;
+static expert_field ei_teap_too_deep;
 
-static dissector_handle_t teap_handle;
+#define TEAP_MAX_NESTING 16
+
+//static dissector_handle_t teap_handle;
 
 static dissector_handle_t eap_handle;
 
@@ -104,6 +105,18 @@ static const value_string teap_status_vals[] = {
    { 0, NULL }
  };
 
+static const value_string teap_request_action_status_vals[] = {
+   { 1, "Success" },
+   { 2, "Failure" },
+   { 0, NULL }
+ };
+
+static const value_string teap_request_action_action_vals[] = {
+   { 1, "Process-TLV" },
+   { 2, "Negotiate-EAP" },
+   { 0, NULL }
+ };
+
  #define FLAG_EMSK_PRESENT 1
  #define FLAG_MSK_PRESENT  2
  #define FLAG_BOTH_PRESENT 3
@@ -164,12 +177,6 @@ static const value_string teap_error_code_vals[] = {
    { 0, NULL }
 };
 
-static const value_string teap_action_vals[] = {
-   { 1, "Process-TLV" },
-   { 2, "Negotiate-EAP" },
-   { 0, NULL }
- };
-
 #define PAC_KEY       1
 #define PAC_OPAQUE    2
 #define PAC_LIFETIME  3
@@ -206,56 +213,61 @@ static const value_string pac_type_vals[] = {
    { 0, NULL }
  };
 
-static int hf_teap_tlv_mandatory = -1;
-static int hf_teap_tlv_reserved = -1;
-static int hf_teap_tlv_type = -1;
-static int hf_teap_tlv_len = -1;
-static int hf_teap_tlv_val = -1;
-static int hf_teap_auth_id = -1;
-static int hf_teap_identity = -1;
-static int hf_teap_status = -1;
-static int hf_teap_vendor_id = -1;
-static int hf_teap_crypto_reserved = -1;
-static int hf_teap_crypto_version = -1;
-static int hf_teap_crypto_rcv_version = -1;
-static int hf_teap_crypto_flags = -1;
-static int hf_teap_crypto_subtype = -1;
-static int hf_teap_crypto_nonce = -1;
-static int hf_teap_crypto_emsk = -1;
-static int hf_teap_crypto_msk = -1;
-static int hf_teap_nak_type = -1;
-static int hf_teap_error_code = -1;
-static int hf_teap_action = -1;
-static int hf_teap_prompt = -1;
-static int hf_teap_user_len = -1;
-static int hf_teap_username = -1;
-static int hf_teap_pass_len = -1;
-static int hf_teap_password = -1;
+static int hf_teap_tlv_mandatory;
+static int hf_teap_tlv_reserved;
+static int hf_teap_tlv_type;
+static int hf_teap_tlv_len;
+static int hf_teap_tlv_val;
+static int hf_teap_auth_id;
+static int hf_teap_identity;
+static int hf_teap_status;
+static int hf_teap_vendor_id;
+static int hf_teap_request_action_status;
+static int hf_teap_request_action_action;
+static int hf_teap_crypto_reserved;
+static int hf_teap_crypto_version;
+static int hf_teap_crypto_rcv_version;
+static int hf_teap_crypto_flags;
+static int hf_teap_crypto_subtype;
+static int hf_teap_crypto_nonce;
+static int hf_teap_crypto_emsk;
+static int hf_teap_crypto_msk;
+static int hf_teap_nak_type;
+static int hf_teap_error_code;
+static int hf_teap_prompt;
+static int hf_teap_user_len;
+static int hf_teap_username;
+static int hf_teap_pass_len;
+static int hf_teap_password;
 
-static int hf_pac_attr_type = -1;
-static int hf_pac_attr_pac_key = -1;
-static int hf_pac_attr_pac_opaque = -1;
-static int hf_pac_attr_pac_lifetime = -1;
-static int hf_pac_attr_pac_a_id = -1;
-static int hf_pac_attr_pac_i_id = -1;
-static int hf_pac_attr_pac_reserved = -1;
-static int hf_pac_attr_pac_a_id_info = -1;
-static int hf_pac_attr_pac_result = -1;
-static int hf_pac_attr_pac_type = -1;
-static int hf_pac_attr_val = -1;
-
-static int
-dissect_teap_tlv_pac(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset, guint16 len);
+static int hf_pac_attr_type;
+static int hf_pac_attr_pac_key;
+static int hf_pac_attr_pac_opaque;
+static int hf_pac_attr_pac_lifetime;
+static int hf_pac_attr_pac_a_id;
+static int hf_pac_attr_pac_i_id;
+static int hf_pac_attr_pac_reserved;
+static int hf_pac_attr_pac_a_id_info;
+static int hf_pac_attr_pac_result;
+static int hf_pac_attr_pac_type;
+static int hf_pac_attr_val;
 
 static int
+dissect_teap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_);
+
+static int
+dissect_teap_tlv_pac(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset, uint16_t len);
+
+static int
+// NOLINTNEXTLINE(misc-no-recursion)
 dissect_pac_attr(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset)
 {
-  guint16 type;
-  guint16 len;
+  uint16_t type;
+  uint16_t len;
   int start_offset = offset;
 
-  type = tvb_get_guint16(tvb, offset, ENC_BIG_ENDIAN);
-  len = tvb_get_guint16(tvb, offset + 2, ENC_BIG_ENDIAN);
+  type = tvb_get_uint16(tvb, offset, ENC_BIG_ENDIAN);
+  len = tvb_get_uint16(tvb, offset + 2, ENC_BIG_ENDIAN);
 
   proto_tree_add_item(tree, hf_pac_attr_type, tvb, offset, 2, ENC_BIG_ENDIAN);
   offset += 2;
@@ -275,17 +287,17 @@ dissect_pac_attr(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset
       break;
 
     case PAC_LIFETIME:
-      proto_tree_add_item(tree, hf_pac_attr_pac_lifetime, tvb, offset, 4, ENC_NA);
+      proto_tree_add_item(tree, hf_pac_attr_pac_lifetime, tvb, offset, 4, ENC_BIG_ENDIAN);
       offset += 4;
       break;
 
     case PAC_A_ID:
-      proto_tree_add_item(tree, hf_pac_attr_pac_a_id, tvb, offset, len, ENC_ASCII | ENC_NA);
+      proto_tree_add_item(tree, hf_pac_attr_pac_a_id, tvb, offset, len, ENC_ASCII);
       offset += len;
       break;
 
     case PAC_I_ID:
-      proto_tree_add_item(tree, hf_pac_attr_pac_i_id, tvb, offset, len, ENC_ASCII | ENC_NA);
+      proto_tree_add_item(tree, hf_pac_attr_pac_i_id, tvb, offset, len, ENC_ASCII);
       offset += len;
       break;
 
@@ -295,12 +307,12 @@ dissect_pac_attr(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset
       break;
 
     case PAC_A_ID_INFO:
-      proto_tree_add_item(tree, hf_pac_attr_pac_a_id_info, tvb, offset, len, ENC_ASCII | ENC_NA);
+      proto_tree_add_item(tree, hf_pac_attr_pac_a_id_info, tvb, offset, len, ENC_ASCII);
       offset += len;
       break;
 
     case PAC_ACK:
-      proto_tree_add_item(tree, hf_pac_attr_pac_result, tvb, offset, len, ENC_NA);
+      proto_tree_add_item(tree, hf_pac_attr_pac_result, tvb, offset, len, ENC_BIG_ENDIAN);
       offset += len;
       break;
 
@@ -309,7 +321,7 @@ dissect_pac_attr(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset
       break;
 
     case PAC_TYPE:
-      proto_tree_add_item(tree, hf_pac_attr_pac_type, tvb, offset, len, ENC_NA);
+      proto_tree_add_item(tree, hf_pac_attr_pac_type, tvb, offset, len, ENC_BIG_ENDIAN);
       offset += len;
       break;
 
@@ -322,29 +334,39 @@ dissect_pac_attr(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset
 }
 
 static int
-dissect_teap_tlv_pac(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset, guint16 len)
+// NOLINTNEXTLINE(misc-no-recursion)
+dissect_teap_tlv_pac(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset, uint16_t len)
 {
   int start_offset = offset;
+  unsigned nesting = p_get_proto_depth(pinfo, proto_teap);
 
+  if (nesting >= TEAP_MAX_NESTING) {
+    proto_tree_add_expert_remaining(tree, pinfo, &ei_teap_too_deep, tvb, offset);
+    return len;
+  }
+  p_set_proto_depth(pinfo, proto_teap, nesting + 1);
+  increment_dissection_depth(pinfo);
   while (offset - start_offset < len) {
     offset += dissect_pac_attr(tvb, pinfo, tree, offset);
   }
+  decrement_dissection_depth(pinfo);
+  p_set_proto_depth(pinfo, proto_teap, nesting);
   return offset - start_offset;
 }
 
 static int
-dissect_teap_tlv(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset, gboolean top)
+// NOLINTNEXTLINE(misc-no-recursion)
+dissect_teap_tlv(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset, bool top)
 {
   int start_offset = offset;
-  guint16 type;
-  guint16 len;
+  uint16_t type;
+  uint16_t len;
   proto_tree *tlv_tree;
   proto_tree *ti_len;
   tvbuff_t *next_tvb;
-  gboolean more_tlvs = FALSE;
 
-  type = tvb_get_guint16(tvb, offset, ENC_BIG_ENDIAN) & TEAP_TLV_TYPE;
-  len = tvb_get_guint16(tvb, offset + 2, ENC_BIG_ENDIAN);
+  type = tvb_get_uint16(tvb, offset, ENC_BIG_ENDIAN) & TEAP_TLV_TYPE;
+  len = tvb_get_uint16(tvb, offset + 2, ENC_BIG_ENDIAN);
 
   tlv_tree = proto_tree_add_subtree_format(tree, tvb, offset, 4 + len,
       ett_teap_tlv, NULL, "TLV %s (%u): ",
@@ -360,7 +382,7 @@ dissect_teap_tlv(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset
 
   if (top) {
     col_add_str(pinfo->cinfo, COL_INFO,
-        val_to_str(type, teap_tlv_type_vals, "Unknown TLV (0x%02X)"));
+        val_to_str(pinfo->pool, type, teap_tlv_type_vals, "Unknown TLV (0x%02X)"));
   }
   switch (type) {
     case TEAP_AUTHORITY_ID:
@@ -369,13 +391,13 @@ dissect_teap_tlv(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset
       break;
 
     case TEAP_IDENTITY:
-      proto_tree_add_item(tlv_tree, hf_teap_identity, tvb, 2, len, ENC_BIG_ENDIAN);
-      offset += 2;
+      proto_tree_add_item(tlv_tree, hf_teap_identity, tvb, offset, 2, ENC_BIG_ENDIAN);
+      offset += len;
       break;
 
     case TEAP_RESULT:
       proto_tree_add_item(tlv_tree, hf_teap_status, tvb, offset, 2, ENC_BIG_ENDIAN);
-      offset += 2;
+      offset += len;
       break;
 
     case TEAP_NAK:
@@ -383,38 +405,69 @@ dissect_teap_tlv(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset
       offset += 4;
       proto_tree_add_item(tlv_tree, hf_teap_nak_type, tvb, offset, 2, ENC_BIG_ENDIAN);
       offset += 2;
-      more_tlvs = TRUE;
+
+      if (len > 6) {
+        next_tvb = tvb_new_subset_length(tvb, offset, len - 6);
+        increment_dissection_depth(pinfo);
+        offset += dissect_teap(next_tvb, pinfo, tlv_tree, NULL);
+        decrement_dissection_depth(pinfo);
+      }
+
       break;
 
     case TEAP_ERROR:
       proto_tree_add_item(tlv_tree, hf_teap_error_code, tvb, offset, 4, ENC_BIG_ENDIAN);
-      offset += 4;
+      offset += len;
       break;
 
     case TEAP_VENDOR_SPECIFIC:
       proto_tree_add_item(tlv_tree, hf_teap_vendor_id, tvb, offset, 4, ENC_BIG_ENDIAN);
-      offset += 4;
-      more_tlvs = TRUE;
+      offset += len;
       break;
 
     case TEAP_REQUEST_ACTION:
-      proto_tree_add_item(tlv_tree, hf_teap_status, tvb, offset, 1, ENC_BIG_ENDIAN);
+      proto_tree_add_item(tlv_tree, hf_teap_request_action_status, tvb, offset, 1, ENC_BIG_ENDIAN);
       offset += 1;
-      proto_tree_add_item(tlv_tree, hf_teap_action, tvb, offset, 1, ENC_BIG_ENDIAN);
+      proto_tree_add_item(tlv_tree, hf_teap_request_action_action, tvb, offset, 1, ENC_BIG_ENDIAN);
       offset += 1;
-      more_tlvs = TRUE;
+
+      if (len > 2) {
+        next_tvb = tvb_new_subset_length(tvb, offset, len - 2);
+        increment_dissection_depth(pinfo);
+        offset += dissect_teap(next_tvb, pinfo, tlv_tree, NULL);
+        decrement_dissection_depth(pinfo);
+      }
+
       break;
 
     case TEAP_EAP_PAYLOAD:
-      next_tvb = tvb_new_subset_remaining(tvb, offset);
+    {
+      uint16_t eaplen = tvb_get_uint16(tvb, offset + 2, ENC_BIG_ENDIAN);
+
+      next_tvb = tvb_new_subset_length(tvb, offset, eaplen);
       call_dissector(eap_handle, next_tvb, pinfo, tlv_tree);
-      // TODO parse more_tlvs
-      break;
+      offset += eaplen;
+
+      if (len > eaplen) {
+        next_tvb = tvb_new_subset_length(tvb, offset, len - eaplen);
+        increment_dissection_depth(pinfo);
+        offset += dissect_teap(next_tvb, pinfo, tlv_tree, NULL);
+        decrement_dissection_depth(pinfo);
+      }
+    }
+    break;
 
     case TEAP_INTERMEDIATE_RESULT:
       proto_tree_add_item(tlv_tree, hf_teap_status, tvb, offset, 2, ENC_BIG_ENDIAN);
       offset += 2;
-      more_tlvs = TRUE;
+
+      if (len > 2) {
+        next_tvb = tvb_new_subset_length(tvb, offset, len - 2);
+        increment_dissection_depth(pinfo);
+        offset += dissect_teap(next_tvb, pinfo, tlv_tree, NULL);
+        decrement_dissection_depth(pinfo);
+      }
+
       break;
 
     case TEAP_PAC:
@@ -423,15 +476,14 @@ dissect_teap_tlv(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset
 
     case TEAP_CRYPTO_BINDING:
     {
-      guint8 flags;
+      uint8_t flags;
       proto_tree_add_item(tlv_tree, hf_teap_crypto_reserved, tvb, offset, 1, ENC_BIG_ENDIAN);
       offset += 1;
       proto_tree_add_item(tlv_tree, hf_teap_crypto_version, tvb, offset, 1, ENC_BIG_ENDIAN);
       offset += 1;
       proto_tree_add_item(tlv_tree, hf_teap_crypto_rcv_version, tvb, offset, 1, ENC_BIG_ENDIAN);
       offset += 1;
-      flags = (tvb_get_guint8(tvb, offset) & TEAP_CRYPTO_FLAGS) >> 4;
-      proto_tree_add_item(tlv_tree, hf_teap_crypto_flags, tvb, offset, 1, ENC_BIG_ENDIAN);
+      proto_tree_add_item_ret_uint8(tlv_tree, hf_teap_crypto_flags, tvb, offset, 1, ENC_BIG_ENDIAN, &flags);
       proto_tree_add_item(tlv_tree, hf_teap_crypto_subtype, tvb, offset, 1, ENC_BIG_ENDIAN);
       offset += 1;
       proto_tree_add_item(tlv_tree, hf_teap_crypto_nonce, tvb, offset, 32, ENC_NA);
@@ -449,24 +501,24 @@ dissect_teap_tlv(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset
 
     case TEAP_BASIC_PWD_AUTH_REQUEST:
       if (len > 0) {
-        proto_tree_add_item(tlv_tree, hf_teap_prompt, tvb, offset, len, ENC_ASCII | ENC_NA);
+        proto_tree_add_item(tlv_tree, hf_teap_prompt, tvb, offset, len, ENC_ASCII);
         offset += len;
       }
       break;
 
     case TEAP_BASIC_PWD_AUTH_RESPONSE:
     {
-      guint8 auth_len;
-      auth_len = tvb_get_guint8(tvb, offset);
+      uint8_t auth_len;
+      auth_len = tvb_get_uint8(tvb, offset);
       proto_tree_add_item(tlv_tree, hf_teap_user_len, tvb, offset, 1, ENC_BIG_ENDIAN);
       offset += 1;
-      proto_tree_add_item(tlv_tree, hf_teap_username, tvb, offset, auth_len, ENC_ASCII | ENC_NA);
+      proto_tree_add_item(tlv_tree, hf_teap_username, tvb, offset, auth_len, ENC_ASCII);
       offset += auth_len;
 
-      auth_len = tvb_get_guint8(tvb, offset);
+      auth_len = tvb_get_uint8(tvb, offset);
       proto_tree_add_item(tlv_tree, hf_teap_pass_len, tvb, offset, 1, ENC_BIG_ENDIAN);
       offset += 1;
-      proto_tree_add_item(tlv_tree, hf_teap_password, tvb, offset, auth_len, ENC_ASCII | ENC_NA);
+      proto_tree_add_item(tlv_tree, hf_teap_password, tvb, offset, auth_len, ENC_ASCII);
       offset += auth_len;
     }
     break;
@@ -477,26 +529,24 @@ dissect_teap_tlv(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, int offset
     case TEAP_PKCS10:
     default:
       ti_len = proto_tree_add_item(tlv_tree, hf_teap_tlv_val, tvb, offset, len, ENC_NA);
-      if ((guint)len + 4 > tvb_reported_length(tvb)) {
+      if ((unsigned)len + 4 > tvb_reported_length(tvb)) {
         expert_add_info(pinfo, ti_len, &ei_teap_bad_length);
       }
       offset += len;
       break;
   }
 
-  if (more_tlvs) {
-    while (offset < (int)tvb_captured_length(tvb)) {
-      offset += dissect_teap_tlv(tvb, pinfo, tlv_tree, offset, FALSE);
-    }
-  }
   return offset - start_offset;
 }
 
 static int
+// NOLINTNEXTLINE(misc-no-recursion)
 dissect_teap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
 {
   proto_tree *ti;
   proto_tree *teap_tree;
+  int offset = 0;
+  unsigned nesting = p_get_proto_depth(pinfo, proto_teap);
 
   col_set_str(pinfo->cinfo, COL_PROTOCOL, "TEAP");
   col_clear(pinfo->cinfo, COL_INFO);
@@ -504,7 +554,16 @@ dissect_teap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_
   ti = proto_tree_add_item(tree, proto_teap, tvb, 0, tvb_captured_length(tvb), ENC_NA);
   teap_tree = proto_item_add_subtree(ti, ett_teap);
 
-  dissect_teap_tlv(tvb, pinfo, teap_tree, 0, TRUE);
+  if (nesting >= TEAP_MAX_NESTING) {
+    proto_tree_add_expert_remaining(teap_tree, pinfo, &ei_teap_too_deep, tvb, 0);
+    return tvb_captured_length(tvb);
+  }
+  p_set_proto_depth(pinfo, proto_teap, nesting + 1);
+  while (offset < (int)tvb_captured_length(tvb)) {
+    offset += dissect_teap_tlv(tvb, pinfo, teap_tree, offset, offset == 0);
+  }
+  p_set_proto_depth(pinfo, proto_teap, nesting);
+
   return tvb_captured_length(tvb);
 }
 
@@ -602,13 +661,18 @@ proto_register_teap(void)
       FT_UINT32, BASE_DEC, VALS(teap_error_code_vals), 0x0,
       NULL, HFILL }},
 
-     { &hf_teap_action, {
-      "Action", "teap.action",
-      FT_UINT8, BASE_DEC, VALS(teap_action_vals), 0x0,
+     { &hf_teap_request_action_action, {
+      "Action", "teap.request-action.action",
+      FT_UINT8, BASE_DEC, VALS(teap_request_action_action_vals), 0x0,
+      NULL, HFILL }},
+
+     { &hf_teap_request_action_status, {
+      "Status", "teap.request-action.status",
+      FT_UINT8, BASE_DEC, VALS(teap_request_action_status_vals), 0x0,
       NULL, HFILL }},
 
      { &hf_teap_prompt, {
-      "Action", "teap.prompt",
+      "Prompt", "teap.prompt",
       FT_STRING, BASE_NONE, NULL, 0x0,
       NULL, HFILL }},
 
@@ -653,7 +717,7 @@ proto_register_teap(void)
       NULL, HFILL }},
 
      { &hf_pac_attr_pac_lifetime, {
-      "Liftime", "teap.pac.lifetime",
+      "Lifetime", "teap.pac.lifetime",
       FT_UINT32, BASE_DEC, NULL, 0x0,
       NULL, HFILL }},
 
@@ -693,13 +757,14 @@ proto_register_teap(void)
       NULL, HFILL }},
   };
 
-  static gint *ett[] = {
+  static int *ett[] = {
     &ett_teap,
     &ett_teap_tlv,
     &ett_pac_attr_tlv,
   };
   static ei_register_info ei[] = {
      { &ei_teap_bad_length, { "teap.bad_length", PI_PROTOCOL, PI_WARN, "Bad length (too large)", EXPFILL }},
+     { &ei_teap_too_deep, { "teap.too_deep", PI_MALFORMED, PI_ERROR, "TEAP TLVs nested too deeply", EXPFILL }},
   };
 
   expert_module_t* expert_teap;
@@ -711,7 +776,7 @@ proto_register_teap(void)
   expert_teap = expert_register_protocol(proto_teap);
   expert_register_field_array(expert_teap, ei, array_length(ei));
 
-  teap_handle = register_dissector("teap", dissect_teap, proto_teap);
+  /* teap_handle = */ register_dissector("teap", dissect_teap, proto_teap);
 }
 
 void

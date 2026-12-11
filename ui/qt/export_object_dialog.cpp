@@ -10,22 +10,25 @@
 #include "export_object_dialog.h"
 #include <ui_export_object_dialog.h>
 
-#include <ui/alert_box.h>
 #include <wsutil/utf8_entities.h>
 
-#include "wireshark_application.h"
+#include "main_application.h"
 #include "ui/qt/widgets/wireshark_file_dialog.h"
 #include <ui/qt/widgets/export_objects_view.h>
 #include <ui/qt/models/export_objects_model.h>
+#include <ui/qt/utils/qt_ui_utils.h>
 
 #include <QDialogButtonBox>
 #include <QMessageBox>
+#include <QMimeDatabase>
 #include <QPushButton>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QDesktopServices>
+#include <QMenu>
+#include <QToolButton>
 
 ExportObjectDialog::ExportObjectDialog(QWidget &parent, CaptureFile &cf, register_eo_t* eo) :
     WiresharkDialog(parent, cf),
@@ -47,19 +50,34 @@ ExportObjectDialog::ExportObjectDialog(QWidget &parent, CaptureFile &cf, registe
     proxyModel_.setFilterCaseSensitivity(Qt::CaseInsensitive);
     proxyModel_.setFilterKeyColumn(-1);
 
-#if defined(Q_OS_MAC)
+#if defined(Q_OS_MACOS)
     eo_ui_->progressLabel->setAttribute(Qt::WA_MacSmallSize, true);
     eo_ui_->progressBar->setAttribute(Qt::WA_MacSmallSize, true);
 #endif
 
-    connect(&model_, SIGNAL(rowsInserted(QModelIndex,int,int)),
-            this, SLOT(modelDataChanged(QModelIndex, int, int)));
-    connect(&model_, SIGNAL(modelReset()), this, SLOT(modelRowsReset()));
+    connect(&model_, &ExportObjectModel::rowsInserted,
+            this, &ExportObjectDialog::modelDataChanged);
+    connect(&model_, &ExportObjectModel::modelReset, this, &ExportObjectDialog::modelRowsReset);
     connect(eo_ui_->filterLine, &QLineEdit::textChanged, &proxyModel_, &ExportObjectProxyModel::setTextFilterString);
+    connect(eo_ui_->uniqueCheckBox, &QCheckBox::toggled, this, &ExportObjectDialog::uniqueToggled);
     connect(eo_ui_->objectTree, &ExportObjectsTreeView::currentIndexChanged, this, &ExportObjectDialog::currentHasChanged);
+    connect(eo_ui_->objectTree, &ExportObjectsTreeView::selectedItemsChanged, this, &ExportObjectDialog::selectionHasChanged);
 
+    QAction *sact;
     save_bt_ = eo_ui_->buttonBox->button(QDialogButtonBox::Save);
-    save_all_bt_ = eo_ui_->buttonBox->button(QDialogButtonBox::SaveAll);
+    save_all_bt_ = new QToolButton(eo_ui_->buttonBox);
+    sact = new QAction(tr("Save All"), this);
+    connect(sact, &QAction::triggered, this, &ExportObjectDialog::saveAllEntries);
+    save_all_bt_->setDefaultAction(sact);
+    save_all_bt_->setPopupMode(QToolButton::MenuButtonPopup);
+    save_all_bt_->setEnabled(false);
+    QMenu *save_all_menu = new QMenu(save_all_bt_);
+    sact = save_all_menu->addAction(tr("Save Displayed"));
+    connect(sact, &QAction::triggered, this, &ExportObjectDialog::saveDisplayedEntries);
+    save_all_bt_->setMenu(save_all_menu);
+    // ActionRole because we don't want to accept the dialog
+    eo_ui_->buttonBox->addButton(save_all_bt_, QDialogButtonBox::ActionRole);
+
     close_bt = eo_ui_->buttonBox->button(QDialogButtonBox::Close);
     if (eo_ui_->buttonBox->button(QDialogButtonBox::Open))
     {
@@ -71,14 +89,13 @@ ExportObjectDialog::ExportObjectDialog(QWidget &parent, CaptureFile &cf, registe
     contentTypes << tr("All Content-Types");
     eo_ui_->cmbContentType->addItems(contentTypes);
 
-    setWindowTitle(wsApp->windowTitleString(QStringList() << tr("Export") << tr("%1 object list").arg(proto_get_protocol_short_name(find_protocol_by_id(get_eo_proto_id(eo))))));
+    setWindowTitle(mainApp->windowTitleString(QStringList() << tr("Export") << tr("%1 object list").arg(proto_get_protocol_short_name(find_protocol_by_id(get_eo_proto_id(eo))))));
 
     if (save_bt_) save_bt_->setEnabled(false);
-    if (save_all_bt_) save_all_bt_->setEnabled(false);
     if (close_bt) close_bt->setDefault(true);
 
-    connect(&cap_file_, SIGNAL(captureEvent(CaptureEvent)),
-            this, SLOT(captureEvent(CaptureEvent)));
+    connect(&cap_file_, &CaptureFile::captureEvent,
+            this, &ExportObjectDialog::captureEvent);
 }
 
 ExportObjectDialog::~ExportObjectDialog()
@@ -88,25 +105,48 @@ ExportObjectDialog::~ExportObjectDialog()
     removeTapListeners();
 }
 
-void ExportObjectDialog::currentHasChanged(QModelIndex current)
+void ExportObjectDialog::currentHasChanged(const QModelIndex &current)
 {
     if (current.isValid())
     {
         QModelIndex sibl = current.sibling(current.row(), ExportObjectModel::colPacket);
         if (eo_ui_->buttonBox->button(QDialogButtonBox::Open))
         {
-            QString cont = sibl.sibling(current.row(), ExportObjectModel::colContent).data().toString();
-            /* For security reasons application and unknown are disabled */
-            eo_ui_->buttonBox->button(QDialogButtonBox::Open)->setEnabled(! cont.startsWith("application/") && ! cont.startsWith("unknown/"));
+            QString mime_type = sibl.sibling(current.row(), ExportObjectModel::colContent).data().toString();
+            eo_ui_->buttonBox->button(QDialogButtonBox::Open)->setEnabled(mimeTypeIsPreviewable(mime_type));
         }
-        wsApp->gotoFrame(sibl.data().toInt());
+        mainApp->gotoFrame(sibl.data().toInt());
     }
+}
+
+void ExportObjectDialog::selectionHasChanged(const QItemSelection &)
+{
+    QModelIndexList selectedRows = eo_ui_->objectTree->selectionModel()->selectedRows(ExportObjectModel::colFilename);
+    if (selectedRows.size() > 0) {
+        if (save_bt_) save_bt_->setEnabled(true);
+    } else {
+        if (save_bt_) save_bt_->setEnabled(false);
+    }
+}
+
+bool ExportObjectDialog::mimeTypeIsPreviewable(QString mime_type)
+{
+    // XXX This excludes everything except HTTP. Maybe that's a good thing?
+    // Take care when adding to this, e.g. text/html or image/svg might contain JavaScript.
+    QStringList previewable_mime_types = QStringList()
+            << "text/plain"
+            << "image/gif" << "image/jpeg" << "image/png";
+
+    if (previewable_mime_types.contains(mime_type)) {
+        return true;
+    }
+    return false;
 }
 
 void ExportObjectDialog::modelDataChanged(const QModelIndex&, int from, int to)
 {
+    bool contentTypes_changed = false;
     bool enabled = (model_.rowCount() > 0);
-    if (save_bt_) save_bt_->setEnabled(enabled);
     if (save_all_bt_) save_all_bt_->setEnabled(enabled);
 
     for (int row = from; row <= to; row++)
@@ -118,23 +158,26 @@ void ExportObjectDialog::modelDataChanged(const QModelIndex&, int from, int to)
             if (dataType.length() > 0 && ! contentTypes.contains(dataType))
             {
                 contentTypes << dataType;
-                contentTypes.sort(Qt::CaseInsensitive);
-                QString selType = eo_ui_->cmbContentType->currentText();
-                eo_ui_->cmbContentType->clear();
-                eo_ui_->cmbContentType->addItems(contentTypes);
-                if (contentTypes.contains(selType) )
-                    eo_ui_->cmbContentType->setCurrentText(selType);
+                contentTypes_changed = true;
             }
         }
+    }
+    if (contentTypes_changed) {
+        contentTypes.sort(Qt::CaseInsensitive);
+        QString selType = eo_ui_->cmbContentType->currentText();
+        eo_ui_->cmbContentType->clear();
+        eo_ui_->cmbContentType->addItem(tr("All Content-Types"));
+        eo_ui_->cmbContentType->addItems(contentTypes);
+        if (contentTypes.contains(selType) )
+            eo_ui_->cmbContentType->setCurrentText(selType);
     }
 }
 
 void ExportObjectDialog::modelRowsReset()
 {
     contentTypes.clear();
-    contentTypes << tr("All Content-Types");
     eo_ui_->cmbContentType->clear();
-    eo_ui_->cmbContentType->addItems(contentTypes);
+    eo_ui_->cmbContentType->addItem(tr("All Content-Types"));
 
     if (save_bt_) save_bt_->setEnabled(false);
     if (save_all_bt_) save_all_bt_->setEnabled(false);
@@ -152,11 +195,22 @@ void ExportObjectDialog::show()
 
     QDialog::show();
     cap_file_.retapPackets();
+}
+
+void ExportObjectDialog::beginRetapPackets()
+{
+    eo_ui_->progressFrame->show();
+    WiresharkDialog::beginRetapPackets();
+}
+
+void ExportObjectDialog::endRetapPackets()
+{
     eo_ui_->progressFrame->hide();
     for (int i = 0; i < eo_ui_->objectTree->model()->columnCount(); i++)
         eo_ui_->objectTree->resizeColumnToContents(i);
 
     eo_ui_->objectTree->sortByColumn(ExportObjectModel::colPacket, Qt::AscendingOrder);
+    WiresharkDialog::endRetapPackets();
 }
 
 void ExportObjectDialog::keyPressEvent(QKeyEvent *evt)
@@ -169,6 +223,10 @@ void ExportObjectDialog::keyPressEvent(QKeyEvent *evt)
 void ExportObjectDialog::accept()
 {
     // Don't close the dialog.
+    // XXX - WiresharkDialog::accept() calls some cleanup.
+    // Is it really ok not to call it? Perhaps it would be
+    // better to use different buttons than the Standard ones
+    // that accept the dialog.
 }
 
 void ExportObjectDialog::captureEvent(CaptureEvent e)
@@ -182,14 +240,14 @@ void ExportObjectDialog::captureEvent(CaptureEvent e)
 
 void ExportObjectDialog::on_buttonBox_helpRequested()
 {
-    wsApp->helpTopicAction(HELP_EXPORT_OBJECT_LIST);
+    mainApp->helpTopicAction(HELP_EXPORT_OBJECT_LIST);
 }
 
 void ExportObjectDialog::on_buttonBox_clicked(QAbstractButton *button)
 {
     switch (eo_ui_->buttonBox->standardButton(button)) {
     case QDialogButtonBox::Save:
-        saveCurrentEntry();
+        saveSelectedEntries();
         break;
     case QDialogButtonBox::SaveAll:
         saveAllEntries();
@@ -199,8 +257,16 @@ void ExportObjectDialog::on_buttonBox_clicked(QAbstractButton *button)
         QString temp;
         saveCurrentEntry(&temp);
 
-        if (temp.length() > 0)
-            QDesktopServices::openUrl(QUrl(QString("file:///").append(temp), QUrl::TolerantMode));
+        if (temp.length() > 0) {
+            QMimeDatabase mime_db;
+            QMimeType mime_type = mime_db.mimeTypeForFile(temp, QMimeDatabase::MatchContent);
+            if (mimeTypeIsPreviewable(mime_type.name())) {
+                QDesktopServices::openUrl(QUrl(QStringLiteral("file:///").append(temp), QUrl::TolerantMode));
+            } else {
+                desktop_show_in_folder(temp);
+            }
+
+        }
         break;
     }
     default: // Help, Cancel
@@ -215,19 +281,21 @@ void ExportObjectDialog::on_cmbContentType_currentIndexChanged(int index)
 
 }
 
-void ExportObjectDialog::saveCurrentEntry(QString *tempFile)
+void ExportObjectDialog::uniqueToggled(bool checked)
 {
-    QDir path(wsApp->lastOpenDir());
+    proxyModel_.setUniqueFilter(checked);
+}
 
-    QModelIndex proxyIndex = eo_ui_->objectTree->currentIndex();
+void ExportObjectDialog::saveEntry(const QModelIndex &proxyIndex, QString *tempFile)
+{
     if (!proxyIndex.isValid())
         return;
 
-    QModelIndex current = proxyModel_.mapToSource(proxyIndex);
-    if (!current.isValid())
+    QModelIndex index = proxyModel_.mapToSource(proxyIndex);
+    if (!index.isValid())
         return;
 
-    QString entry_filename = current.sibling(current.row(), ExportObjectModel::colFilename).data().toString();
+    QString entry_filename = index.sibling(index.row(), ExportObjectModel::colFilename).data().toString();
     if (entry_filename.isEmpty())
         return;
 
@@ -235,7 +303,7 @@ void ExportObjectDialog::saveCurrentEntry(QString *tempFile)
     if (!tempFile)
     {
         GString *safe_filename = eo_massage_str(entry_filename.toUtf8().constData(), EXPORT_OBJECT_MAXFILELEN, 0);
-        file_name = WiresharkFileDialog::getSaveFileName(this, wsApp->windowTitleString(tr("Save Object As" UTF8_HORIZONTAL_ELLIPSIS)),
+        file_name = WiresharkFileDialog::getSaveFileName(this, mainApp->windowTitleString(tr("Save Object As…")),
                                                 safe_filename->str);
         g_string_free(safe_filename, TRUE);
     } else {
@@ -247,12 +315,42 @@ void ExportObjectDialog::saveCurrentEntry(QString *tempFile)
         *tempFile = path;
     }
 
-    model_.saveEntry(current, file_name);
+    model_.saveEntry(index, file_name);
+}
+
+void ExportObjectDialog::saveCurrentEntry(QString *tempFile)
+{
+    saveEntry(eo_ui_->objectTree->currentIndex(), tempFile);
+}
+
+void ExportObjectDialog::saveEntries(const QModelIndexList &proxyIndices)
+{
+    if (proxyIndices.count() < 1) {
+        return;
+    } else if (proxyIndices.count() == 1) {
+        return saveEntry(proxyIndices.at(0));
+    }
+
+    QModelIndexList sourceIndices;
+    for (const QModelIndex &proxyIndex : proxyIndices) {
+        sourceIndices.append(proxyModel_.mapToSource(proxyIndex));
+    }
+
+    QDir save_in_dir(mainApp->openDialogInitialDir());
+    QString save_in_path;
+
+    save_in_path = WiresharkFileDialog::getExistingDirectory(this, mainApp->windowTitleString(tr("Save Objects In…")),
+                                                     save_in_dir.canonicalPath(),
+                                                     QFileDialog::ShowDirsOnly);
+
+    if (save_in_path.length() < 1)
+        return;
+    model_.saveEntries(sourceIndices, save_in_path);
 }
 
 void ExportObjectDialog::saveAllEntries()
 {
-    QDir save_in_dir(wsApp->lastOpenDir());
+    QDir save_in_dir(mainApp->openDialogInitialDir());
     QString save_in_path;
 
     //
@@ -265,7 +363,7 @@ void ExportObjectDialog::saveAllEntries()
     // as the native dialog is used, and it supports that; does
     // that also work on Windows and with Qt's own dialog?
     //
-    save_in_path = WiresharkFileDialog::getExistingDirectory(this, wsApp->windowTitleString(tr("Save All Objects In" UTF8_HORIZONTAL_ELLIPSIS)),
+    save_in_path = WiresharkFileDialog::getExistingDirectory(this, mainApp->windowTitleString(tr("Save All Objects In…")),
                                                      save_in_dir.canonicalPath(),
                                                      QFileDialog::ShowDirsOnly);
 
@@ -275,15 +373,25 @@ void ExportObjectDialog::saveAllEntries()
     model_.saveAllEntries(save_in_path);
 }
 
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */
+void ExportObjectDialog::saveDisplayedEntries()
+{
+    int displayedRows = proxyModel_.rowCount();
+
+    if (displayedRows < 1) {
+        return;
+    }
+
+    QModelIndexList proxySelection;
+    for (int i = 0; i < displayedRows; ++i) {
+        proxySelection.append(proxyModel_.index(i, ExportObjectModel::colFilename));
+    }
+
+    saveEntries(std::move(proxySelection));
+}
+
+void ExportObjectDialog::saveSelectedEntries()
+{
+    QModelIndexList proxySelection = eo_ui_->objectTree->selectionModel()->selectedRows(ExportObjectModel::colFilename);
+
+    saveEntries(std::move(proxySelection));
+}

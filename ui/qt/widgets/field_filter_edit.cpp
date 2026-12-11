@@ -9,17 +9,12 @@
 
 #include "config.h"
 
-#include <glib.h>
-
-#include <epan/dfilter/dfilter.h>
-
-#include <ui/filter_files.h>
+#include <epan/proto.h>
 
 #include <wsutil/utf8_entities.h>
 
 #include <ui/qt/widgets/field_filter_edit.h>
 #include "filter_dialog.h"
-#include <ui/qt/widgets/stock_icon_tool_button.h>
 #include <ui/qt/widgets/syntax_line_edit.h>
 
 #include <QAction>
@@ -28,13 +23,6 @@
 #include <QStringListModel>
 
 #include <wsutil/utf8_entities.h>
-
-// To do:
-// - Get rid of shortcuts and replace them with "n most recently applied filters"?
-// - We need simplified (button- and dropdown-free) versions for use in dialogs and field-only checking.
-// - Add a separator or otherwise distinguish between recent items and fields
-//   in the completion dropdown.
-
 
 #ifdef __APPLE__
 #define DEFAULT_MODIFIER UTF8_PLACE_OF_INTEREST_SIGN
@@ -46,11 +34,9 @@
 static const QString fld_abbrev_chars_ = "-.0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
 
 FieldFilterEdit::FieldFilterEdit(QWidget *parent) :
-    SyntaxLineEdit(parent),
-    save_action_(NULL),
-    remove_action_(NULL)
+    SyntaxLineEdit(parent)
 {
-    setAccessibleName(tr("Display filter entry"));
+    setAccessibleName(tr("Field entry"));
 
     completion_model_ = new QStringListModel(this);
     setCompleter(new QCompleter(completion_model_, this));
@@ -58,21 +44,65 @@ FieldFilterEdit::FieldFilterEdit(QWidget *parent) :
 
     setDefaultPlaceholderText();
 
-    //   DFCombo
-    //     Bookmark
-    //     DisplayFilterEdit
-    //     Clear button
-    //     Apply (right arrow)
-    //     Combo drop-down
-
     connect(this, &FieldFilterEdit::textChanged, this,
             static_cast<void (FieldFilterEdit::*)(const QString &)>(&FieldFilterEdit::checkFilter));
-//        connect(this, &FieldFilterEdit::returnPressed, this, &FieldFilterEdit::applyDisplayFilter);
+}
+
+void FieldFilterEdit::setFieldListMode(bool enabled)
+{
+    list_mode_ = enabled;
+    setDefaultPlaceholderText();
+    checkFilter(text());
+}
+
+void FieldFilterEdit::setMaxFields(int max_fields)
+{
+    max_fields_ = max_fields;
+    setDefaultPlaceholderText();
+    checkFilter(text());
+}
+
+QStringList FieldFilterEdit::splitFieldList(const QString &text)
+{
+    QStringList tokens;
+    if (text.trimmed().isEmpty()) {
+        return tokens;
+    }
+    for (const QString &token : text.split(',')) {
+        tokens << token.trimmed();
+    }
+    return tokens;
+}
+
+QStringList FieldFilterEdit::fieldList() const
+{
+    if (!list_mode_) {
+        const QString field_word = text().trimmed();
+        return field_word.isEmpty() ? QStringList() : QStringList(field_word);
+    }
+
+    QStringList fields;
+    for (const QString &token : splitFieldList(text())) {
+        if (!token.isEmpty()) {
+            fields << token;
+        }
+    }
+    return fields;
 }
 
 void FieldFilterEdit::setDefaultPlaceholderText()
 {
-    placeholder_text_ = QString(tr("Enter a field %1")).arg(UTF8_HORIZONTAL_ELLIPSIS);
+    if (list_mode_) {
+        if (max_fields_ > 0) {
+            placeholder_text_ = tr("Enter up to %1 fields, separated by commas%2")
+                    .arg(max_fields_).arg(UTF8_HORIZONTAL_ELLIPSIS);
+        } else {
+            placeholder_text_ = tr("Enter fields, separated by commas%1")
+                    .arg(UTF8_HORIZONTAL_ELLIPSIS);
+        }
+    } else {
+        placeholder_text_ = tr("Enter a field %1").arg(UTF8_HORIZONTAL_ELLIPSIS);
+    }
 
     setPlaceholderText(placeholder_text_);
 }
@@ -91,10 +121,87 @@ bool FieldFilterEdit::checkFilter()
     return syntaxState() != Invalid;
 }
 
+void FieldFilterEdit::checkFieldList(const QString &filter_text)
+{
+    const QStringList tokens = splitFieldList(filter_text);
+    QString invalid_msg;
+    QString deprecated_msg;
+
+    if (max_fields_ > 0) {
+        int entered = 0;
+        for (const QString &token : tokens) {
+            if (!token.isEmpty()) {
+                entered++;
+            }
+        }
+        if (entered > max_fields_) {
+            invalid_msg = tr("Up to %1 fields can be combined (%2 entered).")
+                    .arg(max_fields_).arg(entered);
+        }
+    }
+
+    for (int i = 0; invalid_msg.isEmpty() && i < tokens.size(); i++) {
+        const QString &token = tokens.at(i);
+        if (token.isEmpty()) {
+            invalid_msg = tr("Field %1 is empty.").arg(i + 1);
+            break;
+        }
+        const QByteArray token_ba = token.toUtf8();
+        if (proto_registrar_get_byname(token_ba.constData())) {
+            continue;
+        }
+        const header_field_info *hfinfo = proto_registrar_get_byalias(token_ba.constData());
+        if (!hfinfo) {
+            invalid_msg = tr("\"%1\" is neither a field nor a protocol name.").arg(token);
+        } else if (deprecated_msg.isEmpty()) {
+            deprecated_msg = tr("\"%1\" is deprecated. Use \"%2\" instead.")
+                    .arg(token, hfinfo->abbrev);
+        }
+    }
+
+    if (tokens.isEmpty()) {
+        list_message_.clear();
+        setSyntaxState(SyntaxLineEdit::Empty);
+    } else if (!invalid_msg.isEmpty()) {
+        list_message_ = invalid_msg;
+        setSyntaxState(SyntaxLineEdit::Invalid);
+        emit pushFilterSyntaxStatus(list_message_);
+    } else if (!deprecated_msg.isEmpty()) {
+        list_message_ = deprecated_msg;
+        setSyntaxState(SyntaxLineEdit::Deprecated);
+        emit pushFilterSyntaxWarning(list_message_);
+    } else {
+        list_message_.clear();
+        setSyntaxState(SyntaxLineEdit::Valid);
+    }
+}
+
 void FieldFilterEdit::checkFilter(const QString& filter_text)
 {
     popFilterSyntaxStatus();
-    checkDisplayFilter(filter_text);
+
+    if (list_mode_) {
+        checkFieldList(filter_text);
+        return;
+    }
+
+    QString field_word = filter_text.trimmed();
+
+    if (field_word.isEmpty()) {
+        setSyntaxState(SyntaxLineEdit::Empty);
+    } else {
+        const header_field_info *hfinfo = proto_registrar_get_byname(field_word.toUtf8().constData());
+        if (hfinfo) {
+            setSyntaxState(SyntaxLineEdit::Valid);
+        } else {
+            hfinfo = proto_registrar_get_byalias(field_word.toUtf8().constData());
+            if (hfinfo) {
+                setSyntaxState(SyntaxLineEdit::Deprecated);
+            } else {
+                setSyntaxState(SyntaxLineEdit::Invalid);
+            }
+        }
+    }
 
     switch (syntaxState()) {
     case Deprecated:
@@ -104,7 +211,7 @@ void FieldFilterEdit::checkFilter(const QString& filter_text)
     }
     case Invalid:
     {
-        QString invalidMsg(tr("Invalid filter: "));
+        QString invalidMsg(tr("Invalid field: "));
         invalidMsg.append(syntaxErrorMessage());
         emit pushFilterSyntaxStatus(invalidMsg);
         break;
@@ -114,19 +221,7 @@ void FieldFilterEdit::checkFilter(const QString& filter_text)
     }
 }
 
-// GTK+ behavior:
-// - Operates on words (proto.c:fld_abbrev_chars).
-// - Popup appears when you enter or remove text.
-
-// Our behavior:
-// - Operates on words (fld_abbrev_chars_).
-// - Popup appears when you enter or remove text.
-// - Popup appears when you move the cursor.
-// - Popup does not appear when text is selected.
-// - Recent and saved display filters in popup when editing first word.
-
-// ui/gtk/filter_autocomplete.c:build_autocompletion_list
-void FieldFilterEdit::buildCompletionList(const QString &field_word)
+void FieldFilterEdit::buildCompletionList(const QString &field_word, const QString &preamble)
 {
     // Push a hint about the current field.
     if (syntaxState() == Valid) {
@@ -134,11 +229,18 @@ void FieldFilterEdit::buildCompletionList(const QString &field_word)
 
         header_field_info *hfinfo = proto_registrar_get_byname(field_word.toUtf8().constData());
         if (hfinfo) {
-            QString cursor_field_msg = QString("%1: %2")
+            QString cursor_field_msg = QStringLiteral("%1: %2")
                     .arg(hfinfo->name)
                     .arg(ftype_pretty_name(hfinfo->type));
             emit pushFilterSyntaxStatus(cursor_field_msg);
         }
+    }
+
+    // Single fields only; don't offer completion if there's a preamble. In
+    // list mode the preamble is the already entered fields, which end in a comma.
+    if (!preamble.isEmpty() && !(list_mode_ && preamble.endsWith(','))) {
+        completion_model_->setStringList(QStringList());
+        return;
     }
 
     if (field_word.length() < 1) {
@@ -148,7 +250,7 @@ void FieldFilterEdit::buildCompletionList(const QString &field_word)
 
     void *proto_cookie;
     QStringList field_list;
-    int field_dots = field_word.count('.'); // Some protocol names (_ws.expert) contain periods.
+    int field_dots = static_cast<int>(field_word.count('.')); // Some protocol names (_ws.expert) contain periods.
     for (int proto_id = proto_get_first_protocol(&proto_cookie); proto_id != -1; proto_id = proto_get_next_protocol(&proto_cookie)) {
         protocol_t *protocol = find_protocol_by_id(proto_id);
         if (!proto_is_protocol_enabled(protocol)) continue;
@@ -162,12 +264,12 @@ void FieldFilterEdit::buildCompletionList(const QString &field_word)
             void *field_cookie;
             const QByteArray fw_ba = field_word.toUtf8(); // or toLatin1 or toStdString?
             const char *fw_utf8 = fw_ba.constData();
-            gsize fw_len = (gsize) strlen(fw_utf8);
+            size_t fw_len = (size_t) strlen(fw_utf8);
             for (header_field_info *hfinfo = proto_get_first_protocol_field(proto_id, &field_cookie); hfinfo; hfinfo = proto_get_next_protocol_field(proto_id, &field_cookie)) {
                 if (hfinfo->same_name_prev_id != -1) continue; // Ignore duplicate names.
 
                 if (!g_ascii_strncasecmp(fw_utf8, hfinfo->abbrev, fw_len)) {
-                    if ((gsize) strlen(hfinfo->abbrev) != fw_len) field_list << hfinfo->abbrev;
+                    if ((size_t) strlen(hfinfo->abbrev) != fw_len) field_list << hfinfo->abbrev;
                 }
             }
         }
@@ -176,23 +278,6 @@ void FieldFilterEdit::buildCompletionList(const QString &field_word)
 
     completion_model_->setStringList(field_list);
     completer()->setCompletionPrefix(field_word);
-}
-
-void FieldFilterEdit::clearFilter()
-{
-    clear();
-    QString new_filter;
-    emit filterPackets(new_filter, true);
-}
-
-void FieldFilterEdit::applyDisplayFilter()
-{
-    if (syntaxState() == Invalid) {
-        return;
-    }
-
-    QString new_filter = text();
-    emit filterPackets(new_filter, true);
 }
 
 void FieldFilterEdit::changeEvent(QEvent* event)
@@ -210,32 +295,3 @@ void FieldFilterEdit::changeEvent(QEvent* event)
     }
     SyntaxLineEdit::changeEvent(event);
 }
-
-void FieldFilterEdit::showFilters()
-{
-    FilterDialog *display_filter_dlg = new FilterDialog(window(), FilterDialog::DisplayFilter);
-    display_filter_dlg->setWindowModality(Qt::ApplicationModal);
-    display_filter_dlg->setAttribute(Qt::WA_DeleteOnClose);
-    display_filter_dlg->show();
-}
-
-void FieldFilterEdit::prepareFilter()
-{
-    QAction *pa = qobject_cast<QAction*>(sender());
-    if (!pa || pa->data().toString().isEmpty()) return;
-
-    setText(pa->data().toString());
-}
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

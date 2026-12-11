@@ -15,31 +15,37 @@
 
 #include <epan/packet.h>
 #include <epan/etypes.h>
+#include <epan/expert.h>
+#include <epan/prefs.h>
 #include <epan/to_str.h>
 
 void proto_register_ttag(void);
 void proto_reg_handoff_ttag(void);
 
+static dissector_handle_t ttag_handle;
+
 static dissector_handle_t ethertype_handle;
 
-static int proto_ttag = -1;
+static int proto_ttag;
 
-static int hf_ttag_time_stamp = -1;
-static int hf_ttag_eth_type = -1;
+static int hf_ttag_time_stamp;
+static int hf_ttag_eth_type;
 
-static gint ett_ttag = -1;
+static int ett_ttag;
+
+static expert_field ei_ttag_too_deep;
 
 static int
 dissect_ttag(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-    guint64 timestamp_value;
+    uint64_t timestamp_value;
     nstime_t timestamp;
-    guint16 encap_proto;
+    uint16_t encap_proto;
     ethertype_data_t ethertype_data;
 
     proto_tree *ttag_tree;
     proto_item *ti;
-    gint offset = 0;
+    unsigned offset = 0;
 
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "TTAG");
     col_clear(pinfo->cinfo, COL_INFO);
@@ -47,22 +53,22 @@ dissect_ttag(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
     ti = proto_tree_add_item(tree, proto_ttag, tvb, 0, 8, ENC_NA);
     ttag_tree = proto_item_add_subtree(ti, ett_ttag);
 
-    timestamp_value = tvb_get_guint48(tvb, offset, ENC_BIG_ENDIAN);
-    timestamp.secs = (time_t) (timestamp_value / G_GUINT64_CONSTANT(1000000000));
-    timestamp.nsecs = (guint32)(timestamp_value - (timestamp.secs * G_GUINT64_CONSTANT(1000000000)));
+    timestamp_value = tvb_get_uint48(tvb, offset, ENC_BIG_ENDIAN);
+    timestamp.secs = (time_t) (timestamp_value / UINT64_C(1000000000));
+    timestamp.nsecs = (uint32_t)(timestamp_value - (timestamp.secs * UINT64_C(1000000000)));
 
-    proto_item_append_text(ti, ", Timestamp: %s", rel_time_to_secs_str(wmem_packet_scope(), &timestamp));
+    proto_item_append_text(ti, ", Timestamp: %s", rel_time_to_secs_str(pinfo->pool, &timestamp));
 
     proto_tree_add_time(ttag_tree, hf_ttag_time_stamp, tvb, offset, 6, &timestamp);
     offset += 6;
 
     encap_proto = tvb_get_ntohs(tvb, offset);
+    proto_tree_add_uint(ttag_tree, hf_ttag_eth_type, tvb, offset, 2, encap_proto);
     offset += 2;
 
     ethertype_data.etype = encap_proto;
-    ethertype_data.offset_after_ethertype = offset;
+    ethertype_data.payload_offset = offset;
     ethertype_data.fh_tree = ttag_tree;
-    ethertype_data.etype_id = hf_ttag_eth_type;
     /* ttag doesn't define a trailer, but there's no way to tell Ethertype dissector that.
      * At least use the correct header field to reflect that and allow proper filter expression,
      * although it will still be attached to our tree instead of Ethernet II.
@@ -70,6 +76,11 @@ dissect_ttag(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
     ethertype_data.trailer_id = proto_registrar_get_id_byname("eth.trailer");
     ethertype_data.fcs_len = 0;
 
+    /* The payload may carry TTAG again; stop before the layer limit */
+    if (wmem_list_count(pinfo->layers) + 16 >= prefs.gui_max_tree_depth) {
+        proto_tree_add_expert_remaining(ttag_tree, pinfo, &ei_ttag_too_deep, tvb, offset);
+        return tvb_captured_length(tvb);
+    }
     call_dissector_with_data(ethertype_handle, tvb, pinfo, tree, &ethertype_data);
 
     return tvb_captured_length(tvb);
@@ -87,24 +98,29 @@ proto_register_ttag(void)
         }
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_ttag
     };
 
     proto_ttag = proto_register_protocol("Cisco ttag", "Cisco ttag", "ttag");
     proto_register_field_array(proto_ttag, hf, array_length(hf));
     proto_register_subtree_array(ett, array_length(ett));
+
+    static ei_register_info ei[] = {
+        { &ei_ttag_too_deep, { "ttag.too_deep", PI_UNDECODED, PI_WARN, "Payload nested too deep, not dissected", EXPFILL }},
+    };
+    expert_module_t* expert_ttag = expert_register_protocol(proto_ttag);
+    expert_register_field_array(expert_ttag, ei, array_length(ei));
+
+    ttag_handle = register_dissector("ttag", dissect_ttag, proto_ttag);
 }
 
 void
 proto_reg_handoff_ttag(void)
 {
-    dissector_handle_t ttag_handle;
+    dissector_add_uint("ethertype", ETHERTYPE_TTAG, ttag_handle);
 
     ethertype_handle = find_dissector_add_dependency("ethertype", proto_ttag);
-
-    ttag_handle = create_dissector_handle(dissect_ttag, proto_ttag);
-    dissector_add_for_decode_as("ethertype", ttag_handle);
 }
 
 /*

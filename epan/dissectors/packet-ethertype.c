@@ -17,23 +17,36 @@
 #include <epan/packet.h>
 #include <epan/exceptions.h>
 #include <epan/etypes.h>
-#include <epan/ppptypes.h>
 #include <epan/show_exception.h>
 #include <epan/decode_as.h>
 #include <epan/capture_dissectors.h>
 #include <epan/proto_data.h>
+#include <epan/expert.h>
+#include <epan/prefs.h>
 #include "packet-eth.h"
+#include "packet-ppp.h"
 
 void proto_register_ethertype(void);
 
 static dissector_table_t ethertype_dissector_table;
 
-static int proto_ethertype = -1;
+static int proto_ethertype;
+
+static expert_field ei_ethertype_nesting;
+
+/* Stop this many layers before the layer limit of the core, so that
+ * nested encapsulations (Ethernet in Ethernet, E-Tag, EtherIP, ...) end
+ * with an expert info instead of an assertion.  Dissectors that check
+ * the depth themselves use a larger margin and stop first. */
+#define ETHERTYPE_DEPTH_MARGIN 8
 
 const value_string etype_vals[] = {
 	{ ETHERTYPE_IP,                   "IPv4" },
 	{ ETHERTYPE_IPv6,                 "IPv6" },
 	{ ETHERTYPE_VLAN,                 "802.1Q Virtual LAN" },
+	{ ETHERTYPE_SLPP,                 "Simple Loop Protection Protocol" },
+	{ ETHERTYPE_VLACP,                "Virtual LACP" }, /* Nortel/Avaya/Extremenetworks */
+	{ ETHERTYPE_OLDSLPP,              "Simple Loop Protection Protocol (old)" },
 	{ ETHERTYPE_ARP,                  "ARP" },
 	{ ETHERTYPE_WLCCP,                "Cisco Wireless Lan Context Control Protocol" },
 	{ ETHERTYPE_MINT,                 "Motorola Media Independent Network Transport" },
@@ -43,6 +56,7 @@ const value_string etype_vals[] = {
 	{ ETHERTYPE_WOL,                  "Wake on LAN" },
 	{ ETHERTYPE_WMX_M2M,              "WiMax Mac-to-Mac" },
 	{ ETHERTYPE_EPL_V1,               "EPL_V1" },
+	{ ETHERTYPE_TTL,                  "TTX Logger (TTL)" },
 	{ ETHERTYPE_REVARP,               "RARP" },
 	{ ETHERTYPE_DEC_LB,               "DEC LanBridge" },
 	{ ETHERTYPE_ATALK,                "AppleTalk LLAP bridging" },
@@ -56,6 +70,7 @@ const value_string etype_vals[] = {
 	/* Ethernet Loopback */
 	{ ETHERTYPE_LOOP,                 "Loopback" },
 	{ ETHERTYPE_FOUNDRY,              "Foundry proprietary" },
+	{ ETHERTYPE_SNMP,                 "SNMP" },
 	{ ETHERTYPE_WCP,                  "Wellfleet Compression Protocol" },
 	{ ETHERTYPE_STP,                  "Spanning Tree Protocol" },
 	/* for ISMP, see RFC 2641, RFC 2642, RFC 2643 */
@@ -76,10 +91,11 @@ const value_string etype_vals[] = {
 	{ ETHERTYPE_MRP,                  "MRP" },
 	{ ETHERTYPE_IEEE_802_1AD,         "802.1ad Provider Bridge (Q-in-Q)" },
 	{ ETHERTYPE_MACSEC,               "802.1AE (MACsec)" },
-	{ ETHERTYPE_IEEE_1905,		  "1905.1a Convergent Digital Home Network for Heterogenous Technologies" },
+	{ ETHERTYPE_IEEE_1905,            "1905.1a Convergent Digital Home Network for Heterogeneous Technologies" },
 	{ ETHERTYPE_IEEE_802_1AH,         "802.1ah Provider Backbone Bridge (mac-in-mac)" },
 	{ ETHERTYPE_IEEE_802_1BR,         "802.1br Bridge Port Extension E-Tag" },
 	{ ETHERTYPE_EAPOL,                "802.1X Authentication" },
+	{ ETHERTYPE_FORTINET_FGCP_HB,     "Fortinet FGCP (FortiGate Cluster Protocol) HB (HeartBeat)" },
 	{ ETHERTYPE_RSN_PREAUTH,          "802.11i Pre-Authentication" },
 	{ ETHERTYPE_MPLS,                 "MPLS label switched packet" },
 	{ ETHERTYPE_MPLS_MULTI,           "MPLS multicast label switched packet" },
@@ -100,9 +116,9 @@ const value_string etype_vals[] = {
 	{ ETHERTYPE_MMRP,                 "802.1ak Multiple Mac Registration Protocol" },
 	{ ETHERTYPE_NSH,                  "Network Service Header" },
 	{ ETHERTYPE_PA_HBBACKUP,          "PA HB Backup" },
-	{ ETHERTYPE_AVBTP,                "IEEE 1722 Audio Video Bridging Transport Protocol" },
+	{ ETHERTYPE_AVTP,                 "IEEE 1722 Audio Video Transport Protocol" },
 	{ ETHERTYPE_ROHC,                 "Robust Header Compression(RoHC)" },
-	{ ETHERTYPE_TRILL,                "TRansparent Interconnection of Lots of Links" },
+	{ ETHERTYPE_TRILL,                "Transparent Interconnection of Lots of Links" },
 	{ ETHERTYPE_L2ISIS,               "Intermediate System to Intermediate System" },
 	{ ETHERTYPE_MAC_CONTROL,          "MAC Control" },
 	{ ETHERTYPE_SLOW_PROTOCOLS,       "Slow Protocols" },
@@ -155,7 +171,7 @@ const value_string etype_vals[] = {
 	{ PPP_PAP,                        "PPP Password Authentication Protocol" },
 	{ PPP_CCP,                        "PPP Compression Control Protocol" },
 	{ ETHERTYPE_LLT,                  "Veritas Low Latency Transport (not officially registered)" },
-	{ ETHERTYPE_CFM,                  "IEEE 802.1ag Connectivity Fault Management (CFM) protocol" },
+	{ ETHERTYPE_CFM,                  "IEEE 802.1Q Connectivity Fault Management (CFM) protocol" },
 	{ ETHERTYPE_DCE,                  "Data Center Ethernet (DCE) protocol(Cisco)" },
 	{ ETHERTYPE_FCOE,                 "Fibre Channel over Ethernet" },
 	{ ETHERTYPE_IEEE80211_DATA_ENCAP, "IEEE 802.11 data encapsulation" },
@@ -167,6 +183,7 @@ const value_string etype_vals[] = {
 	{ ETHERTYPE_NCSI,                 "Network Controller Sideband Interface" },
 	{ ETHERTYPE_PRP,                  "Parallel Redundancy Protocol (PRP) and HSR Supervision (IEC62439 Part 3)" },
 	{ ETHERTYPE_FLIP,                 "Flow Layer Internal Protocol" },
+	{ ETHERTYPE_TTAG,                 "Cisco Timestamp Tag (T-Tag)" },
 	{ ETHERTYPE_ROCE,                 "RDMA over Converged Ethernet" },
 	{ ETHERTYPE_TDMOE,                "Digium TDM over Ethernet Protocol" },
 	{ ETHERTYPE_WAI,                  "WAI Authentication Protocol" },
@@ -175,36 +192,43 @@ const value_string etype_vals[] = {
 	{ ETHERTYPE_HSR,                  "High-availability Seamless Redundancy (IEC62439 Part 3)" },
 	{ ETHERTYPE_BPQ,                  "AX.25" },
 	{ ETHERTYPE_CMD,                  "CiscoMetaData" },
-	{ ETHERTYPE_GEONETWORKING,       "GeoNetworking" },
+	{ ETHERTYPE_GEONETWORKING,        "GeoNetworking" },
 	{ ETHERTYPE_XIP,                  "eXpressive Internet Protocol" },
 	{ ETHERTYPE_NWP,                  "Neighborhood Watch Protocol" },
 	{ ETHERTYPE_BLUECOM,              "bluecom Protocol" },
 	{ ETHERTYPE_QINQ_OLD,             "QinQ: old non-standard 802.1ad" },
+	{ ETHERTYPE_TECMP,                "Technically Enhanced Capture Module Protocol (TECMP) or ASAM Capture Module Protocol (CMP)" },
 	{ ETHERTYPE_6LOWPAN,              "6LoWPAN" },
-	{ ETHERTYPE_AVSP,                 "Arista Timestamp" },
+	{ ETHERTYPE_AVSP,                 "Arista Vendor Specific Protocol" },
 	{ ETHERTYPE_ECPRI,                "eCPRI" },
 	{ ETHERTYPE_CABLELABS,            "CableLabs Layer-3 Protocol" },
+	{ ETHERTYPE_OPC_UA,               "OPC UA over Ethernet" },
+	{ ETHERTYPE_EXEH,                 "EXos internal Extra Header" },
+	{ ETHERTYPE_ATMF,                 "Allied Telesis Autonomous Management Framework" },
+	{ ETHERTYPE_ATRL,                 "Allied Telesis Resiliency Link" },
+	{ ETHERTYPE_ACIGLEAN,             "Cisco ACI ARP gleaning" },
+	{ ETHERTYPE_IEEE_802_1CB,         "802.1CB Frame Replication and Elimination for Reliability" },
 	{ 0, NULL }
 };
 
-static void eth_prompt(packet_info *pinfo, gchar* result)
+static void eth_prompt(packet_info *pinfo, char* result)
 {
-	g_snprintf(result, MAX_DECODE_AS_PROMPT_LEN, "Ethertype 0x%04x as",
+	snprintf(result, MAX_DECODE_AS_PROMPT_LEN, "Ethertype 0x%04x as",
 		GPOINTER_TO_UINT(p_get_proto_data(pinfo->pool, pinfo, proto_ethertype, pinfo->curr_layer_num)));
 }
 
-static gpointer eth_value(packet_info *pinfo)
+static void *eth_value(packet_info *pinfo)
 {
 	return p_get_proto_data(pinfo->pool, pinfo, proto_ethertype, pinfo->curr_layer_num);
 }
 
 static void add_dix_trailer(packet_info *pinfo, proto_tree *tree, proto_tree *fh_tree,
 			    int trailer_id, tvbuff_t *tvb, tvbuff_t *next_tvb, int offset_after_etype,
-			    guint length_before, gint fcs_len);
+			    unsigned length_before, int fcs_len);
 
 /*
 void
-ethertype(guint16 etype, tvbuff_t *tvb, int offset_after_etype,
+ethertype(uint16_t etype, tvbuff_t *tvb, int offset_after_etype,
 	  packet_info *pinfo, proto_tree *tree, proto_tree *fh_tree,
 	  int etype_id, int trailer_id, int fcs_len)
 */
@@ -213,8 +237,8 @@ dissect_ethertype(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *dat
 {
 	const char	  *description;
 	tvbuff_t	  *volatile next_tvb;
-	guint		   length_before;
-	gint		   captured_length, reported_length;
+	unsigned		   length_before;
+	int		   captured_length, reported_length;
 	volatile int	   dissector_found = 0;
 	const char	  *volatile saved_proto;
 	ethertype_data_t  *ethertype_data;
@@ -224,15 +248,39 @@ dissect_ethertype(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *dat
 		return 0;
 	ethertype_data = (ethertype_data_t*)data;
 
-	/* Add the Ethernet type to the protocol tree */
-	proto_tree_add_uint(ethertype_data->fh_tree, ethertype_data->etype_id, tvb,
-				    ethertype_data->offset_after_ethertype - 2, 2, ethertype_data->etype);
-
 	/* Get the captured length and reported length of the data
 	   after the Ethernet type. */
-	captured_length = tvb_captured_length_remaining(tvb, ethertype_data->offset_after_ethertype);
+	captured_length = tvb_captured_length_remaining(tvb, ethertype_data->payload_offset);
 	reported_length = tvb_reported_length_remaining(tvb,
-							ethertype_data->offset_after_ethertype);
+							ethertype_data->payload_offset);
+
+	/* With Cisco ACI gleaning, the rest of the packet is dissected for informational purposes only */
+	if (ethertype_data->etype == ETHERTYPE_ACIGLEAN) {
+
+		unsigned gleantype, payload_etype;
+
+		col_add_fstr(pinfo->cinfo, COL_PROTOCOL, "0x%04x", ethertype_data->etype);
+		col_set_writable(pinfo->cinfo, COL_PROTOCOL, false);
+
+		description = try_val_to_str(ethertype_data->etype, etype_vals);
+		col_add_str(pinfo->cinfo, COL_INFO, description);
+		col_set_writable(pinfo->cinfo, COL_INFO, false);
+		if (reported_length >= 1) {
+			gleantype = (tvb_get_uint8(tvb, ethertype_data->payload_offset) & 0xF0) >> 4;
+			switch (gleantype) {
+			case 4: /* IPv4 */
+				payload_etype = ETHERTYPE_IP;
+				break;
+			case 6: /* IPv6 */
+				payload_etype = ETHERTYPE_IPv6;
+				break;
+			default: /* ARP */
+				payload_etype = ETHERTYPE_ARP;
+			}
+			ethertype_data->etype = payload_etype;
+		// FIXME: Add glean to protocol-stack in frame-header
+		}
+	}
 
 	/* Remember how much data there is after the Ethernet type,
 	   including any trailer and FCS. */
@@ -251,37 +299,42 @@ dissect_ethertype(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *dat
 				captured_length = reported_length;
 		}
 	}
-	next_tvb = tvb_new_subset_length_caplen(tvb, ethertype_data->offset_after_ethertype, captured_length,
+	next_tvb = tvb_new_subset_length_caplen(tvb, ethertype_data->payload_offset, captured_length,
 				  reported_length);
 
-	p_add_proto_data(pinfo->pool, pinfo, proto_ethertype, pinfo->curr_layer_num, GUINT_TO_POINTER((guint)ethertype_data->etype));
+	p_add_proto_data(pinfo->pool, pinfo, proto_ethertype, pinfo->curr_layer_num, GUINT_TO_POINTER((unsigned)ethertype_data->etype));
 
 	/* Look for sub-dissector, and call it if found.
 	   Catch exceptions, so that if the reported length of "next_tvb"
 	   was reduced by some dissector before an exception was thrown,
 	   we can still put in an item for the trailer. */
 	saved_proto = pinfo->current_proto;
-	TRY {
-		dissector_found = dissector_try_uint(ethertype_dissector_table,
-						     ethertype_data->etype, next_tvb, pinfo, tree);
-	}
-	CATCH_NONFATAL_ERRORS {
-		/* Somebody threw an exception that means that there
-		   was a problem dissecting the payload; that means
-		   that a dissector was found, so we don't need to
-		   dissect the payload as data or update the protocol
-		   or info columns.
-
-		   Just show the exception and then drive on to show
-		   the trailer, after noting that a dissector was found
-		   and restoring the protocol value that was in effect
-		   before we called the subdissector. */
-		show_exception(next_tvb, pinfo, tree, EXCEPT_CODE, GET_MESSAGE);
-
+	if (wmem_list_count(pinfo->layers) + ETHERTYPE_DEPTH_MARGIN >= prefs.gui_max_tree_depth) {
+		proto_tree_add_expert_remaining(tree, pinfo, &ei_ethertype_nesting, next_tvb, 0);
 		dissector_found = 1;
-		pinfo->current_proto = saved_proto;
+	} else {
+		TRY {
+			dissector_found = dissector_try_uint(ethertype_dissector_table,
+							     ethertype_data->etype, next_tvb, pinfo, tree);
+		}
+		CATCH_NONFATAL_ERRORS {
+			/* Somebody threw an exception that means that there
+			   was a problem dissecting the payload; that means
+			   that a dissector was found, so we don't need to
+			   dissect the payload as data or update the protocol
+			   or info columns.
+
+			   Just show the exception and then drive on to show
+			   the trailer, after noting that a dissector was found
+			   and restoring the protocol value that was in effect
+			   before we called the subdissector. */
+			show_exception(next_tvb, pinfo, tree, EXCEPT_CODE, GET_MESSAGE);
+
+			dissector_found = 1;
+			pinfo->current_proto = saved_proto;
+		}
+		ENDTRY;
 	}
-	ENDTRY;
 
 	if (!dissector_found) {
 		/* No sub-dissector found.
@@ -297,7 +350,7 @@ dissect_ethertype(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *dat
 		}
 	}
 
-	add_dix_trailer(pinfo, tree, ethertype_data->fh_tree, ethertype_data->trailer_id, tvb, next_tvb, ethertype_data->offset_after_ethertype,
+	add_dix_trailer(pinfo, tree, ethertype_data->fh_tree, ethertype_data->trailer_id, tvb, next_tvb, ethertype_data->payload_offset,
 			length_before, ethertype_data->fcs_len);
 
 	return tvb_captured_length(tvb);
@@ -306,9 +359,9 @@ dissect_ethertype(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *dat
 static void
 add_dix_trailer(packet_info *pinfo, proto_tree *tree, proto_tree *fh_tree, int trailer_id,
 		tvbuff_t *tvb, tvbuff_t *next_tvb, int offset_after_etype,
-		guint length_before, gint fcs_len)
+		unsigned length_before, int fcs_len)
 {
-	guint		 length;
+	unsigned		 length;
 	tvbuff_t	*trailer_tvb;
 
 	/* OK, how much is there in that tvbuff now? */
@@ -336,7 +389,41 @@ add_dix_trailer(packet_info *pinfo, proto_tree *tree, proto_tree *fh_tree, int t
 	} else
 		trailer_tvb = NULL;	/* no trailer */
 
-	add_ethernet_trailer(pinfo, tree, fh_tree, trailer_id, tvb, trailer_tvb, fcs_len);
+	/* XXX: If the length of next_tvb is less than it was before, but this
+	 * is not the first time the ethertype dissector has been called, we
+	 * would rather not add the trailer here, but instead also reduce the
+	 * length of tvb and have the previous ethertype dissector add the
+	 * trailer instead. That's the only way we can properly detect and
+	 * check the FCS in "maybefcs" mode (we need the full frame.)
+	 * It also would be less confusing because we would always just
+	 * use eth.trailer instead of sometimes e.g. vlan.trailer (#18252).
+	 *
+	 * It does require that the second time the ethertype dissector was
+	 * called that ethertype_data.payload_offset was set and the original
+	 * tvb used instead of creating a new subset tvb - in the latter case
+	 * tvb here is not the same as the next_tvb from the previous ethertype
+	 * dissector. That's not the case for ethertypes like 802.1AE MACSec
+	 * that add a trailer as well, where we likely took a subset to shave
+	 * off the trailer.
+	 *
+	 * We can't just "set the reported length of the backing tvbuff",
+	 * because the ultimately backing tvbuff might be something that
+	 * encapsulates the Ethernet frame, e.g. ISL or GSE Bridged Frames)
+	 *
+	 * To see if the ethertype dissector was called earlier from the entire
+	 * Ethernet frame, we can't just check if offset_after_etype != 14, as
+	 * it could be something that calls ethertype directly without having the
+	 * entire Ethernet frame somewhere (e.g. a Linux "cooked mode" capture
+	 * (packet-sll), or something set in the USER ENCAP UAT, etc.)
+	 * We also can't check pinfo->curr_proto_layer_num or proto_layers if
+	 * there are multiple entire Ethernet frames encapsulated in this
+	 * frame, e.g. a DVB BaseBand Frame with multiple GSE frames with
+	 * Bridge Frame encapsulation.
+	 *
+	 * We might need to add a new field to ethertype_data, or set
+	 * something in pinfo->pool scoped packet data.
+	 */
+	add_ethernet_trailer(pinfo, tree, fh_tree, trailer_id, tvb, trailer_tvb, fcs_len, offset_after_etype);
 }
 
 void
@@ -345,13 +432,20 @@ proto_register_ethertype(void)
 	/* Decode As handling */
 	static build_valid_func eth_da_build_value[1] = {eth_value};
 	static decode_as_value_t eth_da_values = {eth_prompt, 1, eth_da_build_value};
+	static ei_register_info ei[] = {
+		{ &ei_ethertype_nesting, { "ethertype.nesting_too_deep", PI_UNDECODED, PI_WARN,
+			"Ethertype encapsulation nested too deeply", EXPFILL }},
+	};
+	expert_module_t *expert_ethertype;
 	static decode_as_t ethertype_da = {"ethertype", "ethertype", 1, 0, &eth_da_values, NULL, NULL,
-										decode_as_default_populate_list, decode_as_default_reset, decode_as_default_change, NULL};
+										decode_as_default_populate_list, decode_as_default_reset, decode_as_default_change, NULL, NULL, NULL };
 
 
 	proto_ethertype = proto_register_protocol("Ethertype", "Ethertype", "ethertype");
 	/* This isn't a real protocol, so you can't disable its dissection. */
 	proto_set_cant_toggle(proto_ethertype);
+	expert_ethertype = expert_register_protocol(proto_ethertype);
+	expert_register_field_array(expert_ethertype, ei, array_length(ei));
 
 	register_dissector("ethertype", dissect_ethertype, proto_ethertype);
 

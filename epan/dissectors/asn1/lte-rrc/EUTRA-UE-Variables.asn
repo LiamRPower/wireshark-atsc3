@@ -1,5 +1,5 @@
--- 3GPP TS 36.331 V15.9.0 (2020-03)
---
+-- 3GPP TS 36.331 V19.3.0 (2026-06)
+
 EUTRA-UE-Variables DEFINITIONS AUTOMATIC TAGS ::=
 
 BEGIN
@@ -13,10 +13,12 @@ IMPORTS
 	CarrierFreqGERAN,
 	CellIdentity,
 	CellList-r15,
+	CondReconfigurationToAddModList-r16,
 	ConnEstFailReport-r11,
 	EUTRA-CarrierList-r15,
 	SpeedStateScaleFactors,
 	C-RNTI,
+	LoggedEventTriggerConfig-r17,
 	LoggingDuration-r10,
 	LoggingInterval-r10,
 	LogMeasInfo-r10,
@@ -30,10 +32,13 @@ IMPORTS
 	MeasObjectToAddModList,
 	MeasObjectToAddModList-v9e0,
 	MeasObjectToAddModListExt-r13,
+	MeasResultListExtIdle-r16,
 	MeasResultListIdle-r15,
+	MeasResultListIdleNR-r16,
 	MeasScaleFactor-r12,
 	MobilityStateParameters,
 	NeighCellConfig,
+	NR-CarrierList-r16,
 	PhysCellId,
 	PhysCellIdCDMA2000,
 	PhysCellIdGERAN,
@@ -56,6 +61,7 @@ IMPORTS
 	PhysCellIdNR-r15,
 	RS-IndexNR-r15,
 	UL-DelayConfig-r13,
+	ValidityAreaList-r16,
 	WLAN-CarrierInfo-r13,
 	WLAN-Identifiers-r12,
 	WLAN-Id-List-r13,
@@ -65,6 +71,13 @@ IMPORTS
 	WLAN-SuspendConfig-r14
 
 FROM EUTRA-RRC-Definitions;
+
+
+VarConditionalReconfiguration ::= SEQUENCE {
+	-- Conditional reconfigurations list
+	condReconfigurationList-r16			CondReconfigurationToAddModList-r16
+	OPTIONAL
+}
 
 
 VarConnEstFailReport-r11 ::=		SEQUENCE {
@@ -104,6 +117,18 @@ VarLogMeasConfig-r15 ::=		SEQUENCE {
 	wlan-NameList-r15				WLAN-NameList-r15					OPTIONAL
 }
 
+VarLogMeasConfig-r17 ::=		SEQUENCE {
+	areaConfiguration-r10			AreaConfiguration-r10			OPTIONAL,
+	areaConfiguration-v1130			AreaConfiguration-v1130			OPTIONAL,
+	loggingDuration-r10				LoggingDuration-r10,
+	loggingInterval-r10				LoggingInterval-r10,
+	targetMBSFN-AreaList-r12		TargetMBSFN-AreaList-r12		OPTIONAL,
+	bt-NameList-r15					BT-NameList-r15					OPTIONAL,
+	wlan-NameList-r15				WLAN-NameList-r15				OPTIONAL,
+	loggedEventTriggerConfig-r17	LoggedEventTriggerConfig-r17	OPTIONAL,
+	measUncomBarPre-r17				ENUMERATED {true}				OPTIONAL
+}
+
 
 VarLogMeasReport-r10 ::=				SEQUENCE {
 	traceReference-r10					TraceReference-r10,
@@ -120,7 +145,8 @@ VarLogMeasReport-r11 ::=			SEQUENCE {
 	tce-Id-r10							OCTET STRING (SIZE (1)),
 	plmn-IdentityList-r11				PLMN-IdentityList3-r11,
 	absoluteTimeInfo-r10				AbsoluteTimeInfo-r10,
-	logMeasInfoList-r10					LogMeasInfoList2-r10
+	logMeasInfoList-r10					LogMeasInfoList2-r10,
+	sigLoggedMeasType-r18				ENUMERATED {true}
 }
 
 LogMeasInfoList2-r10 ::=				SEQUENCE (SIZE (1..maxLogMeas-r10)) OF LogMeasInfo-r10
@@ -159,9 +185,19 @@ VarMeasIdleConfig-r15 ::=	SEQUENCE {
 														sec180, sec240, sec300}
 }
 
+VarMeasIdleConfig-r16 ::=	SEQUENCE {
+	measIdleCarrierListNR-r16				NR-CarrierList-r16		OPTIONAL,
+	validityAreaList-r16					ValidityAreaList-r16	OPTIONAL
+}
+
 
 VarMeasIdleReport-r15 ::=	SEQUENCE {
 	measReportIdle-r15				MeasResultListIdle-r15
+}
+
+VarMeasIdleReport-r16 ::=	SEQUENCE {
+	measReportIdle-r16				MeasResultListExtIdle-r16					OPTIONAL,
+	measReportIdleNR-r16			MeasResultListIdleNR-r16						OPTIONAL
 }
 
 

@@ -20,145 +20,153 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "config.h"
+/* TODO: don't fetch each value than add it to tree - just use proto_tree_add_item(), or ret_ variants if need values */
 
-#include <stdio.h>	/* for sscanf() */
-#include <stdlib.h>	/* for strtoul() */
+#include "config.h"
 
 #include <epan/packet.h>
 #include <epan/prefs.h>
 #include "packet-tcp.h"
 #include <epan/expert.h>
+#include <epan/tfs.h>
+#include <epan/iana_charsets.h>
+#include <wsutil/array.h>
 
 void proto_register_srvloc(void);
 void proto_reg_handoff_srvloc(void);
 
-static gboolean srvloc_desegment = TRUE;
-static int proto_srvloc = -1;
-static int hf_srvloc_version = -1;
-static int hf_srvloc_function = -1;
-static int hf_srvloc_pktlen = -1;
-static int hf_srvloc_xid = -1;
-static int hf_srvloc_langtaglen = -1;
-static int hf_srvloc_langtag = -1;
-static int hf_srvloc_nextextoff = -1;
-static int hf_srvloc_flags_v1 = -1;
-static int hf_srvloc_flags_v1_overflow = -1;
-static int hf_srvloc_flags_v1_monolingual = -1;
-static int hf_srvloc_flags_v1_url_auth = -1;
-static int hf_srvloc_flags_v1_attribute_auth = -1;
-static int hf_srvloc_flags_v1_fresh = -1;
-static int hf_srvloc_error = -1;
-static int hf_srvloc_flags_v2 = -1;
-static int hf_srvloc_flags_v2_overflow = -1;
-static int hf_srvloc_flags_v2_fresh = -1;
-static int hf_srvloc_flags_v2_reqmulti = -1;
-static int hf_srvloc_error_v2 = -1;
-static int hf_srvloc_daadvert_timestamp = -1;
-static int hf_srvloc_daadvert_urllen = -1;
-static int hf_srvloc_daadvert_url = -1;
-static int hf_srvloc_daadvert_scopelistlen = -1;
-static int hf_srvloc_daadvert_scopelist = -1;
-static int hf_srvloc_daadvert_attrlistlen = -1;
-static int hf_srvloc_daadvert_attrlist = -1;
-static int hf_srvloc_daadvert_slpspilen = -1;
-static int hf_srvloc_daadvert_slpspi = -1;
-static int hf_srvloc_daadvert_authcount = -1;
-static int hf_srvloc_srvreq_prlistlen = -1;
-static int hf_srvloc_srvreq_prlist = -1;
-static int hf_srvloc_srvreq_srvtypelen = -1;
-static int hf_srvloc_srvreq_srvtypelist = -1;
-static int hf_srvloc_srvreq_scopelistlen = -1;
-static int hf_srvloc_srvreq_scopelist = -1;
-static int hf_srvloc_srvreq_predicatelen = -1;
-static int hf_srvloc_srvreq_predicate = -1;
-static int hf_srvloc_srvreq_slpspilen = -1;
-static int hf_srvloc_srvreq_slpspi = -1;
-static int hf_srvloc_srvrply_urlcount = -1;
-static int hf_srvloc_srvreg_attrlistlen = -1;
-static int hf_srvloc_srvreg_attrlist = -1;
-static int hf_srvloc_srvreg_attrauthcount = -1;
-static int hf_srvloc_srvreg_srvtypelen = -1;
-static int hf_srvloc_srvreg_srvtype = -1;
-static int hf_srvloc_srvreg_scopelistlen = -1;
-static int hf_srvloc_srvreg_scopelist = -1;
-static int hf_srvloc_srvdereg_scopelistlen = -1;
-static int hf_srvloc_srvdereg_scopelist = -1;
-static int hf_srvloc_srvdereg_taglistlen = -1;
-static int hf_srvloc_srvdereg_taglist = -1;
-static int hf_srvloc_attrreq_prlistlen  = -1;
-static int hf_srvloc_attrreq_prlist  = -1;
-static int hf_srvloc_attrreq_urllen  = -1;
-static int hf_srvloc_attrreq_url  = -1;
-static int hf_srvloc_attrreq_scopelistlen  = -1;
-static int hf_srvloc_attrreq_scopelist  = -1;
-static int hf_srvloc_attrreq_attrlistlen = -1;
-static int hf_srvloc_attrreq_attrlist = -1;
-static int hf_srvloc_attrreq_taglistlen  = -1;
-static int hf_srvloc_attrreq_taglist  = -1;
-static int hf_srvloc_attrreq_slpspilen = -1;
-static int hf_srvloc_attrreq_slpspi = -1;
-static int hf_srvloc_attrrply_attrlistlen = -1;
-static int hf_srvloc_attrrply_attrlist = -1;
-static int hf_srvloc_attrrply_attrauthcount = -1;
-static int hf_srvloc_srvtypereq_prlistlen = -1;
-static int hf_srvloc_srvtypereq_prlist = -1;
-static int hf_srvloc_srvtypereq_nameauthlistlen = -1;
-static int hf_srvloc_srvtypereq_nameauthlistlenall = -1;
-static int hf_srvloc_srvtypereq_nameauthlist = -1;
-static int hf_srvloc_srvtypereq_scopelistlen = -1;
-static int hf_srvloc_srvtypereq_scopelist = -1;
-static int hf_srvloc_srvtyperply_srvtypelen = -1;
-static int hf_srvloc_srvtyperply_srvtype = -1;
-static int hf_srvloc_srvtyperply_srvtypelistlen = -1;
-static int hf_srvloc_srvtyperply_srvtypelist = -1;
-static int hf_srvloc_saadvert_urllen = -1;
-static int hf_srvloc_saadvert_url = -1;
-static int hf_srvloc_saadvert_scopelistlen = -1;
-static int hf_srvloc_saadvert_scopelist = -1;
-static int hf_srvloc_saadvert_attrlistlen = -1;
-static int hf_srvloc_saadvert_attrlist = -1;
-static int hf_srvloc_saadvert_authcount = -1;
-static int hf_srvloc_authblkv2_bsd = -1;
-static int hf_srvloc_authblkv2_len = -1;
-static int hf_srvloc_authblkv2_timestamp = -1;
-static int hf_srvloc_authblkv2_slpspilen = -1;
-static int hf_srvloc_authblkv2_slpspi = -1;
-static int hf_srvloc_url_reserved = -1;
-static int hf_srvloc_url_lifetime = -1;
-static int hf_srvloc_url_urllen = -1;
-static int hf_srvloc_url_url = -1;
-static int hf_srvloc_url_numauths = -1;
-static int hf_srvloc_add_ref_ip = -1;
-static int hf_srvloc_srvrply_svcname = -1;
+static dissector_handle_t srvloc_handle;
+static dissector_handle_t srvloc_tcp_handle;
+
+static bool srvloc_desegment = true;
+static int proto_srvloc;
+static int hf_srvloc_version;
+static int hf_srvloc_function;
+static int hf_srvloc_pktlen;
+static int hf_srvloc_xid;
+static int hf_srvloc_langtaglen;
+static int hf_srvloc_langtag;
+static int hf_srvloc_nextextoff;
+static int hf_srvloc_flags_v1;
+static int hf_srvloc_flags_v1_overflow;
+static int hf_srvloc_flags_v1_monolingual;
+static int hf_srvloc_flags_v1_url_auth;
+static int hf_srvloc_flags_v1_attribute_auth;
+static int hf_srvloc_flags_v1_fresh;
+static int hf_srvloc_error;
+static int hf_srvloc_flags_v2;
+static int hf_srvloc_flags_v2_overflow;
+static int hf_srvloc_flags_v2_fresh;
+static int hf_srvloc_flags_v2_reqmulti;
+static int hf_srvloc_error_v2;
+static int hf_srvloc_daadvert_timestamp;
+static int hf_srvloc_daadvert_urllen;
+static int hf_srvloc_daadvert_url;
+static int hf_srvloc_daadvert_scopelistlen;
+static int hf_srvloc_daadvert_scopelist;
+static int hf_srvloc_daadvert_attrlistlen;
+static int hf_srvloc_daadvert_attrlist;
+static int hf_srvloc_daadvert_slpspilen;
+static int hf_srvloc_daadvert_slpspi;
+static int hf_srvloc_daadvert_authcount;
+static int hf_srvloc_srvreq_prlistlen;
+static int hf_srvloc_srvreq_prlist;
+static int hf_srvloc_srvreq_srvtypelen;
+static int hf_srvloc_srvreq_srvtypelist;
+static int hf_srvloc_srvreq_scopelistlen;
+static int hf_srvloc_srvreq_scopelist;
+static int hf_srvloc_srvreq_predicatelen;
+static int hf_srvloc_srvreq_predicate;
+static int hf_srvloc_srvreq_slpspilen;
+static int hf_srvloc_srvreq_slpspi;
+static int hf_srvloc_srvrply_urlcount;
+static int hf_srvloc_srvreg_attrlistlen;
+static int hf_srvloc_srvreg_attrlist;
+static int hf_srvloc_srvreg_attrauthcount;
+static int hf_srvloc_srvreg_srvtypelen;
+static int hf_srvloc_srvreg_srvtype;
+static int hf_srvloc_srvreg_scopelistlen;
+static int hf_srvloc_srvreg_scopelist;
+static int hf_srvloc_srvdereg_scopelistlen;
+static int hf_srvloc_srvdereg_scopelist;
+static int hf_srvloc_srvdereg_taglistlen;
+static int hf_srvloc_srvdereg_taglist;
+static int hf_srvloc_attrreq_prlistlen;
+static int hf_srvloc_attrreq_prlist;
+static int hf_srvloc_attrreq_urllen;
+static int hf_srvloc_attrreq_url;
+static int hf_srvloc_attrreq_scopelistlen;
+static int hf_srvloc_attrreq_scopelist;
+static int hf_srvloc_attrreq_attrlistlen;
+static int hf_srvloc_attrreq_attrlist;
+static int hf_srvloc_attrreq_taglistlen;
+static int hf_srvloc_attrreq_taglist;
+static int hf_srvloc_attrreq_slpspilen;
+static int hf_srvloc_attrreq_slpspi;
+static int hf_srvloc_attrrply_attrlistlen;
+static int hf_srvloc_attrrply_attrlist;
+static int hf_srvloc_attrrply_attrauthcount;
+static int hf_srvloc_srvtypereq_prlistlen;
+static int hf_srvloc_srvtypereq_prlist;
+static int hf_srvloc_srvtypereq_nameauthlistlen;
+static int hf_srvloc_srvtypereq_nameauthlistlenall;
+static int hf_srvloc_srvtypereq_nameauthlist;
+static int hf_srvloc_srvtypereq_scopelistlen;
+static int hf_srvloc_srvtypereq_scopelist;
+static int hf_srvloc_srvtyperply_srvtypelen;
+static int hf_srvloc_srvtyperply_srvtype;
+static int hf_srvloc_srvtyperply_srvtypelistlen;
+static int hf_srvloc_srvtyperply_srvtypelist;
+static int hf_srvloc_saadvert_urllen;
+static int hf_srvloc_saadvert_url;
+static int hf_srvloc_saadvert_scopelistlen;
+static int hf_srvloc_saadvert_scopelist;
+static int hf_srvloc_saadvert_attrlistlen;
+static int hf_srvloc_saadvert_attrlist;
+static int hf_srvloc_saadvert_authcount;
+static int hf_srvloc_authblkv2_bsd;
+static int hf_srvloc_authblkv2_len;
+static int hf_srvloc_authblkv2_timestamp;
+static int hf_srvloc_authblkv2_slpspilen;
+static int hf_srvloc_authblkv2_slpspi;
+static int hf_srvloc_url_reserved;
+static int hf_srvloc_url_lifetime;
+static int hf_srvloc_url_urllen;
+static int hf_srvloc_url_url;
+static int hf_srvloc_url_numauths;
+#if 0
+static int hf_srvloc_add_ref_ip;
+static int hf_srvloc_srvrply_svcname;
+#endif
 /* Generated from convert_proto_tree_add_text.pl */
-static int hf_srvloc_timestamp = -1;
-static int hf_srvloc_authentication_block = -1;
-static int hf_srvloc_transaction_id = -1;
-static int hf_srvloc_block_structure_descriptor = -1;
-static int hf_srvloc_communication_type = -1;
-static int hf_srvloc_language = -1;
-static int hf_srvloc_socket = -1;
-static int hf_srvloc_encoding = -1;
-static int hf_srvloc_node = -1;
-static int hf_srvloc_item = -1;
-static int hf_srvloc_service_type = -1;
-static int hf_srvloc_network = -1;
-static int hf_srvloc_service_type_count = -1;
-static int hf_srvloc_dialect = -1;
-static int hf_srvloc_authenticator_length = -1;
-static int hf_srvloc_protocol = -1;
-static int hf_srvloc_port = -1;
+static int hf_srvloc_timestamp;
+static int hf_srvloc_authentication_block;
+static int hf_srvloc_transaction_id;
+static int hf_srvloc_block_structure_descriptor;
+static int hf_srvloc_language;
+static int hf_srvloc_encoding;
+static int hf_srvloc_item;
+static int hf_srvloc_service_type_count;
+static int hf_srvloc_dialect;
+static int hf_srvloc_authenticator_length;
+#if 0
+static int hf_srvloc_service_type;
+static int hf_srvloc_communication_type;
+static int hf_srvloc_protocol;
+static int hf_srvloc_port;
+static int hf_srvloc_network;
+static int hf_srvloc_node;
+static int hf_srvloc_socket;
+#endif
 
+static int ett_srvloc;
+static int ett_srvloc_attr;
+static int ett_srvloc_flags;
 
-static gint ett_srvloc = -1;
-static gint ett_srvloc_attr = -1;
-static gint ett_srvloc_flags = -1;
-
-static expert_field ei_srvloc_error = EI_INIT;
-static expert_field ei_srvloc_error_v2 = EI_INIT;
-static expert_field ei_srvloc_function_unknown = EI_INIT;
-static expert_field ei_srvloc_malformed = EI_INIT;
+static expert_field ei_srvloc_error;
+static expert_field ei_srvloc_error_v2;
+static expert_field ei_srvloc_function_unknown;
+static expert_field ei_srvloc_malformed;
 
 static const true_false_string tfs_srvloc_flags_overflow = {
     "Message will not fit in datagram",
@@ -207,14 +215,14 @@ static const true_false_string tfs_srvloc_flags_v2_reqmulti = {
 /* bradh: looks like never used. */
 /* bradh: comment it out for now since it doesn't work for v2
 struct srvloc_hdr {
-    guint8      version;
-    guint8      function;
-    guint16     length;
-    guint8      flags;
-    guint8      dialect;
-    guchar      language[2];
-    guint16     encoding;
-    guint16     xid;
+    uint8_t     version;
+    uint8_t     function;
+    uint16_t    length;
+    uint8_t     flags;
+    uint8_t     dialect;
+    unsigned char      language[2];
+    uint16_t    encoding;
+    uint16_t    xid;
 };
 */
 
@@ -312,91 +320,51 @@ static const value_string srvloc_errs_v2[] = {
     { 0, NULL }
 };
 
-/*
- * Character encodings.
- * This is a small subset of what's in
- *
- *      http://www.iana.org/assignments/character-sets
- *
- * XXX - we should do something useful with this, i.e. properly
- * handle strings based on the character set they're in.
- *
- * XXX - what does "properly handle strings" mean?  How do we know
- * what character set the terminal can handle (for tty-based code)
- * or the GUI can handle (for GUI code)?
- *
- * XXX - the Wireshark core really should be what does all the
- * character set handling for strings, and it should be stuck with
- * the task of figuring out how to properly handle them.
- */
-#define CHARSET_ASCII           3
-#define CHARSET_ISO_10646_UTF_1 27
-#define CHARSET_ISO_646_BASIC   28
-#define CHARSET_ISO_646_IRV     30
-#define CHARSET_ISO_8859_1      4
-#define CHARSET_ISO_10646_UCS_2 1000    /* a/k/a Unicode */
-#define CHARSET_UTF_7           1012
-#define CHARSET_UTF_8           106
-
-static const value_string charsets[] = {
-        { CHARSET_ASCII,           "US-ASCII" },
-        { CHARSET_ISO_10646_UTF_1, "ISO 10646 UTF-1" },
-        { CHARSET_ISO_646_BASIC,   "ISO 646 basic:1983" },
-        { CHARSET_ISO_646_IRV,     "ISO 646 IRV:1983" },
-        { CHARSET_ISO_8859_1,      "ISO 8859-1" },
-        { CHARSET_ISO_10646_UCS_2, "Unicode" },
-        { CHARSET_UTF_7,           "UTF-7" },
-        { CHARSET_UTF_8,           "UTF-8" },
-        { 0, NULL }
-};
-
-static int
-dissect_authblk(tvbuff_t *tvb, int offset, proto_tree *tree)
+static unsigned
+dissect_authblk(tvbuff_t *tvb, unsigned offset, proto_tree *tree)
 {
-    guint16     length;
+    uint16_t    length;
 
     proto_tree_add_item(tree, hf_srvloc_timestamp, tvb, offset, 8, ENC_TIME_NTP|ENC_BIG_ENDIAN);
     proto_tree_add_item(tree, hf_srvloc_block_structure_descriptor, tvb, offset + 8, 2, ENC_BIG_ENDIAN);
-    length = tvb_get_ntohs(tvb, offset + 10);
-    proto_tree_add_item(tree, hf_srvloc_authenticator_length, tvb, offset + 10, 2, ENC_BIG_ENDIAN);
+    proto_tree_add_item_ret_uint16(tree, hf_srvloc_authenticator_length, tvb, offset + 10, 2, ENC_BIG_ENDIAN, &length);
     offset += 12;
-    proto_tree_add_item(tree, hf_srvloc_authentication_block, tvb, offset, length, ENC_NA|ENC_ASCII);
+    proto_tree_add_item(tree, hf_srvloc_authentication_block, tvb, offset, length, ENC_ASCII);
     offset += length;
     return offset;
 }
 
 /* SLPv2 version - Needs to be fixed to match RFC2608 sect 9.2*/
-static int
-dissect_authblk_v2(tvbuff_t *tvb, int offset, proto_tree *tree)
+static unsigned
+dissect_authblk_v2(tvbuff_t *tvb, unsigned offset, proto_tree *tree)
 {
-    guint16 length;
+    uint16_t length;
 
     proto_tree_add_item(tree, hf_srvloc_authblkv2_bsd, tvb, offset, 2, ENC_BIG_ENDIAN);
     proto_tree_add_item(tree, hf_srvloc_authblkv2_len, tvb, offset+2, 2, ENC_BIG_ENDIAN);
     proto_tree_add_item(tree, hf_srvloc_authblkv2_timestamp, tvb, offset+4, 4, ENC_TIME_SECS|ENC_BIG_ENDIAN);
-    length = tvb_get_ntohs(tvb, offset + 8);
-    proto_tree_add_uint(tree, hf_srvloc_authblkv2_slpspilen, tvb, offset + 8, 2, length);
+    proto_tree_add_item_ret_uint16(tree, hf_srvloc_authblkv2_slpspilen, tvb, offset + 8, 2, ENC_BIG_ENDIAN, &length);
     offset += 10;
-    proto_tree_add_item(tree, hf_srvloc_authblkv2_slpspi, tvb, offset, length, ENC_ASCII|ENC_NA);
+    proto_tree_add_item(tree, hf_srvloc_authblkv2_slpspi, tvb, offset, length, ENC_ASCII);
     offset += length;
     /* add code in here to handle Structured Authentication Block */
     return offset;
 }
 
-static int
-dissect_attrauthblk_v2(tvbuff_t *tvb _U_, int offset, proto_tree *tree _U_)
+static unsigned
+dissect_attrauthblk_v2(tvbuff_t *tvb _U_, unsigned offset, proto_tree *tree _U_)
 {
     /* add code in here to handle attribute authentication */
     return offset;
 }
 
 static void
-add_v1_string(proto_tree *tree, int hf, tvbuff_t *tvb, int offset, int length,
-    guint16 encoding)
+add_v1_string(proto_tree *tree, int hf, tvbuff_t *tvb, unsigned offset, unsigned length,
+    uint16_t encoding)
 {
         switch (encoding) {
 
-        case CHARSET_ISO_10646_UCS_2:
+        case IANA_CS_ISO_10646_UCS_2:
                 proto_tree_add_item(tree, hf, tvb, offset, length, ENC_UCS_2|ENC_BIG_ENDIAN);
                 break;
 
@@ -407,74 +375,11 @@ add_v1_string(proto_tree *tree, int hf, tvbuff_t *tvb, int offset, int length,
         }
 }
 
-/*
- * XXX - is this trying to guess the byte order?
+#if 0
+/* This used to have support for SLP as used by a Netware Server
+ * The following URL amazingly still works as of January 2026:
+ * https://support.novell.com/docs/Tids/Solutions/10027163.html
  *
- *      http://www.iana.org/assignments/character-sets
- *
- * says of ISO-10646-UCS-2, which has the code 1000 (this routine is used
- * with CHARSET_ISO_10646_UCS_2, which is #defined to be 1000):
- *
- *      this needs to specify network byte order: the standard
- *      does not specify (it is a 16-bit integer space)
- *
- * Does that mean that in SRVLOC, ISO-10646-UCS-2 is always big-endian?
- * If so, can we just use "tvb_get_string_enc()" and be
- * done with it?
- *
- * XXX - this is also used with CHARSET_UTF_8.  Is that a cut-and-pasteo?
- */
-static const guint8*
-unicode_to_bytes(tvbuff_t *tvb, int offset, int length, gboolean endianness)
-{
-    const guint8 *ascii_text = tvb_get_string_enc(wmem_packet_scope(), tvb, offset, length, ENC_ASCII);
-    int           i, j       = 0;
-    guint8        c_char, c_char1;
-    guint8       *byte_array;
-
-    /* XXX - Is this the correct behavior? */
-    if (length < 1)
-        return "";
-
-    if (endianness) {
-        byte_array = (guint8 *)wmem_alloc(wmem_packet_scope(), length*2 + 1);
-        for (i = length; i > 0; i--) {
-            c_char = ascii_text[i];
-            if (c_char != 0) {
-                if (i == 0)
-                    break;
-                i--;
-                c_char1 = ascii_text[i];
-                if (c_char1 == 0) {
-                    if (i == 0)
-                        break;
-                    i--;
-                    c_char1 = ascii_text[i];
-                }
-                byte_array[j] = c_char1;
-                j++;
-                byte_array[j] = c_char;
-                j++;
-            }
-        }
-    }
-    else
-    {
-        byte_array = (guint8 *)wmem_alloc(wmem_packet_scope(), length + 1);
-        for (i = 0; i < length; i++) {
-            c_char = ascii_text[i];
-            if (c_char != 0) {
-                byte_array[j] = c_char;
-                j++;
-            }
-        }
-    }
-
-    byte_array[j]=0;
-    return byte_array;
-}
-
-/*
  * Format of x-x-x-xxxxxxxx. Each of these entries represents the service binding to UDP, TCP, or IPX.
  * The first digit is the protocol family: 2 for TCP/UPD, 6 for IPX.
  * The second digit is the socket type: 1 for socket stream (TCP), 2 for datagram (UDP and IPX).
@@ -504,234 +409,90 @@ static const value_string srvloc_prot[] = {
     { 1000, "IPX" },
     { 0, NULL }
 };
+#endif
 
 static void
-attr_list(proto_tree *tree, packet_info* pinfo, int hf, tvbuff_t *tvb, int offset, int length,
-    guint16 encoding)
+attr_list2(packet_info *pinfo _U_, proto_tree *tree, int hf, tvbuff_t *tvb, unsigned offset, unsigned length, uint16_t encoding _U_)
 {
-    const char *attr_type;
-    int     i, svc, type_len, foffset=offset;
-    guint32 prot;
-    const guint8  *byte_value;
-    proto_tree  *srvloc_tree;
-    proto_item  *ti;
-    char *tmp;
-
-    switch (encoding) {
-
-    case CHARSET_ISO_10646_UCS_2:
-        while (offset+2<length) {
-            offset += 2;
-            /* If the length passed is longer then the actual payload then this must be an incomplete packet. */
-            if (tvb_reported_length_remaining(tvb, 4)<length) {
-                proto_tree_add_expert(tree, pinfo, &ei_srvloc_malformed, tvb, offset, -1);
-                break;
-            }
-            /* Parse the attribute name */
-            tmp = tvb_get_string_enc(wmem_packet_scope(), tvb, offset, length-offset, ENC_UCS_2|ENC_BIG_ENDIAN);
-            type_len = (int)strcspn(tmp, "=");
-            attr_type = tvb_get_string_enc(wmem_packet_scope(), tvb, offset, type_len*2, ENC_UCS_2|ENC_BIG_ENDIAN);
-            proto_tree_add_string(tree, hf, tvb, offset, type_len*2, attr_type);
-            offset += (type_len*2)+2;
-            if (strcmp(attr_type, "svcname-ws")==0) {
-                /* This is the attribute svcname */
-                tmp = tvb_get_string_enc(wmem_packet_scope(), tvb, offset, length-offset, ENC_UCS_2|ENC_BIG_ENDIAN);
-                type_len = (int)strcspn(tmp, ")");
-                add_v1_string(tree, hf_srvloc_srvrply_svcname, tvb, offset, type_len*2, encoding);
-                offset += (type_len*2)+4;
-                attr_type = "";
-            } else if (strcmp(attr_type, "svcaddr-ws")==0) {
-                /* This is the attribute svcaddr */
-                i=1;
-                for (foffset = offset; foffset<length; foffset += 2) {
-
-                    srvloc_tree = proto_tree_add_subtree_format(tree, tvb, foffset, -1, ett_srvloc_attr, NULL, "Item %d", i);
-
-                    svc = tvb_get_guint8(tvb, foffset+1);
-                    proto_tree_add_item(srvloc_tree, hf_srvloc_service_type, tvb, foffset+1, 1, ENC_NA);
-                    proto_tree_add_item(srvloc_tree, hf_srvloc_communication_type, tvb, foffset+5, 1, ENC_NA);
-                    foffset += 9;
-                    if (svc == 50) {
-                        if (tvb_get_guint8(tvb, foffset)==54) { /* TCP */
-                            proto_tree_add_item(srvloc_tree, hf_srvloc_protocol, tvb, foffset, 1, ENC_NA);
-                            foffset += 2;
-                        }
-                        else
-                        {
-                            byte_value = unicode_to_bytes(tvb, foffset, 4, FALSE); /* UDP */
-                            prot = (guint32)strtoul(byte_value, NULL, 10);
-                            proto_tree_add_uint(srvloc_tree, hf_srvloc_protocol, tvb, foffset, 4, prot);
-                            foffset += 4;
-                        }
-                    }
-                    else
-                    {
-                        byte_value = unicode_to_bytes(tvb, foffset, 8, FALSE); /* IPX */
-                        prot = (guint32)strtoul(byte_value, NULL, 10);
-                        ti = proto_tree_add_uint(srvloc_tree, hf_srvloc_protocol, tvb, foffset, 4, prot);
-                        proto_item_set_len(ti, 8);
-                        foffset += 8;
-                    }
-                    if (svc == 50) {
-                        byte_value = unicode_to_bytes(tvb, foffset, 16, TRUE); /* IP Address */
-                        prot = (guint32)strtoul(byte_value, NULL, 16);
-                        proto_tree_add_ipv4(srvloc_tree, hf_srvloc_add_ref_ip, tvb, foffset+2, 16, prot);
-                        byte_value = unicode_to_bytes(tvb, foffset+18, 8, FALSE); /* Port */
-                        prot = (guint32)strtoul(byte_value, NULL, 16);
-                        ti = proto_tree_add_uint(srvloc_tree, hf_srvloc_port, tvb, foffset+18, 4, prot);
-                        proto_item_set_len(ti, 8);
-                    }
-                    else
-                    {
-                        byte_value = unicode_to_bytes(tvb, foffset+2, 16, FALSE); /* IPX Network Address */
-                        prot = (guint32)strtoul(byte_value, NULL, 16);
-                        sscanf(byte_value,"%x",&prot);
-                        ti = proto_tree_add_uint(srvloc_tree, hf_srvloc_network, tvb, foffset+2, 4, prot);
-                        proto_item_set_len(ti, 16);
-                        byte_value = unicode_to_bytes(tvb, foffset+18, 24, FALSE); /* IPX Node Address */
-                        prot = (guint32)strtoul(byte_value, NULL, 16);
-                        ti = proto_tree_add_uint(srvloc_tree, hf_srvloc_node, tvb, foffset+18, 4, prot);
-                        proto_item_set_len(ti, 24);
-                        byte_value = unicode_to_bytes(tvb, foffset+42, 8, FALSE);  /* Socket */
-                        prot = (guint32)strtoul(byte_value, NULL, 16);
-                        ti = proto_tree_add_uint(srvloc_tree, hf_srvloc_socket, tvb, foffset+42, 4, prot);
-                        proto_item_set_len(ti, 8);
-                    }
-                    i++;
-                    foffset += 57;
-                }
-                offset = foffset;
-                attr_type = "";
-            }
-            /* If there are no more supported attributes available then abort dissection */
-            if (strcmp(attr_type, "svcaddr-ws")!=0 && strcmp(attr_type, "svcname-ws")!=0 && strcmp(attr_type, "")!=0) {
-                break;
-            }
-        }
-        break;
-
-    case CHARSET_UTF_8:
-        type_len = (int)strcspn(tvb_get_string_enc(wmem_packet_scope(), tvb, offset, length, ENC_ASCII), "=");
-        attr_type = unicode_to_bytes(tvb, offset+1, type_len-1, FALSE);
-        proto_tree_add_string(tree, hf, tvb, offset+1, type_len-1, attr_type);
-        i=1;
-        for (foffset = offset + (type_len); foffset<length; foffset++) {
-
-            srvloc_tree = proto_tree_add_subtree_format(tree, tvb, foffset, -1, ett_srvloc_attr, NULL, "Item %d", i);
-
-            svc = tvb_get_guint8(tvb, foffset+1);
-            proto_tree_add_item(srvloc_tree, hf_srvloc_service_type, tvb, foffset+1, 1, ENC_NA);
-            proto_tree_add_item(srvloc_tree, hf_srvloc_communication_type, tvb, foffset+3, 1, ENC_NA);
-            foffset += 5;
-            if (svc == 50) {
-                if (tvb_get_guint8(tvb, foffset)==54) { /* TCP */
-                    proto_tree_add_item(srvloc_tree, hf_srvloc_protocol, tvb, foffset, 1, ENC_NA);
-                    foffset += 1;
-                }
-                else
-                {
-                    /* UDP */
-                    byte_value = unicode_to_bytes(tvb, foffset, 2, FALSE); /* UDP */
-                    prot = (guint32)strtoul(byte_value, NULL, 10);
-                    proto_tree_add_uint(srvloc_tree, hf_srvloc_protocol, tvb, foffset, 2, prot);
-                    foffset += 2;
-                }
-            }
-            else
-            {
-                byte_value = unicode_to_bytes(tvb, foffset, 4, FALSE); /* IPX */
-                prot = (guint32)strtoul(byte_value, NULL, 10);
-                proto_tree_add_uint(srvloc_tree, hf_srvloc_protocol, tvb, foffset, 4, prot);
-                foffset += 4;
-            }
-            if (svc == 50) {
-                byte_value = unicode_to_bytes(tvb, foffset, 8, TRUE); /* IP Address */
-                prot = (guint32)strtoul(byte_value, NULL, 16);
-                proto_tree_add_ipv4(srvloc_tree, hf_srvloc_add_ref_ip, tvb, foffset+1, 8, prot);
-                byte_value = unicode_to_bytes(tvb, foffset+9, 4, FALSE); /* Port */
-                prot = (guint32)strtoul(byte_value, NULL, 16);
-                proto_tree_add_uint(srvloc_tree, hf_srvloc_port, tvb, foffset+9, 4, prot);
-            }
-            else
-            {
-                byte_value = unicode_to_bytes(tvb, foffset+1, 8, FALSE); /* IPX Network Address */
-                prot = (guint32)strtoul(byte_value, NULL, 16);
-                ti = proto_tree_add_uint(srvloc_tree, hf_srvloc_network, tvb, foffset+1, 4, prot);
-                proto_item_set_len(ti, 8);
-                byte_value = unicode_to_bytes(tvb, foffset+9, 12, FALSE); /* IPX Node Address */
-                prot = (guint32)strtoul(byte_value, NULL, 16);
-                ti = proto_tree_add_uint(srvloc_tree, hf_srvloc_node, tvb, foffset+9, 4, prot);
-                proto_item_set_len(ti, 12);
-                byte_value = unicode_to_bytes(tvb, foffset+21, 4, FALSE);  /* Socket */
-                prot = (guint32)strtoul(byte_value, NULL, 16);
-                proto_tree_add_uint(srvloc_tree, hf_srvloc_socket, tvb, foffset+21, 4, prot);
-            }
-            i++;
-            foffset += 28;
-        }
-        break;
-
-
-    default:
-            /* XXX - need to handle specific encodings */
-            proto_tree_add_item(tree, hf, tvb, offset, length, ENC_ASCII|ENC_NA);
-            break;
-    }
-}
-
-static void
-attr_list2(proto_tree *tree, int hf, tvbuff_t *tvb, int offset, int length, guint16 encoding _U_)
-{
-    guint8      *start;
-    guint8       c;
-    guint32      x;
-    guint32      cnt;
+    //uint32_t     cnt;
     proto_item  *ti;
     proto_tree  *attr_tree;
 
     /* if we were to decode:
-     * For slp, these 9 characters: (),\!<=>~ and 0x00-1F, 0x7f are reserved and must be escaped in the form \HH
+     * For slp v2, these 9 characters: (),\!<=>~ and 0x00-1F, 0x7f are reserved and must be escaped in the form \HH
+     */
+
+    /*
+     * <attr-list> ::= <attribute> | <attribute>, <attr-list>
+     * <attribute> ::= (<attr-tag>=<attr-val-list>) | <keyword>
+     * <attr-val-list> ::= <attr-val> | <attr-val>, <attr-val-list>
      */
 
     /* create a sub tree for attributes */
-    /* XXX - is this always ASCII, or what? */
-    ti = proto_tree_add_item(tree, hf, tvb, offset, length, ENC_ASCII|ENC_NA);
+    ti = proto_tree_add_item(tree, hf, tvb, offset, length, ENC_UTF_8|ENC_NA);
     attr_tree = proto_item_add_subtree(ti, ett_srvloc_attr);
 
-    /* this will ensure there is a terminating null */
-    start = tvb_get_string_enc(wmem_packet_scope(), tvb, offset, length, ENC_ASCII);
-
-    cnt = 0;
-    x = 0;
-    c = start[x];
-    while (c) {
-        if  (c == ',') {
-            cnt++; /* Attribute count */
-            start[x] = 0;
-            proto_tree_add_string_format(attr_tree, hf_srvloc_item, tvb, offset, x, start, "Item %d: %s", cnt, start);
-            offset += x+1;
-            start += x+1;
-            /* reset string length */
-            x = 0;
-            c = start[x];
-        } else {
-            /* increment and get next */
-            x++;
-            c = start[x];
-        }
-    }
-    /* display anything remaining */
-    if (x) {
-        cnt++;
-        proto_tree_add_string_format(attr_tree, hf_srvloc_item, tvb, offset, x, start, "Item %d: %s", cnt, start);
+    /* You *cannot* assume that the offset in the decoded string is the same as
+     * the offset in the packet, if there is fuzzed data where REPLACEMENT
+     * CHARACTERS end up being used. It can even be shorter, resulting in a
+     * segfault. */
+    /* Really this should look for ')' too because it is legal to have multiple
+     * values for a single attribute, and thus multiple commas.  */
+    //cnt = 0;
+    tvbuff_t *attr_tvb = tvb_new_subset_length(tvb, offset, length);
+    unsigned start_offset, end_offset;
+    start_offset = 0;
+    while (tvb_captured_length_remaining(attr_tvb, start_offset)) {
+        tvb_find_uint8_remaining(attr_tvb, start_offset, ',', &end_offset);
+        //cnt++;
+        // I don't care enough to add the item # here.
+        proto_tree_add_item(attr_tree, hf_srvloc_item, attr_tvb, start_offset, end_offset - start_offset, ENC_UTF_8);
+        start_offset = end_offset + 1;
     }
 }
 
-static int
-dissect_url_entry_v1(tvbuff_t *tvb, int offset, proto_tree *tree,
-                     guint16 encoding, guint16 flags)
+static void
+attr_list(proto_tree *tree, packet_info* pinfo, int hf, tvbuff_t *tvb, unsigned offset, unsigned length,
+    uint16_t encoding)
 {
-    guint16     url_len;
+
+    /*
+     * <attr-list> ::= <attribute> | <attribute>, <attr-list>
+     * <attribute> ::= (<attr-tag>=<attr-val-list>) | <keyword>
+     * <attr-val-list> ::= <attr-val> | <attr-val>, <attr-val-list>
+     */
+
+    const uint8_t *attr_list;
+    tvbuff_t *attr_tvb;
+
+    /* In srvloc v1, HTML/XML style numeric character references were used to
+     * escape, which should be the same in UCS-2 and UTF-8, but we don't
+     * handle that. */
+
+    switch (encoding) {
+
+    case IANA_CS_ISO_10646_UCS_2:
+        attr_list = tvb_get_string_enc(pinfo->pool, tvb, offset, length, ENC_UCS_2|ENC_BIG_ENDIAN);
+        attr_tvb = tvb_new_child_real_data(tvb, attr_list, (unsigned)strlen((const char*)attr_list), (unsigned)strlen((const char*)attr_list));
+        add_new_data_source(pinfo, attr_tvb, "Attribute List");
+        break;
+
+    case IANA_CS_UTF_8:
+    default: /* XXX - need to handle specific encodings */
+        attr_tvb = tvb_new_subset_length(tvb, offset, length);
+    }
+
+    /* Since we don't handle the different kind of escaping, just use
+     * the same attribute list function as v2, after we've taken care
+     * of the encoding, as they have the same ABNF. */
+    attr_list2(pinfo, tree, hf, attr_tvb, 0, tvb_reported_length(attr_tvb), encoding);
+}
+
+static unsigned
+dissect_url_entry_v1(tvbuff_t *tvb, unsigned offset, proto_tree *tree,
+                     uint16_t encoding, uint16_t flags)
+{
+    uint16_t    url_len;
 
     proto_tree_add_item(tree, hf_srvloc_url_lifetime, tvb, offset, 2,
                         ENC_BIG_ENDIAN);
@@ -747,14 +508,14 @@ dissect_url_entry_v1(tvbuff_t *tvb, int offset, proto_tree *tree,
     return offset;
 }
 
-static int
-dissect_url_entry_v2(tvbuff_t *tvb, int offset, proto_tree *tree)
+static unsigned
+dissect_url_entry_v2(tvbuff_t *tvb, unsigned offset, proto_tree *tree)
 {
-    guint8      reserved;
-    guint16     url_len;
-    guint8      num_auths;
+    uint8_t     reserved;
+    uint16_t    url_len;
+    uint8_t     num_auths;
 
-    reserved = tvb_get_guint8(tvb, offset);
+    reserved = tvb_get_uint8(tvb, offset);
     proto_tree_add_uint(tree, hf_srvloc_url_reserved, tvb, offset, 1,
                         reserved);
     offset += 1;
@@ -765,9 +526,9 @@ dissect_url_entry_v2(tvbuff_t *tvb, int offset, proto_tree *tree)
     proto_tree_add_uint(tree, hf_srvloc_url_urllen, tvb, offset, 2,
                         url_len);
     offset += 2;
-    proto_tree_add_item(tree, hf_srvloc_url_url, tvb, offset, url_len, ENC_ASCII|ENC_NA);
+    proto_tree_add_item(tree, hf_srvloc_url_url, tvb, offset, url_len, ENC_ASCII);
     offset += url_len;
-    num_auths = tvb_get_guint8(tvb, offset);
+    num_auths = tvb_get_uint8(tvb, offset);
     proto_tree_add_uint(tree, hf_srvloc_url_numauths, tvb, offset, 1,
                         num_auths);
     offset += 1;
@@ -783,29 +544,29 @@ dissect_url_entry_v2(tvbuff_t *tvb, int offset, proto_tree *tree)
 static int
 dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
 {
-    int         offset = 0;
+    unsigned     offset = 0;
     proto_item  *ti;
     proto_tree  *srvloc_tree;
-    guint8      version;
-    guint8      function;
-    guint16     encoding;
-    guint32     length; /* three bytes needed for v2 */
-    guint16     flags; /* two byes needed for v2 */
-    guint32     count;
-    guint32     next_ext_off; /* three bytes, v2 only */
-    guint16     lang_tag_len;
+    uint8_t     version;
+    uint8_t     function;
+    uint16_t    encoding;
+    uint32_t    length; /* three bytes needed for v2 */
+    uint16_t    flags; /* two byes needed for v2 */
+    uint32_t    count;
+    uint32_t    next_ext_off; /* three bytes, v2 only */
+    uint16_t    lang_tag_len;
     proto_item  *expert_item;
-    guint16     expert_status;
+    uint16_t    expert_status;
 
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "SRVLOC");
 
     col_clear(pinfo->cinfo, COL_INFO);
 
-    version = tvb_get_guint8(tvb, offset);
-    function = tvb_get_guint8(tvb, offset + 1);
+    version = tvb_get_uint8(tvb, offset);
+    function = tvb_get_uint8(tvb, offset + 1);
 
     col_add_str(pinfo->cinfo, COL_INFO,
-        val_to_str(function, srvloc_functions, "Unknown Function (%u)"));
+        val_to_str(pinfo->pool, function, srvloc_functions, "Unknown Function (%u)"));
 
     ti = proto_tree_add_item(tree, proto_srvloc, tvb, offset, -1, ENC_NA);
     srvloc_tree = proto_item_add_subtree(ti, ett_srvloc);
@@ -815,7 +576,7 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
     proto_tree_add_uint(srvloc_tree, hf_srvloc_function, tvb, offset + 1, 1,
                         function);
     if (version < 2) {
-        static const int * v1_flags[] = {
+        static int * const v1_flags[] = {
             &hf_srvloc_flags_v1_overflow,
             &hf_srvloc_flags_v1_monolingual,
             &hf_srvloc_flags_v1_url_auth,
@@ -827,12 +588,11 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
         length = tvb_get_ntohs(tvb, offset + 2);
         proto_tree_add_uint(srvloc_tree, hf_srvloc_pktlen, tvb, offset + 2, 2,
                             length);
-        flags = tvb_get_guint8(tvb, offset + 4);
+        flags = tvb_get_uint8(tvb, offset + 4);
         proto_tree_add_bitmask(srvloc_tree, tvb, offset + 4, hf_srvloc_flags_v1, ett_srvloc_flags, v1_flags, ENC_NA);
         proto_tree_add_item(srvloc_tree, hf_srvloc_dialect, tvb, offset + 5, 1, ENC_NA);
-        proto_tree_add_item(srvloc_tree, hf_srvloc_language, tvb, offset + 6, 2, ENC_NA|ENC_ASCII);
-        encoding = tvb_get_ntohs(tvb, offset + 8);
-        proto_tree_add_item(srvloc_tree, hf_srvloc_encoding, tvb, offset + 8, 2, ENC_BIG_ENDIAN);
+        proto_tree_add_item(srvloc_tree, hf_srvloc_language, tvb, offset + 6, 2, ENC_ASCII);
+        proto_tree_add_item_ret_uint16(srvloc_tree, hf_srvloc_encoding, tvb, offset + 8, 2, ENC_BIG_ENDIAN, &encoding);
         proto_tree_add_item(srvloc_tree, hf_srvloc_transaction_id, tvb, offset + 10, 2, ENC_BIG_ENDIAN);
         /* added echo of XID to info column by Greg Morris 0ct 14, 2005 */
         col_append_fstr(pinfo->cinfo, COL_INFO, ", V1 Transaction ID - %u", tvb_get_ntohs(tvb, offset + 10));
@@ -858,11 +618,10 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             expert_item = proto_tree_add_item(srvloc_tree, hf_srvloc_error, tvb, offset, 2, ENC_BIG_ENDIAN);
             expert_status = tvb_get_ntohs(tvb, offset);
             if (expert_status!=0) {
-                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error, "Error: %s", val_to_str(expert_status, srvloc_errs, "Unknown SRVLOC Error (0x%02x)"));
+                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error, "Error: %s", val_to_str(pinfo->pool, expert_status, srvloc_errs, "Unknown SRVLOC Error (0x%02x)"));
             }
             offset += 2;
-            count = tvb_get_ntohs(tvb, offset);
-            proto_tree_add_uint(srvloc_tree, hf_srvloc_srvrply_urlcount, tvb, offset, 2, count);
+            proto_tree_add_item_ret_uint(srvloc_tree, hf_srvloc_srvrply_urlcount, tvb, offset, 2, ENC_BIG_ENDIAN, &count);
             offset += 2;
             while (count > 0) {
                 offset = dissect_url_entry_v1(tvb, offset, srvloc_tree,
@@ -910,7 +669,7 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             expert_item = proto_tree_add_item(srvloc_tree, hf_srvloc_error, tvb, offset, 2, ENC_BIG_ENDIAN);
             expert_status = tvb_get_ntohs(tvb, offset);
             if (expert_status!=0) {
-                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error, "Error: %s", val_to_str(expert_status, srvloc_errs, "Unknown SRVLOC Error (0x%02x)"));
+                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error, "Error: %s", val_to_str(pinfo->pool, expert_status, srvloc_errs, "Unknown SRVLOC Error (0x%02x)"));
             }
             offset += 2;
             break;
@@ -942,7 +701,7 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             expert_item = proto_tree_add_item(srvloc_tree, hf_srvloc_error_v2, tvb, offset, 2, ENC_BIG_ENDIAN);
             expert_status = tvb_get_ntohs(tvb, offset);
             if (expert_status!=0) {
-                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error, "Error: %s", val_to_str(expert_status, srvloc_errs_v2, "Unknown SRVLOC Error (0x%02x)"));
+                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error, "Error: %s", val_to_str(pinfo->pool, expert_status, srvloc_errs_v2, "Unknown SRVLOC Error (0x%02x)"));
             }
             offset += 2;
             length = tvb_get_ntohs(tvb, offset);
@@ -960,7 +719,7 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             expert_item = proto_tree_add_item(srvloc_tree, hf_srvloc_error, tvb, offset, 2, ENC_BIG_ENDIAN);
             expert_status = tvb_get_ntohs(tvb, offset);
             if (expert_status!=0) {
-                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error, "Error: %s", val_to_str(expert_status, srvloc_errs, "Unknown SRVLOC Error (0x%02x)"));
+                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error, "Error: %s", val_to_str(pinfo->pool, expert_status, srvloc_errs, "Unknown SRVLOC Error (0x%02x)"));
             }
             offset += 2;
             length = tvb_get_ntohs(tvb, offset);
@@ -1005,11 +764,10 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             expert_item = proto_tree_add_item(srvloc_tree, hf_srvloc_error, tvb, offset, 2, ENC_BIG_ENDIAN);
             expert_status = tvb_get_ntohs(tvb, offset);
             if (expert_status!=0) {
-                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error, "Error: %s", val_to_str(expert_status, srvloc_errs, "Unknown SRVLOC Error (0x%02x)"));
+                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error, "Error: %s", val_to_str(pinfo->pool, expert_status, srvloc_errs, "Unknown SRVLOC Error (0x%02x)"));
             }
             offset += 2;
-            count = tvb_get_ntohs(tvb, offset);
-            proto_tree_add_item(srvloc_tree, hf_srvloc_service_type_count, tvb, offset, 2, ENC_BIG_ENDIAN);
+            proto_tree_add_item_ret_uint(srvloc_tree, hf_srvloc_service_type_count, tvb, offset, 2, ENC_BIG_ENDIAN, &count);
             offset += 2;
             while (count > 0) {
                 length = tvb_get_ntohs(tvb, offset);
@@ -1022,12 +780,12 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             break;
 
         default:
-            proto_tree_add_expert_format(srvloc_tree, pinfo, &ei_srvloc_function_unknown,
-                tvb, offset, -1, "Unknown Function Type: %d", function);
+            proto_tree_add_expert_format_remaining(srvloc_tree, pinfo, &ei_srvloc_function_unknown,
+                tvb, offset, "Unknown Function Type: %d", function);
         }
     }
     else { /* Version 2 */
-        static const int * v2_flags[] = {
+        static int * const v2_flags[] = {
             &hf_srvloc_flags_v2_overflow,
             &hf_srvloc_flags_v2_fresh,
             &hf_srvloc_flags_v2_reqmulti,
@@ -1043,7 +801,7 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
         col_append_fstr(pinfo->cinfo, COL_INFO, ", V2 XID - %u", tvb_get_ntohs(tvb, offset + 10));
         lang_tag_len = tvb_get_ntohs(tvb, offset + 12);
         proto_tree_add_uint(srvloc_tree, hf_srvloc_langtaglen, tvb, offset + 12, 2, lang_tag_len);
-        proto_tree_add_item(srvloc_tree, hf_srvloc_langtag, tvb, offset + 14, lang_tag_len, ENC_ASCII|ENC_NA);
+        proto_tree_add_item(srvloc_tree, hf_srvloc_langtag, tvb, offset + 14, lang_tag_len, ENC_ASCII);
         offset += 14+lang_tag_len;
 
         switch (function) {
@@ -1053,35 +811,35 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             proto_tree_add_uint(srvloc_tree, hf_srvloc_srvreq_prlistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_srvreq_prlist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_srvreq_prlist, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_srvreq_srvtypelen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_srvreq_srvtypelist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_srvreq_srvtypelist, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_srvreq_scopelistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_srvreq_scopelist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_srvreq_scopelist, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_srvreq_predicatelen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_srvreq_predicate, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_srvreq_predicate, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_srvreq_slpspilen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_srvreq_slpspi, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_srvreq_slpspi, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             break;
@@ -1090,7 +848,7 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             expert_item = proto_tree_add_item(srvloc_tree, hf_srvloc_error_v2, tvb, offset, 2, ENC_BIG_ENDIAN);
             expert_status = tvb_get_ntohs(tvb, offset);
             if (expert_status!=0) {
-                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error_v2, "Error: %s", val_to_str(expert_status, srvloc_errs_v2, "Unknown SRVLOC Error (0x%02x)"));
+                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error_v2, "Error: %s", val_to_str(pinfo->pool, expert_status, srvloc_errs_v2, "Unknown SRVLOC Error (0x%02x)"));
             }
             offset += 2;
             count = tvb_get_ntohs(tvb, offset);
@@ -1108,24 +866,24 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             proto_tree_add_uint(srvloc_tree, hf_srvloc_srvreg_srvtypelen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_srvreg_srvtype, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_srvreg_srvtype, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_srvreg_scopelistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_srvreg_scopelist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_srvreg_scopelist, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_srvreg_attrlistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                attr_list2(srvloc_tree, hf_srvloc_srvreg_attrlist, tvb, offset, length, CHARSET_UTF_8);
+                attr_list2(pinfo, srvloc_tree, hf_srvloc_srvreg_attrlist, tvb, offset, length, IANA_CS_UTF_8);
                 offset += length;
             }
-            count = tvb_get_guint8(tvb, offset);
+            count = tvb_get_uint8(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_srvreg_attrauthcount, tvb, offset, 1, count);
             offset += 1;
             while (count > 0) {
@@ -1139,7 +897,7 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             proto_tree_add_uint(srvloc_tree, hf_srvloc_srvdereg_scopelistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_srvdereg_scopelist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_srvdereg_scopelist, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             offset = dissect_url_entry_v2(tvb, offset, srvloc_tree);
@@ -1147,7 +905,7 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             proto_tree_add_uint(srvloc_tree, hf_srvloc_srvdereg_taglistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_srvdereg_taglist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_srvdereg_taglist, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             break;
@@ -1156,7 +914,7 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             expert_item = proto_tree_add_item(srvloc_tree, hf_srvloc_error_v2, tvb, offset, 2, ENC_BIG_ENDIAN);
             expert_status = tvb_get_ntohs(tvb, offset);
             if (expert_status!=0) {
-                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error_v2, "Error: %s", val_to_str(expert_status, srvloc_errs_v2, "Unknown SRVLOC Error (0x%02x)"));
+                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error_v2, "Error: %s", val_to_str(pinfo->pool, expert_status, srvloc_errs_v2, "Unknown SRVLOC Error (0x%02x)"));
             }
             offset += 2;
             break;
@@ -1166,35 +924,35 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             proto_tree_add_uint(srvloc_tree, hf_srvloc_attrreq_prlistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_attrreq_prlist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_attrreq_prlist, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_attrreq_urllen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_attrreq_url, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_attrreq_url, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_attrreq_scopelistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_attrreq_scopelist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_attrreq_scopelist, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_attrreq_taglistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_attrreq_taglist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_attrreq_taglist, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_attrreq_slpspilen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_attrreq_slpspi, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_attrreq_slpspi, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             break;
@@ -1203,17 +961,17 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             expert_item = proto_tree_add_item(srvloc_tree, hf_srvloc_error_v2, tvb, offset, 2, ENC_BIG_ENDIAN);
             expert_status = tvb_get_ntohs(tvb, offset);
             if (expert_status!=0) {
-                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error_v2, "Error: %s", val_to_str(expert_status, srvloc_errs_v2, "Unknown SRVLOC Error (0x%02x)"));
+                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error_v2, "Error: %s", val_to_str(pinfo->pool, expert_status, srvloc_errs_v2, "Unknown SRVLOC Error (0x%02x)"));
             }
             offset += 2;
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_attrrply_attrlistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                attr_list2(srvloc_tree, hf_srvloc_attrrply_attrlist, tvb, offset, length, CHARSET_UTF_8);
+                attr_list2(pinfo, srvloc_tree, hf_srvloc_attrrply_attrlist, tvb, offset, length, IANA_CS_UTF_8);
                 offset += length;
             }
-            count = tvb_get_guint8(tvb, offset);
+            count = tvb_get_uint8(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_attrrply_attrauthcount, tvb, offset, 1, count);
             offset += 1;
             while (count > 0) {
@@ -1226,7 +984,7 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             expert_item = proto_tree_add_item(srvloc_tree, hf_srvloc_error_v2, tvb, offset, 2, ENC_BIG_ENDIAN);
             expert_status = tvb_get_ntohs(tvb, offset);
             if (expert_status!=0) {
-                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error_v2, "Error: %s", val_to_str(expert_status, srvloc_errs_v2, "Unknown SRVLOC Error (0x%02x)"));
+                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error_v2, "Error: %s", val_to_str(pinfo->pool, expert_status, srvloc_errs_v2, "Unknown SRVLOC Error (0x%02x)"));
             }
             offset += 2;
             proto_tree_add_item(srvloc_tree, hf_srvloc_daadvert_timestamp, tvb, offset, 4,
@@ -1236,31 +994,31 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             proto_tree_add_uint(srvloc_tree, hf_srvloc_daadvert_urllen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_daadvert_url, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_daadvert_url, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_daadvert_scopelistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_daadvert_scopelist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_daadvert_scopelist, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_daadvert_attrlistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_daadvert_attrlist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_daadvert_attrlist, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_daadvert_slpspilen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_daadvert_slpspi, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_daadvert_slpspi, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
-            count = tvb_get_guint8(tvb, offset);
+            count = tvb_get_uint8(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_daadvert_authcount, tvb, offset, 1, count);
             offset += 1;
             while (count > 0) {
@@ -1274,7 +1032,7 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             proto_tree_add_uint(srvloc_tree, hf_srvloc_srvtypereq_prlistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_srvtypereq_prlist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_srvtypereq_prlist, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             length = tvb_get_ntohs(tvb, offset);
@@ -1285,7 +1043,7 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
                 proto_tree_add_uint(srvloc_tree, hf_srvloc_srvtypereq_nameauthlistlen, tvb, offset, 2, length);
                 offset += 2;
                 if (length) {
-                    proto_tree_add_item(srvloc_tree, hf_srvloc_srvtypereq_nameauthlist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                    proto_tree_add_item(srvloc_tree, hf_srvloc_srvtypereq_nameauthlist, tvb, offset, length, ENC_ASCII);
                     offset += length;
                 }
             }
@@ -1293,7 +1051,7 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             proto_tree_add_uint(srvloc_tree, hf_srvloc_srvtypereq_scopelistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_srvtypereq_scopelist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_srvtypereq_scopelist, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             break;
@@ -1302,14 +1060,14 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             expert_item = proto_tree_add_item(srvloc_tree, hf_srvloc_error_v2, tvb, offset, 2, ENC_BIG_ENDIAN);
             expert_status = tvb_get_ntohs(tvb, offset);
             if (expert_status!=0) {
-                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error_v2, "Error: %s", val_to_str(expert_status, srvloc_errs_v2, "Unknown SRVLOC Error (0x%02x)"));
+                expert_add_info_format(pinfo, expert_item, &ei_srvloc_error_v2, "Error: %s", val_to_str(pinfo->pool, expert_status, srvloc_errs_v2, "Unknown SRVLOC Error (0x%02x)"));
             }
             offset += 2;
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_srvtyperply_srvtypelistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_srvtyperply_srvtypelist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_srvtyperply_srvtypelist, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             break;
@@ -1319,24 +1077,24 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             proto_tree_add_uint(srvloc_tree, hf_srvloc_saadvert_urllen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_saadvert_url, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_saadvert_url, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_saadvert_scopelistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_saadvert_scopelist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_saadvert_scopelist, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
             length = tvb_get_ntohs(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_saadvert_attrlistlen, tvb, offset, 2, length);
             offset += 2;
             if (length) {
-                proto_tree_add_item(srvloc_tree, hf_srvloc_saadvert_attrlist, tvb, offset, length, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(srvloc_tree, hf_srvloc_saadvert_attrlist, tvb, offset, length, ENC_ASCII);
                 offset += length;
             }
-            count = tvb_get_guint8(tvb, offset);
+            count = tvb_get_uint8(tvb, offset);
             proto_tree_add_uint(srvloc_tree, hf_srvloc_saadvert_authcount, tvb, offset, 1, length);
             offset += 1;
             while (count > 0) {
@@ -1346,14 +1104,14 @@ dissect_srvloc(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
             break;
 
         default:
-            proto_tree_add_expert_format(srvloc_tree, pinfo, &ei_srvloc_function_unknown,
-                                         tvb, offset, -1, "Unknown Function Type: %d", function);
+            proto_tree_add_expert_format_remaining(srvloc_tree, pinfo, &ei_srvloc_function_unknown,
+                                         tvb, offset, "Unknown Function Type: %d", function);
         }
     }
 return offset;
 }
 
-static guint
+static unsigned
 get_srvloc_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb, int offset, void *data _U_)
 {
     /*
@@ -1361,7 +1119,7 @@ get_srvloc_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb, int offset, void *data
      * It starts at offset+2, but it's 2 bytes in SLPv1 and 3 bytes
      * in SLPv2.
      */
-    if (tvb_get_guint8(tvb, offset) == 2)
+    if (tvb_get_uint8(tvb, offset) == 2)
         return tvb_get_ntoh24(tvb, offset + 2);
     else
         return tvb_get_ntohs(tvb, offset + 2);
@@ -1810,6 +1568,7 @@ proto_register_srvloc(void)
           { "Auths", "srvloc.saadvert.authcount", FT_UINT8, BASE_DEC, NULL, 0x0,
             "Number of Authentication Blocks", HFILL}
         },
+#if 0
         { &hf_srvloc_add_ref_ip,
           { "IP Address", "srvloc.list.ipaddr", FT_IPv4, BASE_NONE, NULL, 0x0,
             "IP Address of SLP server", HFILL}
@@ -1818,11 +1577,13 @@ proto_register_srvloc(void)
           { "Service Name Value", "srvloc.srvrply.svcname", FT_STRING, BASE_NONE, NULL, 0x0,
             NULL, HFILL}
         },
+#endif
       /* Generated from convert_proto_tree_add_text.pl */
       { &hf_srvloc_timestamp, { "Timestamp", "srvloc.timestamp", FT_ABSOLUTE_TIME, ABSOLUTE_TIME_UTC, NULL, 0x0, NULL, HFILL }},
       { &hf_srvloc_block_structure_descriptor, { "Block Structure Descriptor", "srvloc.block_structure_descriptor", FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }},
       { &hf_srvloc_authenticator_length, { "Authenticator length", "srvloc.authenticator_length", FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }},
       { &hf_srvloc_authentication_block, { "Authentication block", "srvloc.authentication_block", FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
+#if 0
       { &hf_srvloc_service_type, { "Service Type", "srvloc.service_type", FT_UINT8, BASE_DEC, VALS(srvloc_svc), 0x0, NULL, HFILL }},
       { &hf_srvloc_communication_type, { "Communication Type", "srvloc.communication_type", FT_UINT8, BASE_DEC, VALS(srvloc_ss), 0x0, NULL, HFILL }},
       { &hf_srvloc_protocol, { "Protocol", "srvloc.protocol", FT_UINT32, BASE_DEC, VALS(srvloc_prot), 0x0, NULL, HFILL }},
@@ -1830,15 +1591,16 @@ proto_register_srvloc(void)
       { &hf_srvloc_network, { "Network", "srvloc.network", FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }},
       { &hf_srvloc_node, { "Node", "srvloc.node", FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }},
       { &hf_srvloc_socket, { "Socket", "srvloc.socket", FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }},
+#endif
       { &hf_srvloc_item, { "Item", "srvloc.item", FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
       { &hf_srvloc_dialect, { "Dialect", "srvloc.dialect", FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }},
       { &hf_srvloc_language, { "Language", "srvloc.language", FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
-      { &hf_srvloc_encoding, { "Encoding", "srvloc.encoding", FT_UINT16, BASE_DEC, VALS(charsets), 0x0, NULL, HFILL }},
+      { &hf_srvloc_encoding, { "Encoding", "srvloc.encoding", FT_UINT16, BASE_DEC|BASE_EXT_STRING, &mibenum_vals_character_sets_ext, 0x0, NULL, HFILL }},
       { &hf_srvloc_transaction_id, { "Transaction ID", "srvloc.transaction_id", FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }},
       { &hf_srvloc_service_type_count, { "Service Type Count", "srvloc.service_type_count", FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }},
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_srvloc,
         &ett_srvloc_attr,
         &ett_srvloc_flags,
@@ -1858,6 +1620,8 @@ proto_register_srvloc(void)
                                            "SRVLOC", "srvloc");
     proto_register_field_array(proto_srvloc, hf, array_length(hf));
     proto_register_subtree_array(ett, array_length(ett));
+    srvloc_handle = register_dissector("srvloc", dissect_srvloc, proto_srvloc);
+    srvloc_tcp_handle = register_dissector("srvloc.tcp", dissect_srvloc_tcp, proto_srvloc);
     expert_srvloc = expert_register_protocol(proto_srvloc);
     expert_register_field_array(expert_srvloc, ei, array_length(ei));
         srvloc_module = prefs_register_protocol(proto_srvloc, NULL);
@@ -1871,11 +1635,7 @@ proto_register_srvloc(void)
 void
 proto_reg_handoff_srvloc(void)
 {
-    dissector_handle_t srvloc_handle, srvloc_tcp_handle;
-    srvloc_handle = create_dissector_handle(dissect_srvloc, proto_srvloc);
     dissector_add_uint_with_preference("udp.port", UDP_PORT_SRVLOC, srvloc_handle);
-    srvloc_tcp_handle = create_dissector_handle(dissect_srvloc_tcp,
-                                                proto_srvloc);
     dissector_add_uint_with_preference("tcp.port", TCP_PORT_SRVLOC, srvloc_tcp_handle);
 }
 

@@ -2,7 +2,7 @@
  *
  * Routines for UDPCP packet dissection (UDP-based reliable communication protocol).
  * Described in the Open Base Station Initiative Reference Point 1 Specification
- * (see http://www.obsai.com/specs/RP1%20Spec%20v2_1.pdf, Appendix A)
+ * (see https://web.archive.org/web/20171206005927/http://www.obsai.com/specs/RP1%20Spec%20v2_1.pdf, Appendix A)
  *
  * Wireshark - Network traffic analyzer
  * By Gerald Combs <gerald@wireshark.org>
@@ -13,12 +13,8 @@
  */
 
 /* TODO:
- * - Check for expected Acks and link between Data and Ack frames
  * - Calculate/verify Checksum field
- * - Sequence number analysis, i.e.
- *     - check next expected Msg Id
- *     - flag out-of-order Fragment Number within a MsgId?
- */
+  */
 
 #include "config.h"
 
@@ -27,48 +23,53 @@
 #include <epan/expert.h>
 #include <epan/prefs.h>
 
+
 void proto_register_udpcp(void);
 
-static int proto_udpcp = -1;
+static int proto_udpcp;
 
-static int hf_udpcp_checksum = -1;
-static int hf_udpcp_msg_type = -1;
-static int hf_udpcp_version = -1;
+static int hf_udpcp_checksum;
+static int hf_udpcp_msg_type;
+static int hf_udpcp_version;
 
-static int hf_udpcp_packet_transfer_options = -1;
-static int hf_udpcp_n = -1;
-static int hf_udpcp_c = -1;
-static int hf_udpcp_s = -1;
-static int hf_udpcp_d = -1;
-static int hf_udpcp_reserved = -1;
+static int hf_udpcp_packet_transfer_options;
+static int hf_udpcp_n;
+static int hf_udpcp_c;
+static int hf_udpcp_s;
+static int hf_udpcp_d;
+static int hf_udpcp_reserved;
 
-static int hf_udpcp_fragment_amount = -1;
-static int hf_udpcp_fragment_number = -1;
+static int hf_udpcp_fragment_amount;
+static int hf_udpcp_fragment_number;
 
-static int hf_udpcp_message_id = -1;
-static int hf_udpcp_message_data_length = -1;
+static int hf_udpcp_message_id;
+static int hf_udpcp_message_data_length;
 
-static int hf_udpcp_payload = -1;
+static int hf_udpcp_payload;
+
+static int hf_udpcp_ack_frame;
+static int hf_udpcp_sn_frame;
+
 
 /* For reassembly */
-static int hf_udpcp_fragments = -1;
-static int hf_udpcp_fragment = -1;
-static int hf_udpcp_fragment_overlap = -1;
-static int hf_udpcp_fragment_overlap_conflict = -1;
-static int hf_udpcp_fragment_multiple_tails = -1;
-static int hf_udpcp_fragment_too_long_fragment = -1;
-static int hf_udpcp_fragment_error = -1;
-static int hf_udpcp_fragment_count = -1;
-static int hf_udpcp_reassembled_in = -1;
-static int hf_udpcp_reassembled_length = -1;
-static int hf_udpcp_reassembled_data = -1;
+static int hf_udpcp_fragments;
+static int hf_udpcp_fragment;
+static int hf_udpcp_fragment_overlap;
+static int hf_udpcp_fragment_overlap_conflict;
+static int hf_udpcp_fragment_multiple_tails;
+static int hf_udpcp_fragment_too_long_fragment;
+static int hf_udpcp_fragment_error;
+static int hf_udpcp_fragment_count;
+static int hf_udpcp_reassembled_in;
+static int hf_udpcp_reassembled_length;
+static int hf_udpcp_reassembled_data;
 
 
 /* Subtrees */
-static gint ett_udpcp = -1;
-static gint ett_udpcp_packet_transfer_options = -1;
-static gint ett_udpcp_fragments = -1;
-static gint ett_udpcp_fragment  = -1;
+static int ett_udpcp;
+static int ett_udpcp_packet_transfer_options;
+static int ett_udpcp_fragments;
+static int ett_udpcp_fragment;
 
 static const fragment_items udpcp_frag_items = {
   &ett_udpcp_fragment,
@@ -88,11 +89,14 @@ static const fragment_items udpcp_frag_items = {
 };
 
 
-static expert_field ei_udpcp_checksum_should_be_zero = EI_INIT;
-static expert_field ei_udpcp_d_not_zero_for_data = EI_INIT;
-static expert_field ei_udpcp_reserved_not_zero = EI_INIT;
-static expert_field ei_udpcp_n_s_ack = EI_INIT;
-static expert_field ei_udpcp_payload_wrong_size = EI_INIT;
+static expert_field ei_udpcp_checksum_should_be_zero;
+static expert_field ei_udpcp_d_not_zero_for_data;
+static expert_field ei_udpcp_reserved_not_zero;
+static expert_field ei_udpcp_n_s_ack;
+static expert_field ei_udpcp_payload_wrong_size;
+static expert_field ei_udpcp_wrong_sequence_number;
+static expert_field ei_udpcp_no_ack;
+static expert_field ei_udpcp_no_sn_frame;
 
 static dissector_handle_t udpcp_handle;
 
@@ -100,7 +104,7 @@ static dissector_handle_t udpcp_handle;
 void proto_reg_handoff_udpcp (void);
 
 /* User definable values */
-static range_t *global_udpcp_port_range = NULL;
+//static range_t *global_udpcp_port_range;
 
 #define DATA_FORMAT 0x01
 #define ACK_FORMAT  0x02
@@ -112,43 +116,53 @@ static const value_string msg_type_vals[] = {
   { 0,     NULL }
 };
 
+typedef struct {
+    /* Protocol is bi-directional, so need to distinguish */
+    uint16_t first_dest_port;
+    address first_dest_address;
+
+    /* Main these so can link between SN frames and ACKs */
+    wmem_tree_t *sn_table_first;
+    wmem_tree_t *ack_table_first;
+    wmem_tree_t *sn_table_second;
+    wmem_tree_t *ack_table_second;
+
+    /* Remember next expected message-id in each direction */
+    uint32_t next_message_id_first;
+    uint32_t next_message_id_second;
+} udpcp_conversation_t;
+
+
+/* Framenum -> expected_sequence_number */
+static wmem_tree_t *sequence_number_result_table;
+
 
 /* Reassembly table. */
 static reassembly_table udpcp_reassembly_table;
 
-static guint udpcp_hash(gconstpointer k)
+static void *udpcp_temporary_key(const packet_info *pinfo _U_, const uint32_t id _U_, const void *data)
 {
-    return GPOINTER_TO_UINT(k);
+    return (void *)data;
 }
 
-static gint udpcp_equal(gconstpointer k1, gconstpointer k2)
-{
-    return k1 == k2;
-}
-
-static gpointer udpcp_temporary_key(const packet_info *pinfo _U_, const guint32 id _U_, const void *data)
-{
-    return (gpointer)data;
-}
-
-static gpointer udpcp_persistent_key(const packet_info *pinfo _U_, const guint32 id _U_,
+static void *udpcp_persistent_key(const packet_info *pinfo _U_, const uint32_t id _U_,
                                      const void *data)
 {
-    return (gpointer)data;
+    return (void *)data;
 }
 
-static void udpcp_free_temporary_key(gpointer ptr _U_)
+static void udpcp_free_temporary_key(void *ptr _U_)
 {
 }
 
-static void udpcp_free_persistent_key(gpointer ptr _U_)
+static void udpcp_free_persistent_key(void *ptr _U_)
 {
 }
 
-reassembly_table_functions udpcp_reassembly_table_functions =
+static reassembly_table_functions udpcp_reassembly_table_functions =
 {
-    udpcp_hash,
-    udpcp_equal,
+    g_direct_hash,
+    g_direct_equal,
     udpcp_temporary_key,
     udpcp_persistent_key,
     udpcp_free_temporary_key,
@@ -161,11 +175,13 @@ reassembly_table_functions udpcp_reassembly_table_functions =
 /**************************************************************************/
 
 /* Reassemble by default */
-static gboolean global_udpcp_reassemble = TRUE;
+static bool global_udpcp_reassemble = true;
 
 /* By default do try to decode payload as XML/SOAP */
-static gboolean global_udpcp_decode_payload_as_soap = TRUE;
+static bool global_udpcp_decode_payload_as_soap = true;
 
+
+static dissector_handle_t xml_handle;
 
 /******************************/
 /* Main dissection function.  */
@@ -174,16 +190,16 @@ dissect_udpcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U
 {
     proto_tree *udpcp_tree;
     proto_item *root_ti;
-    gint offset = 0;
+    unsigned offset = 0;
 
     /* Must be at least 12 bytes */
     if (tvb_reported_length(tvb) < 12) {
         return 0;
     }
 
-    /* Must be Data or Ack format. */
-    guint32 msg_type = tvb_get_guint8(tvb, 4) >> 6;
-    if (msg_type != DATA_FORMAT && msg_type != ACK_FORMAT) {
+    /* Has to be Data or Ack format. */
+    uint32_t msg_type = tvb_get_uint8(tvb, 4) >> 6;
+    if ((msg_type != DATA_FORMAT) && (msg_type != ACK_FORMAT)) {
         return 0;
     }
 
@@ -195,7 +211,7 @@ dissect_udpcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U
     udpcp_tree = proto_item_add_subtree(root_ti, ett_udpcp);
 
     /* Checksum */
-    guint32 checksum;
+    uint32_t checksum;
     proto_item *checksum_ti = proto_tree_add_item_ret_uint(udpcp_tree, hf_udpcp_checksum, tvb, offset, 4, ENC_BIG_ENDIAN, &checksum);
     offset += 4;
 
@@ -212,11 +228,11 @@ dissect_udpcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U
     /***************************/
     /* Packet Transfer Options */
     proto_item *packet_transfer_options_ti =
-            proto_tree_add_string_format(udpcp_tree, hf_udpcp_packet_transfer_options, tvb, offset, 0,
+            proto_tree_add_string_format(udpcp_tree, hf_udpcp_packet_transfer_options, tvb, offset, 2,
                                          "", "Packet Transfer Options (");
     proto_tree *packet_transfer_options_tree =
             proto_item_add_subtree(packet_transfer_options_ti, ett_udpcp_packet_transfer_options);
-    guint32 n, c, s, d;
+    uint32_t n, c, s, d;
 
     /* N */
     proto_tree_add_item_ret_uint(packet_transfer_options_tree, hf_udpcp_n, tvb, offset, 1, ENC_BIG_ENDIAN, &n);
@@ -252,7 +268,7 @@ dissect_udpcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U
     }
 
     /* Reserved */
-    guint32 reserved;
+    uint32_t reserved;
     proto_item *reserved_ti = proto_tree_add_item_ret_uint(packet_transfer_options_tree, hf_udpcp_reserved, tvb, offset, 1, ENC_BIG_ENDIAN, &reserved);
     offset++;
     /* Expert info if reserved not 0 */
@@ -265,18 +281,18 @@ dissect_udpcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U
 
 
     /* Fragment Amount & Fragment Number */
-    guint32 fragment_amount, fragment_number;
+    uint32_t fragment_amount, fragment_number;
     proto_tree_add_item_ret_uint(udpcp_tree, hf_udpcp_fragment_amount, tvb, offset, 1, ENC_BIG_ENDIAN, &fragment_amount);
     offset++;
     proto_tree_add_item_ret_uint(udpcp_tree, hf_udpcp_fragment_number, tvb, offset, 1, ENC_BIG_ENDIAN, &fragment_number);
     offset++;
 
     /* Message ID & Message Data Length */
-    guint32 message_id;
-    proto_tree_add_item_ret_uint(udpcp_tree, hf_udpcp_message_id, tvb, offset, 2, ENC_BIG_ENDIAN, &message_id);
+    uint32_t message_id;
+    proto_item *message_id_ti = proto_tree_add_item_ret_uint(udpcp_tree, hf_udpcp_message_id, tvb, offset, 2, ENC_BIG_ENDIAN, &message_id);
     col_append_fstr(pinfo->cinfo, COL_INFO, " Msg_ID=%3u", message_id);
     offset += 2;
-    guint32 data_length;
+    uint32_t data_length;
     proto_tree_add_item_ret_uint(udpcp_tree, hf_udpcp_message_data_length, tvb, offset, 2, ENC_BIG_ENDIAN, &data_length);
     offset += 2;
 
@@ -286,8 +302,6 @@ dissect_udpcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U
             if (!message_id && !n && !s) {
                 col_append_str(pinfo->cinfo, COL_INFO, "  [Sync]");
             }
-            /* Nothing more to show here */
-            return offset;
         }
 
         /* Show if/when this frame should be acknowledged */
@@ -306,33 +320,32 @@ dissect_udpcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U
                         fragment_number+1, fragment_amount);
 
         /* There is data */
-        if ((fragment_amount == 1) && (fragment_number == 0)) {
+        if ((fragment_amount == 1) && (fragment_number == 0) && data_length) {
             /* Not fragmented - show payload now */
-            proto_item *data_ti = proto_tree_add_item(udpcp_tree, hf_udpcp_payload, tvb, offset, -1, ENC_ASCII);
+            proto_item *data_ti = proto_tree_add_item(udpcp_tree, hf_udpcp_payload, tvb, offset, -1, ENC_NA);
             col_append_fstr(pinfo->cinfo, COL_INFO, "  Data (%u bytes)", data_length);
 
             /* Check length is as signalled */
-            if (data_length != (guint32)tvb_reported_length_remaining(tvb, offset)) {
+            if (data_length != (uint32_t)tvb_reported_length_remaining(tvb, offset)) {
                 expert_add_info_format(pinfo, data_ti, &ei_udpcp_payload_wrong_size, "Data length field was %u but %u bytes found",
                                        data_length, tvb_reported_length_remaining(tvb, offset));
             }
 
             if (global_udpcp_decode_payload_as_soap) {
                 /* Send to XML dissector */
-                dissector_handle_t xml_handle = find_dissector("xml");
                 tvbuff_t *next_tvb = tvb_new_subset_remaining(tvb, offset);
                 call_dissector_only(xml_handle, next_tvb, pinfo, tree, NULL);
             }
         }
         else {
             /* Fragmented */
-            if (global_udpcp_reassemble) {
+            if (global_udpcp_reassemble && data_length) {
                 /* Reassembly */
                 /* Set fragmented flag. */
-                gboolean save_fragmented = pinfo->fragmented;
-                pinfo->fragmented = TRUE;
+                bool save_fragmented = pinfo->fragmented;
+                pinfo->fragmented = true;
                 fragment_head *fh;
-                guint frag_data_len = tvb_reported_length_remaining(tvb, offset);
+                unsigned frag_data_len = tvb_reported_length_remaining(tvb, offset);
 
                 /* Add this fragment into reassembly */
                 fh = fragment_add_seq_check(&udpcp_reassembly_table, tvb, offset, pinfo,
@@ -343,25 +356,24 @@ dissect_udpcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U
                                             (fragment_number < (fragment_amount-1))        /* more_frags */
                                             );
 
-                gboolean update_col_info = TRUE;
+                bool update_col_info = true;
                 /* See if this completes an SDU */
                 tvbuff_t *next_tvb = process_reassembled_data(tvb, offset, pinfo, "Reassembled UDPCP Payload",
                                                               fh, &udpcp_frag_items,
                                                               &update_col_info, udpcp_tree);
                 if (next_tvb) {
                     /* Have reassembled data */
-                    proto_item *data_ti = proto_tree_add_item(udpcp_tree, hf_udpcp_payload, next_tvb, 0, -1, ENC_ASCII);
+                    proto_item *data_ti = proto_tree_add_item(udpcp_tree, hf_udpcp_payload, next_tvb, 0, -1, ENC_NA);
                     col_append_fstr(pinfo->cinfo, COL_INFO, "  Reassembled Data (%u bytes)", data_length);
 
                     /* Check length is as signalled */
-                    if (data_length != (guint32)tvb_reported_length_remaining(next_tvb, 0)) {
+                    if (data_length != (uint32_t)tvb_reported_length_remaining(next_tvb, 0)) {
                         expert_add_info_format(pinfo, data_ti, &ei_udpcp_payload_wrong_size, "Data length field was %u but %u bytes found (reassembled)",
                                                data_length, tvb_reported_length_remaining(next_tvb, 0));
                     }
 
                     if (global_udpcp_decode_payload_as_soap) {
                         /* Send to XML dissector */
-                        dissector_handle_t xml_handle = find_dissector("xml");
                         call_dissector_only(xml_handle, next_tvb, pinfo, tree, NULL);
                     }
                 }
@@ -382,19 +394,153 @@ dissect_udpcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U
             proto_item_append_text(packet_transfer_options_ti, " (duplicate)");
             col_append_str(pinfo->cinfo, COL_INFO, " (duplicate)");
         }
+
+        col_append_fstr(pinfo->cinfo, COL_INFO, "  ACK for Msg_ID=%3u", message_id);
+    }
+
+    /* Look up conversation */
+    if (!PINFO_FD_VISITED(pinfo)) {
+        /* First pass */
+        conversation_t *p_conv;
+        udpcp_conversation_t *p_conv_data;
+
+        p_conv = find_or_create_conversation(pinfo);
+
+        /* Look up data from conversation */
+        p_conv_data = (udpcp_conversation_t *)conversation_get_proto_data(p_conv, proto_udpcp);
+
+        /* Create new data for conversation data if not found */
+        if (!p_conv_data) {
+            p_conv_data = wmem_new(wmem_file_scope(), udpcp_conversation_t);
+
+            /* Set initial values */
+            p_conv_data->first_dest_port = pinfo->destport;
+            copy_address_wmem(wmem_file_scope(), &p_conv_data->first_dest_address, &pinfo->dst);
+            p_conv_data->next_message_id_first = 0;
+            p_conv_data->next_message_id_second = 0;
+
+            /* SN and ACK tables */
+            p_conv_data->sn_table_first = wmem_tree_new(wmem_file_scope());
+            p_conv_data->ack_table_first = wmem_tree_new(wmem_file_scope());
+            p_conv_data->sn_table_second = wmem_tree_new(wmem_file_scope());
+            p_conv_data->ack_table_second = wmem_tree_new(wmem_file_scope());
+
+            /* Store in conversation */
+            conversation_add_proto_data(p_conv, proto_udpcp, p_conv_data);
+        }
+
+        /* Check which direction this is in */
+        bool first_dir = (pinfo->destport == p_conv_data->first_dest_port) &&
+                             addresses_equal(&pinfo->dst, &p_conv_data->first_dest_address);
+
+        /* Check for expected sequence number */
+        if (msg_type == DATA_FORMAT) {
+            if (first_dir) {
+                if (message_id != p_conv_data->next_message_id_first) {
+                    wmem_tree_insert32(sequence_number_result_table, pinfo->num, GUINT_TO_POINTER(p_conv_data->next_message_id_first));
+                }
+                /* Only inc when have seen last fragment */
+                if (fragment_number == fragment_amount-1) {
+                    p_conv_data->next_message_id_first = message_id + 1;
+                }
+
+                /* Store SN entry in table */
+                wmem_tree_insert32(p_conv_data->sn_table_first, message_id, GUINT_TO_POINTER(pinfo->num));
+            }
+            /* 2nd Direction */
+            else {
+                if (message_id != p_conv_data->next_message_id_second) {
+                    wmem_tree_insert32(sequence_number_result_table, pinfo->num, GUINT_TO_POINTER(p_conv_data->next_message_id_second));
+                }
+                /* Only inc when have seen last fragment */
+                if (fragment_number == fragment_amount-1) {
+                    p_conv_data->next_message_id_second = message_id + 1;
+                }
+
+                /* Store SN entry in table */
+                wmem_tree_insert32(p_conv_data->sn_table_second, message_id, GUINT_TO_POINTER(pinfo->num));
+            }
+        }
+
+        if (msg_type == ACK_FORMAT) {
+            /* N.B., directions reversed here to apply to data direction */
+            if (first_dir) {
+                wmem_tree_insert32(p_conv_data->ack_table_first, message_id, GUINT_TO_POINTER(pinfo->num));
+            }
+            else {
+                wmem_tree_insert32(p_conv_data->ack_table_second, message_id, GUINT_TO_POINTER(pinfo->num));
+            }
+        }
+    }
+    else {
+        /* Later passes - look up conversation here */
+        conversation_t *p_conv;
+        udpcp_conversation_t *p_conv_data;
+
+        p_conv = find_conversation_pinfo(pinfo, 0);
+        if (!p_conv) {
+            return offset;
+        }
+
+        /* Look up data from conversation */
+        p_conv_data = (udpcp_conversation_t *)conversation_get_proto_data(p_conv, proto_udpcp);
+        if (!p_conv_data) {
+            /* TODO: error if not found? */
+            return offset;
+        }
+
+        /* Check which direction this is in */
+        bool first_dir = (pinfo->destport == p_conv_data->first_dest_port) &&
+                             addresses_equal(&pinfo->dst, &p_conv_data->first_dest_address);
+
+
+        if (msg_type == DATA_FORMAT) {
+            /* Check for unexpected sequence number, but not if message_id is still 0 (as it may be repeated) */
+            if (message_id > 1) {
+                if (wmem_tree_contains32(sequence_number_result_table, pinfo->num)) {
+                    uint32_t seqno = GPOINTER_TO_UINT(wmem_tree_lookup32(sequence_number_result_table, pinfo->num));
+                    expert_add_info_format(pinfo, message_id_ti, &ei_udpcp_wrong_sequence_number, "SN %u expected, but found %u instead",
+                                           seqno, message_id);
+                }
+            }
+
+            /* Look for ACK for this data PDU, link or expert info */
+            wmem_tree_t *ack_table = (first_dir) ? p_conv_data->ack_table_second : p_conv_data->ack_table_first;
+            if (wmem_tree_contains32(ack_table, message_id)) {
+                uint32_t ack = GPOINTER_TO_UINT(wmem_tree_lookup32(ack_table, message_id));
+                proto_tree_add_uint(udpcp_tree,  hf_udpcp_ack_frame, tvb, 0, 0, ack);
+            }
+            else {
+                expert_add_info_format(pinfo, message_id_ti, &ei_udpcp_no_ack, "No ACK seen for this data frame (message_id=%u)",
+                                       message_id);
+
+            }
+
+        }
+        else if (msg_type == ACK_FORMAT) {
+            /* Look up corresponding Data frame, link or expert info */
+            wmem_tree_t *sn_table = (first_dir) ? p_conv_data->sn_table_second : p_conv_data->sn_table_first;
+            if (wmem_tree_contains32(sn_table, message_id)) {
+                uint32_t sn_frame = GPOINTER_TO_UINT(wmem_tree_lookup32(sn_table, message_id));
+                proto_tree_add_uint(udpcp_tree,  hf_udpcp_sn_frame, tvb, 0, 0, sn_frame);
+            }
+            else {
+                expert_add_info_format(pinfo, message_id_ti, &ei_udpcp_no_sn_frame, "No SN frame seen corresponding to this ACK (message_id=%u)",
+                                       message_id);
+            }
+        }
     }
 
     return offset;
 }
 
-
 void
 proto_register_udpcp(void)
 {
   static hf_register_info hf[] = {
-    { &hf_udpcp_checksum,
-      { "Checksum", "udpcp.checksum", FT_UINT32, BASE_HEX,
-        NULL, 0x0, "Adler32 checksum", HFILL }},
+      { &hf_udpcp_checksum,
+        { "Checksum", "udpcp.checksum", FT_UINT32, BASE_HEX,
+          NULL, 0x0, "Adler32 checksum", HFILL }},
       { &hf_udpcp_msg_type,
         { "Msg Type", "udpcp.msg-type", FT_UINT8, BASE_HEX,
           VALS(msg_type_vals), 0xc0, NULL, HFILL }},
@@ -476,9 +622,16 @@ proto_register_udpcp(void)
       { &hf_udpcp_reassembled_data,
         { "Reassembled data", "udpcp.reassembled.data", FT_BYTES, BASE_NONE,
           NULL, 0x0, "The reassembled payload", HFILL }},
+
+      { &hf_udpcp_ack_frame,
+        { "Ack Frame", "udpcp.ack-frame", FT_FRAMENUM, BASE_NONE,
+          NULL, 0x0, "Frame that ACKs this data", HFILL }},
+      { &hf_udpcp_sn_frame,
+        { "SN Frame", "udpcp.sn-frame", FT_FRAMENUM, BASE_NONE,
+          NULL, 0x0, "Data frame ACKd by this one", HFILL }},
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_udpcp,
         &ett_udpcp_packet_transfer_options,
         &ett_udpcp_fragments,
@@ -491,7 +644,9 @@ proto_register_udpcp(void)
         { &ei_udpcp_reserved_not_zero,       { "udpcp.reserved-not-zero", PI_MALFORMED, PI_WARN, "Reserved bits not zero", EXPFILL }},
         { &ei_udpcp_n_s_ack,                 { "udpcp.n-s-set-ack", PI_MALFORMED, PI_ERROR, "N or S set for ACK frame", EXPFILL }},
         { &ei_udpcp_payload_wrong_size,      { "udpcp.payload-wrong-size", PI_MALFORMED, PI_ERROR, "Payload seen does not match size field", EXPFILL }},
-
+        { &ei_udpcp_wrong_sequence_number,   { "udpcp.sequence-number-wrong", PI_SEQUENCE, PI_WARN, "Unexpected sequence number", EXPFILL }},
+        { &ei_udpcp_no_ack,                  { "udpcp.no-ack", PI_SEQUENCE, PI_WARN, "No ACK seen for data frame", EXPFILL }},
+        { &ei_udpcp_no_sn_frame,             { "udpcp.no-sn-frame", PI_SEQUENCE, PI_WARN, "No SN frame seen for ACK", EXPFILL }},
     };
 
     module_t *udpcp_module;
@@ -524,12 +679,14 @@ proto_register_udpcp(void)
         "Call XML dissector for payload",
         "",
         &global_udpcp_decode_payload_as_soap);
+
+    sequence_number_result_table = wmem_tree_new_autoreset(wmem_epan_scope(), wmem_file_scope());
 }
 
 static void
 apply_udpcp_prefs(void)
 {
-    global_udpcp_port_range = prefs_get_range_value("udpcp", "udp.port");
+    // global_udpcp_port_range = prefs_get_range_value("udpcp", "udp.port");
 }
 
 void
@@ -537,6 +694,8 @@ proto_reg_handoff_udpcp(void)
 {
     dissector_add_uint_range_with_preference("udp.port", "", udpcp_handle);
     apply_udpcp_prefs();
+
+    xml_handle = find_dissector("xml");
 }
 
 /*

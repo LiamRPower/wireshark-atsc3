@@ -22,9 +22,14 @@ if( GLIB2_MAIN_INCLUDE_DIR AND GLIB2_LIBRARIES )
 endif()
 
 include( FindWSWinLibs )
-FindWSWinLibs( "vcpkg-export-*" "GLIB2_HINTS" )
+# The DLL and PDB variables used to be cache entries. Remove those so that
+# they can't be used if the package isn't found.
+foreach(_var GLIB2_DLL_DIR_RELEASE GLIB2_DLL_DIR_DEBUG GLIB2_DLLS_RELEASE GLIB2_DLLS_DEBUG GLIB2_PDBS_RELEASE GLIB2_PDBS_DEBUG)
+	unset(${_var} CACHE)
+endforeach()
+FindWSWinLibs( "glib-bundle-*" "GLIB2_HINTS" )
 
-if (NOT WIN32)
+if (NOT USE_REPOSITORY)
 	find_package(PkgConfig)
 	pkg_search_module( PC_GLIB2 glib-2.0 )
 endif()
@@ -65,22 +70,26 @@ FindWSLibrary( GLIB2_LIBRARY
 		/usr/lib
 )
 
-# search the glibconfig.h include dir under the same root where the library is found
-get_filename_component( glib2LibDir "${GLIB2_LIBRARY}" PATH)
+if (USE_REPOSITORY)
+	# In the Windows vcpkg port glibconfig.h is in
+	# installed/$ARCH-windows/lib/glib-2.0/include.
+	set( glib2LibDir "${GLIB2_HINTS}/lib" )
+else()
+	# On UNIX and UNIX-like platforms, the glibconfig.h include dir
+	# should be in glib-2.0/include in the library directory.
+	get_filename_component( glib2LibDir "${GLIB2_LIBRARY}" PATH)
+endif()
 
 find_path( GLIB2_INTERNAL_INCLUDE_DIR
 	NAMES
 		glibconfig.h
 	HINTS
-		"${GLIB2_INCLUDEDIR}"
-		"${GLIB2_HINTS}/include"
+		"${PC_GLIB2_LIBDIR}"
 		"${glib2LibDir}"
+		"${GLIB2_INCLUDEDIR}"
 		${CMAKE_SYSTEM_LIBRARY_PATH}
 	PATH_SUFFIXES
 		glib-2.0/include
-	PATHS
-		${GLIB2_LIBRARY}
-
 )
 
 if(PC_GLIB2_VERSION)
@@ -99,7 +108,9 @@ elseif(GLIB2_INTERNAL_INCLUDE_DIR)
 	string(REGEX MATCH "[0-9]+" GLIB_MICRO_VERSION ${GLIB_MICRO_VERSION})
 	set(GLIB2_VERSION ${GLIB_MAJOR_VERSION}.${GLIB_MINOR_VERSION}.${GLIB_MICRO_VERSION})
 else()
-	set(GLIB2_VERSION "")
+	# When using VERSION_VAR it must be set to a valid value or undefined to
+	# mean "not found". It's not enough to use the empty string or any other CMake false boolean.
+	unset(GLIB2_VERSION)
 endif()
 
 include( FindPackageHandleStandardArgs )
@@ -112,89 +123,91 @@ if( GLIB2_FOUND )
 	set( GLIB2_LIBRARIES ${GLIB2_LIBRARY} )
 	# Include transitive dependencies for static linking.
 	if(UNIX AND CMAKE_FIND_LIBRARY_SUFFIXES STREQUAL ".a")
-		find_library(PCRE_LIBRARY pcre)
-		list(APPEND GLIB2_LIBRARIES -pthread ${PCRE_LIBRARY})
+		if(PC_GLIB2_FOUND)
+			set(_glib2_static_libraries ${PC_GLIB2_STATIC_LIBRARIES})
+			list(REMOVE_ITEM _glib2_static_libraries glib-2.0 libglib-2.0)
+			foreach(_lib IN LISTS _glib2_static_libraries)
+				if(_lib STREQUAL "m")
+					# Don't link statically with libm, because that fails
+					# when the C runtime is not statically linked as well
+					list(APPEND GLIB2_STATIC_LIBRARIES ${_lib})
+				else()
+					string(MAKE_C_IDENTIFIER "GLIB2_STATIC_${_lib}_LIBRARY" _libvar)
+					find_library(${_libvar} ${_lib}
+						HINTS ${PC_GLIB2_STATIC_LIBRARY_DIRS}
+					)
+					set(_libpath ${${_libvar}})
+					if(_libpath)
+						list(APPEND GLIB2_STATIC_LIBRARIES ${_libpath})
+					endif()
+				endif()
+			endforeach()
+			list(APPEND GLIB2_LIBRARIES ${GLIB2_STATIC_LIBRARIES})
+			# -pthread appears in LDFLAGS_OTHER
+			list(APPEND GLIB2_LIBRARIES ${PC_GLIB2_STATIC_LDFLAGS_OTHER})
+		elseif(GLIB2_VERSION VERSION_GREATER_EQUAL "2.73.2")
+			find_library(PCRE2_LIBRARY pcre2-8)
+			list(APPEND GLIB2_LIBRARIES -pthread ${PCRE2_LIBRARY})
+		else()
+			find_library(PCRE_LIBRARY pcre)
+			list(APPEND GLIB2_LIBRARIES -pthread ${PCRE_LIBRARY})
+		endif()
 	endif()
 	set( GLIB2_INCLUDE_DIRS ${GLIB2_MAIN_INCLUDE_DIR} ${GLIB2_INTERNAL_INCLUDE_DIR} )
-	if ( WIN32 AND GLIB2_FOUND )
-		set ( GLIB2_DLL_DIR_RELEASE "${GLIB2_HINTS}/bin"
-			CACHE PATH "Path to GLib2 release DLLs"
-		)
-		set ( GLIB2_DLL_DIR_DEBUG "${GLIB2_HINTS}/debug/bin"
-			CACHE PATH "Path to GLib2 debug DLLs"
-		)
+	if ( USE_REPOSITORY AND GLIB2_FOUND )
+		set(GLIB2_DLL_DIR_RELEASE "${GLIB2_HINTS}/bin")
+		set(GLIB2_DLL_DIR_DEBUG "${GLIB2_HINTS}/debug/bin")
 
 		# GTK+ required GObject and GIO. We probably don't.
 		file( GLOB _glib2_dlls_release RELATIVE "${GLIB2_DLL_DIR_RELEASE}"
-			# "${GLIB2_DLL_DIR_RELEASE}/gio-2.dll"
-			"${GLIB2_DLL_DIR_RELEASE}/glib-2.dll"
-			"${GLIB2_DLL_DIR_RELEASE}/gmodule-2.dll"
-			# "${GLIB2_DLL_DIR_RELEASE}/gobject-2.dll"
-			"${GLIB2_DLL_DIR_RELEASE}/gthread-2.dll"
-			"${GLIB2_DLL_DIR_RELEASE}/libcharset.dll"
+			# "${GLIB2_DLL_DIR_RELEASE}/gio-2.0-0.dll"
+			"${GLIB2_DLL_DIR_RELEASE}/glib-2.0-0.dll"
+			"${GLIB2_DLL_DIR_RELEASE}/gmodule-2.0-0.dll"
+			# "${GLIB2_DLL_DIR_RELEASE}/gobject-2.0-0.dll"
+			"${GLIB2_DLL_DIR_RELEASE}/gthread-2.0-0.dll"
+			"${GLIB2_DLL_DIR_RELEASE}/charset-1.dll"
 			# gnutls-3.6.3-1-win64ws ships with libffi-6.dll
 			# "${GLIB2_DLL_DIR_RELEASE}/libffi.dll"
-			"${GLIB2_DLL_DIR_RELEASE}/libiconv.dll"
-			"${GLIB2_DLL_DIR_RELEASE}/libintl.dll"
-			"${GLIB2_DLL_DIR_RELEASE}/pcre.dll"
-			# "${GLIB2_DLL_DIR_RELEASE}/pcre16.dll"
-			# "${GLIB2_DLL_DIR_RELEASE}/pcre32.dll"
-			# "${GLIB2_DLL_DIR_RELEASE}/pcrecpp.dll"
-			# "${GLIB2_DLL_DIR_RELEASE}/pcreposix.dll"
+			"${GLIB2_DLL_DIR_RELEASE}/iconv-2.dll"
+			"${GLIB2_DLL_DIR_RELEASE}/intl-8.dll"
 		)
-		set ( GLIB2_DLLS_RELEASE ${_glib2_dlls_release}
-			# We're storing filenames only. Should we use STRING instead?
-			CACHE FILEPATH "GLib 2 release DLL list"
-		)
+		set(GLIB2_DLLS_RELEASE ${_glib2_dlls_release})
 		file( GLOB _glib2_dlls_debug RELATIVE "${GLIB2_DLL_DIR_DEBUG}"
-			# "${GLIB2_DLL_DIR_DEBUG}/gio-2.dll"
-			"${GLIB2_DLL_DIR_DEBUG}/glib-2.dll"
-			"${GLIB2_DLL_DIR_DEBUG}/gmodule-2.dll"
-			# "${GLIB2_DLL_DIR_DEBUG}/gobject-2.dll"
-			"${GLIB2_DLL_DIR_DEBUG}/gthread-2.dll"
-			"${GLIB2_DLL_DIR_DEBUG}/libcharset.dll"
+			# "${GLIB2_DLL_DIR_DEBUG}/gio-2.0-0.dll"
+			"${GLIB2_DLL_DIR_DEBUG}/glib-2.0-0.dll"
+			"${GLIB2_DLL_DIR_DEBUG}/gmodule-2.0-0.dll"
+			# "${GLIB2_DLL_DIR_DEBUG}/gobject-2.0-0.dll"
+			"${GLIB2_DLL_DIR_DEBUG}/gthread-2.0-0.dll"
+			"${GLIB2_DLL_DIR_DEBUG}/charset-1.dll"
 			# gnutls-3.6.3-1-win64ws ships with libffi-6.dll
 			# "${GLIB2_DLL_DIR_DEBUG}/libffi.dll"
-			"${GLIB2_DLL_DIR_DEBUG}/libiconv.dll"
-			"${GLIB2_DLL_DIR_DEBUG}/libintl.dll"
-			"${GLIB2_DLL_DIR_DEBUG}/pcred.dll"
-			# "${GLIB2_DLL_DIR_DEBUG}/pcre16d.dll"
-			# "${GLIB2_DLL_DIR_DEBUG}/pcre32d.dll"
-			# "${GLIB2_DLL_DIR_DEBUG}/pcrecppd.dll"
-			# "${GLIB2_DLL_DIR_DEBUG}/pcreposixd.dll"
+			"${GLIB2_DLL_DIR_DEBUG}/iconv-2.dll"
+			"${GLIB2_DLL_DIR_DEBUG}/intl-8.dll"
 		)
-		set ( GLIB2_DLLS_DEBUG ${_glib2_dlls_debug}
-			# We're storing filenames only. Should we use STRING instead?
-			CACHE FILEPATH "GLib 2 debug DLL list"
-		)
+		set(GLIB2_DLLS_DEBUG ${_glib2_dlls_debug})
 
 		file( GLOB _glib2_pdbs_release RELATIVE "${GLIB2_DLL_DIR_RELEASE}"
-			"${GLIB2_DLL_DIR_RELEASE}/glib-2.pdb"
-			"${GLIB2_DLL_DIR_RELEASE}/gmodule-2.pdb"
-			"${GLIB2_DLL_DIR_RELEASE}/gthread-2.pdb"
-			"${GLIB2_DLL_DIR_RELEASE}/libcharset.pdb"
-			"${GLIB2_DLL_DIR_RELEASE}/libiconv.pdb"
-			"${GLIB2_DLL_DIR_RELEASE}/libintl.pdb"
-			"${GLIB2_DLL_DIR_RELEASE}/pcre.pdb"
+			"${GLIB2_DLL_DIR_RELEASE}/glib-2.0-0.pdb"
+			"${GLIB2_DLL_DIR_RELEASE}/gmodule-2.0-0.pdb"
+			"${GLIB2_DLL_DIR_RELEASE}/gthread-2.0-0.pdb"
+			# "${GLIB2_DLL_DIR_RELEASE}/libcharset.pdb"
+			# "${GLIB2_DLL_DIR_RELEASE}/libiconv.pdb"
+			# "${GLIB2_DLL_DIR_RELEASE}/libintl.pdb"
 		)
-		set ( GLIB2_PDBS_RELEASE ${_glib2_pdbs_release}
-			CACHE FILEPATH "GLib2 debug release PDB list"
-		)
+		set(GLIB2_PDBS_RELEASE ${_glib2_pdbs_release})
 		file( GLOB _glib2_pdbs_debug RELATIVE "${GLIB2_DLL_DIR_DEBUG}"
-			"${GLIB2_DLL_DIR_DEBUG}/glib-2.pdb"
-			"${GLIB2_DLL_DIR_DEBUG}/gmodule-2.pdb"
-			"${GLIB2_DLL_DIR_DEBUG}/gthread-2.pdb"
-			"${GLIB2_DLL_DIR_DEBUG}/libcharset.pdb"
-			"${GLIB2_DLL_DIR_DEBUG}/libiconv.pdb"
-			"${GLIB2_DLL_DIR_DEBUG}/libintl.pdb"
-			"${GLIB2_DLL_DIR_DEBUG}/pcred.pdb"
+			"${GLIB2_DLL_DIR_DEBUG}/glib-2.0-0.pdb"
+			"${GLIB2_DLL_DIR_DEBUG}/gmodule-2.0-0.pdb"
+			"${GLIB2_DLL_DIR_DEBUG}/gthread-2.0-0.pdb"
+			# "${GLIB2_DLL_DIR_DEBUG}/libcharset.pdb"
+			# "${GLIB2_DLL_DIR_DEBUG}/libiconv.pdb"
+			# "${GLIB2_DLL_DIR_DEBUG}/libintl.pdb"
 		)
-		set ( GLIB2_PDBS_DEBUG ${_glib2_pdbs_debug}
-			CACHE FILEPATH "GLib2 debug debug PDB list"
-		)
+		set(GLIB2_PDBS_DEBUG ${_glib2_pdbs_debug})
 
-		mark_as_advanced( GLIB2_DLL_DIR_RELEASE GLIB2_DLLS_RELEASE GLIB2_PDBS_RELEASE )
-		mark_as_advanced( GLIB2_DLL_DIR_DEBUG GLIB2_DLLS_DEBUG GLIB2_PDBS_DEBUG )
+		list(TRANSFORM GLIB2_DLLS_RELEASE PREPEND "${GLIB2_DLL_DIR_RELEASE}/" OUTPUT_VARIABLE _glib2_release_dlls)
+		list(TRANSFORM GLIB2_DLLS_DEBUG PREPEND "${GLIB2_DLL_DIR_DEBUG}/" OUTPUT_VARIABLE _glib2_debug_dlls)
+		ws_add_runtime_dlls(${_glib2_release_dlls} DEBUG ${_glib2_debug_dlls})
 	endif()
 elseif( GLIB2_FIND_REQUIRED )
 	message( SEND_ERROR "Package required but not found" )

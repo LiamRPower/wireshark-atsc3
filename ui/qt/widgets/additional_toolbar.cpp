@@ -9,13 +9,12 @@
 
 #include <config.h>
 
-#include <glib.h>
-
 #include <ui/qt/widgets/additional_toolbar.h>
 #include <ui/qt/widgets/apply_line_edit.h>
 #include <ui/qt/utils/qt_ui_utils.h>
+#include <ui/qt/utils/zoom_scaling.h>
 #include <ui/qt/utils/variant_pointer.h>
-#include <ui/qt/wireshark_application.h>
+#include <ui/qt/main_application.h>
 
 #include <QLabel>
 #include <QLineEdit>
@@ -46,8 +45,9 @@ AdditionalToolBar * AdditionalToolBar::create(QWidget * parent, ext_toolbar_t * 
     AdditionalToolBar * result = new AdditionalToolBar(toolbar, parent);
     result->setMovable(false);
     result->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::MinimumExpanding);
-    result->layout()->setMargin(0);
+    result->layout()->setContentsMargins(0, 0, 0, 0);
     result->layout()->setSpacing(4);
+    ZoomScaling::scaleLayoutMetrics(result->layout());
 
     GList * walker = toolbar->children;
     bool spacerNeeded = true;
@@ -100,14 +100,14 @@ AdditionalToolbarWidgetAction::AdditionalToolbarWidgetAction(ext_toolbar_t * ite
 : QWidgetAction(parent),
   toolbar_item(item)
 {
-    connect(wsApp, &WiresharkApplication::captureActive, this, &AdditionalToolbarWidgetAction::captureActive);
+    connect(mainApp, &MainApplication::captureActive, this, &AdditionalToolbarWidgetAction::captureActive);
 }
 
 AdditionalToolbarWidgetAction::AdditionalToolbarWidgetAction(const AdditionalToolbarWidgetAction & copy_object)
 :  QWidgetAction(copy_object.parent()),
    toolbar_item(copy_object.toolbar_item)
 {
-    connect(wsApp, &WiresharkApplication::captureActive, this, &AdditionalToolbarWidgetAction::captureActive);
+    connect(mainApp, &MainApplication::captureActive, this, &AdditionalToolbarWidgetAction::captureActive);
 }
 
 
@@ -151,15 +151,15 @@ QWidget * AdditionalToolbarWidgetAction::createWidget(QWidget * parent)
     barItem->setToolTip(toolbar_item->tooltip);
     barItem->setProperty(propertyName, VariantPointer<ext_toolbar_t>::asQVariant(toolbar_item));
 
-#ifdef Q_OS_MAC
-    barItem->setAttribute(Qt::WA_MacSmallSize, true);
+#ifdef Q_OS_MACOS
+    ZoomScaling::scaleMacControlSize(barItem);
 #endif
 
     return barItem;
 }
 
 static void
-toolbar_button_cb(gpointer item, gpointer item_data, gpointer user_data)
+toolbar_button_cb(void *item, void *item_data, void *user_data)
 {
     if (! item || ! item_data || ! user_data)
         return;
@@ -170,7 +170,7 @@ toolbar_button_cb(gpointer item, gpointer item_data, gpointer user_data)
     if (widget)
     {
         if (update_entry->type == EXT_TOOLBAR_UPDATE_VALUE)
-            widget->setText((gchar *)update_entry->user_data);
+            widget->setText((char *)update_entry->user_data);
         else if (update_entry->type == EXT_TOOLBAR_SET_ACTIVE)
         {
             bool enableState = GPOINTER_TO_INT(update_entry->user_data) == 1;
@@ -195,7 +195,7 @@ QWidget * AdditionalToolbarWidgetAction::createButton(ext_toolbar_t * item, QWid
 }
 
 static void
-toolbar_boolean_cb(gpointer item, gpointer item_data, gpointer user_data)
+toolbar_boolean_cb(void *item, void *item_data, void *user_data)
 {
     if (! item || ! item_data || ! user_data)
         return;
@@ -233,7 +233,11 @@ QWidget * AdditionalToolbarWidgetAction::createBoolean(ext_toolbar_t * item, QWi
     checkbox->setText(item->name);
     setCheckable(true);
     checkbox->setCheckState(defValue.compare("true", Qt::CaseInsensitive) == 0 ? Qt::Checked : Qt::Unchecked);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    connect(checkbox, &QCheckBox::checkStateChanged, this, &AdditionalToolbarWidgetAction::onCheckBoxChecked);
+#else
     connect(checkbox, &QCheckBox::stateChanged, this, &AdditionalToolbarWidgetAction::onCheckBoxChecked);
+#endif
 
     ext_toolbar_register_update_cb(item, (ext_toolbar_action_cb)&toolbar_boolean_cb, (void *)checkbox);
 
@@ -248,15 +252,15 @@ QWidget * AdditionalToolbarWidgetAction::createLabelFrame(ext_toolbar_t * item, 
     QWidget * frame = new QWidget(parent);
 
     QHBoxLayout * frameLayout = new QHBoxLayout(frame);
-    frameLayout->setMargin(0);
+    frameLayout->setContentsMargins(0, 0, 0, 0);
     frameLayout->setSpacing(0);
 
     QLabel * strLabel = new QLabel(item->name, frame);
     strLabel->setToolTip(item->tooltip);
 
-#ifdef Q_OS_MAC
-    frame->setAttribute(Qt::WA_MacSmallSize, true);
-    strLabel->setAttribute(Qt::WA_MacSmallSize, true);
+#ifdef Q_OS_MACOS
+    ZoomScaling::scaleMacControlSize(frame);
+    ZoomScaling::scaleMacControlSize(strLabel);
 #endif
 
     frameLayout->addWidget(strLabel);
@@ -267,7 +271,7 @@ QWidget * AdditionalToolbarWidgetAction::createLabelFrame(ext_toolbar_t * item, 
 }
 
 static void
-toolbar_string_cb(gpointer item, gpointer item_data, gpointer user_data)
+toolbar_string_cb(void *item, void *item_data, void *user_data)
 {
     if (! item || ! item_data || ! user_data)
         return;
@@ -282,7 +286,7 @@ toolbar_string_cb(gpointer item, gpointer item_data, gpointer user_data)
         if (update_entry->silent)
             oldState = edit->blockSignals(true);
 
-        edit->setText((gchar *)update_entry->user_data);
+        edit->setText((char *)update_entry->user_data);
 
         if (update_entry->silent)
             edit->blockSignals(oldState);
@@ -307,8 +311,8 @@ QWidget * AdditionalToolbarWidgetAction::createTextEditor(ext_toolbar_t * item, 
     strEdit->setEmptyAllowed(toolbar_item->is_required);
     strEdit->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
 
-#ifdef Q_OS_MAC
-    strEdit->setAttribute(Qt::WA_MacSmallSize, true);
+#ifdef Q_OS_MACOS
+    ZoomScaling::scaleMacControlSize(strEdit);
 #endif
 
     frame->layout()->addWidget(strEdit);
@@ -321,7 +325,7 @@ QWidget * AdditionalToolbarWidgetAction::createTextEditor(ext_toolbar_t * item, 
 }
 
 static void
-toolbar_selector_cb(gpointer item, gpointer item_data, gpointer user_data)
+toolbar_selector_cb(void *item, void *item_data, void *user_data)
 {
     if (! item || ! item_data || ! user_data)
         return;
@@ -346,7 +350,7 @@ toolbar_selector_cb(gpointer item, gpointer item_data, gpointer user_data)
 
     if (update_entry->type == EXT_TOOLBAR_UPDATE_VALUE)
     {
-        QString data = QString((gchar *)update_entry->user_data);
+        QString data = QString((char *)update_entry->user_data);
 
         for (int i = 0; i < sourceModel->rowCount(); i++)
         {
@@ -385,8 +389,8 @@ toolbar_selector_cb(gpointer item, gpointer item_data, gpointer user_data)
         if (! update_entry->data_index)
             return;
 
-        gchar * idx = (gchar *)update_entry->data_index;
-        gchar * display = (gchar *)update_entry->user_data;
+        char * idx = (char *)update_entry->data_index;
+        char * display = (char *)update_entry->user_data;
 
         if (update_entry->type == EXT_TOOLBAR_UPDATE_DATABYINDEX)
         {
@@ -469,8 +473,8 @@ QWidget * AdditionalToolbarWidgetAction::createSelector(ext_toolbar_t * item, QW
     myBox->setModel(sourceModel);
     myBox->setCurrentIndex(selIndex);
 
-#ifdef Q_OS_MAC
-    myBox->setAttribute(Qt::WA_MacSmallSize, true);
+#ifdef Q_OS_MACOS
+    ZoomScaling::scaleMacControlSize(myBox);
 #endif
 
     frame->layout()->addWidget(myBox);
@@ -516,13 +520,18 @@ void AdditionalToolbarWidgetAction::onButtonClicked()
     item->callback(item, 0, item->user_data);
 }
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+void AdditionalToolbarWidgetAction::onCheckBoxChecked(Qt::CheckState checkState)
+#else
 void AdditionalToolbarWidgetAction::onCheckBoxChecked(int checkState)
+#endif
 {
     ext_toolbar_t * item = extractToolbarItemFromObject(sender());
     if (! item)
         return;
 
-    gboolean value = checkState == Qt::Checked ? true : false;
+    // Qt::PartiallyChecked is not a possibility?
+    bool value = checkState == Qt::Checked ? true : false;
 
     item->callback(item, &value, item->user_data);
 }
@@ -539,7 +548,7 @@ void AdditionalToolbarWidgetAction::sendTextToCallback()
     ApplyLineEdit * editor = dynamic_cast<ApplyLineEdit *>(sender());
     if (! editor)
     {
-        /* Called from button, searching for acompanying line edit */
+        /* Called from button, searching for accompanying line edit */
         QWidget * parent = dynamic_cast<QWidget *>(sender()->parent());
         if (parent)
         {
@@ -572,16 +581,3 @@ void AdditionalToolbarWidgetAction::onSelectionInWidgetChanged(int idx)
         item->callback(item, value_entry, item->user_data);
     }
 }
-
-/*
- * Editor modelines  -  https://www.wireshark.org/tools/modelines.html
- *
- * Local variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * vi: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

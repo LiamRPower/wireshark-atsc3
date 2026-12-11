@@ -15,7 +15,7 @@
 
 #include <QTreeWidget>
 
-#include "wireshark_application.h"
+#include "main_application.h"
 
 // To do:
 // - Hide rows with zero counts.
@@ -23,21 +23,23 @@
 static QHash<const QString, stat_tap_table_ui *> cfg_str_to_stu_;
 
 extern "C" {
-static void
+static bool
 simple_stat_init(const char *args, void*) {
     QStringList args_l = QString(args).split(',');
     if (args_l.length() > 1) {
-        QString simple_stat = QString("%1,%2").arg(args_l[0]).arg(args_l[1]);
+        QString simple_stat = QStringLiteral("%1,%2").arg(args_l[0]).arg(args_l[1]);
         QString filter;
         if (args_l.length() > 2) {
             filter = QStringList(args_l.mid(2)).join(",");
         }
-        wsApp->emitTapParameterSignal(simple_stat, filter, NULL);
+        mainApp->emitTapParameterSignal(simple_stat, filter, NULL);
     }
+
+    return true;
 }
 }
 
-gboolean register_simple_stat_tables(const void *key, void *value, void*) {
+bool register_simple_stat_tables(const void *key, void *value, void*) {
     stat_tap_table_ui *stu = (stat_tap_table_ui*)value;
 
     cfg_str_to_stu_[stu->cli_string] = stu;
@@ -47,7 +49,7 @@ gboolean register_simple_stat_tables(const void *key, void *value, void*) {
                 stu->group,
                 simple_stat_init,
                 SimpleStatisticsDialog::createSimpleStatisticsDialog);
-    return FALSE;
+    return false;
 }
 
 enum {
@@ -57,26 +59,27 @@ enum {
 class SimpleStatisticsTreeWidgetItem : public QTreeWidgetItem
 {
 public:
-    SimpleStatisticsTreeWidgetItem(QTreeWidgetItem *parent, int num_fields, const stat_tap_table_item_type *fields) :
+    SimpleStatisticsTreeWidgetItem(QTreeWidgetItem *parent, int num_fields, const stat_tap_table_item_type *fields, const stat_tap_table_item *field) :
         QTreeWidgetItem (parent, simple_row_type_),
         num_fields_(num_fields),
-        fields_(fields)
+        fields_(fields),
+        field_(field)
     {
     }
     void draw() {
         for (int i = 0; i < num_fields_ && i < treeWidget()->columnCount(); i++) {
             switch (fields_[i].type) {
             case TABLE_ITEM_UINT:
-                setText(i, QString::number(fields_[i].value.uint_value));
+                setText(i, QString::asprintf(field_[i].field_format, fields_[i].value.uint_value));
                 break;
             case TABLE_ITEM_INT:
-                setText(i, QString::number(fields_[i].value.int_value));
+                setText(i, QString::asprintf(field_[i].field_format, fields_[i].value.int_value));
                 break;
             case TABLE_ITEM_STRING:
-                setText(i, fields_[i].value.string_value);
+                setText(i, QString::asprintf(field_[i].field_format, fields_[i].value.string_value));
                 break;
             case TABLE_ITEM_FLOAT:
-                setText(i, QString::number(fields_[i].value.float_value, 'f', 6));
+                setText(i, QString::asprintf(field_[i].field_format, fields_[i].value.float_value));
                 break;
             case TABLE_ITEM_ENUM:
                 setText(i, QString::number(fields_[i].value.enum_value));
@@ -86,7 +89,7 @@ public:
             }
         }
     }
-    bool operator< (const QTreeWidgetItem &other) const
+    bool operator< (const QTreeWidgetItem &other) const override
     {
         int col = treeWidget()->sortColumn();
         if (other.type() != simple_row_type_ || col >= num_fields_) {
@@ -141,6 +144,7 @@ public:
 private:
     const int num_fields_;
     const stat_tap_table_item_type *fields_;
+    const stat_tap_table_item *field_;
 };
 
 SimpleStatisticsDialog::SimpleStatisticsDialog(QWidget &parent, CaptureFile &cf, struct _stat_tap_table_ui *stu, const QString filter, int help_topic) :
@@ -188,7 +192,7 @@ void SimpleStatisticsDialog::addMissingRows(struct _stat_data_t *stat_data)
     // the top-level tree item text set to the column labels for that table.
 
     // Add any missing tables and rows.
-    for (guint table_idx = 0; table_idx < stat_data->stat_tap_data->tables->len; table_idx++) {
+    for (unsigned table_idx = 0; table_idx < stat_data->stat_tap_data->tables->len; table_idx++) {
         stat_tap_table* st_table = g_array_index(stat_data->stat_tap_data->tables, stat_tap_table*, table_idx);
         QTreeWidgetItem *ti = NULL;
 
@@ -200,10 +204,10 @@ void SimpleStatisticsDialog::addMissingRows(struct _stat_data_t *stat_data)
         } else {
             ti = statsTreeWidget()->topLevelItem(table_idx);
         }
-        for (guint element = ti->childCount(); element < st_table->num_elements; element++) {
+        for (unsigned element = ti->childCount(); element < st_table->num_elements; element++) {
             stat_tap_table_item_type* fields = stat_tap_get_field_data(st_table, element, 0);
             if (stu_->nfields > 0) {
-                SimpleStatisticsTreeWidgetItem *ss_ti = new SimpleStatisticsTreeWidgetItem(ti, st_table->num_fields, fields);
+                SimpleStatisticsTreeWidgetItem *ss_ti = new SimpleStatisticsTreeWidgetItem(ti, st_table->num_fields, fields, stu_->fields);
                 for (int col = 0; col < (int) stu_->nfields; col++) {
                     if (stu_->fields[col].align == TAP_ALIGN_RIGHT) {
                         ss_ti->setTextAlignment(col, Qt::AlignRight);
@@ -267,6 +271,8 @@ void SimpleStatisticsDialog::fillTree()
         return;
     }
 
+    statsTreeWidget()->setSortingEnabled(false);
+
     cap_file_.retapPackets();
 
     // We only have one table. Move its tree items up one level.
@@ -275,6 +281,9 @@ void SimpleStatisticsDialog::fillTree()
     }
 
     tapDraw(&stat_data);
+
+    statsTreeWidget()->sortItems(0, Qt::AscendingOrder);
+    statsTreeWidget()->setSortingEnabled(true);
 
     removeTapListeners();
 }
@@ -301,16 +310,3 @@ SimpleStatisticsDialog::~SimpleStatisticsDialog()
             free_stat_tables(stu_);
     }
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

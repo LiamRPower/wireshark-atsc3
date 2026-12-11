@@ -58,7 +58,7 @@ void proto_register_cp2179(void);
 #define SBO_OPERATE_REPLY_LEN              9
 #define SBO_SELECT_REPLY_LEN               10
 
-static gboolean cp2179_telnet_clean = TRUE;
+static bool cp2179_telnet_clean = true;
 
 /* Message Types */
 #define BASIC_SCAN_REQUEST                 1
@@ -110,9 +110,9 @@ static const value_string cp2179_messagetype_vals[] = {
 
 static value_string_ext cp2179_messagetype_vals_ext = VALUE_STRING_EXT_INIT(cp2179_messagetype_vals);
 
-/* List contains request data  */
+/* Map from address word to the latest request with that address word */
 typedef struct {
-    wmem_list_t *request_frame_data;
+    wmem_map_t *request_frame_data;
 } cp2179_conversation;
 
 /* CP2179 function codes */
@@ -125,7 +125,7 @@ typedef struct {
 #define RTU_CONFIG                          0x20
 #define RETURN_RTU_CONFIG                   0x25
 #define REPORT_EXCEPTION_DATA               0x0D
-#define RST_RESPONSE_CODE                   0x80
+#define RST_RESPONSE_CODE                   0x08
 
 /* Function code Lookup */
 static const value_string FunctionCodenames[] = {
@@ -204,97 +204,98 @@ static const value_string cp2179_FC20_CommandCodeNames [] = {
 
 /* Holds Request information required to later decode a response  */
 typedef struct {
-   guint32  fnum;  /* frame number */
-   guint16  address_word;
-   guint8   function_code;
-   guint8   commmand_code;
-   guint16  numberofcharacters;
-   guint8   *requested_points;
+   uint32_t fnum;  /* frame number */
+   uint16_t address_word;
+   uint8_t  function_code;
+   uint8_t  commmand_code;
+   uint16_t numberofcharacters;
+   uint16_t num_requested_points;
+   uint8_t  *requested_points;
 } request_frame;
 
 
-static int proto_cp2179 = -1;
+static int proto_cp2179;
 
 /* Initialize the subtree pointers */
-static gint ett_cp2179 = -1;
-static gint ett_cp2179_header = -1;
-static gint ett_cp2179_addr = -1;
-static gint ett_cp2179_fc = -1;
-static gint ett_cp2179_data = -1;
-static gint ett_cp2179_subdata = -1;
-static gint ett_cp2179_event   = -1;
+static int ett_cp2179;
+static int ett_cp2179_header;
+static int ett_cp2179_addr;
+static int ett_cp2179_fc;
+static int ett_cp2179_data;
+static int ett_cp2179_subdata;
+static int ett_cp2179_event;
 
 /* Initialize the protocol and registered fields */
-static int hf_cp2179_request_frame = -1;
-static int hf_cp2179_rtu_address = -1;
-static int hf_cp2179_master_address = -1;
-static int hf_cp2179_function_code = -1;
-static int hf_cp2179_nop_flag = -1;
-static int hf_cp2179_rst_flag = -1;
-static int hf_cp2179_reserved = -1;
-static int hf_cp2179_command_code = -1;
-static int hf_cp2179_command_code_fc04 = -1;
-static int hf_cp2179_command_code_fc20 = -1;
-static int hf_cp2179_sbo_request_point = -1;
-static int hf_cp2179_resetacc_request_point = -1;
-static int hf_cp2179_speccalc_request_point = -1;
-static int hf_cp2179_scaninc_startreq_point = -1;
-static int hf_cp2179_scaninc_stopreq_point = -1;
-static int hf_cp2179_number_characters = -1;
-static int hf_cp2179_analog_16bit = -1;
-static int hf_cp2179_accumulator = -1;
-static int hf_cp2179_crc = -1;
-/* static int hf_cp2179_data_field = -1; */
-static int hf_cp2179_status_byte = -1;
-static int hf_cp2179_port_status_byte = -1;
-static int hf_cp2179_simplestatusbit  = -1;
-static int hf_cp2179_simplestatusbit0 = -1;
-static int hf_cp2179_simplestatusbit1 = -1;
-static int hf_cp2179_simplestatusbit2 = -1;
-static int hf_cp2179_simplestatusbit3 = -1;
-static int hf_cp2179_simplestatusbit4 = -1;
-static int hf_cp2179_simplestatusbit5 = -1;
-static int hf_cp2179_simplestatusbit6 = -1;
-static int hf_cp2179_simplestatusbit7 = -1;
-static int hf_cp2179_simplestatusbit8 = -1;
-static int hf_cp2179_simplestatusbit9 = -1;
-static int hf_cp2179_simplestatusbit10 = -1;
-static int hf_cp2179_simplestatusbit11 = -1;
-static int hf_cp2179_simplestatusbit12 = -1;
-static int hf_cp2179_simplestatusbit13 = -1;
-static int hf_cp2179_simplestatusbit14 = -1;
-static int hf_cp2179_simplestatusbit15 = -1;
-static int hf_cp2179_specialcalc       = -1;
-static int hf_cp2179_2bitstatus        = -1;
-static int hf_cp2179_2bitstatuschg0    = -1;
-static int hf_cp2179_2bitstatuschg1    = -1;
-static int hf_cp2179_2bitstatuschg2    = -1;
-static int hf_cp2179_2bitstatuschg3    = -1;
-static int hf_cp2179_2bitstatuschg4    = -1;
-static int hf_cp2179_2bitstatuschg5    = -1;
-static int hf_cp2179_2bitstatuschg6    = -1;
-static int hf_cp2179_2bitstatuschg7    = -1;
-static int hf_cp2179_2bitstatusstatus0 = -1;
-static int hf_cp2179_2bitstatusstatus1 = -1;
-static int hf_cp2179_2bitstatusstatus2 = -1;
-static int hf_cp2179_2bitstatusstatus3 = -1;
-static int hf_cp2179_2bitstatusstatus4 = -1;
-static int hf_cp2179_2bitstatusstatus5 = -1;
-static int hf_cp2179_2bitstatusstatus6 = -1;
-static int hf_cp2179_2bitstatusstatus7 = -1;
-static int hf_cp2179_timetag_moredata  = -1;
-static int hf_cp2179_timetag_numsets   = -1;
-static int hf_cp2179_timetag_event_type            = -1;
-static int hf_cp2179_timetag_event_date_hundreds   = -1;
-static int hf_cp2179_timetag_event_date_tens       = -1;
-static int hf_cp2179_timetag_event_hour            = -1;
-static int hf_cp2179_timetag_event_minute          = -1;
-static int hf_cp2179_timetag_event_second          = -1;
+static int hf_cp2179_request_frame;
+static int hf_cp2179_rtu_address;
+static int hf_cp2179_master_address;
+static int hf_cp2179_function_code;
+static int hf_cp2179_nop_flag;
+static int hf_cp2179_rst_flag;
+static int hf_cp2179_reserved;
+static int hf_cp2179_command_code;
+static int hf_cp2179_command_code_fc04;
+static int hf_cp2179_command_code_fc20;
+static int hf_cp2179_sbo_request_point;
+static int hf_cp2179_resetacc_request_point;
+static int hf_cp2179_speccalc_request_point;
+static int hf_cp2179_scaninc_startreq_point;
+static int hf_cp2179_scaninc_stopreq_point;
+static int hf_cp2179_number_characters;
+static int hf_cp2179_analog_16bit;
+static int hf_cp2179_accumulator;
+static int hf_cp2179_crc;
+/* static int hf_cp2179_data_field; */
+static int hf_cp2179_status_byte;
+static int hf_cp2179_port_status_byte;
+static int hf_cp2179_simplestatusbit;
+static int hf_cp2179_simplestatusbit0;
+static int hf_cp2179_simplestatusbit1;
+static int hf_cp2179_simplestatusbit2;
+static int hf_cp2179_simplestatusbit3;
+static int hf_cp2179_simplestatusbit4;
+static int hf_cp2179_simplestatusbit5;
+static int hf_cp2179_simplestatusbit6;
+static int hf_cp2179_simplestatusbit7;
+static int hf_cp2179_simplestatusbit8;
+static int hf_cp2179_simplestatusbit9;
+static int hf_cp2179_simplestatusbit10;
+static int hf_cp2179_simplestatusbit11;
+static int hf_cp2179_simplestatusbit12;
+static int hf_cp2179_simplestatusbit13;
+static int hf_cp2179_simplestatusbit14;
+static int hf_cp2179_simplestatusbit15;
+static int hf_cp2179_specialcalc;
+static int hf_cp2179_2bitstatus;
+static int hf_cp2179_2bitstatuschg0;
+static int hf_cp2179_2bitstatuschg1;
+static int hf_cp2179_2bitstatuschg2;
+static int hf_cp2179_2bitstatuschg3;
+static int hf_cp2179_2bitstatuschg4;
+static int hf_cp2179_2bitstatuschg5;
+static int hf_cp2179_2bitstatuschg6;
+static int hf_cp2179_2bitstatuschg7;
+static int hf_cp2179_2bitstatusstatus0;
+static int hf_cp2179_2bitstatusstatus1;
+static int hf_cp2179_2bitstatusstatus2;
+static int hf_cp2179_2bitstatusstatus3;
+static int hf_cp2179_2bitstatusstatus4;
+static int hf_cp2179_2bitstatusstatus5;
+static int hf_cp2179_2bitstatusstatus6;
+static int hf_cp2179_2bitstatusstatus7;
+static int hf_cp2179_timetag_moredata;
+static int hf_cp2179_timetag_numsets;
+static int hf_cp2179_timetag_event_type;
+static int hf_cp2179_timetag_event_date_hundreds;
+static int hf_cp2179_timetag_event_date_tens;
+static int hf_cp2179_timetag_event_hour;
+static int hf_cp2179_timetag_event_minute;
+static int hf_cp2179_timetag_event_second;
 
 
 static dissector_handle_t cp2179_handle;
 
-static const int *cp2179_simplestatus_bits[] = {
+static int * const cp2179_simplestatus_bits[] = {
   &hf_cp2179_simplestatusbit0,
   &hf_cp2179_simplestatusbit1,
   &hf_cp2179_simplestatusbit2,
@@ -314,7 +315,7 @@ static const int *cp2179_simplestatus_bits[] = {
   NULL
 };
 
-static const int *cp2179_2bitstatus_bits[] = {
+static int * const cp2179_2bitstatus_bits[] = {
   &hf_cp2179_2bitstatuschg0,
   &hf_cp2179_2bitstatuschg1,
   &hf_cp2179_2bitstatuschg2,
@@ -343,13 +344,13 @@ static tvbuff_t *
 clean_telnet_iac(packet_info *pinfo, tvbuff_t *tvb, int offset, int len)
 {
   tvbuff_t     *telnet_tvb;
-  guint8       *buf;
-  const guint8 *spos;
-  guint8       *dpos;
+  uint8_t      *buf;
+  const uint8_t *spos;
+  uint8_t      *dpos;
   int           skip_byte, len_remaining;
 
   spos=tvb_get_ptr(tvb, offset, len);
-  buf = (guint8 *)wmem_alloc(pinfo->pool, len);
+  buf = (uint8_t *)wmem_alloc(pinfo->pool, len);
   dpos = buf;
   skip_byte = 0;
   len_remaining = len;
@@ -381,7 +382,7 @@ clean_telnet_iac(packet_info *pinfo, tvbuff_t *tvb, int offset, int len)
 /* Code to Dissect Request frames */
 /******************************************************************************************************/
 static int
-dissect_request_frame(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, int offset, guint16 message_type )
+dissect_request_frame(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, int offset, uint16_t message_type )
 {
 /* Set up structures needed to add the protocol subtree and manage it */
     proto_tree *cp2179_proto_tree = NULL;
@@ -390,11 +391,11 @@ dissect_request_frame(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, int o
 
     proto_item *cp2179_proto_item = NULL;
 
-    guint8 req_command_code = 0;
-    guint8 function_code = 0;
+    uint8_t req_command_code = 0;
+    uint8_t function_code = 0;
 
-    guint16 address_word = -1;
-    guint16 requestnumberofcharacters = 0;
+    uint16_t address_word = -1;
+    uint16_t requestnumberofcharacters = 0;
 
     cp2179_proto_item = proto_tree_add_item(tree, proto_cp2179, tvb, 0, -1, ENC_NA);
     cp2179_proto_tree = proto_item_add_subtree(cp2179_proto_item, ett_cp2179_header);
@@ -409,7 +410,7 @@ dissect_request_frame(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, int o
     offset += 2;
 
     /* Report the function code */
-    function_code = tvb_get_guint8(tvb, offset) & 0x3f;
+    function_code = tvb_get_uint8(tvb, offset) & 0x3f;
     cp2179_fc_tree = proto_tree_add_subtree_format(cp2179_proto_tree, tvb, offset, 1, ett_cp2179_fc, NULL,
                "Function Code: %s (0x%02x)", val_to_str_const(function_code, FunctionCodenames, "Unknown Function Code"), function_code);
 
@@ -427,7 +428,7 @@ dissect_request_frame(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, int o
 
         case BASIC_SCAN_REQUEST:
         case SCAN_INCLUSIVE_16_ANALOG_REQUEST:
-            req_command_code = tvb_get_guint8(tvb, offset);
+            req_command_code = tvb_get_uint8(tvb, offset);
             /* Update Info column with useful information of Command Code Type */
             col_append_fstr(pinfo->cinfo, COL_INFO, " [ %s ]", val_to_str_ext_const(req_command_code, &cp2179_CommandCodeNames_ext, "Unknown Command Code"));
             proto_tree_add_item(cp2179_proto_tree, hf_cp2179_command_code, tvb, offset, 1, ENC_LITTLE_ENDIAN);
@@ -493,7 +494,7 @@ dissect_request_frame(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, int o
 /* Code to dissect Response frames  */
 /******************************************************************************************************/
 static int
-dissect_response_frame(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, int offset, guint16 message_type)
+dissect_response_frame(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, int offset, uint16_t message_type)
 {
     /* Set up structures needed to add the protocol subtree and manage it */
     proto_item *response_item = NULL;
@@ -507,23 +508,22 @@ dissect_response_frame(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, int 
     proto_tree *cp2179_event_tree = NULL;
 
     cp2179_conversation  *conv;
-    guint32 req_frame_num;
-    guint16 req_address_word;
-    guint8  req_command_code;
-    gboolean request_found = FALSE;
+    uint32_t req_frame_num;
+    uint8_t req_command_code = 0;
+    bool request_found = false;
     request_frame *request_data;
 
-    gint analogtestvalue = 0;
-    gint analog16_num = 0;
-    gint point_num = 0;
+    int analogtestvalue = 0;
+    int analog16_num = 0;
+    int point_num = 0;
 
-    guint function_code;
-    guint simplestatusseq = 0x30;
+    unsigned function_code;
+    unsigned simplestatusseq = 0x30;
 
-    guint16 address_word = 0;
-    guint16 numberofcharacters = -1;
+    uint16_t address_word = 0;
+    uint16_t numberofcharacters = -1;
 
-    gfloat specialcalvalue = 0;
+    float specialcalvalue = 0;
 
     int x, y, num_records = 0, recordsize = 0, num_values = 0;
 
@@ -542,7 +542,7 @@ dissect_response_frame(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, int 
 
     /*The response always echos the function code in request, except when the RTU can't perform the required function.
     It may set the NOP or RST bit. Bit 0 to bit 5 is the field for function codes. Bit 6 is NOP bit. Bit 7 is RST bit. */
-    function_code = tvb_get_guint8(tvb, offset);
+    function_code = tvb_get_uint8(tvb, offset);
 
     cp2179_fc_tree = proto_tree_add_subtree_format(cp2179_proto_tree, tvb, offset, 1, ett_cp2179_fc, NULL,
                "Function Code: %s (0x%02x)", val_to_str_const(function_code, FunctionCodenames, "Unknown Function Code"), function_code);
@@ -564,24 +564,25 @@ dissect_response_frame(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, int 
     proto_tree_add_item(cp2179_proto_tree, hf_cp2179_number_characters, tvb, offset, 2, ENC_LITTLE_ENDIAN);
     offset += 2;
 
-    /* get the converstation data */
+    /* get the conversation data */
     conv = (cp2179_conversation *)p_get_proto_data(wmem_file_scope(), pinfo, proto_cp2179, 0);
 
     if (conv) {
-        wmem_list_frame_t *frame = wmem_list_head(conv->request_frame_data);
-        /* Cycle through all logged instances of request frames, looking for request frame number that occurred immediately
-           prior to current frame number that has a matching address word */
-        while (frame && !request_found) {
-            request_data = (request_frame *)wmem_list_frame_data(frame);
+        if (!PINFO_FD_VISITED(pinfo)) {
+            /* The map holds the latest earlier request for each address word,
+               so a response never walks the whole list of requests. */
+            request_data = (request_frame *)wmem_map_lookup(conv->request_frame_data, GUINT_TO_POINTER(address_word));
+            if (request_data && request_data->fnum < pinfo->num) {
+                p_add_proto_data(wmem_file_scope(), pinfo, proto_cp2179, 1, request_data);
+            }
+        }
+        request_data = (request_frame *)p_get_proto_data(wmem_file_scope(), pinfo, proto_cp2179, 1);
+        if (request_data) {
             req_frame_num = request_data->fnum;
             req_command_code = request_data->commmand_code;
-            req_address_word = request_data->address_word;
-                if ((pinfo->num > req_frame_num) && (req_address_word == address_word)) {
-                    response_item = proto_tree_add_uint(cp2179_proto_tree, hf_cp2179_request_frame, tvb, 0, 0, req_frame_num);
-                    proto_item_set_generated(response_item);
-                    request_found = TRUE;
-                }
-                frame = wmem_list_frame_next(frame);
+            response_item = proto_tree_add_uint(cp2179_proto_tree, hf_cp2179_request_frame, tvb, 0, 0, req_frame_num);
+            proto_item_set_generated(response_item);
+            request_found = true;
         }
 
         if (request_found)
@@ -623,13 +624,15 @@ dissect_response_frame(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, int 
                     }
                     /*If it request all the special calculation data, dissect all of them and associated a sequence ID with it.*/
                     else if (req_command_code == SPECIAL_CALC_RANGE ){
-                        do{
+                        /* Only as many values as the request asked for */
+                        while (point_num < request_data->num_requested_points &&
+                               tvb_reported_length_remaining(tvb, offset) > 2) {
                             specialcalvalue = tvb_get_letohieee_float(tvb, offset );
                             proto_tree_add_float_format(cp2179_data_tree, hf_cp2179_specialcalc, tvb, offset, 4, specialcalvalue,
                                 "Special Calculation %u : %f",  request_data->requested_points[point_num], specialcalvalue);
                             point_num += 1;
                             offset += 4;
-                        }while(tvb_reported_length_remaining(tvb, offset) > 2);
+                        }
                     }
                     break;
 
@@ -642,13 +645,15 @@ dissect_response_frame(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, int 
 
                     /*Report the values of the requested SCAN inclusive data. To figure out which sequence ID the values in the response associated with,
                       we read the request_frame information and show the corresponding sequence ID of the data in response frame.*/
-                    do{
+                    /* Only as many values as the request asked for */
+                    while (point_num < request_data->num_requested_points &&
+                           tvb_reported_length_remaining(tvb, offset) > 2) {
                         analogtestvalue = tvb_get_letohis(tvb, offset);
                         proto_tree_add_int_format(cp2179_data_tree, hf_cp2179_analog_16bit, tvb, offset, 2, request_data->requested_points[point_num],
                                                    "Analog (16 bit) %u : %d",  request_data->requested_points[point_num], analogtestvalue);
                         point_num += 1;
                         offset += 2;
-                    }while(tvb_reported_length_remaining(tvb, offset) > 2);
+                    }
 
                     break;
 
@@ -720,11 +725,14 @@ dissect_response_frame(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, int 
                     proto_tree_add_item(cp2179_proto_tree, hf_cp2179_timetag_moredata, tvb, offset, 1, ENC_LITTLE_ENDIAN);
                     proto_tree_add_item(cp2179_proto_tree, hf_cp2179_timetag_numsets, tvb, offset, 1, ENC_LITTLE_ENDIAN);
 
-                    num_records = tvb_get_guint8(tvb, offset) & 0x7F;
+                    num_records = tvb_get_uint8(tvb, offset) & 0x7F;
+                    offset += 1;
+
+                    if (num_records == 0 || numberofcharacters <= 1)
+                        break;
+
                     recordsize = (numberofcharacters-1) / num_records;
                     num_values = (recordsize-6) / 2;      /* Determine how many 16-bit analog values are present in each event record */
-
-                    offset += 1;
 
                     for (x = 0; x < num_records; x++)
                     {
@@ -771,31 +779,30 @@ dissect_response_frame(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo, int 
 static request_frame* copy_request_frame(tvbuff_t *tvb  )
 {
  /* Set up structures needed to add the protocol request and use it for dissecting response packet */
-    guint offset = 0;
-    guint8 idx=0 ;
+    unsigned offset = 0;
     request_frame *frame;
-    guint16 num_objects=0;
+    uint16_t num_objects=0;
 
     /* get a new frame and initialize it */
     frame = wmem_new(wmem_file_scope(), request_frame);
 
     /* update the data within the structure frame */
     frame->address_word = tvb_get_letohs(tvb, offset); offset +=2;
-    frame->function_code = tvb_get_guint8(tvb, offset); offset +=1;
-    frame->commmand_code = tvb_get_guint8(tvb, offset); offset +=1;
+    frame->function_code = tvb_get_uint8(tvb, offset); offset +=1;
+    frame->commmand_code = tvb_get_uint8(tvb, offset); offset +=1;
     frame->numberofcharacters = tvb_get_letohs(tvb, offset);offset +=2;
 
     /*Keep track of the request data field in a request.
       Such as SCAN INCLUSIVE request contains a Start Sequence Number and an Ending Sequence Number. */
     if (frame->function_code == SCAN_INCLUSIVE) {
-        guint8 startpt, endpt;
-        startpt = tvb_get_guint8(tvb, offset);
-        endpt = tvb_get_guint8(tvb, offset+1);
-        num_objects = (endpt - startpt) + 1;
-        frame->requested_points = (guint8 *)wmem_alloc(wmem_file_scope(), num_objects * sizeof(guint8));
+        uint8_t startpt, endpt;
+        startpt = tvb_get_uint8(tvb, offset);
+        endpt = tvb_get_uint8(tvb, offset+1);
+        num_objects = (endpt >= startpt) ? (endpt - startpt) + 1 : 0;
+        frame->requested_points = wmem_alloc_array(wmem_file_scope(), uint8_t, num_objects);
 
         /* We have a range of 'request' points */
-        for (idx = 0; idx < num_objects; idx++) {
+        for (unsigned idx = 0; idx < num_objects; idx++) {
             frame->requested_points[idx] = startpt;
             startpt++;
         }
@@ -804,13 +811,10 @@ static request_frame* copy_request_frame(tvbuff_t *tvb  )
     /* Get Details for all Requested Points */
     else {
         num_objects = frame->numberofcharacters;
-        frame->requested_points = (guint8 *)wmem_alloc(wmem_file_scope(), num_objects * sizeof(guint8));
-        for (idx = 0; idx < num_objects; idx++) {
-            frame->requested_points[idx] = tvb_get_guint8(tvb, offset);
-            offset += 1;
-        }
-
+        frame->requested_points = (uint8_t *)tvb_memdup(wmem_file_scope(), tvb, offset, num_objects * sizeof(uint8_t));
+        /* offset += num_objects * sizeof(uint8_t); */
     }
+    frame->num_requested_points = num_objects;
 
     return frame;
 }
@@ -824,19 +828,19 @@ static int
 classify_message_type(tvbuff_t *tvb)
 {
     int message_type = -1;
-    guint8 function_code;
-    guint8 command_code;
-    guint16 requestnumberofcharacters = 0;
-    guint16 responsenumberofcharacters = 0;
-    guint16 message_length = 0;
+    uint8_t function_code;
+    uint8_t command_code;
+    uint16_t requestnumberofcharacters = 0;
+    uint16_t responsenumberofcharacters = 0;
+    uint16_t message_length = 0;
 
 
     message_length = tvb_reported_length(tvb);
 
     /* The response always echos the function code from the request, except when the RTU can't perform the required function.
        It may set the NOP or RST bit. Bit 0 to bit 5 is the field for function codes. Bit 6 is NOP bit. Bit 7 is RST bit. */
-    function_code = tvb_get_guint8(tvb, 2);
-    command_code = tvb_get_guint8(tvb, 3);
+    function_code = tvb_get_uint8(tvb, 2);
+    command_code = tvb_get_uint8(tvb, 3);
 
     /* We still don't know what type of message this is, request or response                       */
     /* Get the 'number of characters' value, for both request frames (offset 4) and response frames (offset 5) */
@@ -962,14 +966,14 @@ classify_message_type(tvbuff_t *tvb)
 static int
 dissect_cp2179_pdu(tvbuff_t *cp2179_tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-    int offset = 0;
-    gint16 message_type;
+    unsigned offset = 0;
+    int16_t message_type;
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "CP2179");
     col_clear(pinfo->cinfo,COL_INFO);
 
     message_type = classify_message_type(cp2179_tvb);
     /* set information for Information column for CP2179 */
-    col_add_fstr(pinfo->cinfo, COL_INFO, "%s", val_to_str_ext_const(message_type, &cp2179_messagetype_vals_ext, "Unknown Message Type"));
+    col_set_str(pinfo->cinfo, COL_INFO, val_to_str_ext_const(message_type, &cp2179_messagetype_vals_ext, "Unknown Message Type"));
 
     if (!pinfo->fd->visited){
         conversation_t           *conversation = NULL;
@@ -981,7 +985,7 @@ dissect_cp2179_pdu(tvbuff_t *cp2179_tvb, packet_info *pinfo, proto_tree *tree, v
 
         if (conv_data == NULL){
            conv_data = wmem_new(wmem_file_scope(), cp2179_conversation);
-           conv_data->request_frame_data = wmem_list_new(wmem_file_scope());
+           conv_data->request_frame_data = wmem_map_new(wmem_file_scope(), g_direct_hash, g_direct_equal);
            conversation_add_proto_data(conversation, proto_cp2179, (void *)conv_data);
         }
 
@@ -998,7 +1002,7 @@ dissect_cp2179_pdu(tvbuff_t *cp2179_tvb, packet_info *pinfo, proto_tree *tree, v
 
             /*also hold the current frame number*/
             frame_ptr->fnum = pinfo->num;
-            wmem_list_prepend(conv_data->request_frame_data, frame_ptr);
+            wmem_map_insert(conv_data->request_frame_data, GUINT_TO_POINTER(frame_ptr->address_word), frame_ptr);
         }
     } /* !visited */
 
@@ -1043,7 +1047,7 @@ static int
 dissect_cp2179(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
     tvbuff_t *cp2179_tvb;
-    gint length = tvb_reported_length(tvb);
+    int length = tvb_reported_length(tvb);
 
    /* Check for the packet length, a 2179 Message is at least 7 byte long*/
     if(length < CP2179_MIN_LENGTH){
@@ -1054,7 +1058,6 @@ dissect_cp2179(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
         cp2179_tvb = clean_telnet_iac(pinfo, tvb, 0, length);
     }
     else{
-        /* cp2179_tvb = tvb_new_subset_length_caplen( tvb, 0, length, length); */
         cp2179_tvb = tvb_new_subset_length( tvb, 0, length);
     }
 
@@ -1078,7 +1081,7 @@ proto_register_cp2179(void)
         { &hf_cp2179_rtu_address,
             { "RTU Address", "cp2179.RTUAddress",
             FT_UINT16, BASE_DEC,
-            NULL, 0x7FF,
+            NULL, 0x07FF,
             NULL, HFILL }
         },
 
@@ -1481,7 +1484,7 @@ proto_register_cp2179(void)
     };
 
     /* Setup protocol subtree array */
-    static gint *ett[] = {
+    static int *ett[] = {
       &ett_cp2179,
       &ett_cp2179_header,
       &ett_cp2179_addr,
@@ -1502,7 +1505,7 @@ proto_register_cp2179(void)
     /* Register required preferences for CP2179 Encapsulated-over-TCP decoding */
     cp2179_module = prefs_register_protocol(proto_cp2179, NULL);
 
-    /* Telnet protocol IAC (0xFF) processing; defaults to TRUE to allow Telnet Encapsulated Data */
+    /* Telnet protocol IAC (0xFF) processing; defaults to true to allow Telnet Encapsulated Data */
     prefs_register_bool_preference(cp2179_module, "telnetclean",
                                   "Remove extra 0xFF (IAC) bytes from Telnet-encapsulated data",
                                   "Whether the SEL Protocol dissector should automatically pre-process Telnet data to remove IAC bytes",

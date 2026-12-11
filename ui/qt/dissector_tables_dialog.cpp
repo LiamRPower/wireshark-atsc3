@@ -12,7 +12,7 @@
 #include <ui/qt/dissector_tables_dialog.h>
 #include <ui_dissector_tables_dialog.h>
 
-#include "wireshark_application.h"
+#include "main_application.h"
 
 DissectorTablesDialog::DissectorTablesDialog(QWidget *parent) :
     GeometryStateDialog(parent),
@@ -24,7 +24,7 @@ DissectorTablesDialog::DissectorTablesDialog(QWidget *parent) :
         loadGeometry(parent->width() * 3 / 4, parent->height() * 3 / 4);
 
     setAttribute(Qt::WA_DeleteOnClose, true);
-    setWindowTitle(wsApp->windowTitleString(tr("Dissector Tables")));
+    setWindowTitle(mainApp->windowTitleString(tr("Dissector Tables")));
 
     proxyModel_ = new DissectorTablesProxyModel(this);
     proxyModel_->setSourceModel(new DissectorTablesModel(this));
@@ -36,6 +36,13 @@ DissectorTablesDialog::DissectorTablesDialog(QWidget *parent) :
     //expand the "type" tables
     ui->tableTree->expandToDepth(0);
     ui->tableTree->resizeColumnToContents(DissectorTablesModel::colTableName);
+    ui->tableTree->collapseAll();
+
+    ui->cmbSearchType->addItem(tr("Everywhere"), QVariant::fromValue(DissectorTablesProxyModel::EveryWhere));
+    ui->cmbSearchType->addItem(tr("Only Name"), QVariant::fromValue(DissectorTablesProxyModel::OnlyName));
+    ui->cmbSearchType->addItem(tr("Only Description"), QVariant::fromValue(DissectorTablesProxyModel::OnlyDescription));
+
+    ui->txtSearchLine->setFocus();
 }
 
 DissectorTablesDialog::~DissectorTablesDialog()
@@ -43,23 +50,24 @@ DissectorTablesDialog::~DissectorTablesDialog()
     delete ui;
 }
 
-void DissectorTablesDialog::on_txtSearchLine_textChanged(const QString &search_re)
+void DissectorTablesDialog::searchFilterChange()
 {
-    proxyModel_->setFilter(search_re);
-    /* If items are filtered out, then filtered back in, the tree remains collapsed
-       Force an expansion */
-    ui->tableTree->expandToDepth(0);
+    QString search_re = ui->txtSearchLine->text();
+
+    DissectorTablesProxyModel::SearchTypes type = DissectorTablesProxyModel::EveryWhere;
+
+    if (ui->cmbSearchType->currentData().canConvert<DissectorTablesProxyModel::SearchType>())
+        type = ui->cmbSearchType->currentData().value<DissectorTablesProxyModel::SearchType>();
+
+    proxyModel_->setFilter(search_re, type);
 }
 
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */
+void DissectorTablesDialog::on_txtSearchLine_textChanged(const QString &)
+{
+    searchFilterChange();
+}
+
+void DissectorTablesDialog::on_cmbSearchType_currentIndexChanged(int)
+{
+    searchFilterChange();
+}

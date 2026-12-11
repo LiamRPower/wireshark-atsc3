@@ -16,6 +16,7 @@
 #include "strutil.h"
 
 #include <wsutil/str_util.h>
+#include <wsutil/unicode-utils.h>
 #include <epan/proto.h>
 
 #ifdef _WIN32
@@ -24,8 +25,6 @@
 #include <wchar.h>
 #endif
 
-static const char hex[16] = { '0', '1', '2', '3', '4', '5', '6', '7',
-                              '8', '9', 'A', 'B', 'C', 'D', 'E', 'F' };
 
 /*
  * Given a pointer into a data buffer, and to the end of the buffer,
@@ -33,12 +32,12 @@ static const char hex[16] = { '0', '1', '2', '3', '4', '5', '6', '7',
  * buffer.
  * Return a pointer to the EOL character(s) in "*eol".
  */
-const guchar *
-find_line_end(const guchar *data, const guchar *dataend, const guchar **eol)
+const unsigned char *
+find_line_end(const unsigned char *data, const unsigned char *dataend, const unsigned char **eol)
 {
-    const guchar *lineend;
+    const unsigned char *lineend;
 
-    lineend = (guchar *)memchr(data, '\n', dataend - data);
+    lineend = (unsigned char *)memchr(data, '\n', dataend - data);
     if (lineend == NULL) {
         /*
          * No LF - line is probably continued in next TCP segment.
@@ -98,10 +97,10 @@ find_line_end(const guchar *data, const guchar *dataend, const guchar **eol)
  * Return 0 if there is no next token.
  */
 int
-get_token_len(const guchar *linep, const guchar *lineend,
-        const guchar **next_token)
+get_token_len(const unsigned char *linep, const unsigned char *lineend,
+        const unsigned char **next_token)
 {
-    const guchar *tokenp;
+    const unsigned char *tokenp;
     int token_len;
 
     tokenp = linep;
@@ -124,730 +123,31 @@ get_token_len(const guchar *linep, const guchar *lineend,
     return token_len;
 }
 
-
-#define    INITIAL_FMTBUF_SIZE    128
-
-/*
- * Declare, and initialize, the variables used for an output buffer.
- */
-#define FMTBUF_VARS \
-    gchar *fmtbuf = (gchar*)wmem_alloc(allocator, INITIAL_FMTBUF_SIZE); \
-    guint fmtbuf_len = INITIAL_FMTBUF_SIZE; \
-    guint column = 0
-
-/*
- * Expand the buffer to be large enough to add nbytes bytes, plus a
- * terminating '\0'.
- */
-#define FMTBUF_EXPAND(nbytes) \
-    /* \
-     * Is there enough room for those bytes and also enough room for \
-     * a terminating '\0'? \
-     */ \
-    if (column+(nbytes+1) >= fmtbuf_len) { \
-        /* \
-         * Double the buffer's size if it's not big enough. \
-         * The size of the buffer starts at 128, so doubling its size \
-         * adds at least another 128 bytes, which is more than enough \
-         * for one more character plus a terminating '\0'. \
-         */ \
-        fmtbuf_len *= 2; \
-        fmtbuf = (gchar *)wmem_realloc(allocator, fmtbuf, fmtbuf_len); \
-    }
-
-/*
- * Put a byte into the buffer; space must have been ensured for it.
- */
-#define FMTBUF_PUTCHAR(b) \
-    fmtbuf[column] = (b); \
-    column++
-
-/*
- * Add the one-byte argument, as an octal escape sequence, to the end
- * of the buffer.
- */
-#define FMTBUF_PUTBYTE_OCTAL(b) \
-    FMTBUF_PUTCHAR((((b)>>6)&03) + '0'); \
-    FMTBUF_PUTCHAR((((b)>>3)&07) + '0'); \
-    FMTBUF_PUTCHAR((((b)>>0)&07) + '0')
-
-/*
- * Add the one-byte argument, as a hex escape sequence, to the end
- * of the buffer.
- */
-#define FMTBUF_PUTBYTE_HEX(b) \
-    FMTBUF_PUTCHAR('\\'); \
-    FMTBUF_PUTCHAR('x'); \
-    FMTBUF_PUTCHAR(hex[((b) >> 4) & 0xF]); \
-    FMTBUF_PUTCHAR(hex[((b) >> 0) & 0xF])
-
-/*
- * Put the trailing '\0' at the end of the buffer.
- */
-#define FMTBUF_ENDSTR \
-    fmtbuf[column] = '\0'
-
-/* REPLACEMENT CHARACTER */
-#define UNREPL 0xFFFD
-
-#define UNPOOP 0x1F4A9
-
-/*
- * Given a string, expected to be in UTF-8 but possibly containing
- * invalid sequences (as it may have come from packet data), generate
- * a valid UTF-8 string from it, allocated with the specified wmem
- * allocator, that:
- *
- *   shows printable Unicode characters as themselves;
- *
- *   shows non-printable ASCII characters as C-style escapes (octal
- *   if not one of the standard ones such as LF -> '\n');
- *
- *   shows non-printable Unicode-but-not-ASCII characters as
- *   their universal character names;
- *
- *   shows illegal UTF-8 sequences as a sequence of bytes represented
- *   as C-style hex escapes;
- *
- * and return a pointer to it.
- */
-gchar *
-format_text(wmem_allocator_t* allocator, const guchar *string, size_t len)
-{
-    FMTBUF_VARS;
-    const guchar *stringend = string + len;
-    guchar c;
-
-    while (string < stringend) {
-        /*
-         * Get the first byte of this character.
-         */
-        c = *string++;
-        if (g_ascii_isprint(c)) {
-            /*
-             * Printable ASCII, so not part of a multi-byte UTF-8 sequence.
-             * Make sure there's enough room for one more byte, and add
-             * the character.
-             */
-            FMTBUF_EXPAND(1);
-            FMTBUF_PUTCHAR(c);
-        } else if (c < 128) {
-            /*
-             * ASCII, so not part of a multi-byte UTF-8 sequence, but not
-             * printable.
-             *
-             * That requires a minimum of 2 bytes, one for the backslash
-             * and one for a letter, so make sure we have enough room
-             * for that, plus a trailing '\0'.
-             */
-            FMTBUF_EXPAND(2);
-            FMTBUF_PUTCHAR('\\');
-            switch (c) {
-
-                case '\a':
-                    FMTBUF_PUTCHAR('a');
-                    break;
-
-                case '\b':
-                    FMTBUF_PUTCHAR('b'); /* BS */
-                    break;
-
-                case '\f':
-                    FMTBUF_PUTCHAR('f'); /* FF */
-                    break;
-
-                case '\n':
-                    FMTBUF_PUTCHAR('n'); /* NL */
-                    break;
-
-                case '\r':
-                    FMTBUF_PUTCHAR('r'); /* CR */
-                    break;
-
-                case '\t':
-                    FMTBUF_PUTCHAR('t'); /* tab */
-                    break;
-
-                case '\v':
-                    FMTBUF_PUTCHAR('v');
-                    break;
-
-                default:
-                    /*
-                     * We've already put the backslash, but this
-                     * will put 3 more characters for the octal
-                     * number; make sure we have enough room for
-                     * that, plus the trailing '\0'.
-                     */
-                    FMTBUF_EXPAND(3);
-                    FMTBUF_PUTBYTE_OCTAL(c);
-                    break;
-            }
-        } else {
-            /*
-             * We've fetched the first byte of a multi-byte UTF-8
-             * sequence into c.
-             */
-            int utf8_len;
-            guchar mask;
-            gunichar uc;
-            guchar first;
-
-            if ((c & 0xe8) == 0xc0) {
-                /* Starts a 2-byte UTF-8 sequence; 1 byte left */
-                utf8_len = 1;
-                mask = 0x1f;
-            } else if ((c & 0xf0) == 0xe0) {
-                /* Starts a 3-byte UTF-8 sequence; 2 bytes left */
-                utf8_len = 2;
-                mask = 0x0f;
-            } else if ((c & 0xf8) == 0xf0) {
-                /* Starts a 4-byte UTF-8 sequence; 3 bytes left */
-                utf8_len = 3;
-                mask = 0x07;
-            } else if ((c & 0xfc) == 0xf8) {
-                /* Starts an old-style 5-byte UTF-8 sequence; 4 bytes left */
-                utf8_len = 4;
-                mask = 0x03;
-            } else if ((c & 0xfe) == 0xfc) {
-                /* Starts an old-style 6-byte UTF-8 sequence; 5 bytes left */
-                utf8_len = 5;
-                mask = 0x01;
-            } else {
-                /* 0xfe or 0xff - not valid */
-                utf8_len = -1;
-            }
-            if (utf8_len > 0) {
-                /* Try to construct the Unicode character */
-                uc = c & mask;
-                for (int i = 0; i < utf8_len; i++) {
-                    if (string >= stringend) {
-                        /*
-                         * Ran out of octets, so the character is
-                         * incomplete.  Put in a REPLACEMENT CHARACTER
-                         * instead, and then continue the loop, which
-                         * will terminate.
-                         */
-                        uc = UNREPL;
-                        break;
-                    }
-                    c = *string;
-                    if ((c & 0xc0) != 0x80) {
-                        /*
-                         * Not valid UTF-8 continuation character; put in
-                         * a replacement character, and then re-process
-                         * this octet as the beginning of a new character.
-                         */
-                        uc = UNREPL;
-                        break;
-                    }
-                    string++;
-                    uc = (uc << 6) | (c & 0x3f);
-                }
-
-                /*
-                 * If this isn't a valid Unicode character, put in
-                 * a REPLACEMENT CHARACTER.
-                 */
-                if (!g_unichar_validate(uc))
-                    uc = UNREPL;
-            } else {
-                /* 0xfe or 0xff; put it a REPLACEMENT CHARACTER */
-                uc = UNREPL;
-            }
-
-            /*
-             * OK, is it a printable Unicode character?
-             */
-            if (g_unichar_isprint(uc)) {
-                /*
-                 * Yes - put it into the string as UTF-8.
-                 * This means that if it was an overlong
-                 * encoding, this will put out the right
-                 * sized encoding.
-                 */
-                if (uc < 0x80) {
-                    first = 0;
-                    utf8_len = 1;
-                } else if (uc < 0x800) {
-                    first = 0xc0;
-                    utf8_len = 2;
-                } else if (uc < 0x10000) {
-                    first = 0xe0;
-                    utf8_len = 3;
-                } else if (uc < 0x200000) {
-                    first = 0xf0;
-                    utf8_len = 4;
-                } else if (uc < 0x4000000) {
-                    /*
-                     * This should never happen, as Unicode doesn't
-                     * go that high.
-                     */
-                    first = 0xf8;
-                    utf8_len = 5;
-                } else {
-                    /*
-                     * This should never happen, as Unicode doesn't
-                     * go that high.
-                     */
-                    first = 0xfc;
-                    utf8_len = 6;
-                }
-                FMTBUF_EXPAND(utf8_len);
-                for (int i = utf8_len - 1; i > 0; i--) {
-                    fmtbuf[column + i] = (uc & 0x3f) | 0x80;
-                    uc >>= 6;
-                }
-                fmtbuf[column] = uc | first;
-                column += utf8_len;
-            } else if (c < 128) {
-                /*
-                 * ASCII, but not printable.
-                 * Yes, this could happen with an overlong encoding.
-                 *
-                 * That requires a minimum of 2 bytes, one for the
-                 * backslash and one for a letter, so make sure we
-                 * have enough room for that, plus a trailing '\0'.
-                 */
-                FMTBUF_EXPAND(2);
-                FMTBUF_PUTCHAR('\\');
-                switch (c) {
-
-                    case '\a':
-                        FMTBUF_PUTCHAR('a');
-                        break;
-
-                    case '\b':
-                        FMTBUF_PUTCHAR('b'); /* BS */
-                        break;
-
-                    case '\f':
-                        FMTBUF_PUTCHAR('f'); /* FF */
-                        break;
-
-                    case '\n':
-                        FMTBUF_PUTCHAR('n'); /* NL */
-                        break;
-
-                    case '\r':
-                        FMTBUF_PUTCHAR('r'); /* CR */
-                        break;
-
-                    case '\t':
-                        FMTBUF_PUTCHAR('t'); /* tab */
-                        break;
-
-                    case '\v':
-                        FMTBUF_PUTCHAR('v');
-                        break;
-
-                    default:
-                        /*
-                         * We've already put the backslash, but this
-                         * will put 3 more characters for the octal
-                         * number; make sure we have enough room for
-                         * that, plus the trailing '\0'.
-                         */
-                        FMTBUF_EXPAND(3);
-                        FMTBUF_PUTBYTE_OCTAL(c);
-                        break;
-                }
-            } else {
-                /*
-                 * Unicode, but not printable, and not ASCII;
-                 * put it out as \uxxxx or \Uxxxxxxxx.
-                 */
-                if (uc <= 0xFFFF) {
-                    FMTBUF_EXPAND(6);
-                    FMTBUF_PUTCHAR('\\');
-                    FMTBUF_PUTCHAR('u');
-                    FMTBUF_PUTCHAR(hex[(uc >> 12) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 8) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 4) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 0) & 0xF]);
-                } else {
-                    FMTBUF_EXPAND(10);
-                    FMTBUF_PUTCHAR('\\');
-                    FMTBUF_PUTCHAR('U');
-                    FMTBUF_PUTCHAR(hex[(uc >> 28) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 24) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 20) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 16) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 12) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 8) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 4) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 0) & 0xF]);
-                }
-            }
-        }
-    }
-
-    FMTBUF_ENDSTR;
-    return fmtbuf;
-}
-
-/*
- * Given a string, generate a string from it that shows non-printable
- * characters as C-style escapes except a whitespace character
- * (space, tab, carriage return, new line, vertical tab, or formfeed)
- * which will be replaced by a space, and return a pointer to it.
- */
-gchar *
-format_text_wsp(wmem_allocator_t* allocator, const guchar *string, size_t len)
-{
-    FMTBUF_VARS;
-    const guchar *stringend = string + len;
-    guchar c;
-
-    while (string < stringend) {
-        /*
-         * Get the first byte of this character.
-         */
-        c = *string++;
-        if (g_ascii_isprint(c)) {
-            /*
-             * Printable ASCII, so not part of a multi-byte UTF-8 sequence.
-             * Make sure there's enough room for one more byte, and add
-             * the character.
-             */
-            FMTBUF_EXPAND(1);
-            FMTBUF_PUTCHAR(c);
-        } else if (g_ascii_isspace(c)) {
-            /*
-             * ASCII, so not part of a multi-byte UTF-8 sequence, but
-             * not printable, but is a space character; show it as a
-             * blank.
-             *
-             * Make sure there's enough room for one more byte, and add
-             * the blank.
-             */
-            FMTBUF_EXPAND(1);
-            FMTBUF_PUTCHAR(' ');
-        } else if (c < 128) {
-            /*
-             * ASCII, so not part of a multi-byte UTF-8 sequence, but not
-             * printable.
-             *
-             * That requires a minimum of 2 bytes, one for the backslash
-             * and one for a letter, so make sure we have enough room
-             * for that, plus a trailing '\0'.
-             */
-            FMTBUF_EXPAND(2);
-            FMTBUF_PUTCHAR('\\');
-            switch (c) {
-
-                case '\a':
-                    FMTBUF_PUTCHAR('a');
-                    break;
-
-                case '\b':
-                    FMTBUF_PUTCHAR('b'); /* BS */
-                    break;
-
-                case '\f':
-                    FMTBUF_PUTCHAR('f'); /* FF */
-                    break;
-
-                case '\n':
-                    FMTBUF_PUTCHAR('n'); /* NL */
-                    break;
-
-                case '\r':
-                    FMTBUF_PUTCHAR('r'); /* CR */
-                    break;
-
-                case '\t':
-                    FMTBUF_PUTCHAR('t'); /* tab */
-                    break;
-
-                case '\v':
-                    FMTBUF_PUTCHAR('v');
-                    break;
-
-                default:
-                    /*
-                     * We've already put the backslash, but this
-                     * will put 3 more characters for the octal
-                     * number; make sure we have enough room for
-                     * that, plus the trailing '\0'.
-                     */
-                    FMTBUF_EXPAND(3);
-                    FMTBUF_PUTBYTE_OCTAL(c);
-                    break;
-            }
-        } else {
-            /*
-             * We've fetched the first byte of a multi-byte UTF-8
-             * sequence into c.
-             */
-            int utf8_len;
-            guchar mask;
-            gunichar uc;
-            guchar first;
-
-            if ((c & 0xe8) == 0xc0) {
-                /* Starts a 2-byte UTF-8 sequence; 1 byte left */
-                utf8_len = 1;
-                mask = 0x1f;
-            } else if ((c & 0xf0) == 0xe0) {
-                /* Starts a 3-byte UTF-8 sequence; 2 bytes left */
-                utf8_len = 2;
-                mask = 0x0f;
-            } else if ((c & 0xf8) == 0xf0) {
-                /* Starts a 4-byte UTF-8 sequence; 3 bytes left */
-                utf8_len = 3;
-                mask = 0x07;
-            } else if ((c & 0xfc) == 0xf8) {
-                /* Starts an old-style 5-byte UTF-8 sequence; 4 bytes left */
-                utf8_len = 4;
-                mask = 0x03;
-            } else if ((c & 0xfe) == 0xfc) {
-                /* Starts an old-style 6-byte UTF-8 sequence; 5 bytes left */
-                utf8_len = 5;
-                mask = 0x01;
-            } else {
-                /* 0xfe or 0xff - not valid */
-                utf8_len = -1;
-            }
-            if (utf8_len > 0) {
-                /* Try to construct the Unicode character */
-                uc = c & mask;
-                for (int i = 0; i < utf8_len; i++) {
-                    if (string >= stringend) {
-                        /*
-                         * Ran out of octets, so the character is
-                         * incomplete.  Put in a REPLACEMENT CHARACTER
-                         * instead, and then continue the loop, which
-                         * will terminate.
-                         */
-                        uc = UNREPL;
-                        break;
-                    }
-                    c = *string;
-                    if ((c & 0xc0) != 0x80) {
-                        /*
-                         * Not valid UTF-8 continuation character; put in
-                         * a replacement character, and then re-process
-                         * this octet as the beginning of a new character.
-                         */
-                        uc = UNREPL;
-                        break;
-                    }
-                    string++;
-                    uc = (uc << 6) | (c & 0x3f);
-                }
-
-                /*
-                 * If this isn't a valid Unicode character, put in
-                 * a REPLACEMENT CHARACTER.
-                 */
-                if (!g_unichar_validate(uc))
-                    uc = UNREPL;
-            } else {
-                /* 0xfe or 0xff; put it a REPLACEMENT CHARACTER */
-                uc = UNREPL;
-            }
-
-            /*
-             * OK, is it a printable Unicode character?
-             */
-            if (g_unichar_isprint(uc)) {
-                /*
-                 * Yes - put it into the string as UTF-8.
-                 * This means that if it was an overlong
-                 * encoding, this will put out the right
-                 * sized encoding.
-                 */
-                if (uc < 0x80) {
-                    first = 0;
-                    utf8_len = 1;
-                } else if (uc < 0x800) {
-                    first = 0xc0;
-                    utf8_len = 2;
-                } else if (uc < 0x10000) {
-                    first = 0xe0;
-                    utf8_len = 3;
-                } else if (uc < 0x200000) {
-                    first = 0xf0;
-                    utf8_len = 4;
-                } else if (uc < 0x4000000) {
-                    /*
-                     * This should never happen, as Unicode doesn't
-                     * go that high.
-                     */
-                    first = 0xf8;
-                    utf8_len = 5;
-                } else {
-                    /*
-                     * This should never happen, as Unicode doesn't
-                     * go that high.
-                     */
-                    first = 0xfc;
-                    utf8_len = 6;
-                }
-                FMTBUF_EXPAND(utf8_len);
-                for (int i = utf8_len - 1; i > 0; i--) {
-                    fmtbuf[column + i] = (uc & 0x3f) | 0x80;
-                    uc >>= 6;
-                }
-                fmtbuf[column] = uc | first;
-                column += utf8_len;
-            } else if (g_unichar_isspace(uc)) {
-                /*
-                 * Not printable, but is a space character; show it
-                 * as a blank.
-                 *
-                 * Make sure there's enough room for one more byte,
-                 * and add the blank.
-                 */
-                FMTBUF_EXPAND(1);
-                FMTBUF_PUTCHAR(' ');
-            } else if (c < 128) {
-                /*
-                 * ASCII, but not printable.
-                 * Yes, this could happen with an overlong encoding.
-                 *
-                 * That requires a minimum of 2 bytes, one for the
-                 * backslash and one for a letter, so make sure we
-                 * have enough room for that, plus a trailing '\0'.
-                 */
-                FMTBUF_EXPAND(2);
-                FMTBUF_PUTCHAR('\\');
-                switch (c) {
-
-                    case '\a':
-                        FMTBUF_PUTCHAR('a');
-                        break;
-
-                    case '\b':
-                        FMTBUF_PUTCHAR('b'); /* BS */
-                        break;
-
-                    case '\f':
-                        FMTBUF_PUTCHAR('f'); /* FF */
-                        break;
-
-                    case '\n':
-                        FMTBUF_PUTCHAR('n'); /* NL */
-                        break;
-
-                    case '\r':
-                        FMTBUF_PUTCHAR('r'); /* CR */
-                        break;
-
-                    case '\t':
-                        FMTBUF_PUTCHAR('t'); /* tab */
-                        break;
-
-                    case '\v':
-                        FMTBUF_PUTCHAR('v');
-                        break;
-
-                    default:
-                        /*
-                         * We've already put the backslash, but this
-                         * will put 3 more characters for the octal
-                         * number; make sure we have enough room for
-                         * that, plus the trailing '\0'.
-                         */
-                        FMTBUF_EXPAND(3);
-                        FMTBUF_PUTBYTE_OCTAL(c);
-                        break;
-                }
-            } else {
-                /*
-                 * Unicode, but not printable, and not ASCII;
-                 * put it out as \uxxxx or \Uxxxxxxxx.
-                 */
-                if (uc <= 0xFFFF) {
-                    FMTBUF_EXPAND(6);
-                    FMTBUF_PUTCHAR('\\');
-                    FMTBUF_PUTCHAR('u');
-                    FMTBUF_PUTCHAR(hex[(uc >> 12) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 8) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 4) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 0) & 0xF]);
-                } else {
-                    FMTBUF_EXPAND(10);
-                    FMTBUF_PUTCHAR('\\');
-                    FMTBUF_PUTCHAR('U');
-                    FMTBUF_PUTCHAR(hex[(uc >> 28) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 24) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 20) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 16) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 12) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 8) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 4) & 0xF]);
-                    FMTBUF_PUTCHAR(hex[(uc >> 0) & 0xF]);
-                }
-            }
-        }
-    }
-
-    FMTBUF_ENDSTR;
-    return fmtbuf;
-}
-
-/*
- * Given a string, generate a string from it that shows non-printable
- * characters as the chr parameter passed, except a whitespace character
- * (space, tab, carriage return, new line, vertical tab, or formfeed)
- * which will be replaced by a space, and return a pointer to it.
- *
- * This does *not* treat the input string as UTF-8.
- *
- * XXX - is there any reason to use this?
- */
-gchar *
-format_text_chr(wmem_allocator_t* allocator, const guchar *string, const size_t len, const guchar chr)
-{
-    FMTBUF_VARS;
-    const guchar *stringend = string + len;
-    guchar c;
-
-    while (string < stringend)
-    {
-        FMTBUF_EXPAND(1);
-        c = *string++;
-
-        if (g_ascii_isprint(c))
-        {
-            FMTBUF_PUTCHAR(c);
-        }
-        else if (g_ascii_isspace(c))
-        {
-            FMTBUF_PUTCHAR(' ');
-        }
-        else
-        {
-            FMTBUF_PUTCHAR(chr);
-        }
-    }
-    FMTBUF_ENDSTR;
-    return fmtbuf;
-}
-
-static gboolean
-is_byte_sep(guint8 c)
+static bool
+is_byte_sep(uint8_t c)
 {
     return (c == '-' || c == ':' || c == '.');
 }
 
 /* Turn a string of hex digits with optional separators (defined by
  * is_byte_sep() into a byte array.
+ *
+ * XXX - This function is perhaps too generous in what it accepts.
+ * It allows the separator to change from one character to another,
+ * or to and from no separator if force_separators is false.
  */
-gboolean
-hex_str_to_bytes(const char *hex_str, GByteArray *bytes, gboolean force_separators)
+bool
+hex_str_to_bytes(const char *hex_str, GByteArray *bytes, bool force_separators)
 {
-    guint8        val;
-    const gchar    *p, *q, *r, *s, *punct;
+    uint8_t       val;
+    const char     *p, *q, *r, *s, *punct;
     char        four_digits_first_half[3];
     char        four_digits_second_half[3];
     char        two_digits[3];
     char        one_digit[2];
 
     if (! hex_str || ! bytes) {
-        return FALSE;
+        return false;
     }
     g_byte_array_set_size(bytes, 0);
     p = hex_str;
@@ -856,9 +156,19 @@ hex_str_to_bytes(const char *hex_str, GByteArray *bytes, gboolean force_separato
         r = p+2;
         s = p+3;
 
-        if (*q && *r && *s
+        if (*q && *r
                 && g_ascii_isxdigit(*p) && g_ascii_isxdigit(*q) &&
-                g_ascii_isxdigit(*r) && g_ascii_isxdigit(*s)) {
+                g_ascii_isxdigit(*r)) {
+
+            /*
+             * Three hex bytes in a row, followed by a non hex byte
+             * (possibly the end of the string). We don't accept an
+             * odd number of hex digits except for single digits
+             * by themselves or after a separator.
+             */
+            if (!g_ascii_isxdigit(*s)) {
+                return false;
+            }
             four_digits_first_half[0] = *p;
             four_digits_first_half[1] = *q;
             four_digits_first_half[2] = '\0';
@@ -869,16 +179,16 @@ hex_str_to_bytes(const char *hex_str, GByteArray *bytes, gboolean force_separato
             /*
              * Four or more hex digits in a row.
              */
-            val = (guint8) strtoul(four_digits_first_half, NULL, 16);
+            val = (uint8_t) strtoul(four_digits_first_half, NULL, 16);
             g_byte_array_append(bytes, &val, 1);
-            val = (guint8) strtoul(four_digits_second_half, NULL, 16);
+            val = (uint8_t) strtoul(four_digits_second_half, NULL, 16);
             g_byte_array_append(bytes, &val, 1);
 
             punct = s + 1;
             if (*punct) {
                 /*
                  * Make sure the character after
-                 * the forth hex digit is a byte
+                 * the fourth hex digit is a byte
                  * separator, i.e. that we don't have
                  * more than four hex digits, or a
                  * bogus character.
@@ -888,7 +198,7 @@ hex_str_to_bytes(const char *hex_str, GByteArray *bytes, gboolean force_separato
                     continue;
                 }
                 else if (force_separators) {
-                    return FALSE;
+                    return false;
                 }
             }
             p = punct;
@@ -902,7 +212,7 @@ hex_str_to_bytes(const char *hex_str, GByteArray *bytes, gboolean force_separato
             /*
              * Two hex digits in a row.
              */
-            val = (guint8) strtoul(two_digits, NULL, 16);
+            val = (uint8_t) strtoul(two_digits, NULL, 16);
             g_byte_array_append(bytes, &val, 1);
             punct = q + 1;
             if (*punct) {
@@ -918,7 +228,7 @@ hex_str_to_bytes(const char *hex_str, GByteArray *bytes, gboolean force_separato
                     continue;
                 }
                 else if (force_separators) {
-                    return FALSE;
+                    return false;
                 }
             }
             p = punct;
@@ -931,7 +241,7 @@ hex_str_to_bytes(const char *hex_str, GByteArray *bytes, gboolean force_separato
             /*
              * Only one hex digit (not at the end of the string)
              */
-            val = (guint8) strtoul(one_digit, NULL, 16);
+            val = (uint8_t) strtoul(one_digit, NULL, 16);
             g_byte_array_append(bytes, &val, 1);
             p = q + 1;
             continue;
@@ -943,22 +253,22 @@ hex_str_to_bytes(const char *hex_str, GByteArray *bytes, gboolean force_separato
             /*
              * Only one hex digit (at the end of the string)
              */
-            val = (guint8) strtoul(one_digit, NULL, 16);
+            val = (uint8_t) strtoul(one_digit, NULL, 16);
             g_byte_array_append(bytes, &val, 1);
             p = q;
             continue;
         }
         else {
-            return FALSE;
+            return false;
         }
     }
-    return TRUE;
+    return true;
 }
 
-static inline gchar
-get_valid_byte_sep(gchar c, const guint encoding)
+static inline char
+get_valid_byte_sep(char c, const unsigned encoding)
 {
-    gchar retval = -1; /* -1 means failure */
+    char retval = -1; /* -1 means failure */
 
     switch (c) {
         case ':':
@@ -994,22 +304,22 @@ get_valid_byte_sep(gchar c, const guint encoding)
 /* Turn a string of hex digits with optional separators (defined by is_byte_sep())
  * into a byte array. Unlike hex_str_to_bytes(), this will read as many hex-char
  * pairs as possible and not error if it hits a non-hex-char; instead it just ends
- * there. (i.e., like strtol()/atoi()/etc.) Unless fail_if_partial is TRUE.
+ * there. (i.e., like strtol()/atoi()/etc.) Unless fail_if_partial is true.
  *
  * The **endptr, if not NULL, is set to the char after the last hex character.
  */
-gboolean
-hex_str_to_bytes_encoding(const gchar *hex_str, GByteArray *bytes, const gchar **endptr,
-                          const guint encoding, const gboolean fail_if_partial)
+bool
+hex_str_to_bytes_encoding(const char *hex_str, GByteArray *bytes, const char **endptr,
+                          const unsigned encoding, const bool fail_if_partial)
 {
-    gint8 c, d;
-    guint8 val;
-    const gchar *end = hex_str;
-    gboolean retval = FALSE;
-    gchar sep = -1;
+    int8_t c, d;
+    uint8_t val;
+    const char *end = hex_str;
+    bool retval = false;
+    char sep = -1;
 
     /* a map from ASCII hex chars to their value */
-    static const gint8 str_to_nibble[256] = {
+    static const int8_t str_to_nibble[256] = {
         -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
         -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
         -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
@@ -1030,7 +340,7 @@ hex_str_to_bytes_encoding(const gchar *hex_str, GByteArray *bytes, const gchar *
 
     /* we must see two hex chars at the beginning, or fail */
     if (bytes && *end && g_ascii_isxdigit(*end) && g_ascii_isxdigit(*(end+1))) {
-        retval = TRUE;
+        retval = true;
 
         /* set the separator character we'll allow; if this returns a -1, it means something's
          * invalid after the hex, but we'll let the while-loop grab the first hex-pair anyway
@@ -1038,30 +348,29 @@ hex_str_to_bytes_encoding(const gchar *hex_str, GByteArray *bytes, const gchar *
         sep = get_valid_byte_sep(*(end+2), encoding);
 
         while (*end) {
-            c = str_to_nibble[(guchar)*end];
+            c = str_to_nibble[(unsigned char)*end];
             if (c < 0) {
-                if (fail_if_partial) retval = FALSE;
+                if (fail_if_partial) retval = false;
                 break;
             }
-            ++end;
 
-            d = str_to_nibble[(guchar)*end];
+            d = str_to_nibble[(unsigned char)*(end+1)];
             if (d < 0) {
-                if (fail_if_partial) retval = FALSE;
+                if (fail_if_partial) retval = false;
                 break;
             }
-            val = ((guint8)c * 16) + d;
+            val = ((uint8_t)c * 16) + d;
             g_byte_array_append(bytes, &val, 1);
-            ++end;
+            end += 2;
 
             /* check for separator and peek at next char to make sure we should keep going */
-            if (sep > 0 && *end == sep && str_to_nibble[(guchar)*(end+1)] > -1) {
+            if (sep > 0 && *end == sep && str_to_nibble[(unsigned char)*(end+1)] > -1) {
                 /* yes, it's the right sep and followed by more hex, so skip the sep */
                 ++end;
             } else if (sep != 0 && *end) {
                 /* we either need a separator, but we don't see one; or the get_valid_byte_sep()
                    earlier didn't find a valid one to begin with */
-                if (fail_if_partial) retval = FALSE;
+                if (fail_if_partial) retval = false;
                 break;
             }
             /* otherwise, either no separator allowed, or *end is null, or *end is an invalid
@@ -1082,97 +391,61 @@ hex_str_to_bytes_encoding(const gchar *hex_str, GByteArray *bytes, const gchar *
 }
 
 /*
- * Turn an RFC 3986 percent-encoded string into a byte array.
+ * Turn an RFC 3986 percent-encoded array of characters, not
+ * necessarily null-terminated, into a byte array.
  * XXX - We don't check for reserved characters.
+ * XXX - g_uri_unescape_bytes is superior, but limited to
+ * glib >= 2.66
  */
 #define HEX_DIGIT_BUF_LEN 3
-gboolean
-uri_str_to_bytes(const char *uri_str, GByteArray *bytes)
+bool
+uri_to_bytes(const char *uri_str, GByteArray *bytes, size_t len)
 {
-    guint8        val;
-    const gchar    *p;
-    gchar         hex_digit[HEX_DIGIT_BUF_LEN];
+    uint8_t       val;
+    const char   *p;
+    const char   *uri_end = uri_str + len;
+    char          hex_digit[HEX_DIGIT_BUF_LEN];
 
     g_byte_array_set_size(bytes, 0);
     if (! uri_str) {
-        return FALSE;
+        return false;
     }
 
     p = uri_str;
 
-    while (*p) {
+    while (p < uri_end) {
         if (!g_ascii_isprint(*p))
-            return FALSE;
+            return false;
         if (*p == '%') {
             p++;
-            if (*p == '\0') return FALSE;
+            if (*p == '\0') return false;
             hex_digit[0] = *p;
             p++;
-            if (*p == '\0') return FALSE;
+            if (*p == '\0') return false;
             hex_digit[1] = *p;
             hex_digit[2] = '\0';
             if (! g_ascii_isxdigit(hex_digit[0]) || ! g_ascii_isxdigit(hex_digit[1]))
-                return FALSE;
-            val = (guint8) strtoul(hex_digit, NULL, 16);
+                return false;
+            val = (uint8_t) strtoul(hex_digit, NULL, 16);
             g_byte_array_append(bytes, &val, 1);
         } else {
-            g_byte_array_append(bytes, (const guint8 *) p, 1);
+            g_byte_array_append(bytes, (const uint8_t *) p, 1);
         }
         p++;
 
     }
-    return TRUE;
+    return true;
 }
 
 /*
- * Given a GByteArray, generate a string from it that shows non-printable
- * characters as percent-style escapes, and return a pointer to it.
+ * Turn an RFC 3986 percent-encoded string into a byte array.
+ * XXX - We don't check for reserved characters.
+ * XXX - Just use g_uri_unescape_string instead?
  */
-gchar *
-format_uri(wmem_allocator_t* allocator, const GByteArray *bytes, const gchar *reserved_chars)
+bool
+uri_str_to_bytes(const char *uri_str, GByteArray *bytes)
 {
-    FMTBUF_VARS;
-    static const guchar reserved_def[] = ":/?#[]@!$&'()*+,;= ";
-    const guchar *reserved = reserved_def;
-    guint8 c;
-    guint byte_index, i;
-    gboolean is_reserved = FALSE;
-
-    if (! bytes)
-        return "";
-
-    if (reserved_chars)
-        reserved = reserved_chars;
-
-    for (byte_index = 0; byte_index < bytes->len; byte_index++) {
-        /*
-         * Make sure there is enough room for this character, if it
-         * expands to a percent plus 2 hex digits (which is the most
-	 * it can expand to), and also enough room for a terminating '\0'.
-         */
-        FMTBUF_EXPAND(2);
-        c = bytes->data[byte_index];
-
-        is_reserved = FALSE;
-        if (!g_ascii_isprint(c) || c == '%') {
-            is_reserved = TRUE;
-        } else {
-            for (i = 0; reserved[i]; i++) {
-                if (c == reserved[i])
-                    is_reserved = TRUE;
-            }
-        }
-
-        if (!is_reserved) {
-            FMTBUF_PUTCHAR(c);
-        } else {
-            FMTBUF_PUTCHAR('%');
-            FMTBUF_PUTCHAR(hex[c >> 4]);
-            FMTBUF_PUTCHAR(hex[c & 0xF]);
-        }
-    }
-    fmtbuf[column] = '\0';
-    return fmtbuf;
+    return uri_to_bytes(uri_str, bytes, strlen(uri_str));
 }
 
 /**
@@ -1196,17 +469,17 @@ byte_array_dup(const GByteArray *ba)
 }
 
 #define SUBID_BUF_LEN 5
-gboolean
+bool
 oid_str_to_bytes(const char *oid_str, GByteArray *bytes)
 {
-    return rel_oid_str_to_bytes(oid_str, bytes, TRUE);
+    return rel_oid_str_to_bytes(oid_str, bytes, true);
 }
-gboolean
-rel_oid_str_to_bytes(const char *oid_str, GByteArray *bytes, gboolean is_absolute)
+bool
+rel_oid_str_to_bytes(const char *oid_str, GByteArray *bytes, bool is_absolute)
 {
-    guint32 subid0, subid, sicnt, i;
+    uint32_t subid0, subid, sicnt, i;
     const char *p, *dot;
-    guint8 buf[SUBID_BUF_LEN];
+    uint8_t buf[SUBID_BUF_LEN];
 
     g_byte_array_set_size(bytes, 0);
 
@@ -1214,16 +487,16 @@ rel_oid_str_to_bytes(const char *oid_str, GByteArray *bytes, gboolean is_absolut
     p = oid_str;
     dot = NULL;
     while (*p) {
-        if (!g_ascii_isdigit(*p) && (*p != '.')) return FALSE;
+        if (!g_ascii_isdigit(*p) && (*p != '.')) return false;
         if (*p == '.') {
-            if (p == oid_str && is_absolute) return FALSE;
-            if (!*(p+1)) return FALSE;
-            if ((p-1) == dot) return FALSE;
+            if (p == oid_str && is_absolute) return false;
+            if (!*(p+1)) return false;
+            if ((p-1) == dot) return false;
             dot = p;
         }
         p++;
     }
-    if (!dot) return FALSE;
+    if (!dot) return false;
 
     p = oid_str;
     sicnt = is_absolute ? 0 : 2;
@@ -1238,9 +511,9 @@ rel_oid_str_to_bytes(const char *oid_str, GByteArray *bytes, gboolean is_absolut
         }
         if (sicnt == 0) {
             subid0 = subid;
-            if (subid0 > 2) return FALSE;
+            if (subid0 > 2) return false;
         } else if (sicnt == 1) {
-            if ((subid0 < 2) && (subid > 39)) return FALSE;
+            if ((subid0 < 2) && (subid > 39)) return false;
             subid += 40 * subid0;
         }
         if (sicnt) {
@@ -1257,7 +530,7 @@ rel_oid_str_to_bytes(const char *oid_str, GByteArray *bytes, gboolean is_absolut
         if (*p) p++;
     }
 
-    return TRUE;
+    return true;
 }
 
 /**
@@ -1266,35 +539,35 @@ rel_oid_str_to_bytes(const char *oid_str, GByteArray *bytes, gboolean is_absolut
  * @param ba1 A byte array
  * @param ba2 A byte array
  * @return If both arrays are non-NULL and their lengths are equal and
- *         their contents are equal, returns TRUE.  Otherwise, returns
- *         FALSE.
+ *         their contents are equal, returns true.  Otherwise, returns
+ *         false.
  *
  * XXX - Should this be in strutil.c?
  */
-gboolean
+bool
 byte_array_equal(GByteArray *ba1, GByteArray *ba2)
 {
     if (!ba1 || !ba2)
-        return FALSE;
+        return false;
 
     if (ba1->len != ba2->len)
-        return FALSE;
+        return false;
 
     if (memcmp(ba1->data, ba2->data, ba1->len) != 0)
-        return FALSE;
+        return false;
 
-    return TRUE;
+    return true;
 }
 
 
 /* Return a XML escaped representation of the unescaped string.
  * The returned string must be freed when no longer in use. */
-gchar *
-xml_escape(const gchar *unescaped)
+char *
+xml_escape(const char *unescaped)
 {
     GString *buffer = g_string_sized_new(128);
-    const gchar *p;
-    gchar c;
+    const char *p;
+    char c;
 
     p = unescaped;
     while ( (c = *p++) ) {
@@ -1314,8 +587,22 @@ xml_escape(const gchar *unescaped)
             case '"':
                 g_string_append(buffer, "&quot;");
                 break;
-            default:
+            case '\t':
+            case '\n':
+            case '\r':
                 g_string_append_c(buffer, c);
+                break;
+            default:
+                /* XML 1.0 doesn't allow ASCII control characters, except
+                 * for the three whitespace ones above (which do *not*
+                 * include '\v' and '\f', so not the same group as isspace),
+                 * even as character references.
+                 * There's no official way to escape them, so we'll do this. */
+                if (g_ascii_iscntrl(c)) {
+                    g_string_append_printf(buffer, "\\x%x", c);
+                } else {
+                    g_string_append_c(buffer, c);
+                }
                 break;
         }
     }
@@ -1325,48 +612,17 @@ xml_escape(const gchar *unescaped)
     return g_string_free(buffer, FALSE);
 }
 
-
-/* Return the first occurrence of needle in haystack.
- * If not found, return NULL.
- * If either haystack or needle has 0 length, return NULL.
- * Algorithm copied from GNU's glibc 2.3.2 memmem() under LGPL 2.1+ */
-const guint8 *
-epan_memmem(const guint8 *haystack, guint haystack_len,
-        const guint8 *needle, guint needle_len)
-{
-    const guint8 *begin;
-    const guint8 *const last_possible = haystack + haystack_len - needle_len;
-
-    if (needle_len == 0) {
-        return NULL;
-    }
-
-    if (needle_len > haystack_len) {
-        return NULL;
-    }
-
-    for (begin = haystack ; begin <= last_possible; ++begin) {
-        if (begin[0] == needle[0] &&
-                !memcmp(&begin[1], needle + 1,
-                    needle_len - 1)) {
-            return begin;
-        }
-    }
-
-    return NULL;
-}
-
 /*
  * Scan the search string to make sure it's valid hex.  Return the
  * number of bytes in nbytes.
  */
-guint8 *
+uint8_t *
 convert_string_to_hex(const char *string, size_t *nbytes)
 {
     size_t n_bytes;
     const char *p;
-    gchar c;
-    guint8 *bytes, *q, byte_val;
+    char c;
+    uint8_t *bytes, *q, byte_val;
 
     n_bytes = 0;
     p = &string[0];
@@ -1407,7 +663,7 @@ convert_string_to_hex(const char *string, size_t *nbytes)
      * OK, it's valid, and it generates "n_bytes" bytes; generate the
      * raw byte array.
      */
-    bytes = (guint8 *)g_malloc(n_bytes);
+    bytes = (uint8_t *)g_malloc(n_bytes);
     p = &string[0];
     q = &bytes[0];
     for (;;) {
@@ -1433,11 +689,11 @@ convert_string_to_hex(const char *string, size_t *nbytes)
 }
 
 /*
- * Copy if if it's a case-sensitive search; uppercase it if it's
+ * Copy if it's a case-sensitive search; uppercase it if it's
  * a case-insensitive search.
  */
 char *
-convert_string_case(const char *string, gboolean case_insensitive)
+convert_string_case(const char *string, bool case_insensitive)
 {
 
     if (case_insensitive) {
@@ -1447,96 +703,9 @@ convert_string_case(const char *string, gboolean case_insensitive)
     }
 }
 
-const char *
-epan_strcasestr(const char *haystack, const char *needle)
-{
-    gsize hlen = strlen(haystack);
-    gsize nlen = strlen(needle);
-
-    while (hlen-- >= nlen) {
-        if (!g_ascii_strncasecmp(haystack, needle, nlen))
-            return haystack;
-        haystack++;
-    }
-    return NULL;
-}
-
-const char *
-string_or_null(const char *string)
-{
-    if (string)
-        return string;
-    return "[NULL]";
-}
-
-int
-escape_string_len(const char *string)
-{
-    const char *p;
-    gchar c;
-    int repr_len;
-
-    repr_len = 0;
-    for (p = string; (c = *p) != '\0'; p++) {
-        /* Backslashes and double-quotes must
-         * be escaped */
-        if (c == '\\' || c == '"') {
-            repr_len += 2;
-        }
-        /* Values that can't nicely be represented
-         * in ASCII need to be escaped. */
-        else if (!g_ascii_isprint(c)) {
-            /* c --> \xNN */
-            repr_len += 4;
-        }
-        /* Other characters are just passed through. */
-        else {
-            repr_len++;
-        }
-    }
-    return repr_len + 2;    /* string plus leading and trailing quotes */
-}
-
-char *
-escape_string(char *buf, const char *string)
-{
-    const gchar *p;
-    gchar c;
-    char *bufp;
-    char hexbuf[3];
-
-    bufp = buf;
-    *bufp++ = '"';
-    for (p = string; (c = *p) != '\0'; p++) {
-        /* Backslashes and double-quotes must
-         * be escaped. */
-        if (c == '\\' || c == '"') {
-            *bufp++ = '\\';
-            *bufp++ = c;
-        }
-        /* Values that can't nicely be represented
-         * in ASCII need to be escaped. */
-        else if (!g_ascii_isprint(c)) {
-            /* c --> \xNN */
-            g_snprintf(hexbuf,sizeof(hexbuf), "%02x", (unsigned char) c);
-            *bufp++ = '\\';
-            *bufp++ = 'x';
-            *bufp++ = hexbuf[0];
-            *bufp++ = hexbuf[1];
-        }
-        /* Other characters are just passed through. */
-        else {
-            *bufp++ = c;
-        }
-    }
-    *bufp++ = '"';
-    *bufp = '\0';
-    return buf;
-}
-
 #define GN_CHAR_ALPHABET_SIZE 128
 
-static gunichar IA5_default_alphabet[GN_CHAR_ALPHABET_SIZE] = {
+static const gunichar IA5_default_alphabet[GN_CHAR_ALPHABET_SIZE] = {
 
     /*ITU-T recommendation T.50 specifies International Reference Alphabet 5 (IA5) */
 
@@ -1577,93 +746,354 @@ IA5_7BIT_decode(unsigned char * dest, const unsigned char* src, int len)
 
     for (i = 0, j = 0; j < len;  j++) {
         buf = char_def_ia5_alphabet_decode(src[j]);
-        i += g_unichar_to_utf8(buf,&(dest[i]));
+        i += g_unichar_to_utf8(buf,(char*)&(dest[i]));
     }
     dest[i]=0;
 }
 
+/* chars allowed: lower case letters, digits, '-', "_", and ".". */
+static
+const uint8_t module_valid_chars_lower_case[256] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, /* 0x00-0x0F */
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, /* 0x10-0x1F */
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, /* 0x20-0x2F '-', '.'      */
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, /* 0x30-0x3F '0'-'9'       */
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, /* 0x40-0x4F */
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, /* 0x50-0x5F '_' */
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, /* 0x60-0x6F 'a'-'o'       */
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, /* 0x70-0x7F 'p'-'z'       */
+    /* upper 128 empty-initialized to 0 */
+};
+
+/* chars allowed: alphanumerics, '-', "_", and ".". */
+static
+const uint8_t module_valid_chars[256] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, /* 0x00-0x0F */
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, /* 0x10-0x1F */
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, /* 0x20-0x2F '-', '.'      */
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, /* 0x30-0x3F '0'-'9'       */
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, /* 0x40-0x4F 'A'-'O'       */
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, /* 0x50-0x5F 'P'-'Z', '_' */
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, /* 0x60-0x6F 'a'-'o'       */
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, /* 0x70-0x7F 'p'-'z'       */
+    /* upper 128 empty-initialized to 0 */
+};
+
+unsigned char
+module_check_valid_name(const char *name, bool lower_only)
+{
+    const char *p = name;
+    unsigned char c = '.', lastc;
+    const uint8_t *chars;
+
+    /* First character cannot be '-'. */
+    if (name[0] == '-')
+        return '-';
+
+    if (lower_only)
+        chars = module_valid_chars_lower_case;
+    else
+        chars = module_valid_chars;
+
+    do {
+        lastc = c;
+        c = *(p++);
+        /* Leading '.' or substring ".." are disallowed. */
+        if (c == '.' && lastc == '.') {
+            break;
+        }
+    } while (chars[c]);
+
+    /* Trailing '.' is disallowed. */
+    if (lastc == '.') {
+        return '.';
+    }
+    return c;
+}
+
+static const char _hex[16] = { '0', '1', '2', '3', '4', '5', '6', '7',
+                              '8', '9', 'A', 'B', 'C', 'D', 'E', 'F' };
+
 /*
- * This function takes a string and copies it, inserting a 'chr' before
- * every 'chr' in it.
+ * Copy byte by byte without UTF-8 truncation (assume valid UTF-8 input).
+ * Return byte size written, or that would have been
+ * written with enough space.
  */
-gchar*
-ws_strdup_escape_char (const gchar *str, const gchar chr)
+size_t
+ws_label_strcpy(char *label_str, size_t buf_size, size_t pos,
+                const uint8_t *str, int flags)
 {
-    const gchar *p;
-    gchar *q, *new_str;
+    if (pos >= buf_size)
+        return pos;
 
-    if(!str)
-        return NULL;
+    ssize_t chlen;
+    ssize_t idx, src_len;
+    ssize_t free_len;
 
-    p = str;
-    /* Worst case: A string that is full of 'chr' */
-    q = new_str = (gchar *)g_malloc (strlen(str) * 2 + 1);
+    /* Ensure the label is NULL terminated (even if str is NULL or empty or
+     * begins with invalid UTF-8). label_str SHOULD already be NULL terminated
+     * if this has been called before, but if newly-allocated might not be.
+     * (pos < buf_size SHOULD hold for a newly-allocated string unless the
+     * caller is very buggy.)
+     *
+     * We always add a NULL immediately after writing a character (or long run
+     * of printable ASCII in the fast path), so the string is always null
+     * terminated. That might be slower than writing a NUL immediately before
+     * returning in every path.
+     *
+     * However, to switch to an implementation that null terminates before
+     * return, we would need to check that pos < buf_size, and if not, rather
+     * than simply setting label_str[buf_size - 1] to '\0', scan for the end
+     * of the previous UTF-8 character to avoid truncating a multibyte
+     * character in the middle. Cf. ws_utf8_truncate in wsutil/strutil.c
+     */
+    label_str[pos] = '\0';
 
-    while(*p != 0) {
-        if(*p == chr)
-            *q++ = chr;
+    ws_return_val_if(str == NULL, pos);
+    idx = 0;
+    src_len = strlen((const char*)str);
+    free_len = buf_size - pos - 1;
 
-        *q++ = *p++;
+    /*
+     * Fast path: scan for runs of printable ASCII (0x20..0x7E) and copy
+     * them in bulk with memcpy instead of byte-by-byte. This avoids
+     * per-character UTF-8 length lookups, g_ascii_isprint table lookups,
+     * and NUL-termination on every byte.
+     */
+    if (!(flags & FORMAT_LABEL_REPLACE_SPACE)) {
+        while (idx < src_len) {
+            /* Find the length of a printable ASCII run */
+            ssize_t run_start = idx;
+            while (idx < src_len && str[idx] >= 0x20 && str[idx] <= 0x7E) {
+                idx++;
+            }
+            ssize_t run_len = idx - run_start;
+            if (run_len > 0) {
+                if (free_len >= run_len) {
+                    memcpy(label_str + pos, str + run_start, run_len);
+                    label_str[pos + run_len] = '\0';
+                } else if (free_len > 0) {
+                    memcpy(label_str + pos, str + run_start, free_len);
+                    label_str[pos + free_len] = '\0';
+                }
+                pos += run_len;
+                free_len -= run_len;
+                continue;
+            }
+
+            /* Non-printable or non-ASCII byte: handle one character */
+            chlen = ws_utf8_char_len(str[idx]);
+            if (chlen <= 0) {
+                /* We were passed invalid UTF-8. This is an error. Complain and do... something. */
+                ws_log_utf8((char*)str, -1, NULL);
+                /*
+                 * XXX If we are going to return here instead of trying to recover maybe the log level should
+                 * be higher than DEBUG.
+                 */
+                return pos;
+            }
+
+            if (chlen == 1) {
+                /* ASCII control character */
+                uint8_t r = 0;
+                switch (str[idx]) {
+                    case '\a': r = 'a'; break;
+                    case '\b': r = 'b'; break;
+                    case '\f': r = 'f'; break;
+                    case '\n': r = 'n'; break;
+                    case '\r': r = 'r'; break;
+                    case '\t': r = 't'; break;
+                    case '\v': r = 'v'; break;
+                }
+                if (r != 0) {
+                    if (free_len >= 2) {
+                        label_str[pos] = '\\';
+                        label_str[pos+1] = r;
+                        label_str[pos+2] = '\0';
+                    }
+                    pos += 2;
+                    idx += 1;
+                    free_len -= 2;
+                    continue;
+                }
+                /* Non-printable, non-control: hex escape */
+                if (free_len >= 4) {
+                    label_str[pos+0] = '\\';
+                    label_str[pos+1] = 'x';
+                    uint8_t ch = str[idx];
+                    label_str[pos+2] = _hex[ch >> 4];
+                    label_str[pos+3] = _hex[ch & 0x0F];
+                    label_str[pos+4] = '\0';
+                }
+                pos += 4;
+                idx += 1;
+                free_len -= 4;
+                continue;
+            }
+
+            /* UTF-8 multibyte */
+            if (chlen == 2 && str[idx] == 0xC2 &&
+                    str[idx+1] >= 0x80 && str[idx+1] <= 0x9F) {
+                /*
+                 * Escape the C1 control codes. C0 (covered above) and C1 are
+                 * inband signalling and transparent to Unicode.
+                 * Anything else probably has text semantics should not be removed.
+                 */
+                /*
+                 * Special case: The second UTF-8 byte is the same as the Unicode
+                 * code point for range U+0080 - U+009F.
+                 */
+                if (free_len >= 6) {
+                    label_str[pos+0] = '\\';
+                    label_str[pos+1] = 'u';
+                    label_str[pos+2] = '0';
+                    label_str[pos+3] = '0';
+                    uint8_t ch = str[idx+1];
+                    label_str[pos+4] = _hex[ch >> 4];
+                    label_str[pos+5] = _hex[ch & 0x0F];
+                    label_str[pos+6] = '\0';
+                }
+                pos += 6;
+                idx += chlen;
+                free_len -= 6;
+                continue;
+            }
+
+            /* Just copy multibyte */
+            if (free_len >= chlen) {
+                for (ssize_t j = 0; j < chlen; j++) {
+                    label_str[pos+j] = str[idx+j];
+                }
+                label_str[pos+chlen] = '\0';
+            }
+            pos += chlen;
+            idx += chlen;
+            free_len -= chlen;
+        }
+
+        return pos;
     }
-    *q = '\0';
 
-    return new_str;
+    /* Slow path: FORMAT_LABEL_REPLACE_SPACE is set */
+    while (idx < src_len) {
+        chlen = ws_utf8_char_len(str[idx]);
+        if (chlen <= 0) {
+            /* We were passed invalid UTF-8. This is an error. Complain and do... something. */
+            ws_log_utf8((char*)str, -1, NULL);
+            /*
+             * XXX If we are going to return here instead of trying to recover maybe the log level should
+             * be higher than DEBUG.
+             */
+            return pos;
+        }
+
+        /* ASCII */
+        if (chlen == 1) {
+            if (g_ascii_isspace(str[idx])) {
+                if (free_len >= 1) {
+                    label_str[pos] = ' ';
+                    label_str[pos+1] = '\0';
+                }
+                pos++;
+                idx++;
+                free_len--;
+                continue;
+            }
+
+            uint8_t r = 0;
+            switch (str[idx]) {
+                case '\a': r = 'a'; break;
+                case '\b': r = 'b'; break;
+                case '\f': r = 'f'; break;
+                case '\n': r = 'n'; break;
+                case '\r': r = 'r'; break;
+                case '\t': r = 't'; break;
+                case '\v': r = 'v'; break;
+            }
+            if (r != 0) {
+                if (free_len >= 2) {
+                    label_str[pos] = '\\';
+                    label_str[pos+1] = r;
+                    label_str[pos+2] = '\0';
+                }
+                pos += 2;
+                idx += 1;
+                free_len -= 2;
+                continue;
+            }
+
+            if (g_ascii_isprint(str[idx])) {
+                if (free_len >= 1) {
+                    label_str[pos] = str[idx];
+                    label_str[pos+1] = '\0';
+                }
+                pos++;
+                idx++;
+                free_len--;
+                continue;
+            }
+
+            if (free_len >= 4) {
+                label_str[pos+0] = '\\';
+                label_str[pos+1] = 'x';
+                uint8_t ch = str[idx];
+                label_str[pos+2] = _hex[ch >> 4];
+                label_str[pos+3] = _hex[ch & 0x0F];
+                label_str[pos+4] = '\0';
+            }
+            pos += 4;
+            idx += 1;
+            free_len -= 4;
+            continue;
+        }
+
+        /* UTF-8 multibyte */
+        if (chlen == 2 && str[idx] == 0xC2 &&
+                str[idx+1] >= 0x80 && str[idx+1] <= 0x9F) {
+            /*
+             * Escape the C1 control codes. C0 (covered above) and C1 are
+             * inband signalling and transparent to Unicode.
+             * Anything else probably has text semantics should not be removed.
+             */
+            /*
+             * Special case: The second UTF-8 byte is the same as the Unicode
+             * code point for range U+0080 - U+009F.
+             */
+            if (free_len >= 6) {
+                label_str[pos+0] = '\\';
+                label_str[pos+1] = 'u';
+                label_str[pos+2] = '0';
+                label_str[pos+3] = '0';
+                uint8_t ch = str[idx+1];
+                label_str[pos+4] = _hex[ch >> 4];
+                label_str[pos+5] = _hex[ch & 0x0F];
+                label_str[pos+6] = '\0';
+            }
+            pos += 6;
+            idx += chlen;
+            free_len -= 6;
+            continue;
+        }
+
+        /* Just copy */
+        if (free_len >= chlen) {
+            for (ssize_t j = 0; j < chlen; j++) {
+                label_str[pos+j] = str[idx+j];
+            }
+            label_str[pos+chlen] = '\0';
+        }
+        pos += chlen;
+        idx += chlen;
+        free_len -= chlen;
+    }
+
+    return pos;
 }
 
-/*
- * This function takes a string and copies it, removing any occurences of double
- * 'chr' with a single 'chr'.
- */
-gchar*
-ws_strdup_unescape_char (const gchar *str, const char chr)
+size_t
+ws_label_strcat(char *label_str, size_t bufsize, const uint8_t *str, int flags)
 {
-    const gchar *p;
-    gchar *q, *new_str;
-
-    if(!str)
-        return NULL;
-
-    p = str;
-    /* Worst case: A string that contains no 'chr' */
-    q = new_str = (gchar *)g_malloc (strlen(str) + 1);
-
-    while(*p != 0) {
-        *q++ = *p;
-        if ((*p == chr) && (*(p+1) == chr))
-            p += 2;
-        else
-            p++;
-    }
-    *q = '\0';
-
-    return new_str;
-}
-
-/* Create a newly-allocated string with replacement values. */
-gchar *
-string_replace(const gchar* str, const gchar *old_val, const gchar *new_val)
-{
-    gchar **str_parts;
-    gchar *new_str;
-
-    if (!str || !old_val) {
-        return NULL;
-    }
-
-    str_parts = g_strsplit(str, old_val, 0);
-    new_str = g_strjoinv(new_val, str_parts);
-    g_strfreev(str_parts);
-
-    return new_str;
-}
-
-gchar*
-format_size_wmem(wmem_allocator_t *allocator, gint64 size, format_size_flags_e flags)
-{
-    gchar *str = format_size(size, flags);
-    gchar *ptr = wmem_strdup(allocator, str);
-    g_free(str);
-    return ptr;
+    return ws_label_strcpy(label_str, bufsize, strlen(label_str), str, flags);
 }
 
 /*

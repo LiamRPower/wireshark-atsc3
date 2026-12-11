@@ -12,12 +12,14 @@
 #include <errno.h>
 
 #include <epan/packet.h>
+
 #include <wsutil/pint.h>
+#include <wsutil/array.h>
 
 #define le16_to_cpu		GINT16_FROM_LE
 #define le32_to_cpu		GINT32_FROM_LE
-#define get_unaligned_le16	pletoh16
-#define get_unaligned_le32	pletoh32
+#define get_unaligned_le16	pletohu16
+#define get_unaligned_le32	pletohu32
 
 #include "packet-ieee80211-radiotap-iter.h"
 
@@ -52,6 +54,7 @@ static const struct radiotap_align_size rtap_namespace_sizes[] = {
 	/* [IEEE80211_RADIOTAP_HE_MU_USER = 25 notdef */	{ 0, 0 },
 	/* [IEEE80211_RADIOTAP_0_LENGTH_PSDU = 26 */		{ 1, 1 },
 	/* [IEEE80211_RADIOTAP_L_SIG = 27 */			{ 2, 4 },
+	/* [IEEE80211_RADIOTAP_TLV = 28 */                      { 4, 10 },
 	/*
 	 * add more here as they are defined in
 	 * include/net/ieee80211_radiotap.h
@@ -60,7 +63,7 @@ static const struct radiotap_align_size rtap_namespace_sizes[] = {
 
 static const struct ieee80211_radiotap_namespace radiotap_ns = {
 	rtap_namespace_sizes,
-	(int)(sizeof(rtap_namespace_sizes) / sizeof(rtap_namespace_sizes[0])),
+	(int)array_length(rtap_namespace_sizes),
 	0,
 	0
 };
@@ -108,7 +111,7 @@ static const struct ieee80211_radiotap_namespace radiotap_ns = {
  * iterator.this_arg for type "type" safely on all arches.
  *
  * Example code:
- * See Documentation/networking/radiotap-headers.txt
+ * See https://www.kernel.org/doc/Documentation/networking/radiotap-headers.txt
  */
 
 int ieee80211_radiotap_iterator_init(
@@ -134,7 +137,7 @@ int ieee80211_radiotap_iterator_init(
 	iterator->_max_length = get_unaligned_le16(&radiotap_header->it_len);
 	iterator->_arg_index = 0;
 	iterator->_bitmap_shifter = get_unaligned_le32(&radiotap_header->it_present);
-	iterator->_arg = (guint8 *)radiotap_header + sizeof(*radiotap_header);
+	iterator->_arg = (uint8_t *)radiotap_header + sizeof(*radiotap_header);
 	iterator->_reset_on_ext = 0;
 	iterator->_next_ns_data = NULL;
 	iterator->_next_bitmap = &radiotap_header->it_present;
@@ -151,11 +154,11 @@ int ieee80211_radiotap_iterator_init(
 	/* find payload start allowing for extended bitmap(s) */
 	if (iterator->_bitmap_shifter & (1U << IEEE80211_RADIOTAP_EXT)) {
 		/* XXX - we should report an expert info here */
-		if (!ITERATOR_VALID(iterator, sizeof(guint32)))
+		if (!ITERATOR_VALID(iterator, sizeof(uint32_t)))
 			return -EINVAL;
 		while (get_unaligned_le32(iterator->_arg) &
 					(1U << IEEE80211_RADIOTAP_EXT)) {
-			iterator->_arg += sizeof(guint32);
+			iterator->_arg += sizeof(uint32_t);
 
 			/*
 			 * check for insanity where the present bitmaps
@@ -163,7 +166,7 @@ int ieee80211_radiotap_iterator_init(
 			 * stated radiotap header length
 			 */
 			/* XXX - we should report an expert info here */
-			if (!ITERATOR_VALID(iterator, sizeof(guint32)))
+			if (!ITERATOR_VALID(iterator, sizeof(uint32_t)))
 				return -EINVAL;
 
 			/* XXX - we should report an expert info here */
@@ -174,7 +177,7 @@ int ieee80211_radiotap_iterator_init(
 				return -EINVAL;
 		}
 
-		iterator->_arg += sizeof(guint32);
+		iterator->_arg += sizeof(uint32_t);
 
 		/*
 		 * no need to check again for blowing past stated radiotap
@@ -191,7 +194,7 @@ int ieee80211_radiotap_iterator_init(
 }
 
 static void find_ns(struct ieee80211_radiotap_iterator *iterator,
-		    guint32 oui, guint8 subns)
+		    uint32_t oui, uint8_t subns)
 {
 	int i;
 
@@ -263,7 +266,7 @@ int ieee80211_radiotap_iterator_next(
 {
 	if (iterator->tlv_mode) {
 		struct ieee80211_radiotap_tlv *tlv;
-		guint32 size;
+		uint32_t size;
 
 #define TLV_LEN_ALIGN(x) ((x + 3) & ~3)
 		size = sizeof(*tlv) + TLV_LEN_ALIGN(iterator->this_arg_size);
@@ -304,7 +307,7 @@ return_tlv:
 	while (1) {
 		int hit = 0;
 		int pad, align, size, subns;
-		guint32 oui;
+		uint32_t oui;
 
 		/* if no more EXT bits, that's it */
 		if ((iterator->_arg_index % 32) == IEEE80211_RADIOTAP_EXT &&
@@ -346,6 +349,7 @@ return_tlv:
 			}
 			if (!align) {
 				/* skip all subsequent data */
+				int skip_size = IEEE80211_RADIOTAP_RADIOTAP_NAMESPACE - (iterator->_arg_index % 32);
 				/* XXX - we should report an expert info here */
 				if (!iterator->_next_ns_data)
 					return -EINVAL;
@@ -353,6 +357,9 @@ return_tlv:
 				/* give up on this namespace */
 				iterator->current_namespace = NULL;
 				iterator->_next_ns_data = NULL;
+				// Remove 1 because jump to next_entry will also shift bitmap by 1
+				iterator->_bitmap_shifter >>= skip_size - 1;
+				iterator->_arg_index += skip_size - 1;
 				/* XXX - we should report an expert info here */
 				if (!ITERATOR_VALID(iterator, 0))
 					return -EINVAL;

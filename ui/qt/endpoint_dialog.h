@@ -1,4 +1,4 @@
-/* endpoint_dialog.h
+/** @file
  *
  * Wireshark - Network traffic analyzer
  * By Gerald Combs <gerald@wireshark.org>
@@ -10,88 +10,81 @@
 #ifndef ENDPOINT_DIALOG_H
 #define ENDPOINT_DIALOG_H
 
+#include <QFile>
+
 #include "traffic_table_dialog.h"
 
-class EndpointTreeWidget : public TrafficTableTreeWidget
-{
-    Q_OBJECT
-public:
-    explicit EndpointTreeWidget(QWidget *parent, register_ct_t* table);
-    ~EndpointTreeWidget();
+#include <ui/qt/models/atap_data_model.h>
 
-#ifdef HAVE_MAXMINDDB
-    bool hasGeoIPData() const { return has_geoip_data_; }
-#endif
-
-    static void tapReset(void *conv_hash_ptr);
-    static void tapDraw(void *conv_hash_ptr);
-
-#ifdef HAVE_MAXMINDDB
-signals:
-    void geoIPStatusChanged();
-#endif
-
-private:
-    void updateItems();
-
-#ifdef HAVE_MAXMINDDB
-    bool has_geoip_data_;
-#endif
-    address_type table_address_type_;
-
-private slots:
-    void filterActionTriggered();
-};
-
+/**
+ * @brief A dialog window displaying active endpoints in a capture file.
+ */
 class EndpointDialog : public TrafficTableDialog
 {
     Q_OBJECT
 public:
-    /** Create a new endpoint window.
+    /**
+     * @brief Create a new endpoint window.
      *
      * @param parent Parent widget.
      * @param cf Capture file. No statistics will be calculated if this is NULL.
-     * @param cli_proto_id If valid, add this protocol and bring it to the front.
-     * @param filter Display filter to apply.
      */
-    explicit EndpointDialog(QWidget &parent, CaptureFile &cf, int cli_proto_id = -1, const char *filter = NULL);
-    ~EndpointDialog();
+    explicit EndpointDialog(QWidget &parent, CaptureFile &cf);
 
 signals:
 
-public slots:
-    void captureFileClosing();
+protected:
+    /**
+     * @brief Slot triggered when the underlying capture file is closing.
+     */
+    void captureFileClosing() override;
 
 private:
-#ifdef HAVE_MAXMINDDB
-    QPushButton *map_bt_;
+    /** Checkbox used to toggle the aggregation of certain endpoint data. */
+    QCheckBox *aggregated_ck_;
 
-    QUrl createMap(bool json_only);
+#ifdef HAVE_MAXMINDDB
+    /** Button used to display MaxMind-based GeoIP mapping data, if supported. */
+    QPushButton * map_bt_;
 #endif
-    bool addTrafficTable(register_ct_t* table);
 
 private slots:
 #ifdef HAVE_MAXMINDDB
-    void tabChanged();
+    /**
+     * @brief Slot triggered to open the GeoIP map view.
+     */
     void openMap();
+
+    /**
+     * @brief Slot triggered to save the current GeoIP map view.
+     */
     void saveMap();
 #endif
-    void on_buttonBox_helpRequested();
+
+    /**
+     * @brief Slot triggered when the active protocol tab is changed.
+     * @param idx The index of the newly active tab.
+     */
+    void tabChanged(int idx);
+
+    /**
+     * @brief Slot triggered when help is requested from the dialog's button box.
+     */
+    void on_buttonBox_helpRequested() override;
+
+    /**
+     * @brief Slot triggered when the aggregation checkbox is toggled.
+     * @param checked True if aggregation is enabled, false otherwise.
+     */
+    void aggregationToggled(bool checked);
 };
 
+/**
+ * @brief Initialize the endpoint table with a filter.
+ *
+ * @param ct Pointer to the conversation table structure.
+ * @param filter Filter string for the endpoints.
+ */
 void init_endpoint_table(struct register_ct* ct, const char *filter);
 
 #endif // ENDPOINT_DIALOG_H
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

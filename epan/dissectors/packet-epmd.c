@@ -20,37 +20,43 @@
 #include "config.h"
 
 #include <epan/packet.h>
+#include <epan/expert.h>
 #include <epan/conversation.h>
 
-#define PNAME  "Erlang Port Mapper Daemon"
-#define PSNAME "EPMD"
-#define PFNAME "epmd"
+#include "packet-epmd.h"
 
 void proto_register_epmd(void);
 void proto_reg_handoff_epmd(void);
 
-static int proto_epmd = -1;
-static int hf_epmd_len = -1;
-static int hf_epmd_type = -1;
-static int hf_epmd_port_no = -1;
-static int hf_epmd_node_type = -1;
-static int hf_epmd_protocol = -1;
-static int hf_epmd_dist_high = -1;
-static int hf_epmd_dist_low = -1;
-static int hf_epmd_name_len = -1;
-static int hf_epmd_name = -1;
-static int hf_epmd_elen = -1;
-static int hf_epmd_edata = -1;
-static int hf_epmd_names = -1;
-static int hf_epmd_result = -1;
-static int hf_epmd_creation = -1;
+static int proto_epmd;
+static int hf_epmd_len;
+static int hf_epmd_type;
+static int hf_epmd_port_no;
+static int hf_epmd_node_type;
+static int hf_epmd_protocol;
+static int hf_epmd_dist_high;
+static int hf_epmd_dist_low;
+static int hf_epmd_name_len;
+static int hf_epmd_name;
+static int hf_epmd_elen;
+static int hf_epmd_edata;
+static int hf_epmd_node_container;
+static int hf_epmd_node_name;
+static int hf_epmd_node_port;
+static int hf_epmd_result;
+static int hf_epmd_creation;
+static int hf_epmd_creation2;
 
-static gint ett_epmd = -1;
+static int ett_epmd;
+static int ett_epmd_node;
 
-static dissector_handle_t epmd_handle = NULL;
+static expert_module_t* expert_epmd;
+static expert_field ei_epmd_malformed_names_line;
+
+static dissector_handle_t epmd_handle;
 
 /* Other dissectors */
-static dissector_handle_t edp_handle = NULL;
+static dissector_handle_t edp_handle;
 
 #define EPMD_PORT 4369
 
@@ -67,6 +73,7 @@ static dissector_handle_t edp_handle = NULL;
 #define EPMD_PORT2_REQ     'z' /* 122 */
 #define EPMD_ALIVE2_RESP   'y' /* 121 */
 #define EPMD_PORT2_RESP    'w' /* 119 */
+#define EPMD_ALIVE2_X_RESP 'v' /* 118 - Extended response for highvsn >= 6 */
 
 static const value_string message_types[] = {
     { EPMD_ALIVE_REQ    , "EPMD_ALIVE_REQ"     },
@@ -80,6 +87,7 @@ static const value_string message_types[] = {
     { EPMD_PORT2_REQ    , "EPMD_PORT2_REQ"     },
     { EPMD_ALIVE2_RESP  , "EPMD_ALIVE2_RESP"   },
     { EPMD_PORT2_RESP   , "EPMD_PORT2_RESP"    },
+    { EPMD_ALIVE2_X_RESP, "EPMD_ALIVE2_X_RESP" },
     {  0, NULL }
 };
 
@@ -108,17 +116,16 @@ const value_string epmd_version_vals[] = {
 };
 
 static void
-dissect_epmd_request(packet_info *pinfo, tvbuff_t *tvb, gint offset, proto_tree *tree) {
-    guint8        type;
-    guint16       name_length = 0;
-    const guint8 *name        = NULL;
+dissect_epmd_request(packet_info *pinfo, tvbuff_t *tvb, unsigned offset, proto_tree *tree) {
+    uint8_t       type;
+    uint16_t      name_length = 0;
+    const uint8_t *name        = NULL;
 
     proto_tree_add_item(tree, hf_epmd_len, tvb, offset, 2, ENC_BIG_ENDIAN);
     offset += 2;
-    type = tvb_get_guint8(tvb, offset);
-    proto_tree_add_item(tree, hf_epmd_type, tvb, offset, 1, ENC_BIG_ENDIAN);
+    proto_tree_add_item_ret_uint8(tree, hf_epmd_type, tvb, offset, 1, ENC_BIG_ENDIAN, &type);
     offset++;
-    col_add_str(pinfo->cinfo, COL_INFO, val_to_str(type, VALS(message_types), "unknown (0x%02X)"));
+    col_add_str(pinfo->cinfo, COL_INFO, val_to_str(pinfo->pool, type, VALS(message_types), "unknown (0x%02X)"));
 
     switch (type) {
         case EPMD_ALIVE2_REQ:
@@ -132,14 +139,12 @@ dissect_epmd_request(packet_info *pinfo, tvbuff_t *tvb, gint offset, proto_tree 
             offset += 2;
             proto_tree_add_item(tree, hf_epmd_dist_low, tvb, offset, 2, ENC_BIG_ENDIAN);
             offset += 2;
-            name_length = tvb_get_ntohs(tvb, offset);
-            proto_tree_add_item(tree, hf_epmd_name_len, tvb, offset, 2, ENC_BIG_ENDIAN);
-            proto_tree_add_item_ret_string(tree, hf_epmd_name, tvb, offset + 2, name_length, ENC_ASCII|ENC_NA, wmem_packet_scope(), &name);
+            proto_tree_add_item_ret_uint16(tree, hf_epmd_name_len, tvb, offset, 2, ENC_BIG_ENDIAN, &name_length);
+            proto_tree_add_item_ret_string(tree, hf_epmd_name, tvb, offset + 2, name_length, ENC_ASCII|ENC_NA, pinfo->pool, &name);
             offset += 2 + name_length;
             if (tvb_reported_length_remaining(tvb, offset) >= 2) {
-                guint16 elen=0;
-                elen = tvb_get_ntohs(tvb, offset);
-                proto_tree_add_item(tree, hf_epmd_elen, tvb, offset, 2, ENC_BIG_ENDIAN);
+                uint16_t elen=0;
+                proto_tree_add_item_ret_uint16(tree, hf_epmd_elen, tvb, offset, 2, ENC_BIG_ENDIAN, &elen);
                 if (elen > 0)
                     proto_tree_add_item(tree, hf_epmd_edata, tvb, offset + 2, elen, ENC_NA);
                 /*offset += 2 + elen;*/
@@ -149,14 +154,14 @@ dissect_epmd_request(packet_info *pinfo, tvbuff_t *tvb, gint offset, proto_tree 
         case EPMD_PORT_REQ:
         case EPMD_PORT2_REQ:
             name_length = tvb_captured_length_remaining(tvb, offset);
-            proto_tree_add_item_ret_string(tree, hf_epmd_name, tvb, offset, name_length, ENC_ASCII|ENC_NA, wmem_packet_scope(), &name);
+            proto_tree_add_item_ret_string(tree, hf_epmd_name, tvb, offset, name_length, ENC_ASCII|ENC_NA, pinfo->pool, &name);
             break;
 
         case EPMD_ALIVE_REQ:
             proto_tree_add_item(tree, hf_epmd_port_no, tvb, offset, 2, ENC_BIG_ENDIAN);
             offset += 2;
             name_length = tvb_captured_length_remaining(tvb, offset);
-            proto_tree_add_item_ret_string(tree, hf_epmd_name, tvb, offset, name_length, ENC_ASCII|ENC_NA, wmem_packet_scope(), &name);
+            proto_tree_add_item_ret_string(tree, hf_epmd_name, tvb, offset, name_length, ENC_ASCII|ENC_NA, pinfo->pool, &name);
             break;
 
         case EPMD_NAMES_REQ:
@@ -171,36 +176,75 @@ dissect_epmd_request(packet_info *pinfo, tvbuff_t *tvb, gint offset, proto_tree 
 }
 
 static void
-dissect_epmd_response_names(packet_info *pinfo _U_, tvbuff_t *tvb, gint offset, proto_tree *tree) {
-    proto_tree_add_item(tree, hf_epmd_port_no, tvb, offset, 2, ENC_BIG_ENDIAN);
-    offset += 2;
-    proto_tree_add_item(tree, hf_epmd_names, tvb, offset, -1, ENC_NA);
+dissect_epmd_response_names(packet_info *pinfo _U_, tvbuff_t *tvb, unsigned offset, proto_tree *tree)
+{
+    unsigned off = offset;
+
+    unsigned next_off;
+    while (tvb_captured_length_remaining(tvb, off)) {
+        unsigned linelen;
+        tvb_find_line_end_remaining(tvb, off, &linelen, &next_off);
+        proto_item *node_ti = proto_tree_add_item(tree,hf_epmd_node_container, tvb, off, linelen, ENC_NA);
+        proto_tree *node_tree = proto_item_add_subtree(node_ti, ett_epmd_node);
+
+        if (tvb_strneql(tvb, off, "name ", 5) != 0) {
+            off = next_off;
+            expert_add_info_format(pinfo, node_tree, &ei_epmd_malformed_names_line, "Malformed line: expected 'name ' at start");
+            continue;
+        }
+        unsigned name_start = off + 5;
+
+        unsigned name_end;
+        if (!tvb_find_uint8_length(tvb, name_start, linelen - (name_start - off), ' ', &name_end)){
+            off = next_off;
+            expert_add_info_format(pinfo, node_tree, &ei_epmd_malformed_names_line, "Malformed line: missing space after node name");
+            continue;
+        }
+
+        if (tvb_strneql(tvb, name_end, " at port ", 9) != 0) {
+            off = next_off;
+            expert_add_info_format(pinfo, node_tree, &ei_epmd_malformed_names_line, "Malformed line: expected ' at port '");
+            continue;
+        }
+
+        proto_tree_add_item(node_tree, hf_epmd_node_name, tvb, name_start, name_end-name_start, ENC_ASCII);
+        int pos_port = name_end + 9;
+        int port_len = (off + linelen) - pos_port;
+
+        off = next_off; // skip '\n'
+        if (port_len <= 0) {
+            continue;
+        }
+        uint16_t portnum;
+        if (!tvb_get_string_uint16(tvb, pos_port, port_len, ENC_STR_DEC, &portnum, NULL)){
+            expert_add_info_format(pinfo, node_tree, &ei_epmd_malformed_names_line, "Invalid or missing port number");
+            continue;
+        }
+        proto_tree_add_uint(node_tree, hf_epmd_node_port, tvb, pos_port, 2, portnum);
+    }
 }
 
 static int
-dissect_epmd_response(packet_info *pinfo, tvbuff_t *tvb, gint offset, proto_tree *tree) {
-    guint8          type, result;
-    guint32         port;
-    guint16         name_length = 0;
-    const guint8   *name        = NULL;
+dissect_epmd_response(packet_info *pinfo, tvbuff_t *tvb, unsigned offset, proto_tree *tree) {
+    uint8_t         type, result;
+    uint32_t        port;
+    uint16_t        name_length = 0;
+    const uint8_t  *name        = NULL;
     conversation_t *conv        = NULL;
 
     port = tvb_get_ntohl(tvb, offset);
     if (port == EPMD_PORT) {
-        dissect_epmd_response_names(pinfo, tvb, offset, tree);
+        dissect_epmd_response_names(pinfo, tvb, offset + 4, tree);
         return 0;
     }
 
-    type = tvb_get_guint8(tvb, offset);
-    proto_tree_add_item(tree, hf_epmd_type, tvb, offset, 1, ENC_BIG_ENDIAN);
+    proto_tree_add_item_ret_uint8(tree, hf_epmd_type, tvb, offset, 1, ENC_BIG_ENDIAN, &type);
     offset++;
-    col_add_str(pinfo->cinfo, COL_INFO, val_to_str(type, VALS(message_types), "unknown (0x%02X)"));
+    col_add_str(pinfo->cinfo, COL_INFO, val_to_str(pinfo->pool, type, VALS(message_types), "unknown (0x%02X)"));
 
     switch (type) {
         case EPMD_ALIVE_OK_RESP:
-        case EPMD_ALIVE2_RESP:
-            result = tvb_get_guint8(tvb, offset);
-            proto_tree_add_item(tree, hf_epmd_result, tvb, offset, 1, ENC_BIG_ENDIAN);
+            proto_tree_add_item_ret_uint8(tree, hf_epmd_result, tvb, offset, 1, ENC_BIG_ENDIAN, &result);
             offset++;
             proto_tree_add_item(tree, hf_epmd_creation, tvb, offset, 2, ENC_BIG_ENDIAN);
             offset += 2;
@@ -211,9 +255,39 @@ dissect_epmd_response(packet_info *pinfo, tvbuff_t *tvb, gint offset, proto_tree
             }
             break;
 
+        case EPMD_ALIVE2_RESP:
+            proto_tree_add_item_ret_uint8(tree, hf_epmd_result, tvb, offset, 1, ENC_BIG_ENDIAN, &result);
+            offset++;
+            if (!result) {
+                proto_tree_add_item(tree, hf_epmd_creation, tvb, offset, 2, ENC_BIG_ENDIAN);
+                offset += 2;
+                col_append_str(pinfo->cinfo, COL_INFO, " OK");
+            } else {
+                col_append_fstr(pinfo->cinfo, COL_INFO, " ERROR 0x%02X", result);
+            }
+            break;
+
+        case EPMD_ALIVE2_X_RESP:
+            proto_tree_add_item_ret_uint8(tree, hf_epmd_result, tvb, offset, 1, ENC_BIG_ENDIAN, &result);
+            offset++;
+            if (!result) {
+                /* Check remaining length to determine creation field size */
+                int remaining = tvb_reported_length_remaining(tvb, offset);
+                if (remaining >= 4) {
+                    proto_tree_add_item(tree, hf_epmd_creation2, tvb, offset, 4, ENC_BIG_ENDIAN);
+                    offset += 4;
+                } else if (remaining >= 2) {
+                    proto_tree_add_item(tree, hf_epmd_creation, tvb, offset, 2, ENC_BIG_ENDIAN);
+                    offset += 2;
+                }
+                col_append_str(pinfo->cinfo, COL_INFO, " OK");
+            } else {
+                col_append_fstr(pinfo->cinfo, COL_INFO, " ERROR 0x%02X", result);
+            }
+            break;
+
         case EPMD_PORT2_RESP:
-            result = tvb_get_guint8(tvb, offset);
-            proto_tree_add_item(tree, hf_epmd_result, tvb, offset, 1, ENC_BIG_ENDIAN);
+            proto_tree_add_item_ret_uint8(tree, hf_epmd_result, tvb, offset, 1, ENC_BIG_ENDIAN, &result);
             offset++;
             if (!result) {
                 col_append_str(pinfo->cinfo, COL_INFO, " OK");
@@ -221,8 +295,7 @@ dissect_epmd_response(packet_info *pinfo, tvbuff_t *tvb, gint offset, proto_tree
                 col_append_fstr(pinfo->cinfo, COL_INFO, " ERROR 0x%02X", result);
                 break;
             }
-            port = tvb_get_ntohs(tvb, offset);
-            proto_tree_add_item(tree, hf_epmd_port_no, tvb, offset, 2, ENC_BIG_ENDIAN);
+            proto_tree_add_item_ret_uint(tree, hf_epmd_port_no, tvb, offset, 2, ENC_BIG_ENDIAN, &port);
             offset += 2;
             proto_tree_add_item(tree, hf_epmd_node_type, tvb, offset, 1, ENC_BIG_ENDIAN);
             offset++;
@@ -232,21 +305,19 @@ dissect_epmd_response(packet_info *pinfo, tvbuff_t *tvb, gint offset, proto_tree
             offset += 2;
             proto_tree_add_item(tree, hf_epmd_dist_low, tvb, offset, 2, ENC_BIG_ENDIAN);
             offset += 2;
-            name_length = tvb_get_ntohs(tvb, offset);
-            proto_tree_add_item(tree, hf_epmd_name_len, tvb, offset, 2, ENC_BIG_ENDIAN);
-            proto_tree_add_item_ret_string(tree, hf_epmd_name, tvb, offset + 2, name_length, ENC_ASCII|ENC_NA, wmem_packet_scope(), &name);
+            proto_tree_add_item_ret_uint16(tree, hf_epmd_name_len, tvb, offset, 2, ENC_BIG_ENDIAN, &name_length);
+            proto_tree_add_item_ret_string(tree, hf_epmd_name, tvb, offset + 2, name_length, ENC_ASCII|ENC_NA, pinfo->pool, &name);
             offset += 2 + name_length;
             if (tvb_reported_length_remaining(tvb, offset) >= 2) {
-                guint16 elen=0;
-                elen = tvb_get_ntohs(tvb, offset);
-                proto_tree_add_item(tree, hf_epmd_elen, tvb, offset, 2, ENC_BIG_ENDIAN);
+                uint16_t elen;
+                proto_tree_add_item_ret_uint16(tree, hf_epmd_elen, tvb, offset, 2, ENC_BIG_ENDIAN, &elen);
                 if (elen > 0)
                     proto_tree_add_item(tree, hf_epmd_edata, tvb, offset + 2, elen, ENC_NA);
                 offset += 2 + elen;
             }
             col_append_fstr(pinfo->cinfo, COL_INFO, " %s port=%d", name, port);
             if (!pinfo->fd->visited) {
-                conv = conversation_new(pinfo->num, &pinfo->src, &pinfo->dst, ENDPOINT_TCP, port, 0, NO_PORT2);
+                conv = conversation_new(pinfo->num, &pinfo->src, &pinfo->dst, CONVERSATION_TCP, port, 0, NO_PORT2);
                 conversation_set_dissector(conv, edp_handle);
             }
             break;
@@ -254,9 +325,9 @@ dissect_epmd_response(packet_info *pinfo, tvbuff_t *tvb, gint offset, proto_tree
     return offset;
 }
 
-static gboolean
+static bool
 check_epmd(tvbuff_t *tvb) {
-    guint8 type;
+    uint8_t type;
 
     /* simple heuristic:
      *
@@ -267,31 +338,39 @@ check_epmd(tvbuff_t *tvb) {
      * doesn't bring very much.
      */
     if (tvb_captured_length(tvb) < 3)
-        return (FALSE);
+        return false;
 
-    type = tvb_get_guint8(tvb, 0);
+    /* If the first 4 bytes interpreted as uint32_be equal EPMD port (0x00001111),
+     * this is the 'names' style response that begins with 0x00001111.
+     * Accept it as EPMD.
+     */
+    if (tvb_get_ntohl(tvb, 0) == EPMD_PORT)
+        return true;
+
+    type = tvb_get_uint8(tvb, 0);
     switch (type) {
         case EPMD_ALIVE_OK_RESP:
         case EPMD_ALIVE2_RESP:
+        case EPMD_ALIVE2_X_RESP:
         case EPMD_PORT2_RESP:
-            return (TRUE);
+            return true;
         default:
             break;
     }
 
-    type = tvb_get_guint8(tvb, 2);
+    type = tvb_get_uint8(tvb, 2);
     switch (type) {
         case EPMD_ALIVE_REQ:
         case EPMD_ALIVE2_REQ:
         case EPMD_PORT_REQ:
         case EPMD_PORT2_REQ:
         case EPMD_NAMES_REQ:
-            return (TRUE);
+            return true;
         default:
             break;
     }
 
-    return (FALSE);
+    return false;
 }
 
 static int
@@ -300,9 +379,9 @@ dissect_epmd(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_
     proto_item *ti;
 
     if (!check_epmd(tvb))
-        return (0);
+        return 0;
 
-    col_set_str(pinfo->cinfo, COL_PROTOCOL, PSNAME);
+    col_set_str(pinfo->cinfo, COL_PROTOCOL, "EPMD");
 
     ti = proto_tree_add_item(tree, proto_epmd, tvb, 0, -1, ENC_NA);
     epmd_tree = proto_item_add_subtree(ti, ett_epmd);
@@ -355,6 +434,11 @@ proto_register_epmd(void)
             FT_UINT16, BASE_DEC, NULL, 0x0,
             NULL, HFILL }},
 
+        { &hf_epmd_creation2,
+          { "Creation", "epmd.creation2",
+            FT_UINT32, BASE_DEC, NULL, 0x0,
+            "Creation (4 bytes)", HFILL }},
+
         { &hf_epmd_dist_high,
           { "Highest Version", "epmd.dist_high",
             FT_UINT16, BASE_DEC, VALS(epmd_version_vals), 0x0,
@@ -375,6 +459,21 @@ proto_register_epmd(void)
             FT_STRING, BASE_NONE, NULL, 0x0,
             NULL, HFILL }},
 
+        { &hf_epmd_node_container,
+            { "Node", "epmd.node",
+                FT_NONE, BASE_NONE, NULL, 0x0,
+                "Single EPMD node entry", HFILL }},
+
+        { &hf_epmd_node_name,
+            { "Name", "epmd.node_name",
+                FT_STRING, BASE_NONE, NULL, 0x0,
+                "Name of the Erlang node", HFILL }},
+
+        { &hf_epmd_node_port,
+            { "Port", "epmd.node_port",
+                FT_UINT16, BASE_DEC, NULL, 0x0,
+                "Port where the node is listening", HFILL }},
+
         { &hf_epmd_elen,
           { "Elen", "epmd.elen",
             FT_UINT16, BASE_DEC, NULL, 0x0,
@@ -384,21 +483,26 @@ proto_register_epmd(void)
           { "Edata", "epmd.edata",
             FT_BYTES, BASE_NONE, NULL, 0x0,
             "Extra Data", HFILL }},
-
-        { &hf_epmd_names,
-          { "Names", "epmd.names",
-            FT_BYTES, BASE_NONE, NULL, 0x0,
-            "List of names", HFILL }}
     };
 
-    static gint *ett[] = {
+    static ei_register_info ei[] = {
+        { &ei_epmd_malformed_names_line,
+        { "epmd.malformed_names_line", PI_MALFORMED, PI_ERROR,
+            "Malformed line in EPMD names response", EXPFILL }},
+    };
+
+    static int *ett[] = {
         &ett_epmd,
+        &ett_epmd_node,
     };
 
-    proto_epmd = proto_register_protocol(PNAME, PSNAME, PFNAME);
+    proto_epmd = proto_register_protocol("Erlang Port Mapper Daemon", "EPMD", "epmd");
     proto_register_field_array(proto_epmd, hf, array_length(hf));
     proto_register_subtree_array(ett, array_length(ett));
-    epmd_handle = register_dissector(PFNAME, dissect_epmd, proto_epmd);
+    epmd_handle = register_dissector("epmd", dissect_epmd, proto_epmd);
+
+    expert_epmd = expert_register_protocol(proto_epmd);
+    expert_register_field_array(expert_epmd, ei, array_length(ei));
 }
 
 void

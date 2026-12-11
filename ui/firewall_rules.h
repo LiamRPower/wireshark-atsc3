@@ -1,4 +1,5 @@
-/* firewall_rules.h
+/** @file
+ *
  * Produce ACL rules for various products from a packet.
  *
  * Wireshark - Network traffic analyzer
@@ -15,18 +16,20 @@
 extern "C" {
 #endif /* __cplusplus */
 
-/* Rule types */
+/**
+ * @brief Classifies the address/port criterion used by a firewall rule entry.
+ */
 typedef enum {
-    RT_NONE,
-    RT_MAC_SRC,
-    RT_MAC_DST,
-    RT_IPv4_SRC,
-    RT_IPv4_DST,
-    RT_PORT_SRC,
-    RT_PORT_DST,
-    RT_IPv4_PORT_SRC,
-    RT_IPv4_PORT_DST,
-    NUM_RULE_TYPES
+    RT_NONE,             /**< No rule type; uninitialized or placeholder entry */
+    RT_MAC_SRC,          /**< Match on source MAC address */
+    RT_MAC_DST,          /**< Match on destination MAC address */
+    RT_IPv4_SRC,         /**< Match on source IPv4 address */
+    RT_IPv4_DST,         /**< Match on destination IPv4 address */
+    RT_PORT_SRC,         /**< Match on source transport port */
+    RT_PORT_DST,         /**< Match on destination transport port */
+    RT_IPv4_PORT_SRC,    /**< Match on source IPv4 address and source transport port */
+    RT_IPv4_PORT_DST,    /**< Match on destination IPv4 address and destination transport port */
+    NUM_RULE_TYPES       /**< Sentinel: total number of defined rule types */
 } rule_type_e;
 
 /** Fetch the number of firewall products.
@@ -56,7 +59,7 @@ const char *firewall_product_rule_hint(size_t product_idx);
 const char *firewall_product_comment_prefix(size_t product_idx);
 
 /* Syntax function prototypes */
-typedef void (*syntax_func)(GString *rtxt, gchar *addr, guint32 port, port_type ptype, gboolean inbound, gboolean deny);
+typedef void (*syntax_func)(GString *rtxt, char *addr, uint32_t port, port_type ptype, bool inbound, bool deny);
 
 /** MAC filter function
  * @param product_idx Product index.
@@ -85,9 +88,9 @@ syntax_func firewall_product_ipv4_port_func(size_t product_idx);
 /** Product inbound support
  * Given an index, return the product's ability to support inbound rules.
  * @param product_idx Product index.
- * @return TRUE or FALSE.
+ * @return true or false.
  */
-gboolean firewall_product_does_inbound(size_t product_idx);
+bool firewall_product_does_inbound(size_t product_idx);
 
 #ifdef __cplusplus
 }

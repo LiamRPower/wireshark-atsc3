@@ -65,8 +65,10 @@
 #define SC_CM_FWD_OPEN              0x54
 #define SC_CM_GET_CONN_DATA         0x56
 #define SC_CM_SEARCH_CONN_DATA      0x57
-#define SC_CM_LARGE_FWD_OPEN        0x5B
 #define SC_CM_GET_CONN_OWNER        0x5A
+#define SC_CM_LARGE_FWD_OPEN        0x5B
+#define SC_CM_CONCURRENT_FWD_OPEN   0x5C
+#define SC_CM_CONCURRENT_FWD_CLOSE  0x5E
 
 /* PCCC Class */
 #define SC_PCCC_EXECUTE_PCCC        0x4B
@@ -89,6 +91,15 @@
 #define SC_CCO_GET_STATUS            0x50
 #define SC_CCO_CHANGE_COMPLETE       0x51
 #define SC_CCO_AUDIT_CHANGE          0x52
+
+/* Process Device Diagnostics Object services */
+#define SC_PDD_RESET_DIAGNOSTICS_COUNTER              0x4B
+#define SC_PDD_GET_NEXT_ACTIVE_INSTANCE               0x4C
+#define SC_PDD_GET_ACTIVE_INSTANCES                   0x4D
+#define SC_PDD_GET_INSTANCES_BY_USER_DIAG_GRP         0x4E
+#define SC_PDD_GET_ACTIVE_INSTANCES_BY_STATUS_SIGNAL  0x4F
+#define SC_PDD_GET_INSTANCES_BY_COMPONENT             0x50
+
 
 /* CIP General status codes */
 #define CI_GRC_SUCCESS              0x00
@@ -149,7 +160,7 @@
 #define PCCC_GS_ADDRESSING_ERROR           0x50
 #define PCCC_GS_CMD_PROTECTION             0x60
 #define PCCC_GS_PROGRAM_MODE               0x70
-#define PCCC_GS_MISSING_COMPATABILITY_FILE 0x80
+#define PCCC_GS_MISSING_COMPATIBILITY_FILE 0x80
 #define PCCC_GS_BUFFER_FULL_1              0x90
 #define PCCC_GS_WAIT_ACK                   0xA0
 #define PCCC_GS_REMOTE_DOWNLOAD_ERROR      0xB0
@@ -305,7 +316,10 @@
 #define PCCC_CPU_80_TEST_SINGLE 0x08
 #define PCCC_CPU_80_TEST_DEBUG  0x09
 
-
+/* File Object */
+#define FILE_SAVE_PARAM_SAVE_METHOD_MASK  0x0F
+#define FILE_SAVE_PARAM_SAVE_STATUS_MASK  0x10
+#define FILE_SAVE_PARAM_RESERVED_MASK     0xE0
 
 /* IOI Path types */
 #define CI_SEGMENT_TYPE_MASK        0xE0
@@ -337,6 +351,7 @@
 #define CI_LOGICAL_SEG_E_KEY        0x00
 
 #define CI_E_KEY_FORMAT_VAL         0x04
+#define CI_E_SERIAL_NUMBER_KEY_FORMAT_VAL 0x05
 
 #define CI_DATA_SEG_TYPE_MASK       0x1F
 #define CI_DATA_SEG_SIMPLE          0x00
@@ -349,6 +364,8 @@
 #define CI_NETWORK_SEG_SAFETY       0x10
 #define CI_NETWORK_SEG_PROD_INHI_US 0x11
 #define CI_NETWORK_SEG_EXTENDED     0x1F
+
+#define CI_CONCURRENT_EXTENDED_NETWORK_SEG 0x02
 
 #define CI_SYMBOL_SEG_FORMAT_MASK   0xE0
 #define CI_SYMBOL_SEG_SIZE_MASK     0x1F
@@ -370,6 +387,8 @@
 #define CONN_TYPE_RESERVED          3
 
 #define ENIP_CIP_INTERFACE          0
+
+#define CC_CRC_LENGTH               4
 
 /* Define common services */
 #define GENERIC_SC_LIST \
@@ -396,12 +415,32 @@
    { SC_REMOVE_MEMBER,        "Remove Member" }, \
    { SC_GROUP_SYNC,           "Group Sync" }, \
 
+#define SEGMENT_VALUE_NOT_SET ((uint32_t)-1)
 typedef struct cip_simple_request_info {
-   guint32 iClass;
-   guint32 iInstance;
-   guint32 iAttribute;
-   guint32 iMember;
-   guint32 iConnPoint;
+   // First Class ID
+   uint32_t iClassA;
+   // Last Class ID
+   uint32_t iClass;
+
+   // First Instance ID
+   uint32_t iInstanceA;
+   // Last Instance ID
+   uint32_t iInstance;
+
+   uint32_t iAttribute;
+   uint32_t iMember;
+
+   // First Connection Point
+   uint32_t iConnPointA;
+   // Last Connection Point. The 2nd (last) Connection Point defines the Motion I/O Format.
+   uint32_t iConnPoint;
+
+   bool hasSimpleData;
+   bool hasSymbolData;
+
+   bool hasEkey;
+   uint16_t deviceType;
+   uint16_t productCode;
 } cip_simple_request_info_t;
 
 enum cip_datatype {
@@ -418,15 +457,19 @@ enum cip_datatype {
    cip_ulint,
    cip_real,
    cip_lreal,
+   cip_stime,
+   cip_utime,
    cip_itime,
    cip_time,
    cip_ftime,
    cip_ltime,
+   cip_ntime,
    cip_short_string,
    cip_string,
    cip_string2,
    cip_stringi,
    cip_byte,
+   cip_byte_array,
    cip_word,
    cip_dword,
    cip_lword,
@@ -434,72 +477,140 @@ enum cip_datatype {
    cip_time_of_day,
    cip_date_and_time,
    cip_dissector_func,
-
-   /* Currently not supported */
+   cip_engunit,
    cip_stringN,
 };
 
 typedef int attribute_dissector_func(packet_info *pinfo, proto_tree *tree, proto_item *item, tvbuff_t *tvb,
                              int offset, int total_len);
 
-#define CIP_ATTR_CLASS (TRUE)
-#define CIP_ATTR_INSTANCE (FALSE)
+#define CIP_ATTR_CLASS (true)
+#define CIP_ATTR_INSTANCE (false)
 typedef struct attribute_info {
-   guint                     class_id;
-   gboolean                  class_instance;
-   guint                     attribute;
-   int                       gaa_index; /* Index of attribute in GetAttributeAll response (< 0 means not in GetAttrbuteAll */
+   unsigned                  class_id;
+   bool                      class_instance;
+   unsigned                  attribute;
+   int                       gaa_index; /* Index of attribute in GetAttributeAll response (< 0 means not in GetAttributeAll */
    const char               *text;
    enum cip_datatype         datatype;
    int*                      phf;
    attribute_dissector_func *pdissect;
 } attribute_info_t;
 
+// offset - starts at command specific data.
+// returns - size of data that was parsed.
+typedef int service_dissector_func(packet_info *pinfo, proto_tree *tree, proto_item *item, tvbuff_t *tvb,
+   int offset, bool request);
+typedef struct cip_service_info {
+   uint32_t                class_id;
+   uint8_t                 service_id;
+   const char             *service_name;
+   service_dissector_func *pdissect;
+} cip_service_info_t;
+
+// This describes a one-way connection. Each CIP Connection includes 2 of these.
+#define CIP_CONNECTION_SIZE_TYPE_FIXED (0)
 typedef struct cip_connID_info {
-   guint32 connID;
+   // Connection ID from Forward Open Request. This may get updated in the Forward Open Response.
+   uint32_t connID;
+
+   // From Common Packet Format, Sockaddr Info Item.
    address ipaddress;
-   guint16 port;
-   guint8  type;
+   uint16_t port;
+
+   // Network Connection Parameters
+   uint32_t type;  // See: cip_con_type_vals
+   uint32_t connection_size;
+   uint32_t connection_size_type;  // 0 = Fixed, 1 = Variable
+
+   // Requested Packet Interval in microseconds.
+   uint32_t rpi;
 
    // Actual Packet Interval in microseconds.
-   guint32 api;
+   uint32_t api;
+
+   // These are used to track the previous timestamps for each direction. These are only used during a first pass calculation.
+   nstime_t timestamp;
 } cip_connID_info_t;
 
 enum cip_safety_format_type {CIP_SAFETY_BASE_FORMAT, CIP_SAFETY_EXTENDED_FORMAT};
+enum cip_safety_open_type {CIP_SAFETY_OPEN_UNKNOWN, CIP_SAFETY_OPEN_TYPE1, CIP_SAFETY_OPEN_TYPE2A, CIP_SAFETY_OPEN_TYPE2B};
+enum cip_safety_originator_type {CIP_SAFETY_ORIGINATOR_UNKNOWN, CIP_SAFETY_ORIGINATOR_CONSUMER, CIP_SAFETY_ORIGINATOR_PRODUCER};
 
 typedef struct cip_connection_triad {
-   guint16 ConnSerialNumber;
-   guint16 VendorID;
-   guint32 DeviceSerialNumber;
+   uint16_t ConnSerialNumber;
+   uint16_t VendorID;
+   uint32_t DeviceSerialNumber;
 } cip_connection_triad_t;
 
 typedef struct cip_safety_epath_info {
-   gboolean safety_seg;
+   bool safety_seg;
+
    enum cip_safety_format_type format;
-   guint16 running_rollover_value;  /* Keep track of the rollover value over the course of the connection */
-   guint16 running_timestamp_value; /* Keep track of the timestamp value over the course of the connection */
+   enum cip_safety_open_type safety_open_type;
+
+   enum cip_safety_originator_type originator_type;
+
+   // These 3x variables are only used during a first pass calculation.
+   uint16_t running_rollover_value;   /* Keep track of the rollover value over the course of the connection */
+   uint16_t running_timestamp_value;  /* Keep track of the timestamp value over the course of the connection */
+   bool seen_non_zero_timestamp; /* True if we have seen a non-zero timestamp on this connection */
+
+   // The Target CIP Connection Triad from the Forward Open Response, Safety Application Reply Data.
    cip_connection_triad_t target_triad;
+
+   // Network Time Expectation, in milliseconds.
+   float nte_value_ms;
 } cip_safety_epath_info_t;
 
+// Information for a given CIP Connection, for both directions (O->T and T->O)
 typedef struct cip_conn_info {
+   // Forward Open Data
    cip_connection_triad_t  triad;
-   guint32                 forward_open_frame;
-   cip_connID_info_t       O2T;
-   cip_connID_info_t       T2O;
-   guint8                  TransportClass_trigger;
+   uint8_t                 TransportClass_trigger;
+   uint32_t                timeout_multiplier;
    cip_safety_epath_info_t safety;
-   guint32                 ClassID;
-   guint32                 ConnPoint;
-   guint32                 FwdOpenPathLenBytes;
-   void                    *pFwdOpenPathData;
+   uint32_t                FwdOpenPathLenBytes;
+   void*                   pFwdOpenPathData;
+   cip_simple_request_info_t connection_path;
+
+   // Information about specific packet numbers.
+   uint32_t open_req_frame;
+   uint32_t open_reply_frame;
+   uint32_t close_frame;
+
+   // Information about each direction of the overall connection.
+   cip_connID_info_t O2T;
+   cip_connID_info_t T2O;
+
+   // Unique ID generated that links together the CIP Connections.
+   //  - If the full connection information is available (eg: FwdOpen found), then it will link both
+   //    connections (one for each direction)
+   uint32_t connid;
+
+   bool is_concurrent_connection;
+
+   // True if this is a Null Forward Open. In this case, a new connection is not created.
+   bool IsNullFwdOpen;
 } cip_conn_info_t;
 
 typedef struct cip_req_info {
    dissector_handle_t         dissector;
-   guint8                     bService;
-   guint                      IOILen;
+
+   // This is the CIP Service Code. It does not include the Response bit.
+   uint8_t                    bService;
+
+   // Number of 16-bit words in pIOI.
+   unsigned                   IOILen;
    void                      *pIOI;
-   void                      *pData;
+
+   unsigned                   RouteConnectionPathLen;
+   void                      *pRouteConnectionPath;
+
+   // Request info of the request embedded in an Unconnected Send.
+   struct cip_req_info       *pEmbeddedReq;
+   // Requests of a Multiple Service Packet (mr_mult_req_info_t).
+   void                      *pMultReq;
    cip_simple_request_info_t *ciaData;
    cip_conn_info_t*           connInfo;
 } cip_req_info_t;
@@ -514,33 +625,37 @@ typedef struct cip_req_info {
 #define DISPLAY_CONNECTION_PATH 1
 #define DISPLAY_REQUEST_PATH 2
 extern void dissect_epath( tvbuff_t *tvb, packet_info *pinfo, proto_tree *path_tree, proto_item *epath_item, int offset, int path_length,
-                          gboolean generate, gboolean packed, cip_simple_request_info_t* req_data, cip_safety_epath_info_t* safety,
+                          bool generate, bool packed, cip_simple_request_info_t* req_data, cip_safety_epath_info_t* safety,
                           int display_type, proto_item *msp_item,
-                          gboolean is_msp_item);
+                          bool is_msp_item);
 
 // Elementary Data Types.
 enum cip_elem_data_types {
     CIP_STRING_TYPE = 0xD0,
-    CIP_SHORT_STRING_TYPE = 0xDA,
-    CIP_STRING2_TYPE = 0xD5
+    CIP_STRING2_TYPE = 0xD5,
+    CIP_STRINGN_TYPE = 0xD9,
+    CIP_SHORT_STRING_TYPE = 0xDA
 };
 
-extern void add_cip_service_to_info_column(packet_info *pinfo, guint8 service, const value_string* service_vals);
-extern attribute_info_t* cip_get_attribute(guint class_id, guint instance, guint attribute);
-extern void cip_rpi_api_fmt(gchar *s, guint32 value);
+extern void add_cip_service_to_info_column(packet_info *pinfo, uint8_t service, const value_string* service_vals);
+extern const attribute_info_t * cip_get_attribute(unsigned class_id, unsigned instance, unsigned attribute);
+extern cip_service_info_t* cip_get_service_one_table(cip_service_info_t* services, size_t size, uint32_t class_id, uint8_t service_id);
+extern void cip_rpi_api_fmt(char *s, uint32_t value);
 
-extern int  dissect_cip_attribute(packet_info *pinfo, proto_tree *tree, proto_item *item, tvbuff_t *tvb, attribute_info_t* attr, int offset, int total_len);
-extern void dissect_cip_data(proto_tree *item_tree, tvbuff_t *tvb, int offset, packet_info *pinfo, cip_req_info_t *preq_info, proto_item* msp_item, gboolean is_msp_item);
+extern int  dissect_cip_attribute(packet_info *pinfo, proto_tree *tree, proto_item *item, tvbuff_t *tvb, const attribute_info_t* attr, int offset, int total_len);
+extern void dissect_cip_data(proto_tree *item_tree, tvbuff_t *tvb, int offset, packet_info *pinfo, cip_req_info_t *preq_info, proto_item* msp_item, bool is_msp_item);
 extern void dissect_cip_date_and_time(proto_tree *tree, tvbuff_t *tvb, int offset, int hf_datetime);
+extern int dissect_cip_utime(proto_tree* tree, tvbuff_t* tvb, int offset, int hf_datetime);
+extern int dissect_cip_generic_service_rsp(tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree);
 extern int  dissect_cip_get_attribute_list_req(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, proto_item * item,
    int offset, cip_simple_request_info_t* req_data);
-extern int  dissect_cip_multiple_service_packet(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, proto_item * item, int offset, gboolean request);
-extern int  dissect_cip_response_status(proto_tree* tree, tvbuff_t* tvb, int offset, int hf_general_status, gboolean have_additional_status);
+extern int  dissect_cip_multiple_service_packet(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, proto_item * item, int offset, bool request);
+extern int  dissect_cip_response_status(proto_tree* tree, tvbuff_t* tvb, int offset, int hf_general_status, bool have_additional_status);
 extern void dissect_cip_run_idle(tvbuff_t* tvb, int offset, proto_tree* item_tree);
 extern int  dissect_cip_segment_single(packet_info *pinfo, tvbuff_t *tvb, int offset, proto_tree *path_tree, proto_item *epath_item,
-   gboolean generate, gboolean packed, cip_simple_request_info_t* req_data, cip_safety_epath_info_t* safety,
+   bool generate, bool packed, cip_simple_request_info_t* req_data, cip_safety_epath_info_t* safety,
    int display_type, proto_item *msp_item,
-   gboolean is_msp_item);
+   bool is_msp_item);
 extern int  dissect_cip_string_type(packet_info *pinfo, proto_tree *tree, proto_item *item, tvbuff_t *tvb, int offset, int hf_type, int string_type);
 extern int  dissect_cip_get_attribute_all_rsp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
     int offset, cip_simple_request_info_t* req_data);
@@ -550,7 +665,9 @@ extern int  dissect_cip_set_attribute_list_rsp(tvbuff_t *tvb, packet_info *pinfo
    int offset, cip_simple_request_info_t* req_data);
 extern void dissect_deviceid(tvbuff_t *tvb, int offset, proto_tree *tree,
    int hf_vendor, int hf_devtype, int hf_prodcode,
-   int hf_compatibility, int hf_comp_bit, int hf_majrev, int hf_minrev);
+   int hf_compatibility, int hf_comp_bit, int hf_majrev, int hf_minrev,
+   bool generate, unsigned encoding);
+extern int dissect_electronic_key_format(tvbuff_t* tvb, int offset, proto_tree* tree, bool generate, uint8_t key_format, unsigned encoding);
 extern int  dissect_optional_attr_list(packet_info *pinfo, proto_tree *tree, proto_item *item, tvbuff_t *tvb,
    int offset, int total_len);
 extern int  dissect_optional_service_list(packet_info *pinfo, proto_tree *tree, proto_item *item, tvbuff_t *tvb,
@@ -560,17 +677,28 @@ extern int  dissect_padded_epath_len_usint(packet_info *pinfo, proto_tree *tree,
 extern int  dissect_padded_epath_len_uint(packet_info *pinfo, proto_tree *tree, proto_item *item, tvbuff_t *tvb,
    int offset, int total_len);
 
-extern void load_cip_request_data(packet_info *pinfo, cip_simple_request_info_t *req_data);
-extern gboolean should_dissect_cip_response(tvbuff_t *tvb, int offset, guint8 gen_status);
+extern int dissect_cip_id_status(packet_info* pinfo, proto_tree* tree, proto_item* item, tvbuff_t* tvb,
+   int offset, int total_len);
 
+extern void load_cip_request_data(packet_info *pinfo, cip_simple_request_info_t *req_data);
+extern void reset_cip_request_info(cip_simple_request_info_t* req_data);
+extern bool should_dissect_cip_response(tvbuff_t *tvb, int offset, uint8_t gen_status);
+extern bool cip_connection_triad_match(const cip_connection_triad_t* left, const cip_connection_triad_t* right);
+extern int dissect_concurrent_connection_packet(packet_info* pinfo, tvbuff_t* tvb, int offset, proto_tree* tree);
+extern int dissect_concurrent_connection_network_segment(packet_info* pinfo, tvbuff_t* tvb, int offset, proto_tree* tree);
 
 /*
 ** Exported variables
 */
 extern const value_string cip_sc_rr[];
 extern const value_string cip_reset_type_vals[];
+extern const value_string cip_con_prio_vals[];
+extern const value_string cip_con_type_vals[];
+extern const value_string cip_con_time_mult_vals[];
 extern const value_string cip_class_names_vals[];
 extern const value_string cip_port_number_vals[];
+extern const value_string cip_id_state_vals[];
+extern const value_string cip_con_fw_vals[];
 extern value_string_ext cip_gs_vals_ext;
 extern value_string_ext cip_cm_ext_st_vals_ext;
 extern value_string_ext cip_vendor_vals_ext;
@@ -587,6 +715,7 @@ extern int hf_attr_class_opt_service_num;
 extern int hf_attr_class_service_code;
 extern int hf_attr_class_num_class_attr;
 extern int hf_attr_class_num_inst_attr;
+extern int hf_cip_instance16;
 
 #define CLASS_ATTRIBUTE_1_NAME  "Revision"
 #define CLASS_ATTRIBUTE_2_NAME  "Max Instance"

@@ -1,4 +1,4 @@
-/* nettl.h
+/** @file
  *
  * Wiretap Library
  * Copyright (c) 1998 by Gilbert Ramirez <gram@alumni.rice.edu>
@@ -12,8 +12,7 @@
 #ifndef __NETTL_H__
 #define __NETTL_H__
 
-#include <glib.h>
-#include <wiretap/wtap.h>
+#include "wtap.h"
 
 /* nettl subsystems are defined in /etc/nettlgen.conf */
 
@@ -116,8 +115,14 @@
 
 #define NETTL_HDR_PDU_MASK              0x30000000
 
-wtap_open_return_val nettl_open(wtap *wth, int *err, gchar **err_info);
-gboolean nettl_dump_open(wtap_dumper *wdh, int *err);
-int nettl_dump_can_write_encap(int encap);
+/**
+ * @brief Open a Nettle trace file.
+ *
+ * @param wth Pointer to the wtap structure.
+ * @param err Error code if an error occurs.
+ * @param err_info Error information if an error occurs.
+ * @return wtap_open_return_val The result of opening the file.
+ */
+wtap_open_return_val nettl_open(wtap *wth, int *err, char **err_info);
 
 #endif

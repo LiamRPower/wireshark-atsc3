@@ -16,12 +16,19 @@
 #include "ui/decode_as_utils.h"
 #include "ui/simple_dialog.h"
 #include "wsutil/filesystem.h"
+#include "app/application_flavor.h"
 #include <wsutil/utf8_entities.h>
 
+#include <ui/qt/widgets/copy_from_profile_button.h>
+#include <ui/qt/utils/hide_overridden_rows.h>
+#include <ui/qt/widgets/include_parent_check_box.h>
+#include <ui/qt/utils/inherit_selection.h>
+#include <ui/qt/widgets/list_edit_buttons.h>
 #include <ui/qt/utils/qt_ui_utils.h>
-#include "wireshark_application.h"
+#include "main_application.h"
 
 #include <ui/qt/utils/variant_pointer.h>
+#include <ui/qt/utils/themes/themed_icon.h>
 
 #include <QComboBox>
 #include <QFont>
@@ -39,46 +46,60 @@ DecodeAsDialog::DecodeAsDialog(QWidget *parent, capture_file *cf, bool create_ne
     GeometryStateDialog(parent),
     ui(new Ui::DecodeAsDialog),
     model_(new DecodeAsModel(this, cf)),
-    delegate_(NULL)
+    delegate_(NULL),
+    copy_button_(NULL),
+    include_parent_check_box_(NULL)
 {
     ui->setupUi(this);
+    commit_editor_on_click(ui->buttonBox);
+
+    ListEditButtons::ToolTips tool_tips;
+    tool_tips.add = tr("Change the dissection behavior for a protocol.");
+    tool_tips.remove = tr("Remove the selected dissection behaviors.");
+    tool_tips.copy = tr("Copy this dissection behavior.");
+    tool_tips.clear = tr("Clear all dissection behaviors.");
+    ui->editButtons->setToolTips(tool_tips);
+    connect(ui->editButtons, &ListEditButtons::newClicked, this, &DecodeAsDialog::newClicked);
+    connect(ui->editButtons, &ListEditButtons::deleteClicked, this, &DecodeAsDialog::deleteClicked);
+    connect(ui->editButtons, &ListEditButtons::copyClicked, this, &DecodeAsDialog::copyClicked);
+    connect(ui->editButtons, &ListEditButtons::clearClicked, this, &DecodeAsDialog::clearClicked);
     loadGeometry();
 
     delegate_ = new DecodeAsDelegate(ui->decodeAsTreeView, cf);
 
     ui->decodeAsTreeView->setModel(model_);
+    connect(ui->decodeAsTreeView->selectionModel(), &QItemSelectionModel::selectionChanged, this, &DecodeAsDialog::updateWidgets);
     ui->decodeAsTreeView->setItemDelegate(delegate_);
 
-    ui->newToolButton->setStockIcon("list-add");
-    ui->deleteToolButton->setStockIcon("list-remove");
-    ui->copyToolButton->setStockIcon("list-copy");
-    ui->clearToolButton->setStockIcon("list-clear");
-
-#ifdef Q_OS_MAC
-    ui->newToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-    ui->deleteToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-    ui->copyToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-    ui->clearToolButton->setAttribute(Qt::WA_MacSmallSize, true);
+#ifdef Q_OS_MACOS
     ui->pathLabel->setAttribute(Qt::WA_MacSmallSize, true);
 #endif
 
-    setWindowTitle(wsApp->windowTitleString(tr("Decode As" UTF8_HORIZONTAL_ELLIPSIS)));
+    setWindowTitle(mainApp->windowTitleString(tr("Decode As…")));
 
-    QString abs_path = gchar_free_to_qstring(get_persconffile_path(DECODE_AS_ENTRIES_FILE_NAME, TRUE));
-    if (file_exists(abs_path.toUtf8().constData())) {
-        ui->pathLabel->setText(abs_path);
-        ui->pathLabel->setUrl(QUrl::fromLocalFile(abs_path).toString());
-        ui->pathLabel->setToolTip(tr("Open ") + DECODE_AS_ENTRIES_FILE_NAME);
-        ui->pathLabel->setEnabled(true);
-    }
+    copy_button_ = new CopyFromProfileButton(this, DECODE_AS_ENTRIES_FILE_NAME);
+    ui->buttonBox->addButton(copy_button_, QDialogButtonBox::ActionRole);
+    connect(copy_button_, &CopyFromProfileButton::copyProfile, this, &DecodeAsDialog::copyFromProfile);
+
+    // Whether the parent profiles are included, next to the button clearing them
+    include_parent_check_box_ = IncludeParentCheckBox::addNextTo(this, ui->horizontalLayout, ui->editButtons, DECODE_AS_ENTRIES_FILE_NAME);
+    connect(include_parent_check_box_, &IncludeParentCheckBox::includeParentChanged, this, &DecodeAsDialog::includeParentChanged);
+
+    // Not used entries can be hidden, which is not stored
+    connect(addHideNotUsedCheckBox(this, ui->horizontalLayout, include_parent_check_box_, ui->decodeAsTreeView, model_, -1),
+            &QCheckBox::toggled, this, &DecodeAsDialog::updateWidgets);
 
     fillTable();
+    updatePathLabel();
+    followInheritedProfiles(model_, this, &DecodeAsDialog::updatePathLabel);
 
-    connect(model_, SIGNAL(modelReset()), this, SLOT(modelRowsReset()));
-    ui->clearToolButton->setEnabled(model_->rowCount() > 0);
+    connect(model_, &DecodeAsModel::modelReset, this, &DecodeAsDialog::modelRowsReset);
+    connect(model_, &DecodeAsModel::rowsInserted, this, &DecodeAsDialog::modelRowsReset);
+    connect(model_, &DecodeAsModel::rowsRemoved, this, &DecodeAsDialog::modelRowsReset);
+    updateWidgets();
 
     if (create_new)
-        on_newToolButton_clicked();
+        newClicked();
 }
 
 DecodeAsDialog::~DecodeAsDialog()
@@ -112,22 +133,44 @@ void DecodeAsDialog::resizeColumns()
 
 void DecodeAsDialog::modelRowsReset()
 {
-    ui->deleteToolButton->setEnabled(false);
-    ui->copyToolButton->setEnabled(false);
-    ui->clearToolButton->setEnabled(false);
+    updateWidgets();
 }
 
-void DecodeAsDialog::on_decodeAsTreeView_currentItemChanged(const QModelIndex &current, const QModelIndex&)
+void DecodeAsDialog::updatePathLabel()
 {
-    if (current.isValid()) {
-        ui->deleteToolButton->setEnabled(true);
-        ui->copyToolButton->setEnabled(true);
-        ui->clearToolButton->setEnabled(true);
-    } else {
-        ui->deleteToolButton->setEnabled(false);
-        ui->copyToolButton->setEnabled(false);
-        ui->clearToolButton->setEnabled(false);
+    include_parent_check_box_->updatePathLabel(ui->pathLabel, inheritedProfiles(model_));
+}
+
+void DecodeAsDialog::updateWidgets()
+{
+    if (!include_parent_check_box_)
+        return;
+
+    InheritSelection sel = inheritSelection(model_, ui->decodeAsTreeView->selectionModel()->selectedRows());
+
+    // Inherited entries can be copied into the own entries, but not changed
+    ui->editButtons->setSelection(sel);
+}
+
+void DecodeAsDialog::includeParentChanged(bool include_parent)
+{
+    model_->setIncludeParent(include_parent);
+    resizeColumns();
+    updatePathLabel();
+    updateWidgets();
+}
+
+void DecodeAsDialog::copyFromProfile(QString filename)
+{
+    const char *err = NULL;
+
+    if (!model_->copyFromProfile(filename, &err)) {
+        simple_dialog(ESD_TYPE_ERROR, ESD_BTN_OK, "Error while loading %s: %s", filename.toUtf8().constData(), err);
     }
+
+    resizeColumns();
+
+    updateWidgets();
 }
 
 void DecodeAsDialog::addRecord(bool copy_from_current)
@@ -138,14 +181,17 @@ void DecodeAsDialog::addRecord(bool copy_from_current)
 //    XXX - This doesn't appear to work as intended to give "edit triggers on demand"
     ui->decodeAsTreeView->setEditTriggers(ui->decodeAsTreeView->editTriggers() | QAbstractItemView::CurrentChanged | QAbstractItemView::AnyKeyPressed);
 
+    // New entries go after the own entries, before the inherited entries
+    int row = model_->ownRowCount();
+    int src_row = (copy_from_current && current.row() >= row) ? current.row() + 1 : current.row();
     // should not fail, but you never know.
-    if (!model_->insertRows(model_->rowCount(), 1)) {
+    if (!model_->insertRows(row, 1)) {
         qDebug() << "Failed to add a new record";
         return;
     }
-    const QModelIndex &new_index = model_->index(model_->rowCount() - 1, 0);
+    const QModelIndex &new_index = model_->index(row, 0);
     if (copy_from_current) {
-        model_->copyRow(new_index.row(), current.row());
+        model_->copyRow(new_index.row(), src_row);
     }
 
     resizeColumns();
@@ -154,27 +200,29 @@ void DecodeAsDialog::addRecord(bool copy_from_current)
     ui->decodeAsTreeView->setCurrentIndex(new_index);
 }
 
-void DecodeAsDialog::on_newToolButton_clicked()
+void DecodeAsDialog::newClicked()
 {
     addRecord();
 }
 
-void DecodeAsDialog::on_deleteToolButton_clicked()
+void DecodeAsDialog::deleteClicked()
 {
-    const QModelIndex &current = ui->decodeAsTreeView->currentIndex();
-    if (model_ && current.isValid()) {
-        if (!model_->removeRows(current.row(), 1)) {
-            qDebug() << "Failed to remove row";
+    if (!model_)
+        return;
+
+    for (int row : rowsLastFirst(ui->decodeAsTreeView->selectionModel()->selectedRows())) {
+        if (!model_->removeRows(row, 1)) {
+            qDebug() << "Failed to remove row" << row;
         }
     }
 }
 
-void DecodeAsDialog::on_copyToolButton_clicked()
+void DecodeAsDialog::copyClicked()
 {
     addRecord(true);
 }
 
-void DecodeAsDialog::on_clearToolButton_clicked()
+void DecodeAsDialog::clearClicked()
 {
     model_->clearAll();
 }
@@ -182,43 +230,44 @@ void DecodeAsDialog::on_clearToolButton_clicked()
 void DecodeAsDialog::applyChanges()
 {
     model_->applyChanges();
-    wsApp->queueAppSignal(WiresharkApplication::PacketDissectionChanged);
+    mainApp->queueAppSignal(MainApplication::PacketDissectionChanged);
 }
 
 void DecodeAsDialog::on_buttonBox_clicked(QAbstractButton *button)
 {
+    ui->buttonBox->setFocus();
+
     switch (ui->buttonBox->standardButton(button)) {
     case QDialogButtonBox::Ok:
+        {
+        // The entries applied follow the include parent setting, so it is kept as
+        // well; otherwise the next Decode As would take inherited entries as own
+        QString include_parent_err;
         applyChanges();
+        if (!include_parent_check_box_->saveIncludeParent(include_parent_err)) {
+            simple_dialog(ESD_TYPE_ERROR, ESD_BTN_OK, "%s", include_parent_err.toUtf8().constData());
+        }
+        }
         break;
     case QDialogButtonBox::Save:
         {
-        gchar* err = NULL;
+        char* err = NULL;
+        QString include_parent_err;
 
         applyChanges();
-        if (save_decode_as_entries(&err) < 0) {
+        if (save_decode_as_entries(application_flavor_name_proper(), application_configuration_environment_prefix(), &err) < 0) {
             simple_dialog(ESD_TYPE_ERROR, ESD_BTN_OK, "%s", err);
             g_free(err);
+        }
+        if (!include_parent_check_box_->saveIncludeParent(include_parent_err)) {
+            simple_dialog(ESD_TYPE_ERROR, ESD_BTN_OK, "%s", include_parent_err.toUtf8().constData());
         }
         }
         break;
     case QDialogButtonBox::Help:
-        wsApp->helpTopicAction(HELP_DECODE_AS_SHOW_DIALOG);
+        mainApp->helpTopicAction(HELP_DECODE_AS_SHOW_DIALOG);
         break;
     default:
         break;
     }
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

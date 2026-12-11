@@ -15,10 +15,12 @@
  */
 
 #include "config.h"
+#define WS_LOG_DOMAIN LOG_DOMAIN_WSLUA
 
 /* WSLUA_MODULE Listener Post-Dissection Packet Analysis */
 
 #include "wslua.h"
+#include "wslua_debugger.h"
 
 WSLUA_CLASS_DEFINE(Listener,FAIL_ON_NULL("Listener"));
 /*
@@ -27,13 +29,18 @@ WSLUA_CLASS_DEFINE(Listener,FAIL_ON_NULL("Listener"));
  */
 
 static int tap_packet_cb_error_handler(lua_State* L) {
-    const gchar* error =  lua_tostring(L,1);
-    static gchar* last_error = NULL;
+    const char* error =  lua_tostring(L,1);
+    static char* last_error = NULL;
     static int repeated = 0;
     static int next = 2;
-    gchar* where =  (lua_pinfo) ?
-        wmem_strdup_printf(NULL, "Lua: on packet %i Error During execution of Listener Packet Callback",lua_pinfo->num) :
-        wmem_strdup_printf(NULL, "Lua: Error During execution of Listener Packet Callback") ;
+    char* where =  (lua_pinfo) ?
+        wmem_strdup_printf(NULL, "Lua: on packet %i Error during execution of Listener packet callback",lua_pinfo->num) :
+        wmem_strdup_printf(NULL, "Lua: Error during execution of Listener packet callback") ;
+
+    if (wslua_debugger_capture_runtime_error(L, error)) {
+        ws_warning("%s:\n%s",where,error);
+        return 0;
+    }
 
     /* show the error the 1st, 3rd, 5th, 9th, 17th, 33th... time it appears to avoid window flooding */
     /* XXX the last series of identical errors won't be shown (the user however gets at least one message) */
@@ -67,15 +74,15 @@ static int tap_packet_cb_error_handler(lua_State* L) {
 }
 
 
-static tap_packet_status lua_tap_packet(void *tapdata, packet_info *pinfo, epan_dissect_t *edt, const void *data) {
+static tap_packet_status lua_tap_packet(void *tapdata, packet_info *pinfo, epan_dissect_t *edt, const void *data, tap_flags_t flags _U_) {
     Listener tap = (Listener)tapdata;
     tap_packet_status retval = TAP_PACKET_DONT_REDRAW;
     TreeItem lua_tree_tap;
+    int status;
 
     if (tap->packet_ref == LUA_NOREF) return TAP_PACKET_DONT_REDRAW; /* XXX - report error and return TAP_PACKET_FAILED? */
 
     lua_settop(tap->L,0);
-
     lua_pushcfunction(tap->L,tap_packet_cb_error_handler);
     lua_rawgeti(tap->L, LUA_REGISTRYINDEX, tap->packet_ref);
 
@@ -93,25 +100,40 @@ static tap_packet_status lua_tap_packet(void *tapdata, packet_info *pinfo, epan_
     lua_tree_tap = create_TreeItem(edt->tree, NULL);
     lua_tree = lua_tree_tap;
 
-    switch ( lua_pcall(tap->L,3,1,1) ) {
-        case 0:
-            /* XXX - treat 2 as TAP_PACKET_FAILED? */
-            retval = luaL_optinteger(tap->L,-1,1) == 0 ? TAP_PACKET_DONT_REDRAW : TAP_PACKET_REDRAW;
-            break;
+    status = lua_pcall(tap->L, 3, 1, 1);
+    if (status == LUA_OK) {
+        /* XXX - treat 2 as TAP_PACKET_FAILED? */
+        retval = luaL_optinteger(tap->L,-1,1) == 0 ? TAP_PACKET_DONT_REDRAW : TAP_PACKET_REDRAW;
+    } else if (!wslua_debugger_after_pcall_failure(tap->L)) {
+        switch (status) {
         case LUA_ERRRUN:
             /* XXX - TAP_PACKET_FAILED? */
             break;
         case LUA_ERRMEM:
-            g_warning("Memory alloc error while calling listener tap callback packet");
+            ws_warning("Memory alloc error while calling listener tap callback packet");
             /* XXX - TAP_PACKET_FAILED? */
             break;
-        default:
-            g_assert_not_reached();
+        case LUA_ERRERR:
+            ws_warning("Error while running the error handler function for listener tap callback");
             break;
+        default:
+            ws_assert_not_reached();
+            break;
+        }
     }
 
     clear_outstanding_Pinfo();
     clear_outstanding_Tvb();
+    /* The tvbs and the tree are freed at the end of the packet, and
+     * lua_pinfo_end() is only registered when a Lua dissector is called. */
+    clear_outstanding_TvbRange();
+    clear_outstanding_TreeItem();
+    clear_outstanding_FieldInfo();
+    /* The pinfo private_table may be destroyed at the end of the packet. */
+    clear_outstanding_PrivateTable();
+    /* The column_info may not outlive the packet. */
+    clear_outstanding_Column();
+    clear_outstanding_Columns();
 
     lua_pinfo = NULL;
     lua_tvb = NULL;
@@ -122,66 +144,94 @@ static tap_packet_status lua_tap_packet(void *tapdata, packet_info *pinfo, epan_
 }
 
 static int tap_reset_cb_error_handler(lua_State* L) {
-    const gchar* error =  lua_tostring(L,1);
-    report_failure("Lua: Error During execution of Listener init Callback:\n %s",error);
-    return 1;
+    const char* error = lua_tostring(L,1);
+    if (wslua_debugger_capture_runtime_error(L, error)) {
+        ws_warning("Lua: Error during execution of Listener reset callback:\n %s",error);
+    } else {
+        report_failure("Lua: Error during execution of Listener reset callback:\n %s",error);
+    }
+    return 0;
 }
 
 static void lua_tap_reset(void *tapdata) {
     Listener tap = (Listener)tapdata;
+    int status;
 
     if (tap->reset_ref == LUA_NOREF) return;
 
     lua_pushcfunction(tap->L,tap_reset_cb_error_handler);
     lua_rawgeti(tap->L, LUA_REGISTRYINDEX, tap->reset_ref);
 
-    switch ( lua_pcall(tap->L,0,0,1) ) {
-        case 0:
-            break;
+    status = lua_pcall(tap->L, 0, 0, lua_gettop(tap->L)-1);
+    if (status != LUA_OK && !wslua_debugger_after_pcall_failure(tap->L)) {
+        switch (status) {
         case LUA_ERRRUN:
-            g_warning("Runtime error while calling a listener's init()");
+            ws_warning("Runtime error while calling a listener's init()");
             break;
         case LUA_ERRMEM:
-            g_warning("Memory alloc error while calling a listener's init()");
+            ws_warning("Memory alloc error while calling a listener's init()");
+            break;
+        case LUA_ERRERR:
+            ws_warning("Error while running the error handler function for a listener's init()");
             break;
         default:
-            g_assert_not_reached();
+            ws_assert_not_reached();
             break;
+        }
     }
+}
+
+static int tap_draw_cb_error_handler(lua_State* L) {
+    const char* error = lua_tostring(L,1);
+    if (wslua_debugger_capture_runtime_error(L, error)) {
+        ws_warning("Lua: Error during execution of Listener draw callback:\n %s",error);
+    } else {
+        report_failure("Lua: Error during execution of Listener draw callback:\n %s",error);
+    }
+    return 0;
 }
 
 static void lua_tap_draw(void *tapdata) {
     Listener tap = (Listener)tapdata;
-    const gchar* error;
+    const char* error;
+    int status;
+
     if (tap->draw_ref == LUA_NOREF) return;
 
-    lua_pushcfunction(tap->L,tap_reset_cb_error_handler);
+    /* The lua_tap_draw is called asynchronous and must not be called when debugger is paused. */
+    if (wslua_debugger_is_paused())
+        return;
+
+    lua_pushcfunction(tap->L,tap_draw_cb_error_handler);
     lua_rawgeti(tap->L, LUA_REGISTRYINDEX, tap->draw_ref);
 
-    switch ( lua_pcall(tap->L,0,0,1) ) {
-        case 0:
-            /* OK */
-            break;
+    status = lua_pcall(tap->L, 0, 0, lua_gettop(tap->L)-1);
+    if (status != LUA_OK && !wslua_debugger_after_pcall_failure(tap->L)) {
+        switch (status) {
         case LUA_ERRRUN:
             error = lua_tostring(tap->L,-1);
-            g_warning("Runtime error while calling a listener's draw(): %s",error);
+            ws_warning("Runtime error while calling a listener's draw(): %s",error);
             break;
         case LUA_ERRMEM:
-            g_warning("Memory alloc error while calling a listener's draw()");
+            ws_warning("Memory alloc error while calling a listener's draw()");
+            break;
+        case LUA_ERRERR:
+            ws_warning("Error while running the error handler function for a listener's draw()");
             break;
         default:
-            g_assert_not_reached();
+            ws_assert_not_reached();
             break;
+        }
     }
 }
 
 /* TODO: we should probably use a Lua table here */
-static GPtrArray *listeners = NULL;
+static GPtrArray *listeners;
 
 static void deregister_Listener (lua_State* L _U_, Listener tap) {
     if (tap->all_fields) {
-        epan_set_always_visible(FALSE);
-        tap->all_fields = FALSE;
+        epan_set_always_visible(false);
+        tap->all_fields = false;
     }
 
     remove_tap_listener(tap);
@@ -204,12 +254,26 @@ WSLUA_CONSTRUCTOR Listener_new(lua_State* L) {
     Whether to generate all fields.
     The default is `false`.
     Note: This impacts performance. */
+#define WSLUA_OPTARG_Listener_new_LIMIT_TO_DISPLAY_FILTER 4 /*
+    Whether to limit this listener to packets matching the main
+    Wireshark display filter.
+    The default is `false`.
+    When enabled, changing the main display filter causes the tap
+    to use the newly applied display filter and retap the capture.
+    */
 
-    const gchar* tap_type = luaL_optstring(L,WSLUA_OPTARG_Listener_new_TAP,"frame");
-    const gchar* filter = luaL_optstring(L,WSLUA_OPTARG_Listener_new_FILTER,NULL);
-    const gboolean all_fields = wslua_optbool(L, WSLUA_OPTARG_Listener_new_ALLFIELDS, FALSE);
+    const char* tap_type = luaL_optstring(L,WSLUA_OPTARG_Listener_new_TAP,"frame");
+    const char* filter = luaL_optstring(L,WSLUA_OPTARG_Listener_new_FILTER,NULL);
+    const bool all_fields = wslua_optbool(L, WSLUA_OPTARG_Listener_new_ALLFIELDS, false);
+    const bool limit_to_display_filter = wslua_optbool(L,WSLUA_OPTARG_Listener_new_LIMIT_TO_DISPLAY_FILTER,false);
+
     Listener tap;
     GString* error;
+    tap_flags_t tap_flags = TL_REQUIRES_PROTO_TREE;
+
+    if (limit_to_display_filter) {
+        tap_flags |= TL_LIMIT_TO_DISPLAY_FILTER;
+    }
 
     tap = (Listener)g_malloc(sizeof(struct _wslua_tap));
 
@@ -229,7 +293,7 @@ WSLUA_CONSTRUCTOR Listener_new(lua_State* L) {
      * XXX - do any Lua taps require the columns?  If so, we either need
      * to request them for this tap, or do so if any Lua taps require them.
      */
-    error = register_tap_listener(tap_type, tap, tap->filter, TL_REQUIRES_PROTO_TREE, lua_tap_reset, lua_tap_packet, lua_tap_draw, NULL);
+    error = register_tap_listener(tap_type, tap, tap->filter, tap_flags, lua_tap_reset, lua_tap_packet, lua_tap_draw, NULL);
 
     if (error) {
         g_free(tap->filter);
@@ -242,7 +306,7 @@ WSLUA_CONSTRUCTOR Listener_new(lua_State* L) {
     }
 
     if (all_fields) {
-        epan_set_always_visible(TRUE);
+        epan_set_always_visible(true);
     }
 
     g_ptr_array_add(listeners, tap);
@@ -252,8 +316,8 @@ WSLUA_CONSTRUCTOR Listener_new(lua_State* L) {
 }
 
 /* Allow dissector key names to be sorted alphabetically */
-static gint
-compare_dissector_key_name(gconstpointer dissector_a, gconstpointer dissector_b)
+static int
+compare_dissector_key_name(const void *dissector_a, const void *dissector_b)
 {
   return strcmp((const char*)dissector_a, (const char*)dissector_b);
 }
@@ -262,9 +326,6 @@ WSLUA_CONSTRUCTOR Listener_list (lua_State *L) { /*
     Gets a Lua array table of all registered `Listener` tap names.
 
     Note: This is an expensive operation, and should only be used for troubleshooting.
-
-    @since 1.11.3
-
     ===== Example
 
     [source,lua]
@@ -306,10 +367,17 @@ WSLUA_METHOD Listener_remove(lua_State* L) {
 }
 
 WSLUA_METAMETHOD Listener__tostring(lua_State* L) {
-    /* Generates a string of debug info for the tap `Listener`. */
+    /* Returns a short label of the form
+       `Listener: <tap_name> filter=<filter> tapinfo=<yes|no>`.
+       Listeners without a display filter show `filter=none`, and
+       the `tapinfo` flag reflects whether a per-packet tapinfo
+       extractor is registered. */
     Listener tap = checkListener(L,1);
 
-    lua_pushfstring(L,"Listener(%s) filter: %s",tap->name, tap->filter ? tap->filter : "NONE");
+    lua_pushfstring(L, "Listener: %s filter=%s tapinfo=%s",
+                    tap->name ? tap->name : "?",
+                    tap->filter ? tap->filter : "none",
+                    tap->extractor ? "yes" : "no");
 
     return 1;
 }
@@ -330,14 +398,16 @@ WSLUA_METAMETHOD Listener__tostring(lua_State* L) {
 
     [NOTE]
     ====
-    `tapinfo` is a table of info based on the `Listener`'s type, or nil.
+    `tapinfo` is a table of info based on the `Listener` type, or nil.
+
+    See _epan/wslua/taps_ for `tapinfo` structure definitions.
     ====
 */
 WSLUA_ATTRIBUTE_FUNC_SETTER(Listener,packet);
 
 
 /* WSLUA_ATTRIBUTE Listener_draw WO A function that will be called once every few seconds to redraw the GUI objects;
-            in Tshark this funtion is called only at the very end of the capture file.
+            in TShark this function is called only at the very end of the capture file.
 
     When later called by Wireshark, the `draw` function will not be given any arguments.
 
@@ -397,7 +467,7 @@ int Listener_register(lua_State* L) {
     return 0;
 }
 
-static void deregister_tap_listener (gpointer data, gpointer userdata) {
+static void deregister_tap_listener (void *data, void *userdata) {
     lua_State *L = (lua_State *) userdata;
     Listener tap = (Listener) data;
     deregister_Listener(L, tap);
@@ -405,7 +475,7 @@ static void deregister_tap_listener (gpointer data, gpointer userdata) {
 
 int wslua_deregister_listeners(lua_State* L) {
     g_ptr_array_foreach(listeners, deregister_tap_listener, L);
-    g_ptr_array_free(listeners, TRUE);
+    g_ptr_array_free(listeners, true);
     listeners = NULL;
 
     return 0;

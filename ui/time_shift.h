@@ -1,4 +1,5 @@
-/* time_shift.h
+/** @file
+ *
  * Submitted by Edwin Groothuis <wireshark@mavetju.org>
  *
  * Wireshark - Network traffic analyzer
@@ -11,7 +12,7 @@
 #ifndef __TIME_SHIFT_H__
 #define __TIME_SHIFT_H__
 
-#include "cfile.h"
+#include <epan/cfile.h>
 #include <wsutil/nstime.h>
 
 #ifdef __cplusplus
@@ -24,7 +25,7 @@ extern "C" {
  */
 
 /**
- * Parse a time string and fill in each component.
+ * @brief Parse a time string and fill in each component.
  *
  * If year, month, and day are non-NULL a full time format "[YYYY-MM-DD] hh:mm:ss[.decimals]"
  * is allowed. Otherwise an offset format "[-][[hh:]mm:]ss[.decimals]" is allowed.
@@ -41,18 +42,20 @@ extern "C" {
  * @return NULL on success or an error description on failure.
  */
 
-const gchar * time_string_parse(const gchar *time_text, int *year, int *month, int *day, gboolean *negative, int *hour, int *minute, long double *second);
+const char * time_string_parse(const char *time_text, int *year, int *month, int *day, bool *negative, int *hour, int *minute, long double *second);
 
-/** Shift all packets by an offset
+/**
+ * @brief Shift all packets by an offset
  *
  * @param cf Capture file to shift
  * @param offset_text String representation of the offset.
  *
  * @return NULL on success or an error description on failure.
  */
-const gchar * time_shift_all(capture_file *cf, const gchar *offset_text);
+const char * time_shift_all(capture_file *cf, const char *offset_text);
 
-/* Set the time for a single packet
+/**
+ * @brief Set the time for a single packet
  *
  * @param cf Capture file to set
  * @param packet_num Packet to set
@@ -60,9 +63,10 @@ const gchar * time_shift_all(capture_file *cf, const gchar *offset_text);
  *
  * @return NULL on success or an error description on failure.
  */
-const gchar * time_shift_settime(capture_file *cf, guint packet_num, const gchar *time_text);
+const char * time_shift_settime(capture_file *cf, unsigned packet_num, const char *time_text);
 
-/* Set the time for two packets and extrapolate the rest
+/**
+ * @brief Set the time for two packets and extrapolate the rest
  *
  * @param cf Capture file to set
  * @param packet1_num First packet to set
@@ -72,31 +76,19 @@ const gchar * time_shift_settime(capture_file *cf, guint packet_num, const gchar
  *
  * @return NULL on success or an error description on failure.
  */
-const gchar * time_shift_adjtime(capture_file *cf, guint packet1_num, const gchar *time1_text, guint packet2_num, const gchar *time2_text);
+const char * time_shift_adjtime(capture_file *cf, unsigned packet1_num, const char *time1_text, unsigned packet2_num, const char *time2_text);
 
-/* Reset the times for all packets
+/**
+ * @brief Reset the times for all packets
  *
  * @param cf Capture file to set
  *
  * @return NULL on success or an error description on failure.
  */
-const gchar * time_shift_undo(capture_file *cf);
+const char * time_shift_undo(capture_file *cf);
 
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
 
 #endif /* __TIME_SHIFT_H__ */
-
-/*
- * Editor modelines  -  https://www.wireshark.org/tools/modelines.html
- *
- * Local variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * vi: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

@@ -20,36 +20,41 @@
 #include <epan/exceptions.h>
 #include <epan/prefs.h>
 #include <epan/show_exception.h>
+#include <epan/conversation.h>
 
-#include "packet-tls.h"
 #include "packet-tpkt.h"
 
 void proto_register_tpkt(void);
 void proto_reg_handoff_tpkt(void);
 
+static heur_dissector_list_t tpkt_heur_subdissector_list;
+
 /* TPKT header fields             */
-static int proto_tpkt                = -1;
+static int proto_tpkt;
+static int proto_tpkt_heur;
 static protocol_t *proto_tpkt_ptr;
-static int hf_tpkt_version           = -1;
-static int hf_tpkt_reserved          = -1;
-static int hf_tpkt_length            = -1;
-static int hf_tpkt_continuation_data = -1;
+static int hf_tpkt_version;
+static int hf_tpkt_reserved;
+static int hf_tpkt_length;
+static int hf_tpkt_continuation_data;
 
 
 /* TPKT fields defining a sub tree */
-static gint ett_tpkt           = -1;
+static int ett_tpkt;
 
 /* desegmentation of OSI over TPKT over TCP */
-static gboolean tpkt_desegment = TRUE;
+static bool tpkt_desegment = true;
 
 #define TCP_PORT_TPKT_RANGE       "102"
+
+/* IANA registered port for RDP (as ms-wbt-server) */
+#define TCP_PORT_RDP 3389
 
 /* find the dissector for OSI TP (aka COTP) */
 static dissector_handle_t osi_tp_handle;
 static dissector_handle_t tpkt_handle;
 
 #define DEFAULT_TPKT_PORT_RANGE "102"
-static range_t *tpkt_tcp_port_range;
 
 /*
  * Check whether this could be a TPKT-encapsulated PDU.
@@ -60,47 +65,50 @@ static range_t *tpkt_tcp_port_range;
  * TPKT header must be at least "4+min_len" in order for this to be a
  * valid TPKT PDU for the protocol in question.
  */
-int
-is_tpkt(tvbuff_t *tvb, int min_len)
+bool
+is_tpkt(tvbuff_t *tvb, unsigned min_len, unsigned *pkt_len)
 {
-    guint16 pkt_len;
+    unsigned t_pkt_len;
 
     /*
      * If TPKT is disabled, don't dissect it, just return -1, meaning
      * "this isn't TPKT".
      */
     if (!proto_is_protocol_enabled(proto_tpkt_ptr))
-        return -1;
+        return false;
 
     /* There should at least be 4 bytes left in the frame */
     if (tvb_captured_length(tvb) < 4)
-        return -1;  /* there aren't */
+        return false;  /* there aren't */
 
     /*
      * The first octet should be 3 and the second one should be 0
      * The H.323 implementers guide suggests that this might not
      * always be the case....
      */
-    if (!(tvb_get_guint8(tvb, 0) == 3 && tvb_get_guint8(tvb, 1) == 0))
-        return -1;  /* they're not */
+    if (!(tvb_get_uint8(tvb, 0) == 3 && tvb_get_uint8(tvb, 1) == 0))
+        return false;  /* they're not */
 
     /*
      * Get the length from the TPKT header.  Make sure it's large
      * enough.
      */
-    pkt_len = tvb_get_ntohs(tvb, 2);
-    if (pkt_len < 4 + min_len)
-        return -1;  /* it's not */
+    t_pkt_len = tvb_get_ntohs(tvb, 2);
+    if (t_pkt_len < 4 + min_len)
+        return false;  /* it's not */
 
     /*
      * Return the length from the header.
      */
-    return pkt_len;
+    if (pkt_len) {
+        *pkt_len = t_pkt_len;
+    }
+    return true;
 }
-guint16
+uint16_t
 is_asciitpkt(tvbuff_t *tvb)
 {
-    guint16 count;
+    uint16_t count;
         /*
          * If TPKT is disabled, don't dissect it, just return -1, meaning
          * "this isn't TPKT".
@@ -117,7 +125,7 @@ is_asciitpkt(tvbuff_t *tvb)
          */
     for (count = 0; count <=7 ; count ++)
         {
-        if(!g_ascii_isalnum(tvb_get_guint8(tvb,count)))
+        if(!g_ascii_isalnum(tvb_get_uint8(tvb,count)))
           {
           return 0;
           }
@@ -127,10 +135,10 @@ is_asciitpkt(tvbuff_t *tvb)
 
 }
 static int
-parseLengthText ( guint8* pTpktData )
+parseLengthText ( uint8_t* pTpktData )
 {
     int value = 0;
-    const guint8 * pData = pTpktData;
+    const uint8_t * pData = pTpktData;
     int bitvalue = 0, count1 = 3;
     int count;
     for (count = 0; count <= 3; count++)
@@ -148,10 +156,10 @@ parseLengthText ( guint8* pTpktData )
     return value;
 }
 static int
-parseVersionText ( guint8* pTpktData )
+parseVersionText ( uint8_t* pTpktData )
 {
     int value = 0;
-    guint8 * pData = pTpktData;
+    uint8_t * pData = pTpktData;
     int bitvalue = 0, count1 = 1;
     int count;
     for (count = 0; count <= 1; count++)
@@ -170,10 +178,10 @@ parseVersionText ( guint8* pTpktData )
     return value;
 }
 static int
-parseReservedText ( guint8* pTpktData )
+parseReservedText ( uint8_t* pTpktData )
 {
     int value = 0;
-    guint8 * pData = pTpktData;
+    uint8_t * pData = pTpktData;
     int bitvalue = 0, count1 = 1;
     int count;
     for (count = 0; count <= 1; count++)
@@ -206,16 +214,13 @@ dissect_asciitpkt(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 {
     proto_item *ti = NULL;
     proto_tree *tpkt_tree = NULL;
-    volatile int offset = 0;
-    int length_remaining;
+    volatile unsigned offset = 0;
     int data_len;
     volatile int mgcp_packet_len = 0;
-    int mgcp_version = 0;
-    int mgcp_reserved = 0;
-    volatile int length;
+    int mgcp_version, mgcp_reserved;
     tvbuff_t *volatile next_tvb;
     const char *saved_proto;
-    guint8 string[4];
+    uint8_t string[4];
 
     /*
      * If we're reassembling segmented TPKT PDUs, empty the COL_INFO
@@ -228,14 +233,14 @@ dissect_asciitpkt(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
      * anyway.
      */
     if (tpkt_desegment)
-        col_set_str(pinfo->cinfo, COL_INFO, "");
+        col_clear(pinfo->cinfo, COL_INFO);
 
     while (tvb_reported_length_remaining(tvb, offset) != 0) {
         /*
          * Is the first byte of this putative TPKT header
          * a valid TPKT version number, i.e. 3?
          */
-        if (tvb_get_guint8(tvb, offset) != 48) {
+        if (tvb_get_uint8(tvb, offset) != 48) {
             /*
              * No, so don't assume this is a TPKT header;
              * we might be in the middle of TPKT data,
@@ -254,17 +259,15 @@ dissect_asciitpkt(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
             return;
         }
 
-        length_remaining = tvb_captured_length_remaining(tvb, offset);
-
         /*
          * Get the length from the TPKT header.
          */
 
-        tvb_memcpy(tvb, (guint8 *)string, offset, 2);
+        tvb_memcpy(tvb, (uint8_t *)string, offset, 2);
         mgcp_version = parseVersionText(string);
-        tvb_memcpy(tvb, (guint8 *)string, offset +2, 2);
+        tvb_memcpy(tvb, (uint8_t *)string, offset +2, 2);
         mgcp_reserved = parseReservedText(string);
-        tvb_memcpy(tvb, (guint8 *)string, offset + 4, 4);
+        tvb_memcpy(tvb, (uint8_t *)string, offset + 4, 4);
         mgcp_packet_len = parseLengthText(string);
         data_len = mgcp_packet_len;
 
@@ -312,11 +315,8 @@ dissect_asciitpkt(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
 
         /* Skip the TPKT header. */
         offset += TEXT_LAYER_LENGTH;
-        length = length_remaining - TEXT_LAYER_LENGTH;
-        if (length > data_len)
-            length = data_len;
 
-        next_tvb = tvb_new_subset_length_caplen(tvb, offset,length, data_len);
+        next_tvb = tvb_new_subset_length(tvb, offset, data_len);
 
         /*
          * Call the subdissector.
@@ -352,16 +352,18 @@ dissect_asciitpkt(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
  */
 void
 dissect_tpkt_encap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
-           gboolean desegment, dissector_handle_t subdissector_handle)
+           bool desegment, dissector_handle_t subdissector_handle)
 {
     proto_item *ti = NULL;
     proto_tree *tpkt_tree = NULL;
-    volatile int offset = 0;
-    int length_remaining;
-    int data_len;
-    volatile int length;
+    volatile unsigned offset = 0;
+    unsigned length_remaining;
+    volatile unsigned data_len;
+    volatile unsigned length;
     tvbuff_t *volatile next_tvb;
     const char *saved_proto;
+    bool save_fragmented;
+    heur_dtbl_entry_t *hdtbl_entry;
 
     /*
      * If we're reassembling segmented TPKT PDUs, empty the COL_INFO
@@ -374,20 +376,27 @@ dissect_tpkt_encap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
      * anyway.
      */
     if (desegment)
-        col_set_str(pinfo->cinfo, COL_INFO, "");
+        col_clear(pinfo->cinfo, COL_INFO);
 
     while (tvb_reported_length_remaining(tvb, offset) != 0) {
         /*
          * Is the first byte of this putative TPKT header
          * a valid TPKT version number, i.e. 3?
          */
-        if (tvb_get_guint8(tvb, offset) != 3) {
+        if (tvb_get_uint8(tvb, offset) != 3) {
             /*
              * No, so don't assume this is a TPKT header;
              * we might be in the middle of TPKT data,
              * so don't get the length and don't try to
              * do reassembly.
              */
+
+            if (dissector_try_heuristic(tpkt_heur_subdissector_list, tvb,
+                                        pinfo, proto_tree_get_root(tree),
+                                        &hdtbl_entry, NULL)) {
+                return;
+            }
+
             col_set_str(pinfo->cinfo, COL_PROTOCOL, "TPKT");
             col_set_str(pinfo->cinfo, COL_INFO, "Continuation");
             if (tree) {
@@ -429,6 +438,30 @@ dissect_tpkt_encap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
          * Get the length from the TPKT header.
          */
         data_len = tvb_get_ntohs(tvb, offset + 2);
+
+        if (data_len < 4) {
+            /*
+             * The length includes the TPKT header, so this can't be a valid
+             * TPKT header. We only checked one byte above, so we might be in
+             * the middle of TPKT data. Call it continuation as above.
+             */
+            if (dissector_try_heuristic(tpkt_heur_subdissector_list, tvb,
+                                        pinfo, proto_tree_get_root(tree),
+                                        &hdtbl_entry, NULL)) {
+                return;
+            }
+
+            col_set_str(pinfo->cinfo, COL_PROTOCOL, "TPKT");
+            col_set_str(pinfo->cinfo, COL_INFO, "Continuation");
+            if (tree) {
+                ti = proto_tree_add_item(tree, proto_tpkt, tvb,
+                    offset, -1, ENC_NA);
+                tpkt_tree = proto_item_add_subtree(ti, ett_tpkt);
+
+                proto_tree_add_item(tpkt_tree, hf_tpkt_continuation_data, tvb, offset, -1, ENC_NA);
+            }
+            return;
+        }
 
         /*
          * Can we do reassembly?
@@ -501,26 +534,19 @@ dissect_tpkt_encap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
         data_len -= 4;
 
         /*
-         * Construct a tvbuff containing the amount of the payload
-         * we have available.  Make its reported length the
+         * Construct a tvbuff with reported length the amount
          * amount of data in this TPKT packet.
          *
-         * XXX - if reassembly isn't enabled. the subdissector
-         * will throw a BoundsError exception, rather than a
-         * ReportedBoundsError exception.  We really want
-         * a tvbuff where the length is "length", the reported
-         * length is "plen + 2", and the "if the snapshot length
-         * were infinite" length were the minimum of the
-         * reported length of the tvbuff handed to us and "plen+2",
-         * with a new type of exception thrown if the offset is
-         * within the reported length but beyond that third length,
-         * with that exception getting the "Unreassembled Packet"
-         * error.
+         * If reassembly isn't enabled, and we don't have all the
+         * payload, mark the packet as fragmented, so that
+         * FragmentBoundsError is thrown instead of ReportedBoundsError.
          */
+        save_fragmented = pinfo->fragmented;
         length = length_remaining - 4;
-        if (length > data_len)
-            length = data_len;
-        next_tvb = tvb_new_subset_length_caplen(tvb, offset, length, data_len);
+        if (length < data_len) {
+            pinfo->fragmented = true;
+        }
+        next_tvb = tvb_new_subset_length(tvb, offset, data_len);
 
         /*
          * Call the subdissector.
@@ -544,10 +570,12 @@ dissect_tpkt_encap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,
         }
         ENDTRY;
 
+        pinfo->fragmented = save_fragmented;
+
         /*
          * Skip the payload.
          */
-        offset += length;
+        offset += data_len;
     }
 }
 
@@ -575,6 +603,29 @@ dissect_ascii_tpkt(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* da
 }
 #endif
 
+/* A heuristic dissector for TPKT. This is useful for RDP, where TLS may
+ * or may not be present depending on the RDP security settings.
+ */
+static int
+dissect_tpkt_tcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
+{
+    unsigned pkt_len;
+    if (!is_tpkt(tvb, 0, &pkt_len)) {
+        /* Doesn't look like TPKT directly. Might be over TLS, so reject
+         * and let the TLS heuristic dissector take a look
+         */
+        return 0;
+    }
+
+    return dissect_tpkt(tvb, pinfo, tree, data);
+}
+
+static bool
+dissect_tpkt_heur(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
+{
+    return dissect_tpkt_tcp(tvb, pinfo, tree, data) > 0;
+}
+
 void
 proto_register_tpkt(void)
 {
@@ -584,7 +635,7 @@ proto_register_tpkt(void)
             {
                 "Version",
                 "tpkt.version",
-                FT_UINT8,
+                FT_UINT16,
                 BASE_DEC,
                 NULL,
                 0x0,
@@ -629,7 +680,7 @@ proto_register_tpkt(void)
         },
     };
 
-    static gint *ett[] =
+    static int *ett[] =
     {
         &ett_tpkt,
     };
@@ -641,36 +692,35 @@ proto_register_tpkt(void)
     proto_register_subtree_array(ett, array_length(ett));
     tpkt_handle = register_dissector("tpkt", dissect_tpkt, proto_tpkt);
 
-    tpkt_module = prefs_register_protocol(proto_tpkt, proto_reg_handoff_tpkt);
+    tpkt_module = prefs_register_protocol(proto_tpkt, NULL);
     prefs_register_bool_preference(tpkt_module, "desegment",
         "Reassemble TPKT messages spanning multiple TCP segments",
         "Whether the TPKT dissector should reassemble messages spanning multiple TCP segments. "
         "To use this option, you must also enable \"Allow subdissectors to reassemble TCP streams\" in the TCP protocol settings.",
         &tpkt_desegment);
 
-    range_convert_str(wmem_epan_scope(), &tpkt_tcp_port_range, DEFAULT_TPKT_PORT_RANGE, MAX_TCP_PORT);
+    /* heuristic dissectors for preamble CredSSP before RDP and Fast-Path RDP packets */
+    tpkt_heur_subdissector_list = register_heur_dissector_list_with_description("tpkt", "TPKT fragment", proto_tpkt);
 
-    prefs_register_range_preference(tpkt_module, "tcp.ports", "TPKT TCP ports",
-                                  "TCP ports to be decoded as TPKT (default: "
-                                  DEFAULT_TPKT_PORT_RANGE ")",
-                                  &tpkt_tcp_port_range, MAX_TCP_PORT);
+    proto_tpkt_heur = proto_register_protocol_in_name_only("TPKT Heuristic (for RDP)", "TPKT Heuristic (for RDP)", "tpkt", proto_tpkt, FT_PROTOCOL);
 }
 
 void
 proto_reg_handoff_tpkt(void)
 {
-    static range_t *port_range = NULL;
-
     osi_tp_handle = find_dissector("ositp");
     dissector_add_uint_range_with_preference("tcp.port", TCP_PORT_TPKT_RANGE, tpkt_handle);
 
-    dissector_delete_uint_range("tcp.port", port_range, tpkt_handle);
-    wmem_free(wmem_epan_scope(), port_range);
-
-    port_range = range_copy(wmem_epan_scope(), tpkt_tcp_port_range);
-    dissector_add_uint_range("tcp.port", port_range, tpkt_handle);
-
-    ssl_dissector_add(3389, tpkt_handle);
+    /* ssl_dissector_add registers TLS as the dissector for TCP for the
+     * given port. We can't use it, since on port 3389 TPKT (for RDP) can be
+     * over TLS or directly over TCP, depending on the RDP security settings.
+     * TPKT heuristics are also too weak to enable in general. Instead,
+     * use the heuristic dissector by default just on the RDP port, and
+     * if rejected the TLS heuristic dissector will be tried.
+     */
+    dissector_add_uint("tcp.port", TCP_PORT_RDP, create_dissector_handle(dissect_tpkt_tcp, proto_tpkt_heur));
+    heur_dissector_add("tcp", dissect_tpkt_heur, "TPKT over TCP", "tpkt_tcp", proto_tpkt, HEURISTIC_DISABLE);
+    heur_dissector_add("tls", dissect_tpkt_heur, "TPKT over TLS", "tpkt_tls", proto_tpkt, HEURISTIC_ENABLE);
 
     /*
     tpkt_ascii_handle = create_dissector_handle(dissect_ascii_tpkt, proto_tpkt);

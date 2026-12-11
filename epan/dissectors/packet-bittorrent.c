@@ -16,8 +16,10 @@
 #include <epan/packet.h>
 #include <epan/prefs.h>
 #include <epan/strutil.h>
+#include <epan/tfs.h>
 
 #include "packet-tcp.h"
+#include "packet-bt-utp.h"
 
 void proto_register_bittorrent(void);
 void proto_reg_handoff_bittorrent(void);
@@ -87,8 +89,8 @@ static const value_string bittorrent_messages[] = {
    { BITT_FAST_EX_REJECT_REQUEST,       "Reject Request" },
    { BITT_FAST_EX_ALLOWED_FAST,         "Allowed Fast" },
    { BITTORRENT_MESSAGE_EXTENDED,       "Extended" },
-   { AZUREUS_MESSAGE_KEEP_ALIVE,        "Keepalive" },
    { AZUREUS_MESSAGE_HANDSHAKE,         "Azureus Handshake" },
+   { AZUREUS_MESSAGE_KEEP_ALIVE,        "Keepalive" },
    { AZUREUS_MESSAGE_BT_HANDSHAKE,      "Azureus BitTorrent Handshake" },
    { AZUREUS_MESSAGE_PEER_EXCHANGE,     "Azureus Peer Exchange" },
    { AZUREUS_MESSAGE_JPC_HELLO,         "Azureus PeerCache Hello" },
@@ -106,7 +108,7 @@ static const value_string azureus_priorities[] = {
 
 struct amp_message {
    const char *name;
-   guint32     value;
+   uint32_t    value;
 };
 
 static const struct amp_message amp_messages[] = {
@@ -137,41 +139,50 @@ static const struct amp_message amp_messages[] = {
 
 static dissector_handle_t dissector_handle;
 static dissector_handle_t bencode_handle;
-static int proto_bittorrent = -1;
+static int proto_bittorrent;
 
-/* static gint hf_bittorrent_field_length  = -1; */
-static gint hf_bittorrent_prot_name_len = -1;
-static gint hf_bittorrent_prot_name     = -1;
-static gint hf_bittorrent_reserved      = -1;
-static gint hf_bittorrent_sha1_hash     = -1;
-static gint hf_bittorrent_peer_id       = -1;
-static gint hf_bittorrent_msg           = -1;
-static gint hf_bittorrent_msg_len       = -1;
-static gint hf_bittorrent_msg_type      = -1;
-static gint hf_azureus_msg              = -1;
-static gint hf_azureus_msg_type_len     = -1;
-static gint hf_azureus_msg_type         = -1;
-static gint hf_azureus_msg_prio         = -1;
-static gint hf_bittorrent_bitfield_data = -1;
-static gint hf_bittorrent_piece_index   = -1;
-static gint hf_bittorrent_piece_begin   = -1;
-static gint hf_bittorrent_piece_length  = -1;
-static gint hf_bittorrent_piece_data    = -1;
-static gint hf_azureus_jpc_addrlen      = -1;
-static gint hf_azureus_jpc_addr         = -1;
-static gint hf_azureus_jpc_port         = -1;
-static gint hf_azureus_jpc_session      = -1;
-static gint hf_bittorrent_port          = -1;
-static gint hf_bittorrent_extended      = -1;
-static gint hf_bittorrent_continuous_data = -1;
-static gint hf_bittorrent_version       = -1;
+/* static int hf_bittorrent_field_length; */
+static int hf_bittorrent_prot_name_len;
+static int hf_bittorrent_prot_name;
+static int hf_bittorrent_reserved;
+static int hf_bittorrent_extension_azureus_messaging;
+static int hf_bittorrent_extension_ltep;
+static int hf_bittorrent_extension_merkle_torrent;
+static int hf_bittorrent_extension_hybrid_upgrade;
+static int hf_bittorrent_extension_fast;
+static int hf_bittorrent_extension_dht;
+static int hf_bittorrent_extension_unassigned;
+static int hf_bittorrent_sha1_hash;
+static int hf_bittorrent_peer_id;
+static int hf_bittorrent_msg;
+static int hf_bittorrent_msg_len;
+static int hf_bittorrent_msg_type;
+static int hf_azureus_msg;
+static int hf_azureus_msg_type_len;
+static int hf_azureus_msg_type;
+static int hf_azureus_msg_prio;
+static int hf_bittorrent_bitfield_data;
+static int hf_bittorrent_piece_index;
+static int hf_bittorrent_piece_begin;
+static int hf_bittorrent_piece_length;
+static int hf_bittorrent_piece_data;
+static int hf_azureus_jpc_addrlen;
+static int hf_azureus_jpc_addr;
+static int hf_azureus_jpc_port;
+static int hf_azureus_jpc_session;
+static int hf_bittorrent_port;
+static int hf_bittorrent_extended_id;
+static int hf_bittorrent_extended;
+static int hf_bittorrent_continuous_data;
+static int hf_bittorrent_version;
 
-static gint ett_bittorrent              = -1;
-static gint ett_bittorrent_msg          = -1;
-static gint ett_peer_id                 = -1;
+static int ett_bittorrent;
+static int ett_bittorrent_extensions;
+static int ett_bittorrent_msg;
+static int ett_peer_id;
 
-static gboolean bittorrent_desegment      = TRUE;
-static gboolean decode_client_information = FALSE;
+static bool bittorrent_desegment      = true;
+static bool decode_client_information;
 
 struct client_information {
    char        id[5];     /* string length must be <= 4 to allow space for NUL termination byte */
@@ -179,7 +190,7 @@ struct client_information {
    const char *name;      /* NULL means array entry terminates the array */
 };
 
-static struct client_information peer_id[] = {
+static const struct client_information peer_id[] = {
    {"-AG",  4, "Ares"},
    {"-A~",  4, "Ares"},
    {"-AR",  4, "Arctic"},
@@ -266,15 +277,116 @@ static struct client_information peer_id[] = {
    {"",     0, NULL}
 };
 
-static guint
+/* Tests a given length for a message type to see if it looks valid.
+ * The exact length is known for many message types, which prevents us
+ * from returning a false positive match based on a single byte when
+ * we're in the middle of Continuation Data or an encrypted transfer.
+ */
+static bool
+test_type_length(uint16_t type, uint32_t length)
+{
+   switch (type) {
+
+   case BITTORRENT_MESSAGE_UNCHOKE:
+   case BITTORRENT_MESSAGE_INTERESTED:
+   case BITTORRENT_MESSAGE_NOT_INTERESTED:
+   case BITT_FAST_EX_HAVE_ALL:
+   case BITT_FAST_EX_HAVE_NONE:
+      /* No payload */
+      if (length != 1) {
+         return false;
+      }
+      return true;
+
+   case BITTORRENT_MESSAGE_PORT:
+      if (length != 3) {
+         return false;
+      }
+      return true;
+
+   case BITTORRENT_MESSAGE_HAVE:
+   case BITT_FAST_EX_SUGGEST_PIECE:
+   case BITT_FAST_EX_ALLOWED_FAST:
+      if (length != 5) {
+         return false;
+      }
+      return true;
+
+   case BITTORRENT_MESSAGE_REQUEST:
+   case BITTORRENT_MESSAGE_CANCEL:
+   case BITT_FAST_EX_REJECT_REQUEST:
+      if (length != 13) {
+         return false;
+      }
+      return true;
+
+   /* Now to the messages that can have variable and longer lengths. */
+
+   case BITTORRENT_MESSAGE_EXTENDED:
+   case BITTORRENT_MESSAGE_PIECE:
+      /* All known implementations use 0x4000 for the piece length by default
+       * (only smaller for the last piece at EOF), and disconnect from clients
+       * that use a larger value, which is mentioned in BEP-3. Including the
+       * other parts of the message, that yields a length of 0x4009. There
+       * might exist some non-standard traffic somewhere, I suppose.
+       *
+       * This is excessively long for any extension message.
+       */
+      if (length > 0x4009) {
+         return false;
+      }
+      return true;
+
+   case BITTORRENT_MESSAGE_CHOKE:
+      /* Choke could be an Azureus message instead, which could be any
+       * of the other messages, so it has to be as long as our longest
+       * message. XXX: To reduce false positives (since 0 is a common
+       * byte to see), a pref to disable Azureus support could be useful.
+       * Alternatively, if we tracked conversations, we could disable
+       * support for AMP if the extension bits in the handshake (if seen)
+       * indicated that it's not supported.
+       */
+   case AZUREUS_MESSAGE_HANDSHAKE:
+   case AZUREUS_MESSAGE_KEEP_ALIVE:
+   case AZUREUS_MESSAGE_BT_HANDSHAKE:
+   case AZUREUS_MESSAGE_PEER_EXCHANGE:
+   case AZUREUS_MESSAGE_JPC_HELLO:
+   case AZUREUS_MESSAGE_JPC_REPLY:
+   case BITTORRENT_MESSAGE_BITFIELD:
+      /* A bitfield length is N bits, where N is the number of pieces
+       * in the torrent. The absolute boundary is 2^32 pieces (because
+       * it has to fit in the piece message). In practice the piece
+       * length varies to balance a number of factors. (Some clients
+       * don't work with too many pieces; at one point 2^16 was a common
+       * maximum.) The minimum common piece length is 2^18 bytes, and higher
+       * powers of two are also frequently used.
+       *
+       * 0x20000 allows 0x100000 pieces, or over a million. That's more
+       * than most clients support, and cuts down on false positives.
+       */
+      if (length > 0x20000) {
+         return false;
+      }
+      return true;
+
+   default:
+      if (!try_val_to_str(type, bittorrent_messages)) {
+         return false;
+      }
+   }
+
+   return true;
+}
+
+static unsigned
 get_bittorrent_pdu_length(packet_info *pinfo _U_, tvbuff_t *tvb,
                           int offset, void *data _U_)
 {
-   guint8  type;
-   guint32 length;
+   uint8_t type;
+   uint32_t length;
 
-   if (tvb_get_guint8(tvb, offset) == 19 &&
-       tvb_memeql(tvb, offset + 1, "BitTorrent protocol", 19) == 0) {
+   if (tvb_get_uint8(tvb, offset) == 19 &&
+       tvb_memeql(tvb, offset + 1, (const uint8_t*)"BitTorrent protocol", 19) == 0) {
       /* Return the length of a Handshake message */
       return  1 + /* pstrlen */
              19 + /* pstr */
@@ -290,10 +402,10 @@ get_bittorrent_pdu_length(packet_info *pinfo _U_, tvbuff_t *tvb,
       }
       /* Do some sanity checking of the message, if we have the ID byte */
       if(tvb_offset_exists(tvb, offset + BITTORRENT_HEADER_LENGTH)) {
-         type = tvb_get_guint8(tvb, offset + BITTORRENT_HEADER_LENGTH);
-         if((type <= BITTORRENT_MESSAGE_PORT || (type >= BITT_FAST_EX_SUGGEST_PIECE && type <= BITT_FAST_EX_ALLOWED_FAST) || type == BITTORRENT_MESSAGE_EXTENDED) && length<0x1000000) {
+         type = tvb_get_uint8(tvb, offset + BITTORRENT_HEADER_LENGTH);
+         if (test_type_length(type, length)) {
             /* This seems to be a valid BitTorrent header with a known
-               type identifier */
+               type identifier and valid length */
             return BITTORRENT_HEADER_LENGTH + length;
          } else {
             /* The type is not known, so this message cannot be decoded
@@ -305,37 +417,47 @@ get_bittorrent_pdu_length(packet_info *pinfo _U_, tvbuff_t *tvb,
          }
       } else {
          /* We don't have the type field, so we can't determine
-            whether this is a valid message.  For now, we assume
-            it's continuation data from the middle of a message,
-            and just return the remaining length in the tvbuff so
-            the rest of the tvbuff is displayed as continuation
-            data. */
-         return tvb_reported_length_remaining(tvb, offset);
+            whether this is a valid message.  Return 0, which
+            tcp_dissect_pdus (and utp_dissect_pdus) treats as
+            "variable length, needs one more segment". */
+         return 0;
       }
    }
 }
 
 static void
-dissect_bittorrent_message (tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
+dissect_bittorrent_message(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
 {
    int         offset  = 0;
    int         i;
    int         isamp   = 0;
    proto_tree *mtree;
-   guint16     type    = 0;
-   guint32     typelen = 0;
-   guint8      prio    = 0;
-   guint32     length;
+   uint16_t    type    = 0;
+   uint32_t    typelen = 0;
+   uint8_t     prio    = 0;
+   uint32_t    ext_id  = 0;
+   uint32_t    length;
    const char *msgtype = NULL;
    proto_item *ti;
-   guint32     piece_index, piece_begin, piece_length;
-   guint32     stringlen;
+   uint32_t    piece_index, piece_begin, piece_length;
+   uint32_t    stringlen;
    tvbuff_t   *subtvb;
+
+   /* Guaranteed BITTORRENT_HEADER_LENGTH by tcp_dissect_pdus */
+   length = tvb_get_ntohl(tvb, offset);
+
+   /* Keepalive message */
+   if (length == 0) {
+      ti = proto_tree_add_item(tree, hf_bittorrent_msg, tvb, offset, length + BITTORRENT_HEADER_LENGTH, ENC_NA);
+      mtree = proto_item_add_subtree(ti, ett_bittorrent_msg);
+      proto_tree_add_item(mtree, hf_bittorrent_msg_len, tvb, offset, BITTORRENT_HEADER_LENGTH, ENC_BIG_ENDIAN);
+      col_set_str(pinfo->cinfo, COL_INFO, "KeepAlive");
+      return;
+   }
 
    if (tvb_bytes_exist(tvb, offset + BITTORRENT_HEADER_LENGTH, 1)) {
       /* Check for data from the middle of a message. */
-      length = tvb_get_ntohl(tvb, offset);
-      type = tvb_get_guint8(tvb, offset + BITTORRENT_HEADER_LENGTH);
+      type = tvb_get_uint8(tvb, offset + BITTORRENT_HEADER_LENGTH);
 
       if (type==BITTORRENT_MESSAGE_CHOKE && length>4) {
          /*
@@ -352,10 +474,10 @@ dissect_bittorrent_message (tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
 
             for ( i=0 ; amp_messages[i].name ; i++ ) {
                if (strlen(amp_messages[i].name)==typelen &&
-                   tvb_memeql(tvb, offset + BITTORRENT_HEADER_LENGTH + 4,
+                   tvb_strneql(tvb, offset + BITTORRENT_HEADER_LENGTH + 4,
                               amp_messages[i].name, (int)strlen(amp_messages[i].name))==0) {
 
-                  prio = tvb_get_guint8(tvb, offset + BITTORRENT_HEADER_LENGTH + 4 + typelen);
+                  prio = tvb_get_uint8(tvb, offset + BITTORRENT_HEADER_LENGTH + 4 + typelen);
                   if (prio==0 || prio==1 || prio==2) {
                      type = amp_messages[i].value;
                      isamp = 1;
@@ -372,7 +494,12 @@ dissect_bittorrent_message (tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
          msgtype = try_val_to_str(type, azureus_messages);
       }
 #endif
-      if (msgtype == NULL) {
+      if (msgtype == NULL || !(test_type_length(type, length))) {
+         /* In modern captures, this is likely Protocol Encryption/
+          * Message Stream Encryption, particularly if we're actually
+          * desegmenting and have the whole connection starting from
+          * the SYN. We don't try to do that yet.
+          */
          proto_tree_add_item(tree, hf_bittorrent_continuous_data, tvb, offset, -1, ENC_NA);
          col_set_str(pinfo->cinfo, COL_INFO, "Continuation data");
          return;
@@ -389,21 +516,14 @@ dissect_bittorrent_message (tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
    }
    mtree = proto_item_add_subtree(ti, ett_bittorrent_msg);
 
-   /* Keepalive message */
-   if (length == 0) {
-      proto_tree_add_item(mtree, hf_bittorrent_msg_len, tvb, offset, BITTORRENT_HEADER_LENGTH, ENC_BIG_ENDIAN);
-      col_set_str(pinfo->cinfo, COL_INFO, "KeepAlive");
-      return;
-   }
-
    proto_tree_add_item(mtree, hf_bittorrent_msg_len, tvb, offset, BITTORRENT_HEADER_LENGTH, ENC_BIG_ENDIAN);
    offset += BITTORRENT_HEADER_LENGTH;
 
-   /* If the tvb_bytes_exist() call above returned FALSE, this will
+   /* If the tvb_bytes_exist() call above returned false, this will
       throw an exception, so we won't use msgtype or type. */
    if (isamp) {
       proto_tree_add_item(mtree, hf_azureus_msg_type_len, tvb, offset, 4, ENC_BIG_ENDIAN);
-      proto_tree_add_item(mtree, hf_azureus_msg_type, tvb, offset+4, typelen, ENC_ASCII|ENC_NA);
+      proto_tree_add_item(mtree, hf_azureus_msg_type, tvb, offset+4, typelen, ENC_ASCII);
       proto_item_append_text(ti, ": Len %u, %s", length, msgtype);
       proto_tree_add_item(mtree, hf_azureus_msg_prio, tvb, offset+4+typelen, 1, ENC_BIG_ENDIAN);
       offset += 4+typelen+1;
@@ -429,12 +549,9 @@ dissect_bittorrent_message (tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
    case BITTORRENT_MESSAGE_REQUEST:
    case BITTORRENT_MESSAGE_CANCEL:
    case BITT_FAST_EX_REJECT_REQUEST:
-      piece_index = tvb_get_ntohl(tvb, offset);
-      proto_tree_add_uint(mtree, hf_bittorrent_piece_index, tvb, offset, 4, piece_index); offset += 4;
-      piece_begin = tvb_get_ntohl(tvb, offset);
-      proto_tree_add_uint(mtree, hf_bittorrent_piece_begin, tvb, offset, 4, piece_begin); offset += 4;
-      piece_length = tvb_get_ntohl(tvb, offset);
-      proto_tree_add_uint(mtree, hf_bittorrent_piece_length, tvb, offset, 4, piece_length);
+      proto_tree_add_item_ret_uint(mtree, hf_bittorrent_piece_index, tvb, offset, 4, ENC_BIG_ENDIAN, &piece_index); offset += 4;
+      proto_tree_add_item_ret_uint(mtree, hf_bittorrent_piece_begin, tvb, offset, 4, ENC_BIG_ENDIAN, &piece_begin); offset += 4;
+      proto_tree_add_item_ret_uint(mtree, hf_bittorrent_piece_length, tvb, offset, 4, ENC_BIG_ENDIAN, &piece_length);
       proto_item_append_text(ti, ", Piece (Idx:0x%x,Begin:0x%x,Len:0x%x)", piece_index, piece_begin, piece_length);
 
       col_append_fstr(pinfo->cinfo, COL_INFO, ", Piece (Idx:0x%x,Begin:0x%x,Len:0x%x)", piece_index, piece_begin, piece_length);
@@ -448,14 +565,20 @@ dissect_bittorrent_message (tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
 
    case BITTORRENT_MESSAGE_EXTENDED:
       /* extended message content */
-      proto_tree_add_item(mtree, hf_bittorrent_extended, tvb, offset, length, ENC_NA);
+      proto_tree_add_item_ret_uint(mtree, hf_bittorrent_extended_id, tvb, offset, 1, ENC_NA, &ext_id);
+      offset += 1;
+      length -= 1;
+      if (ext_id == 0) {
+         call_dissector(bencode_handle, tvb_new_subset_length(tvb, offset, length), pinfo, mtree);
+      } else {
+         proto_tree_add_item(mtree, hf_bittorrent_extended, tvb, offset, length, ENC_NA);
+      }
       break;
 
    case BITTORRENT_MESSAGE_HAVE:
    case BITT_FAST_EX_SUGGEST_PIECE:
    case BITT_FAST_EX_ALLOWED_FAST:
-      piece_index = tvb_get_ntohl(tvb, offset);
-      proto_tree_add_item(mtree, hf_bittorrent_piece_index, tvb, offset, 4, ENC_BIG_ENDIAN);
+      proto_tree_add_item_ret_uint(mtree, hf_bittorrent_piece_index, tvb, offset, 4, ENC_BIG_ENDIAN, &piece_index);
       proto_item_append_text(ti, ", Piece (Idx:0x%x)", piece_index);
 
       col_append_fstr(pinfo->cinfo, COL_INFO, ", Piece (Idx:0x%x)", piece_index);
@@ -493,7 +616,7 @@ dissect_bittorrent_message (tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
    case AZUREUS_MESSAGE_JPC_HELLO:
       stringlen = tvb_get_ntohl(tvb, offset);
       proto_tree_add_item(mtree, hf_azureus_jpc_addrlen, tvb, offset, 4, ENC_BIG_ENDIAN);
-      proto_tree_add_item(mtree, hf_azureus_jpc_addr, tvb, offset+4, stringlen, ENC_ASCII|ENC_NA);
+      proto_tree_add_item(mtree, hf_azureus_jpc_addr, tvb, offset+4, stringlen, ENC_ASCII);
       proto_tree_add_item(mtree, hf_azureus_jpc_port, tvb, offset+4+stringlen, 4, ENC_BIG_ENDIAN);
       proto_tree_add_item(mtree, hf_azureus_jpc_session, tvb, offset+4+stringlen+4, 4, ENC_BIG_ENDIAN);
       break;
@@ -517,8 +640,21 @@ dissect_bittorrent_welcome (tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
    col_set_str(pinfo->cinfo, COL_INFO, "Handshake");
 
    proto_tree_add_item(tree, hf_bittorrent_prot_name_len, tvb, offset, 1, ENC_BIG_ENDIAN); offset+=1;
-   proto_tree_add_item(tree, hf_bittorrent_prot_name, tvb, offset, 19, ENC_ASCII|ENC_NA); offset += 19;
-   proto_tree_add_item(tree, hf_bittorrent_reserved, tvb, offset, 8, ENC_NA); offset += 8;
+   proto_tree_add_item(tree, hf_bittorrent_prot_name, tvb, offset, 19, ENC_ASCII); offset += 19;
+
+   static int * const extensions[] = {
+      &hf_bittorrent_extension_azureus_messaging,
+      &hf_bittorrent_extension_ltep,
+      &hf_bittorrent_extension_merkle_torrent,
+      &hf_bittorrent_extension_hybrid_upgrade,
+      &hf_bittorrent_extension_fast,
+      &hf_bittorrent_extension_dht,
+      &hf_bittorrent_extension_unassigned,
+      NULL
+   };
+   proto_tree_add_bitmask_with_flags(tree, tvb, offset, hf_bittorrent_reserved,
+      ett_bittorrent_extensions, extensions, ENC_BIG_ENDIAN, BMT_NO_FALSE | BMT_NO_TFS | BMT_NO_INT);
+   offset += 8;
 
    proto_tree_add_item(tree, hf_bittorrent_sha1_hash, tvb, offset, 20, ENC_NA);
    offset += 20;
@@ -527,11 +663,11 @@ dissect_bittorrent_welcome (tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
    if(decode_client_information) {
       for(i = 0; peer_id[i].name != NULL; ++i)
       {
-         if(tvb_memeql(tvb, offset, peer_id[i].id, (int)strlen(peer_id[i].id)) == 0) {
-            version = tvb_get_string_enc(wmem_packet_scope(), tvb, offset + (int)strlen(peer_id[i].id),
+         if(tvb_memeql(tvb, offset, (const uint8_t*)peer_id[i].id, (int)strlen(peer_id[i].id)) == 0) {
+            version = (char*)tvb_get_string_enc(pinfo->pool, tvb, offset + (int)strlen(peer_id[i].id),
                                      peer_id[i].ver_len, ENC_ASCII);
             proto_tree_add_string_format(tree, hf_bittorrent_version, tvb, offset, 20, version, "Client is %s v%s",
-                                peer_id[i].name, format_text(wmem_packet_scope(), (guchar*)version, peer_id[i].ver_len));
+                                peer_id[i].name, format_text(pinfo->pool, version, peer_id[i].ver_len));
             break;
          }
       }
@@ -552,8 +688,8 @@ int dissect_bittorrent_tcp_pdu (tvbuff_t *tvb, packet_info *pinfo, proto_tree *t
    ti = proto_tree_add_item (tree, proto_bittorrent, tvb, 0, -1, ENC_NA);
    tree = proto_item_add_subtree(ti, ett_bittorrent);
 
-   if (tvb_get_guint8(tvb, 0) == 19 &&
-       tvb_memeql(tvb, 1, "BitTorrent protocol", 19) == 0) {
+   if (tvb_get_uint8(tvb, 0) == 19 &&
+       tvb_memeql(tvb, 1, (const uint8_t*)"BitTorrent protocol", 19) == 0) {
       dissect_bittorrent_welcome(tvb, pinfo, tree);
    } else {
       dissect_bittorrent_message(tvb, pinfo, tree);
@@ -574,23 +710,31 @@ int dissect_bittorrent (tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
 }
 
 static
-gboolean test_bittorrent_packet (tvbuff_t *tvb, packet_info *pinfo,
+int dissect_bittorrent_utp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
+{
+   utp_dissect_pdus(tvb, pinfo, tree, bittorrent_desegment, BITTORRENT_HEADER_LENGTH,
+                    get_bittorrent_pdu_length, dissect_bittorrent_tcp_pdu, data);
+   return tvb_reported_length(tvb);
+}
+
+static
+bool test_bittorrent_packet (tvbuff_t *tvb, packet_info *pinfo,
                                  proto_tree *tree, void *data)
 {
    conversation_t *conversation;
 
    if (tvb_captured_length(tvb) >= 20 &&
-       tvb_get_guint8(tvb, 0) == 19 &&
-       tvb_memeql(tvb, 1, "BitTorrent protocol", 19) == 0) {
+       tvb_get_uint8(tvb, 0) == 19 &&
+       tvb_memeql(tvb, 1, (const uint8_t*)"BitTorrent protocol", 19) == 0) {
       conversation = find_or_create_conversation(pinfo);
       conversation_set_dissector(conversation, dissector_handle);
 
       dissect_bittorrent(tvb, pinfo, tree, data);
 
-      return TRUE;
+      return true;
    }
 
-   return FALSE;
+   return false;
 }
 
 void
@@ -609,7 +753,28 @@ proto_register_bittorrent(void)
         { "Protocol Name", "bittorrent.protocol.name", FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }
       },
       { &hf_bittorrent_reserved,
-        { "Reserved Extension Bytes", "bittorrent.reserved", FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }
+        { "Reserved Extension Bytes", "bittorrent.reserved", FT_UINT64, BASE_HEX, NULL, 0x0, NULL, HFILL }
+      },
+      { &hf_bittorrent_extension_azureus_messaging,
+        { "Azureus messaging", "bittorrent.extension.azureus_messaging", FT_BOOLEAN, 64, TFS(&tfs_set_notset), 0x8000000000000000, NULL, HFILL }
+      },
+      { &hf_bittorrent_extension_ltep,
+        { "Libtorrent Extension Protocol", "bittorrent.extension.ltep", FT_BOOLEAN, 64, TFS(&tfs_set_notset), 0x0000000000100000, NULL, HFILL }
+      },
+      { &hf_bittorrent_extension_merkle_torrent,
+        { "Merkle torrent", "bittorrent.extension.merkle_torrent", FT_BOOLEAN, 64, TFS(&tfs_set_notset), 0x0000000000080000, NULL, HFILL }
+      },
+      { &hf_bittorrent_extension_hybrid_upgrade,
+        { "Hybrid torrent upgrade", "bittorrent.extension.hybrid_upgrade", FT_BOOLEAN, 64, TFS(&tfs_set_notset), 0x0000000000000010, NULL, HFILL }
+      },
+      { &hf_bittorrent_extension_fast,
+        { "Fast", "bittorrent.extension.fast", FT_BOOLEAN, 64, TFS(&tfs_set_notset), 0x0000000000000004, NULL, HFILL }
+      },
+      { &hf_bittorrent_extension_dht,
+        { "DHT", "bittorrent.extension.dht", FT_BOOLEAN, 64, TFS(&tfs_set_notset), 0x0000000000000001, NULL, HFILL }
+      },
+      { &hf_bittorrent_extension_unassigned,
+        { "Unassigned", "bittorrent.extension.unassigned", FT_BOOLEAN, 64, TFS(&tfs_set_notset), 0x7fffffffffe7ffea, NULL, HFILL }
       },
       { &hf_bittorrent_sha1_hash,
         { "SHA1 Hash of info dictionary", "bittorrent.info_hash", FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }
@@ -624,7 +789,7 @@ proto_register_bittorrent(void)
         { "Message Length", "bittorrent.msg.length", FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
       },
       { &hf_bittorrent_msg_type,
-        { "Message Type", "bittorrent.msg.type", FT_UINT8, BASE_DEC, VALS(bittorrent_messages), 0x0, NULL, HFILL }
+        { "Message Type", "bittorrent.msg.type", FT_UINT16, BASE_DEC, VALS(bittorrent_messages), 0x0, NULL, HFILL }
       },
       { &hf_azureus_msg,
         { "Azureus Message", "bittorrent.azureus_msg", FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
@@ -668,6 +833,9 @@ proto_register_bittorrent(void)
       { &hf_bittorrent_port,
         { "Port", "bittorrent.port", FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
       },
+      { &hf_bittorrent_extended_id,
+        { "Extended Message ID", "bittorrent.extended.id", FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
+      },
       { &hf_bittorrent_extended,
         { "Extended Message", "bittorrent.extended", FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }
       },
@@ -679,8 +847,9 @@ proto_register_bittorrent(void)
       },
    };
 
-   static gint *ett[] = {
+   static int *ett[] = {
       &ett_bittorrent,
+      &ett_bittorrent_extensions,
       &ett_bittorrent_msg,
       &ett_peer_id,
    };
@@ -692,6 +861,7 @@ proto_register_bittorrent(void)
    proto_register_subtree_array(ett, array_length(ett));
 
    dissector_handle = register_dissector("bittorrent.tcp", dissect_bittorrent, proto_bittorrent);
+   register_dissector("bittorrent.utp", dissect_bittorrent_utp, proto_bittorrent);
 
    bittorrent_module = prefs_register_protocol(proto_bittorrent, NULL);
    prefs_register_bool_preference(bittorrent_module, "desegment",

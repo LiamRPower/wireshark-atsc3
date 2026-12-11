@@ -1,11 +1,8 @@
 /* Do not modify this file. Changes will be overwritten.                      */
 /* Generated automatically by the ASN.1 to Wireshark dissector compiler       */
 /* packet-lcsap.c                                                             */
-/* asn2wrs.py -p lcsap -c ./lcsap.cnf -s ./packet-lcsap-template -D . -O ../.. LCS-AP-CommonDataTypes.asn LCS-AP-Constants.asn LCS-AP-Containers.asn LCS-AP-IEs.asn LCS-AP-PDU-Contents.asn LCS-AP-PDU-Descriptions.asn */
+/* asn2wrs.py -q -L -p lcsap -c ./lcsap.cnf -s ./packet-lcsap-template -D . -O ../.. LCS-AP-CommonDataTypes.asn LCS-AP-Constants.asn LCS-AP-Containers.asn LCS-AP-IEs.asn LCS-AP-PDU-Contents.asn LCS-AP-PDU-Descriptions.asn */
 
-/* Input file: packet-lcsap-template.c */
-
-#line 1 "./asn1/lcsap/packet-lcsap-template.c"
 /* packet-lcsap.c
  * Routines for LCS-AP packet dissembly.
  *
@@ -28,31 +25,20 @@
 #include <epan/strutil.h>
 #include <epan/asn1.h>
 #include <epan/prefs.h>
-#include <epan/sctpppids.h>
 #include <epan/expert.h>
+#include <wsutil/array.h>
 
 #include "packet-ber.h"
 #include "packet-per.h"
 #include "packet-e212.h"
 #include "packet-sccp.h"
 #include "packet-lcsap.h"
-
-#ifdef _MSC_VER
-/* disable: "warning C4146: unary minus operator applied to unsigned type, result still unsigned" */
-#pragma warning(disable:4146)
-#endif
-
-#define PNAME  "LCS Application Protocol"
-#define PSNAME "LCSAP"
-#define PFNAME "lcsap"
+#include "packet-sctp.h"
 
 void proto_register_lcsap(void);
 void proto_reg_handoff_lcsap(void);
 
 #define SCTP_PORT_LCSAP 9082
-
-/*--- Included file: packet-lcsap-val.h ---*/
-#line 1 "./asn1/lcsap/packet-lcsap-val.h"
 #define max_No_Of_Points               15
 #define max_Set                        9
 #define max_GNSS_Set                   9
@@ -102,250 +88,254 @@ typedef enum _ProtocolIE_ID_enum {
   id_Ciphering_Data =  28,
   id_Ciphering_Data_Ack =  29,
   id_Ciphering_Data_Error_Report =  30,
-  id_Coverage_Level =  31
+  id_Coverage_Level =  31,
+  id_UE_Country_Determination_Indication =  32,
+  id_UE_Area_Indication =  33
 } ProtocolIE_ID_enum;
 
-/*--- End of included file: packet-lcsap-val.h ---*/
-#line 46 "./asn1/lcsap/packet-lcsap-template.c"
-
 /* Initialize the protocol and registered fields */
-static int proto_lcsap  =   -1;
+static int proto_lcsap;
 
-static int hf_lcsap_pos_method = -1;
-static int hf_lcsap_pos_usage = -1;
-static int hf_lcsap_gnss_pos_method = -1;
-static int hf_lcsap_gnss_id = -1;
-static int hf_lcsap_gnss_pos_usage = -1;
-
-/*--- Included file: packet-lcsap-hf.c ---*/
-#line 1 "./asn1/lcsap/packet-lcsap-hf.c"
-static int hf_lcsap_APDU_PDU = -1;                /* APDU */
-static int hf_lcsap_Accuracy_Fulfillment_Indicator_PDU = -1;  /* Accuracy_Fulfillment_Indicator */
-static int hf_lcsap_Additional_PositioningDataSet_PDU = -1;  /* Additional_PositioningDataSet */
-static int hf_lcsap_Barometric_Pressure_PDU = -1;  /* Barometric_Pressure */
-static int hf_lcsap_Cell_Portion_ID_PDU = -1;     /* Cell_Portion_ID */
-static int hf_lcsap_Ciphering_Data_PDU = -1;      /* Ciphering_Data */
-static int hf_lcsap_Ciphering_Data_Ack_PDU = -1;  /* Ciphering_Data_Ack */
-static int hf_lcsap_Ciphering_Data_Error_Report_PDU = -1;  /* Ciphering_Data_Error_Report */
-static int hf_lcsap_Civic_Address_PDU = -1;       /* Civic_Address */
-static int hf_lcsap_lcsap_Correlation_ID_PDU = -1;  /* Correlation_ID */
-static int hf_lcsap_E_CGI_PDU = -1;               /* E_CGI */
-static int hf_lcsap_Coverage_Level_PDU = -1;      /* Coverage_Level */
-static int hf_lcsap_Geographical_Area_PDU = -1;   /* Geographical_Area */
-static int hf_lcsap_IMSI_PDU = -1;                /* IMSI */
-static int hf_lcsap_IMEI_PDU = -1;                /* IMEI */
-static int hf_lcsap_Include_Velocity_PDU = -1;    /* Include_Velocity */
-static int hf_lcsap_Location_Type_PDU = -1;       /* Location_Type */
-static int hf_lcsap_LCS_Cause_PDU = -1;           /* LCS_Cause */
-static int hf_lcsap_LCS_Client_Type_PDU = -1;     /* LCS_Client_Type */
-static int hf_lcsap_LCS_Priority_PDU = -1;        /* LCS_Priority */
-static int hf_lcsap_LCS_QoS_PDU = -1;             /* LCS_QoS */
-static int hf_lcsap_LCS_Service_Type_ID_PDU = -1;  /* LCS_Service_Type_ID */
-static int hf_lcsap_MultipleAPDUs_PDU = -1;       /* MultipleAPDUs */
-static int hf_lcsap_Network_Element_PDU = -1;     /* Network_Element */
-static int hf_lcsap_Payload_Type_PDU = -1;        /* Payload_Type */
-static int hf_lcsap_lcsap_Positioning_Data_PDU = -1;  /* Positioning_Data */
-static int hf_lcsap_RAT_Type_PDU = -1;            /* RAT_Type */
-static int hf_lcsap_Return_Error_Type_PDU = -1;   /* Return_Error_Type */
-static int hf_lcsap_Return_Error_Cause_PDU = -1;  /* Return_Error_Cause */
-static int hf_lcsap_UE_Positioning_Capability_PDU = -1;  /* UE_Positioning_Capability */
-static int hf_lcsap_Velocity_Estimate_PDU = -1;   /* Velocity_Estimate */
-static int hf_lcsap_Location_Request_PDU = -1;    /* Location_Request */
-static int hf_lcsap_Location_Response_PDU = -1;   /* Location_Response */
-static int hf_lcsap_Location_Abort_Request_PDU = -1;  /* Location_Abort_Request */
-static int hf_lcsap_Connection_Oriented_Information_PDU = -1;  /* Connection_Oriented_Information */
-static int hf_lcsap_Connectionless_Information_PDU = -1;  /* Connectionless_Information */
-static int hf_lcsap_Reset_Request_PDU = -1;       /* Reset_Request */
-static int hf_lcsap_Reset_Acknowledge_PDU = -1;   /* Reset_Acknowledge */
-static int hf_lcsap_Ciphering_Key_Data_PDU = -1;  /* Ciphering_Key_Data */
-static int hf_lcsap_Ciphering_Key_Data_Result_PDU = -1;  /* Ciphering_Key_Data_Result */
-static int hf_lcsap_LCS_AP_PDU_PDU = -1;          /* LCS_AP_PDU */
-static int hf_lcsap_ProtocolIE_Container_item = -1;  /* ProtocolIE_Field */
-static int hf_lcsap_id = -1;                      /* ProtocolIE_ID */
-static int hf_lcsap_criticality = -1;             /* Criticality */
-static int hf_lcsap_ie_field_value = -1;          /* T_ie_field_value */
-static int hf_lcsap_ProtocolExtensionContainer_item = -1;  /* ProtocolExtensionField */
-static int hf_lcsap_ext_id = -1;                  /* ProtocolExtensionID */
-static int hf_lcsap_extensionValue = -1;          /* T_extensionValue */
-static int hf_lcsap_Additional_PositioningDataSet_item = -1;  /* Additional_PositioningMethodAndUsage */
-static int hf_lcsap_direction_Of_Altitude = -1;   /* Direction_Of_Altitude */
-static int hf_lcsap_altitude = -1;                /* Altitude */
-static int hf_lcsap_Ciphering_Data_item = -1;     /* Ciphering_Data_Set */
-static int hf_lcsap_Ciphering_Data_Ack_item = -1;  /* Ciphering_Set_ID */
-static int hf_lcsap_Ciphering_Data_Error_Report_item = -1;  /* Ciphering_Data_Error_Report_Contents */
-static int hf_lcsap_ciphering_Set_ID = -1;        /* Ciphering_Set_ID */
-static int hf_lcsap_ciphering_Key = -1;           /* Ciphering_Key */
-static int hf_lcsap_c0 = -1;                      /* C0 */
-static int hf_lcsap_sib_Types = -1;               /* SIB_Types */
-static int hf_lcsap_validity_Start_Time = -1;     /* Validity_Start_Time */
-static int hf_lcsap_validity_Duration = -1;       /* Validity_Duration */
-static int hf_lcsap_tais_List = -1;               /* TAIs_List */
-static int hf_lcsap_storage_Outcome = -1;         /* Storage_Outcome */
-static int hf_lcsap_pLMNidentity = -1;            /* PLMN_ID */
-static int hf_lcsap_cell_ID = -1;                 /* CellIdentity */
-static int hf_lcsap_iE_Extensions = -1;           /* ProtocolExtensionContainer */
-static int hf_lcsap_geographical_Coordinates = -1;  /* Geographical_Coordinates */
-static int hf_lcsap_uncertainty_Ellipse = -1;     /* Uncertainty_Ellipse */
-static int hf_lcsap_confidence = -1;              /* Confidence */
-static int hf_lcsap_altitude_And_Direction = -1;  /* Altitude_And_Direction */
-static int hf_lcsap_uncertainty_Altitude = -1;    /* Uncertainty_Altitude */
-static int hf_lcsap_inner_Radius = -1;            /* Inner_Radius */
-static int hf_lcsap_uncertainty_Radius = -1;      /* Uncertainty_Code */
-static int hf_lcsap_offset_Angle = -1;            /* Angle */
-static int hf_lcsap_included_Angle = -1;          /* Angle */
-static int hf_lcsap_macro_eNB_ID = -1;            /* Macro_eNB_ID */
-static int hf_lcsap_home_eNB_ID = -1;             /* Home_eNB_ID */
-static int hf_lcsap_short_macro_eNB_ID = -1;      /* Short_Macro_eNB_ID */
-static int hf_lcsap_long_macro_eNB_ID = -1;       /* Long_Macro_eNB_ID */
-static int hf_lcsap_point = -1;                   /* Point */
-static int hf_lcsap_point_With_Uncertainty = -1;  /* Point_With_Uncertainty */
-static int hf_lcsap_ellipsoidPoint_With_Uncertainty_Ellipse = -1;  /* Ellipsoid_Point_With_Uncertainty_Ellipse */
-static int hf_lcsap_polygon = -1;                 /* Polygon */
-static int hf_lcsap_ellipsoid_Point_With_Altitude = -1;  /* Ellipsoid_Point_With_Altitude */
-static int hf_lcsap_ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid = -1;  /* Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid */
-static int hf_lcsap_ellipsoid_Arc = -1;           /* Ellipsoid_Arc */
-static int hf_lcsap_high_Accuracy_Ellipsoid_Point_With_Uncertainty_Ellipse = -1;  /* High_Accuracy_Ellipsoid_Point_With_Uncertainty_Ellipse */
-static int hf_lcsap_high_Accuracy_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid = -1;  /* High_Accuracy_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid */
-static int hf_lcsap_latitudeSign = -1;            /* LatitudeSign */
-static int hf_lcsap_degreesLatitude = -1;         /* DegreesLatitude */
-static int hf_lcsap_degreesLongitude = -1;        /* DegreesLongitude */
-static int hf_lcsap_pLMN_ID = -1;                 /* PLMN_ID */
-static int hf_lcsap_eNB_ID = -1;                  /* ENB_ID */
-static int hf_lcsap_GNSS_Positioning_Data_Set_item = -1;  /* GNSS_Positioning_Method_And_Usage */
-static int hf_lcsap_high_Accuracy_Geographical_Coordinates = -1;  /* High_Accuracy_Geographical_Coordinates */
-static int hf_lcsap_high_Accuracy_Uncertainty_Ellipse = -1;  /* High_Accuracy_Uncertainty_Ellipse */
-static int hf_lcsap_high_Accuracy_Altitude = -1;  /* High_Accuracy_Altitude */
-static int hf_lcsap_high_Accuracy_Uncertainty_Altitude = -1;  /* Uncertainty_Altitude */
-static int hf_lcsap_vertical_Confidence = -1;     /* Confidence */
-static int hf_lcsap_high_Accuracy_DegreesLatitude = -1;  /* High_Accuracy_DegreesLatitude */
-static int hf_lcsap_high_Accuracy_DegreesLongitude = -1;  /* High_Accuracy_DegreesLongitude */
-static int hf_lcsap_high_Accuracy_Uncertainty_SemiMajor = -1;  /* Uncertainty_Code */
-static int hf_lcsap_high_Accuracy_Uncertainty_SemiMinor = -1;  /* Uncertainty_Code */
-static int hf_lcsap_orientation_Major_Axis = -1;  /* INTEGER_0_179 */
-static int hf_lcsap_bearing = -1;                 /* INTEGER_0_359 */
-static int hf_lcsap_horizontal_Speed = -1;        /* INTEGER_0_2047 */
-static int hf_lcsap_horizontal_Speed_And_Bearing = -1;  /* Horizontal_Speed_And_Bearing */
-static int hf_lcsap_vertical_Velocity = -1;       /* Vertical_Velocity */
-static int hf_lcsap_uncertainty_Speed = -1;       /* INTEGER_0_255 */
-static int hf_lcsap_horizontal_Uncertainty_Speed = -1;  /* INTEGER_0_255 */
-static int hf_lcsap_vertical_Uncertainty_Speed = -1;  /* INTEGER_0_255 */
-static int hf_lcsap_radio_Network_Layer = -1;     /* Radio_Network_Layer_Cause */
-static int hf_lcsap_transport_Layer = -1;         /* Transport_Layer_Cause */
-static int hf_lcsap_protocol = -1;                /* Protocol_Cause */
-static int hf_lcsap_misc = -1;                    /* Misc_Cause */
-static int hf_lcsap_horizontal_Accuracy = -1;     /* Horizontal_Accuracy */
-static int hf_lcsap_vertical_Requested = -1;      /* Vertical_Requested */
-static int hf_lcsap_vertical_Accuracy = -1;       /* Vertical_Accuracy */
-static int hf_lcsap_response_Time = -1;           /* Response_Time */
-static int hf_lcsap_MultipleAPDUs_item = -1;      /* APDU */
-static int hf_lcsap_global_eNB_ID = -1;           /* Global_eNB_ID */
-static int hf_lcsap_e_SMLC_ID = -1;               /* E_SMLC_ID */
-static int hf_lcsap_uncertainty_Code = -1;        /* Uncertainty_Code */
-static int hf_lcsap_Polygon_item = -1;            /* Polygon_Point */
-static int hf_lcsap_positioning_Data_Set = -1;    /* Positioning_Data_Set */
-static int hf_lcsap_gNSS_Positioning_Data_Set = -1;  /* GNSS_Positioning_Data_Set */
-static int hf_lcsap_Positioning_Data_Set_item = -1;  /* Positioning_Method_And_Usage */
-static int hf_lcsap_uncertainty_SemiMajor = -1;   /* Uncertainty_Code */
-static int hf_lcsap_uncertainty_SemiMinor = -1;   /* Uncertainty_Code */
-static int hf_lcsap_orientation_Major_Axis_01 = -1;  /* Orientation_Major_Axis */
-static int hf_lcsap_lPP = -1;                     /* BOOLEAN */
-static int hf_lcsap_horizontal_Velocity = -1;     /* Horizontal_Velocity */
-static int hf_lcsap_horizontal_With_Vertical_Velocity = -1;  /* Horizontal_With_Vertical_Velocity */
-static int hf_lcsap_horizontal_Velocity_With_Uncertainty = -1;  /* Horizontal_Velocity_With_Uncertainty */
-static int hf_lcsap_horizontal_With_Vertical_Velocity_And_Uncertainty = -1;  /* Horizontal_With_Vertical_Velocity_And_Uncertainty */
-static int hf_lcsap_vertical_Speed = -1;          /* INTEGER_0_255 */
-static int hf_lcsap_vertical_Speed_Direction = -1;  /* Vertical_Speed_Direction */
-static int hf_lcsap_protocolIEs = -1;             /* ProtocolIE_Container */
-static int hf_lcsap_protocolExtensions = -1;      /* ProtocolExtensionContainer */
-static int hf_lcsap_initiatingMessage = -1;       /* InitiatingMessage */
-static int hf_lcsap_successfulOutcome = -1;       /* SuccessfulOutcome */
-static int hf_lcsap_unsuccessfulOutcome = -1;     /* UnsuccessfulOutcome */
-static int hf_lcsap_procedureCode = -1;           /* ProcedureCode */
-static int hf_lcsap_initiatingMessagevalue = -1;  /* InitiatingMessage_value */
-static int hf_lcsap_successfulOutcome_value = -1;  /* SuccessfulOutcome_value */
-static int hf_lcsap_unsuccessfulOutcome_value = -1;  /* UnsuccessfulOutcome_value */
-
-/*--- End of included file: packet-lcsap-hf.c ---*/
-#line 56 "./asn1/lcsap/packet-lcsap-template.c"
+static int hf_lcsap_pos_method;
+static int hf_lcsap_pos_usage;
+static int hf_lcsap_gnss_pos_method;
+static int hf_lcsap_gnss_id;
+static int hf_lcsap_gnss_pos_usage;
+static int hf_lcsap_APDU_PDU;                     /* APDU */
+static int hf_lcsap_Accuracy_Fulfillment_Indicator_PDU;  /* Accuracy_Fulfillment_Indicator */
+static int hf_lcsap_Additional_PositioningDataSet_PDU;  /* Additional_PositioningDataSet */
+static int hf_lcsap_Barometric_Pressure_PDU;      /* Barometric_Pressure */
+static int hf_lcsap_Cell_Portion_ID_PDU;          /* Cell_Portion_ID */
+static int hf_lcsap_Ciphering_Data_PDU;           /* Ciphering_Data */
+static int hf_lcsap_Ciphering_Data_Ack_PDU;       /* Ciphering_Data_Ack */
+static int hf_lcsap_Ciphering_Data_Error_Report_PDU;  /* Ciphering_Data_Error_Report */
+static int hf_lcsap_Civic_Address_PDU;            /* Civic_Address */
+static int hf_lcsap_lcsap_Correlation_ID_PDU;     /* Correlation_ID */
+static int hf_lcsap_E_CGI_PDU;                    /* E_CGI */
+static int hf_lcsap_Coverage_Level_PDU;           /* Coverage_Level */
+static int hf_lcsap_Geographical_Area_PDU;        /* Geographical_Area */
+static int hf_lcsap_IMSI_PDU;                     /* IMSI */
+static int hf_lcsap_IMEI_PDU;                     /* IMEI */
+static int hf_lcsap_Include_Velocity_PDU;         /* Include_Velocity */
+static int hf_lcsap_Location_Type_PDU;            /* Location_Type */
+static int hf_lcsap_LCS_Cause_PDU;                /* LCS_Cause */
+static int hf_lcsap_LCS_Client_Type_PDU;          /* LCS_Client_Type */
+static int hf_lcsap_LCS_Priority_PDU;             /* LCS_Priority */
+static int hf_lcsap_LCS_QoS_PDU;                  /* LCS_QoS */
+static int hf_lcsap_LCS_Service_Type_ID_PDU;      /* LCS_Service_Type_ID */
+static int hf_lcsap_MultipleAPDUs_PDU;            /* MultipleAPDUs */
+static int hf_lcsap_Network_Element_PDU;          /* Network_Element */
+static int hf_lcsap_Payload_Type_PDU;             /* Payload_Type */
+static int hf_lcsap_lcsap_Positioning_Data_PDU;   /* Positioning_Data */
+static int hf_lcsap_RAT_Type_PDU;                 /* RAT_Type */
+static int hf_lcsap_Return_Error_Type_PDU;        /* Return_Error_Type */
+static int hf_lcsap_Return_Error_Cause_PDU;       /* Return_Error_Cause */
+static int hf_lcsap_UE_Positioning_Capability_PDU;  /* UE_Positioning_Capability */
+static int hf_lcsap_UE_Country_Determination_Indication_PDU;  /* UE_Country_Determination_Indication */
+static int hf_lcsap_UE_Area_Indication_PDU;       /* UE_Area_Indication */
+static int hf_lcsap_Velocity_Estimate_PDU;        /* Velocity_Estimate */
+static int hf_lcsap_Location_Request_PDU;         /* Location_Request */
+static int hf_lcsap_Location_Response_PDU;        /* Location_Response */
+static int hf_lcsap_Location_Abort_Request_PDU;   /* Location_Abort_Request */
+static int hf_lcsap_Connection_Oriented_Information_PDU;  /* Connection_Oriented_Information */
+static int hf_lcsap_Connectionless_Information_PDU;  /* Connectionless_Information */
+static int hf_lcsap_Reset_Request_PDU;            /* Reset_Request */
+static int hf_lcsap_Reset_Acknowledge_PDU;        /* Reset_Acknowledge */
+static int hf_lcsap_Ciphering_Key_Data_PDU;       /* Ciphering_Key_Data */
+static int hf_lcsap_Ciphering_Key_Data_Result_PDU;  /* Ciphering_Key_Data_Result */
+static int hf_lcsap_LCS_AP_PDU_PDU;               /* LCS_AP_PDU */
+static int hf_lcsap_ProtocolIE_Container_item;    /* ProtocolIE_Field */
+static int hf_lcsap_id;                           /* ProtocolIE_ID */
+static int hf_lcsap_criticality;                  /* Criticality */
+static int hf_lcsap_ie_field_value;               /* T_ie_field_value */
+static int hf_lcsap_ProtocolExtensionContainer_item;  /* ProtocolExtensionField */
+static int hf_lcsap_ext_id;                       /* ProtocolExtensionID */
+static int hf_lcsap_extensionValue;               /* T_extensionValue */
+static int hf_lcsap_Additional_PositioningDataSet_item;  /* Additional_PositioningMethodAndUsage */
+static int hf_lcsap_direction_Of_Altitude;        /* Direction_Of_Altitude */
+static int hf_lcsap_altitude;                     /* Altitude */
+static int hf_lcsap_Ciphering_Data_item;          /* Ciphering_Data_Set */
+static int hf_lcsap_Ciphering_Data_Ack_item;      /* Ciphering_Set_ID */
+static int hf_lcsap_Ciphering_Data_Error_Report_item;  /* Ciphering_Data_Error_Report_Contents */
+static int hf_lcsap_ciphering_Set_ID;             /* Ciphering_Set_ID */
+static int hf_lcsap_ciphering_Key;                /* Ciphering_Key */
+static int hf_lcsap_c0;                           /* C0 */
+static int hf_lcsap_sib_Types;                    /* SIB_Types */
+static int hf_lcsap_validity_Start_Time;          /* Validity_Start_Time */
+static int hf_lcsap_validity_Duration;            /* Validity_Duration */
+static int hf_lcsap_tais_List;                    /* TAIs_List */
+static int hf_lcsap_storage_Outcome;              /* Storage_Outcome */
+static int hf_lcsap_pLMNidentity;                 /* PLMN_ID */
+static int hf_lcsap_cell_ID;                      /* CellIdentity */
+static int hf_lcsap_iE_Extensions;                /* ProtocolExtensionContainer */
+static int hf_lcsap_geographical_Coordinates;     /* Geographical_Coordinates */
+static int hf_lcsap_uncertainty_Ellipse;          /* Uncertainty_Ellipse */
+static int hf_lcsap_confidence;                   /* Confidence */
+static int hf_lcsap_altitude_And_Direction;       /* Altitude_And_Direction */
+static int hf_lcsap_uncertainty_Altitude;         /* Uncertainty_Altitude */
+static int hf_lcsap_inner_Radius;                 /* Inner_Radius */
+static int hf_lcsap_uncertainty_Radius;           /* Uncertainty_Code */
+static int hf_lcsap_offset_Angle;                 /* Angle */
+static int hf_lcsap_included_Angle;               /* Angle */
+static int hf_lcsap_macro_eNB_ID;                 /* Macro_eNB_ID */
+static int hf_lcsap_home_eNB_ID;                  /* Home_eNB_ID */
+static int hf_lcsap_short_macro_eNB_ID;           /* Short_Macro_eNB_ID */
+static int hf_lcsap_long_macro_eNB_ID;            /* Long_Macro_eNB_ID */
+static int hf_lcsap_point;                        /* Point */
+static int hf_lcsap_point_With_Uncertainty;       /* Point_With_Uncertainty */
+static int hf_lcsap_ellipsoidPoint_With_Uncertainty_Ellipse;  /* Ellipsoid_Point_With_Uncertainty_Ellipse */
+static int hf_lcsap_polygon;                      /* Polygon */
+static int hf_lcsap_ellipsoid_Point_With_Altitude;  /* Ellipsoid_Point_With_Altitude */
+static int hf_lcsap_ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid;  /* Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid */
+static int hf_lcsap_ellipsoid_Arc;                /* Ellipsoid_Arc */
+static int hf_lcsap_high_Accuracy_Ellipsoid_Point_With_Uncertainty_Ellipse;  /* High_Accuracy_Ellipsoid_Point_With_Uncertainty_Ellipse */
+static int hf_lcsap_high_Accuracy_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid;  /* High_Accuracy_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid */
+static int hf_lcsap_high_Accuracy_Ellipsoid_Point_With_Scalable_Uncertainty_Ellipse;  /* High_Accuracy_Ellipsoid_Point_With_Scalable_Uncertainty_Ellipse */
+static int hf_lcsap_high_Accuracy_Ellipsoid_Point_With_Altitude_And_Scalable_Uncertainty_Ellipsoid;  /* High_Accuracy_Ellipsoid_Point_With_Altitude_And_Scalable_Uncertainty_Ellipsoid */
+static int hf_lcsap_latitudeSign;                 /* LatitudeSign */
+static int hf_lcsap_degreesLatitude;              /* DegreesLatitude */
+static int hf_lcsap_degreesLongitude;             /* DegreesLongitude */
+static int hf_lcsap_pLMN_ID;                      /* PLMN_ID */
+static int hf_lcsap_eNB_ID;                       /* ENB_ID */
+static int hf_lcsap_GNSS_Positioning_Data_Set_item;  /* GNSS_Positioning_Method_And_Usage */
+static int hf_lcsap_high_Accuracy_Geographical_Coordinates;  /* High_Accuracy_Geographical_Coordinates */
+static int hf_lcsap_high_Accuracy_Uncertainty_Ellipse;  /* High_Accuracy_Uncertainty_Ellipse */
+static int hf_lcsap_high_Accuracy_Scalable_Uncertainty_Ellipse;  /* High_Accuracy_Scalable_Uncertainty_Ellipse */
+static int hf_lcsap_high_Accuracy_Altitude;       /* High_Accuracy_Altitude */
+static int hf_lcsap_high_Accuracy_Uncertainty_Altitude;  /* High_Accuracy_Uncertainty_Code */
+static int hf_lcsap_vertical_Confidence;          /* Confidence */
+static int hf_lcsap_high_Accuracy_Scalable_Uncertainty_Altitude;  /* High_Accuracy_Scalable_Uncertainty_Altitude */
+static int hf_lcsap_high_Accuracy_DegreesLatitude;  /* High_Accuracy_DegreesLatitude */
+static int hf_lcsap_high_Accuracy_DegreesLongitude;  /* High_Accuracy_DegreesLongitude */
+static int hf_lcsap_high_Accuracy_Uncertainty_SemiMajor;  /* High_Accuracy_Uncertainty_Code */
+static int hf_lcsap_high_Accuracy_Uncertainty_SemiMinor;  /* High_Accuracy_Uncertainty_Code */
+static int hf_lcsap_orientation_Major_Axis;       /* INTEGER_0_179 */
+static int hf_lcsap_high_Accuracy_Extended_Uncertainty_SemiMajor;  /* High_Accuracy_Extended_Uncertainty_Code */
+static int hf_lcsap_high_Accuracy_Extended_Uncertainty_SemiMinor;  /* High_Accuracy_Extended_Uncertainty_Code */
+static int hf_lcsap_high_Accuracy_Extended_Uncertainty_Ellipse;  /* High_Accuracy_Extended_Uncertainty_Ellipse */
+static int hf_lcsap_high_Accuracy_Extended_Uncertainty_Altitude;  /* High_Accuracy_Extended_Uncertainty_Code */
+static int hf_lcsap_bearing;                      /* INTEGER_0_359 */
+static int hf_lcsap_horizontal_Speed;             /* INTEGER_0_2047 */
+static int hf_lcsap_horizontal_Speed_And_Bearing;  /* Horizontal_Speed_And_Bearing */
+static int hf_lcsap_vertical_Velocity;            /* Vertical_Velocity */
+static int hf_lcsap_uncertainty_Speed;            /* INTEGER_0_255 */
+static int hf_lcsap_horizontal_Uncertainty_Speed;  /* INTEGER_0_255 */
+static int hf_lcsap_vertical_Uncertainty_Speed;   /* INTEGER_0_255 */
+static int hf_lcsap_radio_Network_Layer;          /* Radio_Network_Layer_Cause */
+static int hf_lcsap_transport_Layer;              /* Transport_Layer_Cause */
+static int hf_lcsap_protocol;                     /* Protocol_Cause */
+static int hf_lcsap_misc;                         /* Misc_Cause */
+static int hf_lcsap_horizontal_Accuracy;          /* Horizontal_Accuracy */
+static int hf_lcsap_vertical_Requested;           /* Vertical_Requested */
+static int hf_lcsap_vertical_Accuracy;            /* Vertical_Accuracy */
+static int hf_lcsap_response_Time;                /* Response_Time */
+static int hf_lcsap_MultipleAPDUs_item;           /* APDU */
+static int hf_lcsap_global_eNB_ID;                /* Global_eNB_ID */
+static int hf_lcsap_e_SMLC_ID;                    /* E_SMLC_ID */
+static int hf_lcsap_uncertainty_Code;             /* Uncertainty_Code */
+static int hf_lcsap_Polygon_item;                 /* Polygon_Point */
+static int hf_lcsap_positioning_Data_Set;         /* Positioning_Data_Set */
+static int hf_lcsap_gNSS_Positioning_Data_Set;    /* GNSS_Positioning_Data_Set */
+static int hf_lcsap_Positioning_Data_Set_item;    /* Positioning_Method_And_Usage */
+static int hf_lcsap_uncertainty_SemiMajor;        /* Uncertainty_Code */
+static int hf_lcsap_uncertainty_SemiMinor;        /* Uncertainty_Code */
+static int hf_lcsap_orientation_Major_Axis_01;    /* Orientation_Major_Axis */
+static int hf_lcsap_lPP;                          /* BOOLEAN */
+static int hf_lcsap_country;                      /* Country */
+static int hf_lcsap_international_area_indication;  /* International_Area_Indication */
+static int hf_lcsap_horizontal_Velocity;          /* Horizontal_Velocity */
+static int hf_lcsap_horizontal_With_Vertical_Velocity;  /* Horizontal_With_Vertical_Velocity */
+static int hf_lcsap_horizontal_Velocity_With_Uncertainty;  /* Horizontal_Velocity_With_Uncertainty */
+static int hf_lcsap_horizontal_With_Vertical_Velocity_And_Uncertainty;  /* Horizontal_With_Vertical_Velocity_And_Uncertainty */
+static int hf_lcsap_vertical_Speed;               /* INTEGER_0_255 */
+static int hf_lcsap_vertical_Speed_Direction;     /* Vertical_Speed_Direction */
+static int hf_lcsap_protocolIEs;                  /* ProtocolIE_Container */
+static int hf_lcsap_protocolExtensions;           /* ProtocolExtensionContainer */
+static int hf_lcsap_initiatingMessage;            /* InitiatingMessage */
+static int hf_lcsap_successfulOutcome;            /* SuccessfulOutcome */
+static int hf_lcsap_unsuccessfulOutcome;          /* UnsuccessfulOutcome */
+static int hf_lcsap_procedureCode;                /* ProcedureCode */
+static int hf_lcsap_initiatingMessagevalue;       /* InitiatingMessage_value */
+static int hf_lcsap_successfulOutcome_value;      /* SuccessfulOutcome_value */
+static int hf_lcsap_unsuccessfulOutcome_value;    /* UnsuccessfulOutcome_value */
 
 /* Initialize the subtree pointers */
-static int ett_lcsap = -1;
-static int ett_lcsap_plmnd_id = -1;
-static int ett_lcsap_imsi = -1;
-static int ett_lcsap_civic_address = -1;
+static int ett_lcsap;
+static int ett_lcsap_plmnd_id;
+static int ett_lcsap_imsi;
+static int ett_lcsap_civic_address;
 
+static int ett_lcsap_ProtocolIE_Container;
+static int ett_lcsap_ProtocolIE_Field;
+static int ett_lcsap_ProtocolExtensionContainer;
+static int ett_lcsap_ProtocolExtensionField;
+static int ett_lcsap_Additional_PositioningDataSet;
+static int ett_lcsap_Altitude_And_Direction;
+static int ett_lcsap_Ciphering_Data;
+static int ett_lcsap_Ciphering_Data_Ack;
+static int ett_lcsap_Ciphering_Data_Error_Report;
+static int ett_lcsap_Ciphering_Data_Set;
+static int ett_lcsap_Ciphering_Data_Error_Report_Contents;
+static int ett_lcsap_E_CGI;
+static int ett_lcsap_Ellipsoid_Point_With_Uncertainty_Ellipse;
+static int ett_lcsap_Ellipsoid_Point_With_Altitude;
+static int ett_lcsap_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid;
+static int ett_lcsap_Ellipsoid_Arc;
+static int ett_lcsap_ENB_ID;
+static int ett_lcsap_Geographical_Area;
+static int ett_lcsap_Geographical_Coordinates;
+static int ett_lcsap_Global_eNB_ID;
+static int ett_lcsap_GNSS_Positioning_Data_Set;
+static int ett_lcsap_High_Accuracy_Ellipsoid_Point_With_Uncertainty_Ellipse;
+static int ett_lcsap_High_Accuracy_Ellipsoid_Point_With_Scalable_Uncertainty_Ellipse;
+static int ett_lcsap_High_Accuracy_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid;
+static int ett_lcsap_High_Accuracy_Ellipsoid_Point_With_Altitude_And_Scalable_Uncertainty_Ellipsoid;
+static int ett_lcsap_High_Accuracy_Geographical_Coordinates;
+static int ett_lcsap_High_Accuracy_Uncertainty_Ellipse;
+static int ett_lcsap_High_Accuracy_Extended_Uncertainty_Ellipse;
+static int ett_lcsap_High_Accuracy_Scalable_Uncertainty_Ellipse;
+static int ett_lcsap_High_Accuracy_Scalable_Uncertainty_Altitude;
+static int ett_lcsap_Horizontal_Speed_And_Bearing;
+static int ett_lcsap_Horizontal_Velocity;
+static int ett_lcsap_Horizontal_With_Vertical_Velocity;
+static int ett_lcsap_Horizontal_Velocity_With_Uncertainty;
+static int ett_lcsap_Horizontal_With_Vertical_Velocity_And_Uncertainty;
+static int ett_lcsap_LCS_Cause;
+static int ett_lcsap_LCS_QoS;
+static int ett_lcsap_MultipleAPDUs;
+static int ett_lcsap_Network_Element;
+static int ett_lcsap_Point;
+static int ett_lcsap_Point_With_Uncertainty;
+static int ett_lcsap_Polygon;
+static int ett_lcsap_Polygon_Point;
+static int ett_lcsap_Positioning_Data;
+static int ett_lcsap_Positioning_Data_Set;
+static int ett_lcsap_Uncertainty_Ellipse;
+static int ett_lcsap_UE_Positioning_Capability;
+static int ett_lcsap_UE_Area_Indication;
+static int ett_lcsap_Velocity_Estimate;
+static int ett_lcsap_Vertical_Velocity;
+static int ett_lcsap_Location_Request;
+static int ett_lcsap_Location_Response;
+static int ett_lcsap_Location_Abort_Request;
+static int ett_lcsap_Connection_Oriented_Information;
+static int ett_lcsap_Connectionless_Information;
+static int ett_lcsap_Reset_Request;
+static int ett_lcsap_Reset_Acknowledge;
+static int ett_lcsap_Ciphering_Key_Data;
+static int ett_lcsap_Ciphering_Key_Data_Result;
+static int ett_lcsap_LCS_AP_PDU;
+static int ett_lcsap_InitiatingMessage;
+static int ett_lcsap_SuccessfulOutcome;
+static int ett_lcsap_UnsuccessfulOutcome;
 
-/*--- Included file: packet-lcsap-ett.c ---*/
-#line 1 "./asn1/lcsap/packet-lcsap-ett.c"
-static gint ett_lcsap_ProtocolIE_Container = -1;
-static gint ett_lcsap_ProtocolIE_Field = -1;
-static gint ett_lcsap_ProtocolExtensionContainer = -1;
-static gint ett_lcsap_ProtocolExtensionField = -1;
-static gint ett_lcsap_Additional_PositioningDataSet = -1;
-static gint ett_lcsap_Altitude_And_Direction = -1;
-static gint ett_lcsap_Ciphering_Data = -1;
-static gint ett_lcsap_Ciphering_Data_Ack = -1;
-static gint ett_lcsap_Ciphering_Data_Error_Report = -1;
-static gint ett_lcsap_Ciphering_Data_Set = -1;
-static gint ett_lcsap_Ciphering_Data_Error_Report_Contents = -1;
-static gint ett_lcsap_E_CGI = -1;
-static gint ett_lcsap_Ellipsoid_Point_With_Uncertainty_Ellipse = -1;
-static gint ett_lcsap_Ellipsoid_Point_With_Altitude = -1;
-static gint ett_lcsap_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid = -1;
-static gint ett_lcsap_Ellipsoid_Arc = -1;
-static gint ett_lcsap_ENB_ID = -1;
-static gint ett_lcsap_Geographical_Area = -1;
-static gint ett_lcsap_Geographical_Coordinates = -1;
-static gint ett_lcsap_Global_eNB_ID = -1;
-static gint ett_lcsap_GNSS_Positioning_Data_Set = -1;
-static gint ett_lcsap_High_Accuracy_Ellipsoid_Point_With_Uncertainty_Ellipse = -1;
-static gint ett_lcsap_High_Accuracy_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid = -1;
-static gint ett_lcsap_High_Accuracy_Geographical_Coordinates = -1;
-static gint ett_lcsap_High_Accuracy_Uncertainty_Ellipse = -1;
-static gint ett_lcsap_Horizontal_Speed_And_Bearing = -1;
-static gint ett_lcsap_Horizontal_Velocity = -1;
-static gint ett_lcsap_Horizontal_With_Vertical_Velocity = -1;
-static gint ett_lcsap_Horizontal_Velocity_With_Uncertainty = -1;
-static gint ett_lcsap_Horizontal_With_Vertical_Velocity_And_Uncertainty = -1;
-static gint ett_lcsap_LCS_Cause = -1;
-static gint ett_lcsap_LCS_QoS = -1;
-static gint ett_lcsap_MultipleAPDUs = -1;
-static gint ett_lcsap_Network_Element = -1;
-static gint ett_lcsap_Point = -1;
-static gint ett_lcsap_Point_With_Uncertainty = -1;
-static gint ett_lcsap_Polygon = -1;
-static gint ett_lcsap_Polygon_Point = -1;
-static gint ett_lcsap_Positioning_Data = -1;
-static gint ett_lcsap_Positioning_Data_Set = -1;
-static gint ett_lcsap_Uncertainty_Ellipse = -1;
-static gint ett_lcsap_UE_Positioning_Capability = -1;
-static gint ett_lcsap_Velocity_Estimate = -1;
-static gint ett_lcsap_Vertical_Velocity = -1;
-static gint ett_lcsap_Location_Request = -1;
-static gint ett_lcsap_Location_Response = -1;
-static gint ett_lcsap_Location_Abort_Request = -1;
-static gint ett_lcsap_Connection_Oriented_Information = -1;
-static gint ett_lcsap_Connectionless_Information = -1;
-static gint ett_lcsap_Reset_Request = -1;
-static gint ett_lcsap_Reset_Acknowledge = -1;
-static gint ett_lcsap_Ciphering_Key_Data = -1;
-static gint ett_lcsap_Ciphering_Key_Data_Result = -1;
-static gint ett_lcsap_LCS_AP_PDU = -1;
-static gint ett_lcsap_InitiatingMessage = -1;
-static gint ett_lcsap_SuccessfulOutcome = -1;
-static gint ett_lcsap_UnsuccessfulOutcome = -1;
-
-/*--- End of included file: packet-lcsap-ett.c ---*/
-#line 64 "./asn1/lcsap/packet-lcsap-template.c"
-
-static expert_field ei_lcsap_civic_data_not_xml = EI_INIT;
+static expert_field ei_lcsap_civic_data_not_xml;
 
 /* Global variables */
-static guint32 ProcedureCode;
-static guint32 ProtocolIE_ID;
-static guint32 ProtocolExtensionID;
-static guint32 PayloadType = -1;
-static guint gbl_lcsapSctpPort=SCTP_PORT_LCSAP;
+static uint32_t ProcedureCode;
+static uint32_t ProtocolIE_ID;
+static uint32_t ProtocolExtensionID;
+static uint32_t PayloadType = -1;
 
 /* Dissector handles */
 static dissector_handle_t lcsap_handle;
@@ -457,9 +447,24 @@ static const value_string lcsap_gnss_pos_usage_vals[] = {
 };
 
 
+/*--- Cyclic dependencies ---*/
 
-/*--- Included file: packet-lcsap-fn.c ---*/
-#line 1 "./asn1/lcsap/packet-lcsap-fn.c"
+/* ProtocolIE-Field/value -> ProtocolIE-Field/value */
+static unsigned dissect_lcsap_T_ie_field_value(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_);
+
+/* ProtocolExtensionField/extensionValue -> ProtocolExtensionField/extensionValue */
+static unsigned dissect_lcsap_T_extensionValue(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_);
+
+/* InitiatingMessage/value -> InitiatingMessage/value */
+static unsigned dissect_lcsap_InitiatingMessage_value(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_);
+
+/* SuccessfulOutcome/value -> SuccessfulOutcome/value */
+static unsigned dissect_lcsap_SuccessfulOutcome_value(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_);
+
+/* UnsuccessfulOutcome/value -> UnsuccessfulOutcome/value */
+static unsigned dissect_lcsap_UnsuccessfulOutcome_value(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_);
+
+
 
 static const value_string lcsap_Criticality_vals[] = {
   {   0, "reject" },
@@ -469,10 +474,10 @@ static const value_string lcsap_Criticality_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Criticality(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Criticality(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     3, NULL, FALSE, 0, NULL);
+                                     3, NULL, false, 0, NULL);
 
   return offset;
 }
@@ -489,37 +494,35 @@ static const value_string lcsap_ProcedureCode_vals[] = {
 };
 
 
-static int
-dissect_lcsap_ProcedureCode(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_ProcedureCode(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 255U, &ProcedureCode, FALSE);
+                                                            0U, 255U, &ProcedureCode, false);
 
-#line 99 "./asn1/lcsap/lcsap.cnf"
 
   {
-    guint8 tmp = tvb_get_guint8(tvb, 0);
+    uint8_t tmp = tvb_get_uint8(tvb, 0);
 
     if (tmp == 0)
       col_add_fstr(actx->pinfo->cinfo, COL_INFO, "%sReq",
-                   val_to_str(ProcedureCode, lcsap_ProcedureCode_vals, "unknown message"));
+                   val_to_str_const(ProcedureCode, lcsap_ProcedureCode_vals, "unknown message"));
     else if (tmp == 32)
       col_add_fstr(actx->pinfo->cinfo, COL_INFO, "%sResp",
-                   val_to_str(ProcedureCode, lcsap_ProcedureCode_vals, "unknown message"));
+                   val_to_str_const(ProcedureCode, lcsap_ProcedureCode_vals, "unknown message"));
     else
-      col_add_fstr(actx->pinfo->cinfo, COL_INFO, "%s",
-                   val_to_str(ProcedureCode, lcsap_ProcedureCode_vals, "unknown message"));
+      col_set_str(actx->pinfo->cinfo, COL_INFO,
+                   val_to_str_const(ProcedureCode, lcsap_ProcedureCode_vals, "unknown message"));
   }
-
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_ProtocolExtensionID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_ProtocolExtensionID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 65535U, &ProtocolExtensionID, FALSE);
+                                                            0U, 65535U, &ProtocolExtensionID, false);
 
   return offset;
 }
@@ -558,29 +561,33 @@ static const value_string lcsap_ProtocolIE_ID_vals[] = {
   { id_Ciphering_Data_Ack, "id-Ciphering-Data-Ack" },
   { id_Ciphering_Data_Error_Report, "id-Ciphering-Data-Error-Report" },
   { id_Coverage_Level, "id-Coverage-Level" },
+  { id_UE_Country_Determination_Indication, "id-UE-Country-Determination-Indication" },
+  { id_UE_Area_Indication, "id-UE-Area-Indication" },
   { 0, NULL }
 };
 
 
-static int
-dissect_lcsap_ProtocolIE_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_ProtocolIE_ID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 65535U, &ProtocolIE_ID, FALSE);
+                                                            0U, 65535U, &ProtocolIE_ID, false);
 
-#line 51 "./asn1/lcsap/lcsap.cnf"
   if (tree) {
-    proto_item_append_text(proto_item_get_parent_nth(actx->created_item, 2), ": %s", val_to_str(ProtocolIE_ID, VALS(lcsap_ProtocolIE_ID_vals), "unknown (%d)"));
+    proto_item_append_text(proto_item_get_parent_nth(actx->created_item, 2), ": %s",
+                           val_to_str(actx->pinfo->pool, ProtocolIE_ID, VALS(lcsap_ProtocolIE_ID_vals), "unknown (%d)"));
   }
-
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_T_ie_field_value(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_T_ie_field_value(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  // ProtocolIE-Field/value -> ProtocolIE-Field/value
+  increment_dissection_depth_by_n(actx->pinfo, 1);
   offset = dissect_per_open_type_pdu_new(tvb, offset, actx, tree, hf_index, dissect_ProtocolIEFieldValue);
 
+  decrement_dissection_depth_by_n(actx->pinfo, 1);
   return offset;
 }
 
@@ -592,8 +599,8 @@ static const per_sequence_t ProtocolIE_Field_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_ProtocolIE_Field(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_ProtocolIE_Field(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_ProtocolIE_Field, ProtocolIE_Field_sequence);
 
@@ -605,21 +612,24 @@ static const per_sequence_t ProtocolIE_Container_sequence_of[1] = {
   { &hf_lcsap_ProtocolIE_Container_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lcsap_ProtocolIE_Field },
 };
 
-static int
-dissect_lcsap_ProtocolIE_Container(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_ProtocolIE_Container(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lcsap_ProtocolIE_Container, ProtocolIE_Container_sequence_of,
-                                                  0, maxProtocolIEs, FALSE);
+                                                  0, maxProtocolIEs, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_T_extensionValue(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_T_extensionValue(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  // ProtocolExtensionField/extensionValue -> ProtocolExtensionField/extensionValue
+  increment_dissection_depth_by_n(actx->pinfo, 1);
   offset = dissect_per_open_type_pdu_new(tvb, offset, actx, tree, hf_index, dissect_ProtocolExtensionFieldExtensionValue);
 
+  decrement_dissection_depth_by_n(actx->pinfo, 1);
   return offset;
 }
 
@@ -631,8 +641,8 @@ static const per_sequence_t ProtocolExtensionField_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_ProtocolExtensionField(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_ProtocolExtensionField(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_ProtocolExtensionField, ProtocolExtensionField_sequence);
 
@@ -644,25 +654,24 @@ static const per_sequence_t ProtocolExtensionContainer_sequence_of[1] = {
   { &hf_lcsap_ProtocolExtensionContainer_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lcsap_ProtocolExtensionField },
 };
 
-static int
-dissect_lcsap_ProtocolExtensionContainer(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_ProtocolExtensionContainer(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lcsap_ProtocolExtensionContainer, ProtocolExtensionContainer_sequence_of,
-                                                  1, maxProtocolExtensions, FALSE);
+                                                  1, maxProtocolExtensions, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_APDU(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 72 "./asn1/lcsap/lcsap.cnf"
+static unsigned
+dissect_lcsap_APDU(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
 
   tvbuff_t *parameter_tvb=NULL;
 
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       NO_BOUND, NO_BOUND, FALSE, &parameter_tvb);
+                                       NO_BOUND, NO_BOUND, false, &parameter_tvb);
 
 
   if (parameter_tvb) {
@@ -686,7 +695,6 @@ dissect_lcsap_APDU(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, prot
   PayloadType = -1;
 
 
-
   return offset;
 }
 
@@ -698,20 +706,20 @@ static const value_string lcsap_Accuracy_Fulfillment_Indicator_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Accuracy_Fulfillment_Indicator(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Accuracy_Fulfillment_Indicator(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Additional_PositioningMethodAndUsage(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Additional_PositioningMethodAndUsage(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       1, 1, FALSE, NULL);
+                                       1, 1, false, NULL);
 
   return offset;
 }
@@ -721,21 +729,21 @@ static const per_sequence_t Additional_PositioningDataSet_sequence_of[1] = {
   { &hf_lcsap_Additional_PositioningDataSet_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lcsap_Additional_PositioningMethodAndUsage },
 };
 
-static int
-dissect_lcsap_Additional_PositioningDataSet(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Additional_PositioningDataSet(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lcsap_Additional_PositioningDataSet, Additional_PositioningDataSet_sequence_of,
-                                                  1, max_Add_Pos_Set, FALSE);
+                                                  1, max_Add_Pos_Set, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Altitude(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Altitude(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 65535U, NULL, FALSE);
+                                                            0U, 65535U, NULL, false);
 
   return offset;
 }
@@ -748,10 +756,10 @@ static const value_string lcsap_Direction_Of_Altitude_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Direction_Of_Altitude(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Direction_Of_Altitude(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, FALSE, 0, NULL);
+                                     2, NULL, false, 0, NULL);
 
   return offset;
 }
@@ -763,8 +771,8 @@ static const per_sequence_t Altitude_And_Direction_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Altitude_And_Direction(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Altitude_And_Direction(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Altitude_And_Direction, Altitude_And_Direction_sequence);
 
@@ -773,110 +781,110 @@ dissect_lcsap_Altitude_And_Direction(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx
 
 
 
-static int
-dissect_lcsap_Angle(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Angle(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 179U, NULL, FALSE);
+                                                            0U, 179U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Barometric_Pressure(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Barometric_Pressure(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            30000U, 115000U, NULL, FALSE);
+                                                            30000U, 115000U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_C0(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_C0(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     1, 128, FALSE, NULL, 0, NULL, NULL);
+                                     1, 128, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_CellIdentity(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_CellIdentity(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     28, 28, FALSE, NULL, 0, NULL, NULL);
+                                     28, 28, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Cell_Portion_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Cell_Portion_ID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 255U, NULL, TRUE);
+                                                            0U, 255U, NULL, true);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Ciphering_Set_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Ciphering_Set_ID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 65535U, NULL, FALSE);
+                                                            0U, 65535U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Ciphering_Key(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Ciphering_Key(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       16, 16, FALSE, NULL);
+                                       16, 16, false, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_SIB_Types(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_SIB_Types(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       4, 4, FALSE, NULL);
+                                       4, 4, false, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Validity_Start_Time(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Validity_Start_Time(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       4, 4, FALSE, NULL);
+                                       4, 4, false, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Validity_Duration(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Validity_Duration(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 65535U, NULL, FALSE);
+                                                            0U, 65535U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_TAIs_List(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_TAIs_List(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       7, 97, FALSE, NULL);
+                                       7, 97, false, NULL);
 
   return offset;
 }
@@ -893,8 +901,8 @@ static const per_sequence_t Ciphering_Data_Set_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Ciphering_Data_Set(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Ciphering_Data_Set(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Ciphering_Data_Set, Ciphering_Data_Set_sequence);
 
@@ -906,11 +914,11 @@ static const per_sequence_t Ciphering_Data_sequence_of[1] = {
   { &hf_lcsap_Ciphering_Data_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lcsap_Ciphering_Data_Set },
 };
 
-static int
-dissect_lcsap_Ciphering_Data(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Ciphering_Data(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lcsap_Ciphering_Data, Ciphering_Data_sequence_of,
-                                                  1, max_Cipher_Set, FALSE);
+                                                  1, max_Cipher_Set, false);
 
   return offset;
 }
@@ -920,11 +928,11 @@ static const per_sequence_t Ciphering_Data_Ack_sequence_of[1] = {
   { &hf_lcsap_Ciphering_Data_Ack_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lcsap_Ciphering_Set_ID },
 };
 
-static int
-dissect_lcsap_Ciphering_Data_Ack(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Ciphering_Data_Ack(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lcsap_Ciphering_Data_Ack, Ciphering_Data_Ack_sequence_of,
-                                                  1, max_Cipher_Set, FALSE);
+                                                  1, max_Cipher_Set, false);
 
   return offset;
 }
@@ -937,10 +945,10 @@ static const value_string lcsap_Storage_Outcome_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Storage_Outcome(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Storage_Outcome(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, FALSE, 0, NULL);
+                                     2, NULL, false, 0, NULL);
 
   return offset;
 }
@@ -952,8 +960,8 @@ static const per_sequence_t Ciphering_Data_Error_Report_Contents_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Ciphering_Data_Error_Report_Contents(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Ciphering_Data_Error_Report_Contents(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Ciphering_Data_Error_Report_Contents, Ciphering_Data_Error_Report_Contents_sequence);
 
@@ -965,24 +973,23 @@ static const per_sequence_t Ciphering_Data_Error_Report_sequence_of[1] = {
   { &hf_lcsap_Ciphering_Data_Error_Report_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lcsap_Ciphering_Data_Error_Report_Contents },
 };
 
-static int
-dissect_lcsap_Ciphering_Data_Error_Report(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Ciphering_Data_Error_Report(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lcsap_Ciphering_Data_Error_Report, Ciphering_Data_Error_Report_sequence_of,
-                                                  1, max_Cipher_Set, FALSE);
+                                                  1, max_Cipher_Set, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Civic_Address(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 239 "./asn1/lcsap/lcsap.cnf"
+static unsigned
+dissect_lcsap_Civic_Address(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   tvbuff_t *parameter_tvb=NULL;
 
     offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       NO_BOUND, NO_BOUND, FALSE, &parameter_tvb);
+                                       NO_BOUND, NO_BOUND, false, &parameter_tvb);
 
   if (parameter_tvb && xml_handle) {
     proto_tree *subtree;
@@ -991,7 +998,7 @@ dissect_lcsap_Civic_Address(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx 
     if (tvb_strncaseeql(parameter_tvb, 0, "<?xml", 5) == 0) {
       call_dissector(xml_handle, parameter_tvb, actx->pinfo, subtree);
     } else {
-      proto_tree_add_expert(tree, actx->pinfo, &ei_lcsap_civic_data_not_xml, parameter_tvb, 0, -1);
+      proto_tree_add_expert_remaining(tree, actx->pinfo, &ei_lcsap_civic_data_not_xml, parameter_tvb, 0);
     }
   }
 
@@ -999,82 +1006,85 @@ dissect_lcsap_Civic_Address(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx 
 
 
 
-
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Confidence(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Confidence(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 100U, NULL, FALSE);
+                                                            0U, 100U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Correlation_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Correlation_ID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       4, 4, FALSE, NULL);
+                                       4, 4, false, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_DegreesLatitude(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 199 "./asn1/lcsap/lcsap.cnf"
-  gint32 degrees;
+static unsigned
+dissect_lcsap_Country(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
+                                       NO_BOUND, NO_BOUND, false, NULL);
+
+  return offset;
+}
+
+
+
+static unsigned
+dissect_lcsap_DegreesLatitude(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  uint32_t degrees;
 
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 8388607U, &degrees, FALSE);
+                                                            0U, 8388607U, &degrees, false);
 
   proto_item_append_text(actx->created_item, " (%.5f degrees)", (((double)degrees/8388607) * 90));
 
 
-
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_DegreesLongitude(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 207 "./asn1/lcsap/lcsap.cnf"
-  gint32 degrees;
+static unsigned
+dissect_lcsap_DegreesLongitude(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  int32_t degrees;
 
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -8388608, 8388607U, &degrees, FALSE);
+                                                            -8388608, 8388607U, (uint32_t*)&degrees, false);
 
   proto_item_append_text(actx->created_item, " (%.5f degrees)", (((double)degrees/16777215) * 360));
 
 
-
   return offset;
 }
 
 
 
 
-static int
-dissect_lcsap_PLMN_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 151 "./asn1/lcsap/lcsap.cnf"
+static unsigned
+dissect_lcsap_PLMN_ID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   tvbuff_t *parameter_tvb=NULL;
   proto_tree *subtree;
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       3, 3, FALSE, &parameter_tvb);
+                                       3, 3, false, &parameter_tvb);
   if(tvb_reported_length(tvb)==0)
     return offset;
 
   if (!parameter_tvb)
     return offset;
   subtree = proto_item_add_subtree(actx->created_item, ett_lcsap_plmnd_id);
-  dissect_e212_mcc_mnc(parameter_tvb, actx->pinfo, subtree, 0, E212_NONE, TRUE);
-
+  dissect_e212_mcc_mnc(parameter_tvb, actx->pinfo, subtree, 0, E212_NONE, false);
 
   return offset;
 }
@@ -1087,8 +1097,8 @@ static const per_sequence_t E_CGI_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_E_CGI(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_E_CGI(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_E_CGI, E_CGI_sequence);
 
@@ -1102,10 +1112,10 @@ static const value_string lcsap_Coverage_Level_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Coverage_Level(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Coverage_Level(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     1, NULL, TRUE, 0, NULL);
+                                     1, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -1118,10 +1128,10 @@ static const value_string lcsap_LatitudeSign_vals[] = {
 };
 
 
-static int
-dissect_lcsap_LatitudeSign(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_LatitudeSign(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, FALSE, 0, NULL);
+                                     2, NULL, false, 0, NULL);
 
   return offset;
 }
@@ -1135,8 +1145,8 @@ static const per_sequence_t Geographical_Coordinates_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Geographical_Coordinates(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Geographical_Coordinates(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Geographical_Coordinates, Geographical_Coordinates_sequence);
 
@@ -1145,16 +1155,14 @@ dissect_lcsap_Geographical_Coordinates(tvbuff_t *tvb _U_, int offset _U_, asn1_c
 
 
 
-static int
-dissect_lcsap_Uncertainty_Code(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 191 "./asn1/lcsap/lcsap.cnf"
-  guint32 uncertainty_code;
+static unsigned
+dissect_lcsap_Uncertainty_Code(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  uint32_t uncertainty_code;
 
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 127U, &uncertainty_code, FALSE);
+                                                            0U, 127U, &uncertainty_code, false);
 
   proto_item_append_text(actx->created_item, " (%.1f m)", 10 * (pow(1.1, (double)uncertainty_code) - 1));
-
 
 
   return offset;
@@ -1162,10 +1170,10 @@ dissect_lcsap_Uncertainty_Code(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *ac
 
 
 
-static int
-dissect_lcsap_Orientation_Major_Axis(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Orientation_Major_Axis(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 89U, NULL, FALSE);
+                                                            0U, 89U, NULL, false);
 
   return offset;
 }
@@ -1178,8 +1186,8 @@ static const per_sequence_t Uncertainty_Ellipse_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Uncertainty_Ellipse(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Uncertainty_Ellipse(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Uncertainty_Ellipse, Uncertainty_Ellipse_sequence);
 
@@ -1195,8 +1203,8 @@ static const per_sequence_t Ellipsoid_Point_With_Uncertainty_Ellipse_sequence[] 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Ellipsoid_Point_With_Uncertainty_Ellipse(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Ellipsoid_Point_With_Uncertainty_Ellipse(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Ellipsoid_Point_With_Uncertainty_Ellipse, Ellipsoid_Point_With_Uncertainty_Ellipse_sequence);
 
@@ -1211,8 +1219,8 @@ static const per_sequence_t Ellipsoid_Point_With_Altitude_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Ellipsoid_Point_With_Altitude(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Ellipsoid_Point_With_Altitude(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Ellipsoid_Point_With_Altitude, Ellipsoid_Point_With_Altitude_sequence);
 
@@ -1221,10 +1229,10 @@ dissect_lcsap_Ellipsoid_Point_With_Altitude(tvbuff_t *tvb _U_, int offset _U_, a
 
 
 
-static int
-dissect_lcsap_Uncertainty_Altitude(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Uncertainty_Altitude(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 127U, NULL, FALSE);
+                                                            0U, 127U, NULL, false);
 
   return offset;
 }
@@ -1240,8 +1248,8 @@ static const per_sequence_t Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellips
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid, Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid_sequence);
 
@@ -1250,10 +1258,10 @@ dissect_lcsap_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid(tvbuff_t *
 
 
 
-static int
-dissect_lcsap_Inner_Radius(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Inner_Radius(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 65535U, NULL, FALSE);
+                                                            0U, 65535U, NULL, false);
 
   return offset;
 }
@@ -1270,8 +1278,8 @@ static const per_sequence_t Ellipsoid_Arc_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Ellipsoid_Arc(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Ellipsoid_Arc(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Ellipsoid_Arc, Ellipsoid_Arc_sequence);
 
@@ -1280,40 +1288,40 @@ dissect_lcsap_Ellipsoid_Arc(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx 
 
 
 
-static int
-dissect_lcsap_Macro_eNB_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Macro_eNB_ID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     20, 20, FALSE, NULL, 0, NULL, NULL);
+                                     20, 20, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Home_eNB_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Home_eNB_ID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     28, 28, FALSE, NULL, 0, NULL, NULL);
+                                     28, 28, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Short_Macro_eNB_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Short_Macro_eNB_ID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     18, 18, FALSE, NULL, 0, NULL, NULL);
+                                     18, 18, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Long_Macro_eNB_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Long_Macro_eNB_ID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_bit_string(tvb, offset, actx, tree, hf_index,
-                                     21, 21, FALSE, NULL, 0, NULL, NULL);
+                                     21, 21, false, NULL, 0, NULL, NULL);
 
   return offset;
 }
@@ -1335,8 +1343,8 @@ static const per_choice_t ENB_ID_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lcsap_ENB_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_ENB_ID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lcsap_ENB_ID, ENB_ID_choice,
                                  NULL);
@@ -1346,10 +1354,10 @@ dissect_lcsap_ENB_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, pr
 
 
 
-static int
-dissect_lcsap_E_SMLC_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_E_SMLC_ID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 255U, NULL, FALSE);
+                                                            0U, 255U, NULL, false);
 
   return offset;
 }
@@ -1361,8 +1369,8 @@ static const per_sequence_t Point_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Point(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Point(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Point, Point_sequence);
 
@@ -1377,8 +1385,8 @@ static const per_sequence_t Point_With_Uncertainty_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Point_With_Uncertainty(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Point_With_Uncertainty(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Point_With_Uncertainty, Point_With_Uncertainty_sequence);
 
@@ -1392,8 +1400,8 @@ static const per_sequence_t Polygon_Point_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Polygon_Point(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Polygon_Point(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Polygon_Point, Polygon_Point_sequence);
 
@@ -1405,31 +1413,31 @@ static const per_sequence_t Polygon_sequence_of[1] = {
   { &hf_lcsap_Polygon_item  , ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lcsap_Polygon_Point },
 };
 
-static int
-dissect_lcsap_Polygon(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Polygon(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lcsap_Polygon, Polygon_sequence_of,
-                                                  1, max_No_Of_Points, FALSE);
+                                                  1, max_No_Of_Points, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_High_Accuracy_DegreesLatitude(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_High_Accuracy_DegreesLatitude(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            G_MININT32, 2147483647U, NULL, FALSE);
+                                                            INT32_MIN, 2147483647U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_High_Accuracy_DegreesLongitude(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_High_Accuracy_DegreesLongitude(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            G_MININT32, 2147483647U, NULL, FALSE);
+                                                            INT32_MIN, 2147483647U, NULL, false);
 
   return offset;
 }
@@ -1442,8 +1450,8 @@ static const per_sequence_t High_Accuracy_Geographical_Coordinates_sequence[] = 
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_High_Accuracy_Geographical_Coordinates(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_High_Accuracy_Geographical_Coordinates(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_High_Accuracy_Geographical_Coordinates, High_Accuracy_Geographical_Coordinates_sequence);
 
@@ -1452,24 +1460,35 @@ dissect_lcsap_High_Accuracy_Geographical_Coordinates(tvbuff_t *tvb _U_, int offs
 
 
 
-static int
-dissect_lcsap_INTEGER_0_179(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_High_Accuracy_Uncertainty_Code(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 179U, NULL, FALSE);
+                                                            0U, 255U, NULL, false);
+
+  return offset;
+}
+
+
+
+static unsigned
+dissect_lcsap_INTEGER_0_179(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
+                                                            0U, 179U, NULL, false);
 
   return offset;
 }
 
 
 static const per_sequence_t High_Accuracy_Uncertainty_Ellipse_sequence[] = {
-  { &hf_lcsap_high_Accuracy_Uncertainty_SemiMajor, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lcsap_Uncertainty_Code },
-  { &hf_lcsap_high_Accuracy_Uncertainty_SemiMinor, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lcsap_Uncertainty_Code },
-  { &hf_lcsap_orientation_Major_Axis, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lcsap_INTEGER_0_179 },
+  { &hf_lcsap_high_Accuracy_Uncertainty_SemiMajor, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_High_Accuracy_Uncertainty_Code },
+  { &hf_lcsap_high_Accuracy_Uncertainty_SemiMinor, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_High_Accuracy_Uncertainty_Code },
+  { &hf_lcsap_orientation_Major_Axis, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_INTEGER_0_179 },
+  { &hf_lcsap_iE_Extensions , ASN1_EXTENSION_ROOT    , ASN1_OPTIONAL    , dissect_lcsap_ProtocolExtensionContainer },
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_High_Accuracy_Uncertainty_Ellipse(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_High_Accuracy_Uncertainty_Ellipse(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_High_Accuracy_Uncertainty_Ellipse, High_Accuracy_Uncertainty_Ellipse_sequence);
 
@@ -1485,8 +1504,8 @@ static const per_sequence_t High_Accuracy_Ellipsoid_Point_With_Uncertainty_Ellip
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_High_Accuracy_Ellipsoid_Point_With_Uncertainty_Ellipse(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_High_Accuracy_Ellipsoid_Point_With_Uncertainty_Ellipse(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_High_Accuracy_Ellipsoid_Point_With_Uncertainty_Ellipse, High_Accuracy_Ellipsoid_Point_With_Uncertainty_Ellipse_sequence);
 
@@ -1495,10 +1514,10 @@ dissect_lcsap_High_Accuracy_Ellipsoid_Point_With_Uncertainty_Ellipse(tvbuff_t *t
 
 
 
-static int
-dissect_lcsap_High_Accuracy_Altitude(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_High_Accuracy_Altitude(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            -64000, 128000U, NULL, FALSE);
+                                                            -64000, 1280000U, NULL, false);
 
   return offset;
 }
@@ -1509,16 +1528,124 @@ static const per_sequence_t High_Accuracy_Ellipsoid_Point_With_Altitude_And_Unce
   { &hf_lcsap_high_Accuracy_Altitude, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_High_Accuracy_Altitude },
   { &hf_lcsap_high_Accuracy_Uncertainty_Ellipse, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_High_Accuracy_Uncertainty_Ellipse },
   { &hf_lcsap_confidence    , ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_Confidence },
-  { &hf_lcsap_high_Accuracy_Uncertainty_Altitude, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_Uncertainty_Altitude },
+  { &hf_lcsap_high_Accuracy_Uncertainty_Altitude, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_High_Accuracy_Uncertainty_Code },
   { &hf_lcsap_vertical_Confidence, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_Confidence },
   { &hf_lcsap_iE_Extensions , ASN1_EXTENSION_ROOT    , ASN1_OPTIONAL    , dissect_lcsap_ProtocolExtensionContainer },
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_High_Accuracy_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_High_Accuracy_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_High_Accuracy_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid, High_Accuracy_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid_sequence);
+
+  return offset;
+}
+
+
+
+static unsigned
+dissect_lcsap_High_Accuracy_Extended_Uncertainty_Code(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
+                                                            0U, 255U, NULL, false);
+
+  return offset;
+}
+
+
+static const per_sequence_t High_Accuracy_Extended_Uncertainty_Ellipse_sequence[] = {
+  { &hf_lcsap_high_Accuracy_Extended_Uncertainty_SemiMajor, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_High_Accuracy_Extended_Uncertainty_Code },
+  { &hf_lcsap_high_Accuracy_Extended_Uncertainty_SemiMinor, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_High_Accuracy_Extended_Uncertainty_Code },
+  { &hf_lcsap_orientation_Major_Axis, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_INTEGER_0_179 },
+  { &hf_lcsap_iE_Extensions , ASN1_EXTENSION_ROOT    , ASN1_OPTIONAL    , dissect_lcsap_ProtocolExtensionContainer },
+  { NULL, 0, 0, NULL }
+};
+
+static unsigned
+dissect_lcsap_High_Accuracy_Extended_Uncertainty_Ellipse(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
+                                   ett_lcsap_High_Accuracy_Extended_Uncertainty_Ellipse, High_Accuracy_Extended_Uncertainty_Ellipse_sequence);
+
+  return offset;
+}
+
+
+static const value_string lcsap_High_Accuracy_Scalable_Uncertainty_Ellipse_vals[] = {
+  {   0, "high-Accuracy-Uncertainty-Ellipse" },
+  {   1, "high-Accuracy-Extended-Uncertainty-Ellipse" },
+  { 0, NULL }
+};
+
+static const per_choice_t High_Accuracy_Scalable_Uncertainty_Ellipse_choice[] = {
+  {   0, &hf_lcsap_high_Accuracy_Uncertainty_Ellipse, ASN1_NO_EXTENSIONS     , dissect_lcsap_High_Accuracy_Uncertainty_Ellipse },
+  {   1, &hf_lcsap_high_Accuracy_Extended_Uncertainty_Ellipse, ASN1_NO_EXTENSIONS     , dissect_lcsap_High_Accuracy_Extended_Uncertainty_Ellipse },
+  { 0, NULL, 0, NULL }
+};
+
+static unsigned
+dissect_lcsap_High_Accuracy_Scalable_Uncertainty_Ellipse(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
+                                 ett_lcsap_High_Accuracy_Scalable_Uncertainty_Ellipse, High_Accuracy_Scalable_Uncertainty_Ellipse_choice,
+                                 NULL);
+
+  return offset;
+}
+
+
+static const per_sequence_t High_Accuracy_Ellipsoid_Point_With_Scalable_Uncertainty_Ellipse_sequence[] = {
+  { &hf_lcsap_high_Accuracy_Geographical_Coordinates, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_High_Accuracy_Geographical_Coordinates },
+  { &hf_lcsap_high_Accuracy_Scalable_Uncertainty_Ellipse, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_High_Accuracy_Scalable_Uncertainty_Ellipse },
+  { &hf_lcsap_confidence    , ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_Confidence },
+  { &hf_lcsap_iE_Extensions , ASN1_EXTENSION_ROOT    , ASN1_OPTIONAL    , dissect_lcsap_ProtocolExtensionContainer },
+  { NULL, 0, 0, NULL }
+};
+
+static unsigned
+dissect_lcsap_High_Accuracy_Ellipsoid_Point_With_Scalable_Uncertainty_Ellipse(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
+                                   ett_lcsap_High_Accuracy_Ellipsoid_Point_With_Scalable_Uncertainty_Ellipse, High_Accuracy_Ellipsoid_Point_With_Scalable_Uncertainty_Ellipse_sequence);
+
+  return offset;
+}
+
+
+static const value_string lcsap_High_Accuracy_Scalable_Uncertainty_Altitude_vals[] = {
+  {   0, "high-Accuracy-Uncertainty-Altitude" },
+  {   1, "high-Accuracy-Extended-Uncertainty-Altitude" },
+  { 0, NULL }
+};
+
+static const per_choice_t High_Accuracy_Scalable_Uncertainty_Altitude_choice[] = {
+  {   0, &hf_lcsap_high_Accuracy_Uncertainty_Altitude, ASN1_NO_EXTENSIONS     , dissect_lcsap_High_Accuracy_Uncertainty_Code },
+  {   1, &hf_lcsap_high_Accuracy_Extended_Uncertainty_Altitude, ASN1_NO_EXTENSIONS     , dissect_lcsap_High_Accuracy_Extended_Uncertainty_Code },
+  { 0, NULL, 0, NULL }
+};
+
+static unsigned
+dissect_lcsap_High_Accuracy_Scalable_Uncertainty_Altitude(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
+                                 ett_lcsap_High_Accuracy_Scalable_Uncertainty_Altitude, High_Accuracy_Scalable_Uncertainty_Altitude_choice,
+                                 NULL);
+
+  return offset;
+}
+
+
+static const per_sequence_t High_Accuracy_Ellipsoid_Point_With_Altitude_And_Scalable_Uncertainty_Ellipsoid_sequence[] = {
+  { &hf_lcsap_high_Accuracy_Geographical_Coordinates, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_High_Accuracy_Geographical_Coordinates },
+  { &hf_lcsap_high_Accuracy_Altitude, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_High_Accuracy_Altitude },
+  { &hf_lcsap_high_Accuracy_Scalable_Uncertainty_Ellipse, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_High_Accuracy_Scalable_Uncertainty_Ellipse },
+  { &hf_lcsap_confidence    , ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_Confidence },
+  { &hf_lcsap_high_Accuracy_Scalable_Uncertainty_Altitude, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_High_Accuracy_Scalable_Uncertainty_Altitude },
+  { &hf_lcsap_vertical_Confidence, ASN1_EXTENSION_ROOT    , ASN1_NOT_OPTIONAL, dissect_lcsap_Confidence },
+  { &hf_lcsap_iE_Extensions , ASN1_EXTENSION_ROOT    , ASN1_OPTIONAL    , dissect_lcsap_ProtocolExtensionContainer },
+  { NULL, 0, 0, NULL }
+};
+
+static unsigned
+dissect_lcsap_High_Accuracy_Ellipsoid_Point_With_Altitude_And_Scalable_Uncertainty_Ellipsoid(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
+                                   ett_lcsap_High_Accuracy_Ellipsoid_Point_With_Altitude_And_Scalable_Uncertainty_Ellipsoid, High_Accuracy_Ellipsoid_Point_With_Altitude_And_Scalable_Uncertainty_Ellipsoid_sequence);
 
   return offset;
 }
@@ -1534,6 +1661,8 @@ static const value_string lcsap_Geographical_Area_vals[] = {
   {   6, "ellipsoid-Arc" },
   {   7, "high-Accuracy-Ellipsoid-Point-With-Uncertainty-Ellipse" },
   {   8, "high-Accuracy-Ellipsoid-Point-With-Altitude-And-Uncertainty-Ellipsoid" },
+  {   9, "high-Accuracy-Ellipsoid-Point-With-Scalable-Uncertainty-Ellipse" },
+  {  10, "high-Accuracy-Ellipsoid-Point-With-Altitude-And-Scalable-Uncertainty-Ellipsoid" },
   { 0, NULL }
 };
 
@@ -1547,11 +1676,13 @@ static const per_choice_t Geographical_Area_choice[] = {
   {   6, &hf_lcsap_ellipsoid_Arc , ASN1_EXTENSION_ROOT    , dissect_lcsap_Ellipsoid_Arc },
   {   7, &hf_lcsap_high_Accuracy_Ellipsoid_Point_With_Uncertainty_Ellipse, ASN1_NOT_EXTENSION_ROOT, dissect_lcsap_High_Accuracy_Ellipsoid_Point_With_Uncertainty_Ellipse },
   {   8, &hf_lcsap_high_Accuracy_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid, ASN1_NOT_EXTENSION_ROOT, dissect_lcsap_High_Accuracy_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid },
+  {   9, &hf_lcsap_high_Accuracy_Ellipsoid_Point_With_Scalable_Uncertainty_Ellipse, ASN1_NOT_EXTENSION_ROOT, dissect_lcsap_High_Accuracy_Ellipsoid_Point_With_Scalable_Uncertainty_Ellipse },
+  {  10, &hf_lcsap_high_Accuracy_Ellipsoid_Point_With_Altitude_And_Scalable_Uncertainty_Ellipsoid, ASN1_NOT_EXTENSION_ROOT, dissect_lcsap_High_Accuracy_Ellipsoid_Point_With_Altitude_And_Scalable_Uncertainty_Ellipsoid },
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lcsap_Geographical_Area(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Geographical_Area(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lcsap_Geographical_Area, Geographical_Area_choice,
                                  NULL);
@@ -1566,8 +1697,8 @@ static const per_sequence_t Global_eNB_ID_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Global_eNB_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Global_eNB_ID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Global_eNB_ID, Global_eNB_ID_sequence);
 
@@ -1576,13 +1707,12 @@ dissect_lcsap_Global_eNB_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx 
 
 
 
-static int
-dissect_lcsap_GNSS_Positioning_Method_And_Usage(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 177 "./asn1/lcsap/lcsap.cnf"
+static unsigned
+dissect_lcsap_GNSS_Positioning_Method_And_Usage(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   tvbuff_t *parameter_tvb=NULL;
 
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       1, 1, FALSE, &parameter_tvb);
+                                       1, 1, false, &parameter_tvb);
 
 
   if (!parameter_tvb)
@@ -1593,7 +1723,6 @@ dissect_lcsap_GNSS_Positioning_Method_And_Usage(tvbuff_t *tvb _U_, int offset _U
   proto_tree_add_item(tree, hf_lcsap_gnss_pos_usage, parameter_tvb, 0, 1, ENC_BIG_ENDIAN);
 
 
-
   return offset;
 }
 
@@ -1602,50 +1731,46 @@ static const per_sequence_t GNSS_Positioning_Data_Set_sequence_of[1] = {
   { &hf_lcsap_GNSS_Positioning_Data_Set_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lcsap_GNSS_Positioning_Method_And_Usage },
 };
 
-static int
-dissect_lcsap_GNSS_Positioning_Data_Set(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_GNSS_Positioning_Data_Set(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lcsap_GNSS_Positioning_Data_Set, GNSS_Positioning_Data_Set_sequence_of,
-                                                  1, max_GNSS_Set, FALSE);
+                                                  1, max_GNSS_Set, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Horizontal_Accuracy(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 225 "./asn1/lcsap/lcsap.cnf"
-  guint32 uncertainty_code;
+static unsigned
+dissect_lcsap_Horizontal_Accuracy(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  uint32_t uncertainty_code;
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 127U, &uncertainty_code, FALSE);
+                                                            0U, 127U, &uncertainty_code, false);
 
 
 
-
-#line 229 "./asn1/lcsap/lcsap.cnf"
   proto_item_append_text(actx->created_item, " (%.1f m)", 10 * (pow(1.1, (double)uncertainty_code) - 1));
 
+  return offset;
+}
+
+
+
+static unsigned
+dissect_lcsap_INTEGER_0_359(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
+                                                            0U, 359U, NULL, false);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_INTEGER_0_359(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_INTEGER_0_2047(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 359U, NULL, FALSE);
-
-  return offset;
-}
-
-
-
-static int
-dissect_lcsap_INTEGER_0_2047(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 2047U, NULL, FALSE);
+                                                            0U, 2047U, NULL, false);
 
   return offset;
 }
@@ -1657,8 +1782,8 @@ static const per_sequence_t Horizontal_Speed_And_Bearing_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Horizontal_Speed_And_Bearing(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Horizontal_Speed_And_Bearing(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Horizontal_Speed_And_Bearing, Horizontal_Speed_And_Bearing_sequence);
 
@@ -1672,8 +1797,8 @@ static const per_sequence_t Horizontal_Velocity_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Horizontal_Velocity(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Horizontal_Velocity(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Horizontal_Velocity, Horizontal_Velocity_sequence);
 
@@ -1682,10 +1807,10 @@ dissect_lcsap_Horizontal_Velocity(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t 
 
 
 
-static int
-dissect_lcsap_INTEGER_0_255(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_INTEGER_0_255(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 255U, NULL, FALSE);
+                                                            0U, 255U, NULL, false);
 
   return offset;
 }
@@ -1698,10 +1823,10 @@ static const value_string lcsap_Vertical_Speed_Direction_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Vertical_Speed_Direction(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Vertical_Speed_Direction(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, FALSE, 0, NULL);
+                                     2, NULL, false, 0, NULL);
 
   return offset;
 }
@@ -1713,8 +1838,8 @@ static const per_sequence_t Vertical_Velocity_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Vertical_Velocity(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Vertical_Velocity(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Vertical_Velocity, Vertical_Velocity_sequence);
 
@@ -1729,8 +1854,8 @@ static const per_sequence_t Horizontal_With_Vertical_Velocity_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Horizontal_With_Vertical_Velocity(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Horizontal_With_Vertical_Velocity(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Horizontal_With_Vertical_Velocity, Horizontal_With_Vertical_Velocity_sequence);
 
@@ -1745,8 +1870,8 @@ static const per_sequence_t Horizontal_Velocity_With_Uncertainty_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Horizontal_Velocity_With_Uncertainty(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Horizontal_Velocity_With_Uncertainty(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Horizontal_Velocity_With_Uncertainty, Horizontal_Velocity_With_Uncertainty_sequence);
 
@@ -1763,8 +1888,8 @@ static const per_sequence_t Horizontal_With_Vertical_Velocity_And_Uncertainty_se
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Horizontal_With_Vertical_Velocity_And_Uncertainty(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Horizontal_With_Vertical_Velocity_And_Uncertainty(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Horizontal_With_Vertical_Velocity_And_Uncertainty, Horizontal_With_Vertical_Velocity_And_Uncertainty_sequence);
 
@@ -1773,20 +1898,18 @@ dissect_lcsap_Horizontal_With_Vertical_Velocity_And_Uncertainty(tvbuff_t *tvb _U
 
 
 
-static int
-dissect_lcsap_IMSI(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 215 "./asn1/lcsap/lcsap.cnf"
+static unsigned
+dissect_lcsap_IMSI(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   tvbuff_t *imsi_tvb;
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       3, 8, FALSE, &imsi_tvb);
+                                       3, 8, false, &imsi_tvb);
 
   if (imsi_tvb) {
     proto_tree *subtree;
 
     subtree = proto_item_add_subtree(actx->created_item, ett_lcsap_imsi);
-    dissect_e212_imsi(imsi_tvb, actx->pinfo, subtree, 0, tvb_reported_length(imsi_tvb), FALSE);
+    dissect_e212_imsi(imsi_tvb, actx->pinfo, subtree, 0, tvb_reported_length(imsi_tvb), false);
   }
-
 
 
   return offset;
@@ -1794,10 +1917,10 @@ dissect_lcsap_IMSI(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, prot
 
 
 
-static int
-dissect_lcsap_IMEI(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_IMEI(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       8, 8, FALSE, NULL);
+                                       8, 8, false, NULL);
 
   return offset;
 }
@@ -1810,10 +1933,25 @@ static const value_string lcsap_Include_Velocity_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Include_Velocity(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Include_Velocity(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
+
+  return offset;
+}
+
+
+static const value_string lcsap_International_Area_Indication_vals[] = {
+  {   0, "yes" },
+  { 0, NULL }
+};
+
+
+static unsigned
+dissect_lcsap_International_Area_Indication(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
+                                     1, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -1827,10 +1965,10 @@ static const value_string lcsap_Location_Type_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Location_Type(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Location_Type(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 1, NULL);
+                                     2, NULL, true, 1, NULL);
 
   return offset;
 }
@@ -1842,10 +1980,10 @@ static const value_string lcsap_Radio_Network_Layer_Cause_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Radio_Network_Layer_Cause(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Radio_Network_Layer_Cause(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     1, NULL, TRUE, 0, NULL);
+                                     1, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -1858,10 +1996,10 @@ static const value_string lcsap_Transport_Layer_Cause_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Transport_Layer_Cause(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Transport_Layer_Cause(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -1879,10 +2017,10 @@ static const value_string lcsap_Protocol_Cause_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Protocol_Cause(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Protocol_Cause(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     7, NULL, TRUE, 0, NULL);
+                                     7, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -1898,10 +2036,10 @@ static const value_string lcsap_Misc_Cause_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Misc_Cause(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Misc_Cause(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     4, NULL, TRUE, 1, NULL);
+                                     4, NULL, true, 1, NULL);
 
   return offset;
 }
@@ -1923,8 +2061,8 @@ static const per_choice_t LCS_Cause_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lcsap_LCS_Cause(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_LCS_Cause(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lcsap_LCS_Cause, LCS_Cause_choice,
                                  NULL);
@@ -1946,20 +2084,20 @@ static const value_string lcsap_LCS_Client_Type_vals[] = {
 };
 
 
-static int
-dissect_lcsap_LCS_Client_Type(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_LCS_Client_Type(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     8, NULL, TRUE, 0, NULL);
+                                     8, NULL, true, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_LCS_Priority(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_LCS_Priority(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       1, 1, FALSE, NULL);
+                                       1, 1, false, NULL);
 
   return offset;
 }
@@ -1972,29 +2110,25 @@ static const value_string lcsap_Vertical_Requested_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Vertical_Requested(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Vertical_Requested(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, FALSE, 0, NULL);
+                                     2, NULL, false, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Vertical_Accuracy(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 232 "./asn1/lcsap/lcsap.cnf"
-  guint32 vertical_uncertainty;
+static unsigned
+dissect_lcsap_Vertical_Accuracy(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  uint32_t vertical_uncertainty;
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 127U, &vertical_uncertainty, FALSE);
+                                                            0U, 127U, &vertical_uncertainty, false);
 
 
 
-
-#line 236 "./asn1/lcsap/lcsap.cnf"
   proto_item_append_text(actx->created_item, " (%.1f m)", 45 * (pow(1.025, (double)vertical_uncertainty) - 1));
-
 
   return offset;
 }
@@ -2007,10 +2141,10 @@ static const value_string lcsap_Response_Time_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Response_Time(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Response_Time(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 0, NULL);
+                                     2, NULL, true, 0, NULL);
 
   return offset;
 }
@@ -2024,8 +2158,8 @@ static const per_sequence_t LCS_QoS_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_LCS_QoS(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_LCS_QoS(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_LCS_QoS, LCS_QoS_sequence);
 
@@ -2034,10 +2168,10 @@ dissect_lcsap_LCS_QoS(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, p
 
 
 
-static int
-dissect_lcsap_LCS_Service_Type_ID(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_LCS_Service_Type_ID(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_integer(tvb, offset, actx, tree, hf_index,
-                                                            0U, 127U, NULL, FALSE);
+                                                            0U, 127U, NULL, false);
 
   return offset;
 }
@@ -2047,11 +2181,11 @@ static const per_sequence_t MultipleAPDUs_sequence_of[1] = {
   { &hf_lcsap_MultipleAPDUs_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lcsap_APDU },
 };
 
-static int
-dissect_lcsap_MultipleAPDUs(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_MultipleAPDUs(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lcsap_MultipleAPDUs, MultipleAPDUs_sequence_of,
-                                                  1, 3, FALSE);
+                                                  1, 3, false);
 
   return offset;
 }
@@ -2069,8 +2203,8 @@ static const per_choice_t Network_Element_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lcsap_Network_Element(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Network_Element(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lcsap_Network_Element, Network_Element_choice,
                                  NULL);
@@ -2086,23 +2220,22 @@ static const value_string lcsap_Payload_Type_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Payload_Type(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Payload_Type(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, &PayloadType, TRUE, 0, NULL);
+                                     2, &PayloadType, true, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_Positioning_Method_And_Usage(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 165 "./asn1/lcsap/lcsap.cnf"
+static unsigned
+dissect_lcsap_Positioning_Method_And_Usage(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   tvbuff_t *parameter_tvb=NULL;
 
   offset = dissect_per_octet_string(tvb, offset, actx, tree, hf_index,
-                                       1, 1, FALSE, &parameter_tvb);
+                                       1, 1, false, &parameter_tvb);
 
 
   if (!parameter_tvb)
@@ -2110,7 +2243,6 @@ dissect_lcsap_Positioning_Method_And_Usage(tvbuff_t *tvb _U_, int offset _U_, as
 
   proto_tree_add_item(tree, hf_lcsap_pos_method, parameter_tvb, 0, 1, ENC_BIG_ENDIAN);
   proto_tree_add_item(tree, hf_lcsap_pos_usage, parameter_tvb, 0, 1, ENC_BIG_ENDIAN);
-
 
 
 
@@ -2122,11 +2254,11 @@ static const per_sequence_t Positioning_Data_Set_sequence_of[1] = {
   { &hf_lcsap_Positioning_Data_Set_item, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lcsap_Positioning_Method_And_Usage },
 };
 
-static int
-dissect_lcsap_Positioning_Data_Set(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Positioning_Data_Set(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_constrained_sequence_of(tvb, offset, actx, tree, hf_index,
                                                   ett_lcsap_Positioning_Data_Set, Positioning_Data_Set_sequence_of,
-                                                  1, max_Set, FALSE);
+                                                  1, max_Set, false);
 
   return offset;
 }
@@ -2139,8 +2271,8 @@ static const per_sequence_t Positioning_Data_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Positioning_Data(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Positioning_Data(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Positioning_Data, Positioning_Data_sequence);
 
@@ -2156,10 +2288,10 @@ static const value_string lcsap_RAT_Type_vals[] = {
 };
 
 
-static int
-dissect_lcsap_RAT_Type(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_RAT_Type(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, TRUE, 1, NULL);
+                                     2, NULL, true, 1, NULL);
 
   return offset;
 }
@@ -2172,10 +2304,10 @@ static const value_string lcsap_Return_Error_Type_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Return_Error_Type(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Return_Error_Type(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     2, NULL, FALSE, 0, NULL);
+                                     2, NULL, false, 0, NULL);
 
   return offset;
 }
@@ -2191,18 +2323,18 @@ static const value_string lcsap_Return_Error_Cause_vals[] = {
 };
 
 
-static int
-dissect_lcsap_Return_Error_Cause(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Return_Error_Cause(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
-                                     5, NULL, TRUE, 0, NULL);
+                                     5, NULL, true, 0, NULL);
 
   return offset;
 }
 
 
 
-static int
-dissect_lcsap_BOOLEAN(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_BOOLEAN(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_boolean(tvb, offset, actx, tree, hf_index, NULL);
 
   return offset;
@@ -2214,10 +2346,41 @@ static const per_sequence_t UE_Positioning_Capability_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_UE_Positioning_Capability(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_UE_Positioning_Capability(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_UE_Positioning_Capability, UE_Positioning_Capability_sequence);
+
+  return offset;
+}
+
+
+static const value_string lcsap_UE_Country_Determination_Indication_vals[] = {
+  {   0, "required" },
+  {   1, "not-required" },
+  { 0, NULL }
+};
+
+
+static unsigned
+dissect_lcsap_UE_Country_Determination_Indication(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_per_enumerated(tvb, offset, actx, tree, hf_index,
+                                     2, NULL, true, 0, NULL);
+
+  return offset;
+}
+
+
+static const per_sequence_t UE_Area_Indication_sequence[] = {
+  { &hf_lcsap_country       , ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lcsap_Country },
+  { &hf_lcsap_international_area_indication, ASN1_NO_EXTENSIONS     , ASN1_NOT_OPTIONAL, dissect_lcsap_International_Area_Indication },
+  { NULL, 0, 0, NULL }
+};
+
+static unsigned
+dissect_lcsap_UE_Area_Indication(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
+                                   ett_lcsap_UE_Area_Indication, UE_Area_Indication_sequence);
 
   return offset;
 }
@@ -2239,8 +2402,8 @@ static const per_choice_t Velocity_Estimate_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lcsap_Velocity_Estimate(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Velocity_Estimate(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lcsap_Velocity_Estimate, Velocity_Estimate_choice,
                                  NULL);
@@ -2255,8 +2418,8 @@ static const per_sequence_t Location_Request_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Location_Request(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Location_Request(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Location_Request, Location_Request_sequence);
 
@@ -2270,8 +2433,8 @@ static const per_sequence_t Location_Response_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Location_Response(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Location_Response(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Location_Response, Location_Response_sequence);
 
@@ -2285,8 +2448,8 @@ static const per_sequence_t Location_Abort_Request_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Location_Abort_Request(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Location_Abort_Request(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Location_Abort_Request, Location_Abort_Request_sequence);
 
@@ -2300,8 +2463,8 @@ static const per_sequence_t Connection_Oriented_Information_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Connection_Oriented_Information(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Connection_Oriented_Information(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Connection_Oriented_Information, Connection_Oriented_Information_sequence);
 
@@ -2315,12 +2478,10 @@ static const per_sequence_t Connectionless_Information_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Connectionless_Information(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 68 "./asn1/lcsap/lcsap.cnf"
+static unsigned
+dissect_lcsap_Connectionless_Information(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
 
   PayloadType = 1;  /* LPPa */
-
 
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Connectionless_Information, Connectionless_Information_sequence);
@@ -2335,8 +2496,8 @@ static const per_sequence_t Reset_Request_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Reset_Request(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Reset_Request(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Reset_Request, Reset_Request_sequence);
 
@@ -2350,8 +2511,8 @@ static const per_sequence_t Reset_Acknowledge_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Reset_Acknowledge(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Reset_Acknowledge(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Reset_Acknowledge, Reset_Acknowledge_sequence);
 
@@ -2365,8 +2526,8 @@ static const per_sequence_t Ciphering_Key_Data_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Ciphering_Key_Data(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Ciphering_Key_Data(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Ciphering_Key_Data, Ciphering_Key_Data_sequence);
 
@@ -2380,8 +2541,8 @@ static const per_sequence_t Ciphering_Key_Data_Result_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_Ciphering_Key_Data_Result(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_Ciphering_Key_Data_Result(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_Ciphering_Key_Data_Result, Ciphering_Key_Data_Result_sequence);
 
@@ -2390,10 +2551,13 @@ dissect_lcsap_Ciphering_Key_Data_Result(tvbuff_t *tvb _U_, int offset _U_, asn1_
 
 
 
-static int
-dissect_lcsap_InitiatingMessage_value(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_InitiatingMessage_value(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  // InitiatingMessage/value -> InitiatingMessage/value
+  increment_dissection_depth_by_n(actx->pinfo, 1);
   offset = dissect_per_open_type_pdu_new(tvb, offset, actx, tree, hf_index, dissect_InitiatingMessageValue);
 
+  decrement_dissection_depth_by_n(actx->pinfo, 1);
   return offset;
 }
 
@@ -2405,8 +2569,8 @@ static const per_sequence_t InitiatingMessage_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_InitiatingMessage(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_InitiatingMessage(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_InitiatingMessage, InitiatingMessage_sequence);
 
@@ -2415,10 +2579,13 @@ dissect_lcsap_InitiatingMessage(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *a
 
 
 
-static int
-dissect_lcsap_SuccessfulOutcome_value(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_SuccessfulOutcome_value(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  // SuccessfulOutcome/value -> SuccessfulOutcome/value
+  increment_dissection_depth_by_n(actx->pinfo, 1);
   offset = dissect_per_open_type_pdu_new(tvb, offset, actx, tree, hf_index, dissect_SuccessfulOutcomeValue);
 
+  decrement_dissection_depth_by_n(actx->pinfo, 1);
   return offset;
 }
 
@@ -2430,8 +2597,8 @@ static const per_sequence_t SuccessfulOutcome_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_SuccessfulOutcome(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_SuccessfulOutcome(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_SuccessfulOutcome, SuccessfulOutcome_sequence);
 
@@ -2440,10 +2607,13 @@ dissect_lcsap_SuccessfulOutcome(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *a
 
 
 
-static int
-dissect_lcsap_UnsuccessfulOutcome_value(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_UnsuccessfulOutcome_value(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  // UnsuccessfulOutcome/value -> UnsuccessfulOutcome/value
+  increment_dissection_depth_by_n(actx->pinfo, 1);
   offset = dissect_per_open_type_pdu_new(tvb, offset, actx, tree, hf_index, dissect_UnsuccessfulOutcomeValue);
 
+  decrement_dissection_depth_by_n(actx->pinfo, 1);
   return offset;
 }
 
@@ -2455,8 +2625,8 @@ static const per_sequence_t UnsuccessfulOutcome_sequence[] = {
   { NULL, 0, 0, NULL }
 };
 
-static int
-dissect_lcsap_UnsuccessfulOutcome(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_UnsuccessfulOutcome(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_sequence(tvb, offset, actx, tree, hf_index,
                                    ett_lcsap_UnsuccessfulOutcome, UnsuccessfulOutcome_sequence);
 
@@ -2478,8 +2648,8 @@ static const per_choice_t LCS_AP_PDU_choice[] = {
   { 0, NULL, 0, NULL }
 };
 
-static int
-dissect_lcsap_LCS_AP_PDU(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_lcsap_LCS_AP_PDU(tvbuff_t *tvb _U_, uint32_t offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_per_choice(tvb, offset, actx, tree, hf_index,
                                  ett_lcsap_LCS_AP_PDU, LCS_AP_PDU_choice,
                                  NULL);
@@ -2490,337 +2660,350 @@ dissect_lcsap_LCS_AP_PDU(tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_
 /*--- PDUs ---*/
 
 static int dissect_APDU_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_APDU(tvb, offset, &asn1_ctx, tree, hf_lcsap_APDU_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Accuracy_Fulfillment_Indicator_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Accuracy_Fulfillment_Indicator(tvb, offset, &asn1_ctx, tree, hf_lcsap_Accuracy_Fulfillment_Indicator_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Additional_PositioningDataSet_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Additional_PositioningDataSet(tvb, offset, &asn1_ctx, tree, hf_lcsap_Additional_PositioningDataSet_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Barometric_Pressure_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Barometric_Pressure(tvb, offset, &asn1_ctx, tree, hf_lcsap_Barometric_Pressure_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Cell_Portion_ID_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Cell_Portion_ID(tvb, offset, &asn1_ctx, tree, hf_lcsap_Cell_Portion_ID_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Ciphering_Data_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Ciphering_Data(tvb, offset, &asn1_ctx, tree, hf_lcsap_Ciphering_Data_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Ciphering_Data_Ack_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Ciphering_Data_Ack(tvb, offset, &asn1_ctx, tree, hf_lcsap_Ciphering_Data_Ack_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Ciphering_Data_Error_Report_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Ciphering_Data_Error_Report(tvb, offset, &asn1_ctx, tree, hf_lcsap_Ciphering_Data_Error_Report_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Civic_Address_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Civic_Address(tvb, offset, &asn1_ctx, tree, hf_lcsap_Civic_Address_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 int dissect_lcsap_Correlation_ID_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Correlation_ID(tvb, offset, &asn1_ctx, tree, hf_lcsap_lcsap_Correlation_ID_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_E_CGI_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_E_CGI(tvb, offset, &asn1_ctx, tree, hf_lcsap_E_CGI_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Coverage_Level_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Coverage_Level(tvb, offset, &asn1_ctx, tree, hf_lcsap_Coverage_Level_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Geographical_Area_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Geographical_Area(tvb, offset, &asn1_ctx, tree, hf_lcsap_Geographical_Area_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_IMSI_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_IMSI(tvb, offset, &asn1_ctx, tree, hf_lcsap_IMSI_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_IMEI_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_IMEI(tvb, offset, &asn1_ctx, tree, hf_lcsap_IMEI_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Include_Velocity_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Include_Velocity(tvb, offset, &asn1_ctx, tree, hf_lcsap_Include_Velocity_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Location_Type_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Location_Type(tvb, offset, &asn1_ctx, tree, hf_lcsap_Location_Type_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_LCS_Cause_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_LCS_Cause(tvb, offset, &asn1_ctx, tree, hf_lcsap_LCS_Cause_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_LCS_Client_Type_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_LCS_Client_Type(tvb, offset, &asn1_ctx, tree, hf_lcsap_LCS_Client_Type_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_LCS_Priority_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_LCS_Priority(tvb, offset, &asn1_ctx, tree, hf_lcsap_LCS_Priority_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_LCS_QoS_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_LCS_QoS(tvb, offset, &asn1_ctx, tree, hf_lcsap_LCS_QoS_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_LCS_Service_Type_ID_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_LCS_Service_Type_ID(tvb, offset, &asn1_ctx, tree, hf_lcsap_LCS_Service_Type_ID_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_MultipleAPDUs_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_MultipleAPDUs(tvb, offset, &asn1_ctx, tree, hf_lcsap_MultipleAPDUs_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Network_Element_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Network_Element(tvb, offset, &asn1_ctx, tree, hf_lcsap_Network_Element_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Payload_Type_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Payload_Type(tvb, offset, &asn1_ctx, tree, hf_lcsap_Payload_Type_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 int dissect_lcsap_Positioning_Data_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Positioning_Data(tvb, offset, &asn1_ctx, tree, hf_lcsap_lcsap_Positioning_Data_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_RAT_Type_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_RAT_Type(tvb, offset, &asn1_ctx, tree, hf_lcsap_RAT_Type_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Return_Error_Type_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Return_Error_Type(tvb, offset, &asn1_ctx, tree, hf_lcsap_Return_Error_Type_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Return_Error_Cause_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Return_Error_Cause(tvb, offset, &asn1_ctx, tree, hf_lcsap_Return_Error_Cause_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_UE_Positioning_Capability_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_UE_Positioning_Capability(tvb, offset, &asn1_ctx, tree, hf_lcsap_UE_Positioning_Capability_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
-static int dissect_Velocity_Estimate_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+static int dissect_UE_Country_Determination_Indication_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
+  offset = dissect_lcsap_UE_Country_Determination_Indication(tvb, offset, &asn1_ctx, tree, hf_lcsap_UE_Country_Determination_Indication_PDU);
+  offset += 7; offset >>= 3;
+  return offset;
+}
+static int dissect_UE_Area_Indication_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
+  unsigned offset = 0;
+  asn1_ctx_t asn1_ctx;
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
+  offset = dissect_lcsap_UE_Area_Indication(tvb, offset, &asn1_ctx, tree, hf_lcsap_UE_Area_Indication_PDU);
+  offset += 7; offset >>= 3;
+  return offset;
+}
+static int dissect_Velocity_Estimate_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
+  unsigned offset = 0;
+  asn1_ctx_t asn1_ctx;
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Velocity_Estimate(tvb, offset, &asn1_ctx, tree, hf_lcsap_Velocity_Estimate_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Location_Request_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Location_Request(tvb, offset, &asn1_ctx, tree, hf_lcsap_Location_Request_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Location_Response_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Location_Response(tvb, offset, &asn1_ctx, tree, hf_lcsap_Location_Response_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Location_Abort_Request_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Location_Abort_Request(tvb, offset, &asn1_ctx, tree, hf_lcsap_Location_Abort_Request_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Connection_Oriented_Information_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Connection_Oriented_Information(tvb, offset, &asn1_ctx, tree, hf_lcsap_Connection_Oriented_Information_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Connectionless_Information_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Connectionless_Information(tvb, offset, &asn1_ctx, tree, hf_lcsap_Connectionless_Information_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Reset_Request_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Reset_Request(tvb, offset, &asn1_ctx, tree, hf_lcsap_Reset_Request_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Reset_Acknowledge_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Reset_Acknowledge(tvb, offset, &asn1_ctx, tree, hf_lcsap_Reset_Acknowledge_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Ciphering_Key_Data_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Ciphering_Key_Data(tvb, offset, &asn1_ctx, tree, hf_lcsap_Ciphering_Key_Data_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_Ciphering_Key_Data_Result_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_Ciphering_Key_Data_Result(tvb, offset, &asn1_ctx, tree, hf_lcsap_Ciphering_Key_Data_Result_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 static int dissect_LCS_AP_PDU_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, TRUE, pinfo);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_PER, true, pinfo);
   offset = dissect_lcsap_LCS_AP_PDU(tvb, offset, &asn1_ctx, tree, hf_lcsap_LCS_AP_PDU_PDU);
   offset += 7; offset >>= 3;
   return offset;
 }
 
-
-/*--- End of included file: packet-lcsap-fn.c ---*/
-#line 185 "./asn1/lcsap/packet-lcsap-template.c"
 
 static int dissect_ProtocolIEFieldValue(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
 {
@@ -2870,19 +3053,11 @@ dissect_lcsap(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U
 void
 proto_reg_handoff_lcsap(void)
 {
-  static gboolean Initialized=FALSE;
-  static guint SctpPort;
-
-  if (!Initialized) {
-    lpp_handle = find_dissector_add_dependency("lpp", proto_lcsap);
-    lppa_handle = find_dissector_add_dependency("lppa", proto_lcsap);
-    xml_handle = find_dissector_add_dependency("xml", proto_lcsap);
-    dissector_add_for_decode_as("sctp.port", lcsap_handle);   /* for "decode-as"  */
-    dissector_add_uint("sctp.ppi", LCS_AP_PAYLOAD_PROTOCOL_ID,   lcsap_handle);
-    Initialized=TRUE;
-
-/*--- Included file: packet-lcsap-dis-tab.c ---*/
-#line 1 "./asn1/lcsap/packet-lcsap-dis-tab.c"
+  lpp_handle = find_dissector_add_dependency("lpp", proto_lcsap);
+  lppa_handle = find_dissector_add_dependency("lppa", proto_lcsap);
+  xml_handle = find_dissector_add_dependency("xml", proto_lcsap);
+  dissector_add_uint_with_preference("sctp.port", SCTP_PORT_LCSAP, lcsap_handle);
+  dissector_add_uint("sctp.ppi", LCS_AP_PAYLOAD_PROTOCOL_ID,   lcsap_handle);
   dissector_add_uint("lcsap.ies", id_Accuracy_Fulfillment_Indicator, create_dissector_handle(dissect_Accuracy_Fulfillment_Indicator_PDU, proto_lcsap));
   dissector_add_uint("lcsap.ies", id_APDU, create_dissector_handle(dissect_APDU_PDU, proto_lcsap));
   dissector_add_uint("lcsap.ies", id_Correlation_ID, create_dissector_handle(dissect_lcsap_Correlation_ID_PDU, proto_lcsap));
@@ -2912,6 +3087,8 @@ proto_reg_handoff_lcsap(void)
   dissector_add_uint("lcsap.ies", id_Ciphering_Data_Ack, create_dissector_handle(dissect_Ciphering_Data_Ack_PDU, proto_lcsap));
   dissector_add_uint("lcsap.ies", id_Ciphering_Data_Error_Report, create_dissector_handle(dissect_Ciphering_Data_Error_Report_PDU, proto_lcsap));
   dissector_add_uint("lcsap.ies", id_Coverage_Level, create_dissector_handle(dissect_Coverage_Level_PDU, proto_lcsap));
+  dissector_add_uint("lcsap.ies", id_UE_Country_Determination_Indication, create_dissector_handle(dissect_UE_Country_Determination_Indication_PDU, proto_lcsap));
+  dissector_add_uint("lcsap.ies", id_UE_Area_Indication, create_dissector_handle(dissect_UE_Area_Indication_PDU, proto_lcsap));
   dissector_add_uint("lcsap.extension", id_LCS_Service_Type_ID, create_dissector_handle(dissect_LCS_Service_Type_ID_PDU, proto_lcsap));
   dissector_add_uint("lcsap.extension", id_Cell_Portion_ID, create_dissector_handle(dissect_Cell_Portion_ID_PDU, proto_lcsap));
   dissector_add_uint("lcsap.extension", id_Civic_Address, create_dissector_handle(dissect_Civic_Address_PDU, proto_lcsap));
@@ -2931,18 +3108,6 @@ proto_reg_handoff_lcsap(void)
   dissector_add_uint("lcsap.proc.uout", id_Ciphering_Key_Data_Delivery, create_dissector_handle(dissect_Ciphering_Key_Data_Result_PDU, proto_lcsap));
 
 
-/*--- End of included file: packet-lcsap-dis-tab.c ---*/
-#line 245 "./asn1/lcsap/packet-lcsap-template.c"
-  } else {
-    if (SctpPort != 0) {
-      dissector_delete_uint("sctp.port", SctpPort, lcsap_handle);
-    }
-  }
-
-  SctpPort=gbl_lcsapSctpPort;
-  if (SctpPort != 0) {
-    dissector_add_uint("sctp.port", SctpPort, lcsap_handle);
-  }
 }
 
 /*--- proto_register_lcsap -------------------------------------------*/
@@ -2977,9 +3142,6 @@ void proto_register_lcsap(void) {
           NULL, HFILL }
       },
 
-
-/*--- Included file: packet-lcsap-hfarr.c ---*/
-#line 1 "./asn1/lcsap/packet-lcsap-hfarr.c"
     { &hf_lcsap_APDU_PDU,
       { "APDU", "lcsap.APDU",
         FT_BYTES, BASE_NONE, NULL, 0,
@@ -3100,6 +3262,14 @@ void proto_register_lcsap(void) {
       { "UE-Positioning-Capability", "lcsap.UE_Positioning_Capability_element",
         FT_NONE, BASE_NONE, NULL, 0,
         NULL, HFILL }},
+    { &hf_lcsap_UE_Country_Determination_Indication_PDU,
+      { "UE-Country-Determination-Indication", "lcsap.UE_Country_Determination_Indication",
+        FT_UINT32, BASE_DEC, VALS(lcsap_UE_Country_Determination_Indication_vals), 0,
+        NULL, HFILL }},
+    { &hf_lcsap_UE_Area_Indication_PDU,
+      { "UE-Area-Indication", "lcsap.UE_Area_Indication_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
     { &hf_lcsap_Velocity_Estimate_PDU,
       { "Velocity-Estimate", "lcsap.Velocity_Estimate",
         FT_UINT32, BASE_DEC, VALS(lcsap_Velocity_Estimate_vals), 0,
@@ -3157,7 +3327,7 @@ void proto_register_lcsap(void) {
         FT_UINT32, BASE_DEC, VALS(lcsap_Criticality_vals), 0,
         NULL, HFILL }},
     { &hf_lcsap_ie_field_value,
-      { "value", "lcsap.value_element",
+      { "value", "lcsap.ie_field_value_element",
         FT_NONE, BASE_NONE, NULL, 0,
         "T_ie_field_value", HFILL }},
     { &hf_lcsap_ProtocolExtensionContainer_item,
@@ -3165,7 +3335,7 @@ void proto_register_lcsap(void) {
         FT_NONE, BASE_NONE, NULL, 0,
         NULL, HFILL }},
     { &hf_lcsap_ext_id,
-      { "id", "lcsap.id",
+      { "id", "lcsap.ext_id",
         FT_UINT8, BASE_DEC, VALS(lcsap_ProtocolIE_ID_vals), 0,
         "ProtocolExtensionID", HFILL }},
     { &hf_lcsap_extensionValue,
@@ -3328,6 +3498,14 @@ void proto_register_lcsap(void) {
       { "high-Accuracy-Ellipsoid-Point-With-Altitude-And-Uncertainty-Ellipsoid", "lcsap.high_Accuracy_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid_element",
         FT_NONE, BASE_NONE, NULL, 0,
         NULL, HFILL }},
+    { &hf_lcsap_high_Accuracy_Ellipsoid_Point_With_Scalable_Uncertainty_Ellipse,
+      { "high-Accuracy-Ellipsoid-Point-With-Scalable-Uncertainty-Ellipse", "lcsap.high_Accuracy_Ellipsoid_Point_With_Scalable_Uncertainty_Ellipse_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_lcsap_high_Accuracy_Ellipsoid_Point_With_Altitude_And_Scalable_Uncertainty_Ellipsoid,
+      { "high-Accuracy-Ellipsoid-Point-With-Altitude-And-Scalable-Uncertainty-Ellipsoid", "lcsap.high_Accuracy_Ellipsoid_Point_With_Altitude_And_Scalable_Uncertainty_Ellipsoid_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
     { &hf_lcsap_latitudeSign,
       { "latitudeSign", "lcsap.latitudeSign",
         FT_UINT32, BASE_DEC, VALS(lcsap_LatitudeSign_vals), 0,
@@ -3360,6 +3538,10 @@ void proto_register_lcsap(void) {
       { "high-Accuracy-Uncertainty-Ellipse", "lcsap.high_Accuracy_Uncertainty_Ellipse_element",
         FT_NONE, BASE_NONE, NULL, 0,
         NULL, HFILL }},
+    { &hf_lcsap_high_Accuracy_Scalable_Uncertainty_Ellipse,
+      { "high-Accuracy-Scalable-Uncertainty-Ellipse", "lcsap.high_Accuracy_Scalable_Uncertainty_Ellipse",
+        FT_UINT32, BASE_DEC, VALS(lcsap_High_Accuracy_Scalable_Uncertainty_Ellipse_vals), 0,
+        NULL, HFILL }},
     { &hf_lcsap_high_Accuracy_Altitude,
       { "high-Accuracy-Altitude", "lcsap.high_Accuracy_Altitude",
         FT_INT32, BASE_DEC, NULL, 0,
@@ -3367,11 +3549,15 @@ void proto_register_lcsap(void) {
     { &hf_lcsap_high_Accuracy_Uncertainty_Altitude,
       { "high-Accuracy-Uncertainty-Altitude", "lcsap.high_Accuracy_Uncertainty_Altitude",
         FT_UINT32, BASE_DEC, NULL, 0,
-        "Uncertainty_Altitude", HFILL }},
+        "High_Accuracy_Uncertainty_Code", HFILL }},
     { &hf_lcsap_vertical_Confidence,
       { "vertical-Confidence", "lcsap.vertical_Confidence",
         FT_UINT32, BASE_DEC, NULL, 0,
         "Confidence", HFILL }},
+    { &hf_lcsap_high_Accuracy_Scalable_Uncertainty_Altitude,
+      { "high-Accuracy-Scalable-Uncertainty-Altitude", "lcsap.high_Accuracy_Scalable_Uncertainty_Altitude",
+        FT_UINT32, BASE_DEC, VALS(lcsap_High_Accuracy_Scalable_Uncertainty_Altitude_vals), 0,
+        NULL, HFILL }},
     { &hf_lcsap_high_Accuracy_DegreesLatitude,
       { "high-Accuracy-DegreesLatitude", "lcsap.high_Accuracy_DegreesLatitude",
         FT_INT32, BASE_DEC, NULL, 0,
@@ -3383,15 +3569,31 @@ void proto_register_lcsap(void) {
     { &hf_lcsap_high_Accuracy_Uncertainty_SemiMajor,
       { "high-Accuracy-Uncertainty-SemiMajor", "lcsap.high_Accuracy_Uncertainty_SemiMajor",
         FT_UINT32, BASE_DEC, NULL, 0,
-        "Uncertainty_Code", HFILL }},
+        "High_Accuracy_Uncertainty_Code", HFILL }},
     { &hf_lcsap_high_Accuracy_Uncertainty_SemiMinor,
       { "high-Accuracy-Uncertainty-SemiMinor", "lcsap.high_Accuracy_Uncertainty_SemiMinor",
         FT_UINT32, BASE_DEC, NULL, 0,
-        "Uncertainty_Code", HFILL }},
+        "High_Accuracy_Uncertainty_Code", HFILL }},
     { &hf_lcsap_orientation_Major_Axis,
       { "orientation-Major-Axis", "lcsap.orientation_Major_Axis",
         FT_UINT32, BASE_DEC, NULL, 0,
         "INTEGER_0_179", HFILL }},
+    { &hf_lcsap_high_Accuracy_Extended_Uncertainty_SemiMajor,
+      { "high-Accuracy-Extended-Uncertainty-SemiMajor", "lcsap.high_Accuracy_Extended_Uncertainty_SemiMajor",
+        FT_UINT32, BASE_DEC, NULL, 0,
+        "High_Accuracy_Extended_Uncertainty_Code", HFILL }},
+    { &hf_lcsap_high_Accuracy_Extended_Uncertainty_SemiMinor,
+      { "high-Accuracy-Extended-Uncertainty-SemiMinor", "lcsap.high_Accuracy_Extended_Uncertainty_SemiMinor",
+        FT_UINT32, BASE_DEC, NULL, 0,
+        "High_Accuracy_Extended_Uncertainty_Code", HFILL }},
+    { &hf_lcsap_high_Accuracy_Extended_Uncertainty_Ellipse,
+      { "high-Accuracy-Extended-Uncertainty-Ellipse", "lcsap.high_Accuracy_Extended_Uncertainty_Ellipse_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_lcsap_high_Accuracy_Extended_Uncertainty_Altitude,
+      { "high-Accuracy-Extended-Uncertainty-Altitude", "lcsap.high_Accuracy_Extended_Uncertainty_Altitude",
+        FT_UINT32, BASE_DEC, NULL, 0,
+        "High_Accuracy_Extended_Uncertainty_Code", HFILL }},
     { &hf_lcsap_bearing,
       { "bearing", "lcsap.bearing",
         FT_UINT32, BASE_DEC, NULL, 0,
@@ -3500,6 +3702,14 @@ void proto_register_lcsap(void) {
       { "lPP", "lcsap.lPP",
         FT_BOOLEAN, BASE_NONE, NULL, 0,
         "BOOLEAN", HFILL }},
+    { &hf_lcsap_country,
+      { "country", "lcsap.country",
+        FT_BYTES, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_lcsap_international_area_indication,
+      { "international-area-indication", "lcsap.international_area_indication",
+        FT_UINT32, BASE_DEC, VALS(lcsap_International_Area_Indication_vals), 0,
+        NULL, HFILL }},
     { &hf_lcsap_horizontal_Velocity,
       { "horizontal-Velocity", "lcsap.horizontal_Velocity_element",
         FT_NONE, BASE_NONE, NULL, 0,
@@ -3549,31 +3759,25 @@ void proto_register_lcsap(void) {
         FT_UINT32, BASE_DEC, VALS(lcsap_ProcedureCode_vals), 0,
         NULL, HFILL }},
     { &hf_lcsap_initiatingMessagevalue,
-      { "value", "lcsap.value_element",
+      { "value", "lcsap.initiatingMessagevalue_element",
         FT_NONE, BASE_NONE, NULL, 0,
         "InitiatingMessage_value", HFILL }},
     { &hf_lcsap_successfulOutcome_value,
-      { "value", "lcsap.value_element",
+      { "value", "lcsap.successfulOutcome_value_element",
         FT_NONE, BASE_NONE, NULL, 0,
         "SuccessfulOutcome_value", HFILL }},
     { &hf_lcsap_unsuccessfulOutcome_value,
-      { "value", "lcsap.value_element",
+      { "value", "lcsap.unsuccessfulOutcome_value_element",
         FT_NONE, BASE_NONE, NULL, 0,
         "UnsuccessfulOutcome_value", HFILL }},
-
-/*--- End of included file: packet-lcsap-hfarr.c ---*/
-#line 290 "./asn1/lcsap/packet-lcsap-template.c"
   };
 
   /* List of subtrees */
-  static gint *ett[] = {
+  static int *ett[] = {
     &ett_lcsap,
     &ett_lcsap_plmnd_id,
     &ett_lcsap_imsi,
     &ett_lcsap_civic_address,
-
-/*--- Included file: packet-lcsap-ettarr.c ---*/
-#line 1 "./asn1/lcsap/packet-lcsap-ettarr.c"
     &ett_lcsap_ProtocolIE_Container,
     &ett_lcsap_ProtocolIE_Field,
     &ett_lcsap_ProtocolExtensionContainer,
@@ -3596,9 +3800,14 @@ void proto_register_lcsap(void) {
     &ett_lcsap_Global_eNB_ID,
     &ett_lcsap_GNSS_Positioning_Data_Set,
     &ett_lcsap_High_Accuracy_Ellipsoid_Point_With_Uncertainty_Ellipse,
+    &ett_lcsap_High_Accuracy_Ellipsoid_Point_With_Scalable_Uncertainty_Ellipse,
     &ett_lcsap_High_Accuracy_Ellipsoid_Point_With_Altitude_And_Uncertainty_Ellipsoid,
+    &ett_lcsap_High_Accuracy_Ellipsoid_Point_With_Altitude_And_Scalable_Uncertainty_Ellipsoid,
     &ett_lcsap_High_Accuracy_Geographical_Coordinates,
     &ett_lcsap_High_Accuracy_Uncertainty_Ellipse,
+    &ett_lcsap_High_Accuracy_Extended_Uncertainty_Ellipse,
+    &ett_lcsap_High_Accuracy_Scalable_Uncertainty_Ellipse,
+    &ett_lcsap_High_Accuracy_Scalable_Uncertainty_Altitude,
     &ett_lcsap_Horizontal_Speed_And_Bearing,
     &ett_lcsap_Horizontal_Velocity,
     &ett_lcsap_Horizontal_With_Vertical_Velocity,
@@ -3616,6 +3825,7 @@ void proto_register_lcsap(void) {
     &ett_lcsap_Positioning_Data_Set,
     &ett_lcsap_Uncertainty_Ellipse,
     &ett_lcsap_UE_Positioning_Capability,
+    &ett_lcsap_UE_Area_Indication,
     &ett_lcsap_Velocity_Estimate,
     &ett_lcsap_Vertical_Velocity,
     &ett_lcsap_Location_Request,
@@ -3631,22 +3841,19 @@ void proto_register_lcsap(void) {
     &ett_lcsap_InitiatingMessage,
     &ett_lcsap_SuccessfulOutcome,
     &ett_lcsap_UnsuccessfulOutcome,
-
-/*--- End of included file: packet-lcsap-ettarr.c ---*/
-#line 299 "./asn1/lcsap/packet-lcsap-template.c"
  };
 
-  module_t *lcsap_module;
+  /* module_t *lcsap_module; */
   expert_module_t *expert_lcsap;
 
   static ei_register_info ei[] = {
       { &ei_lcsap_civic_data_not_xml,
-      { "lcsap.civic_data_not_xml", PI_PROTOCOL, PI_ERROR, "Shold contain a UTF-8 encoded PIDF - LO XML document as defined in IETF RFC 4119", EXPFILL } },
+      { "lcsap.civic_data_not_xml", PI_PROTOCOL, PI_ERROR, "Should contain a UTF-8 encoded PIDF - LO XML document as defined in IETF RFC 4119", EXPFILL } },
   };
 
 
   /* Register protocol */
-  proto_lcsap = proto_register_protocol(PNAME, PSNAME, PFNAME);
+  proto_lcsap = proto_register_protocol("LCS Application Protocol", "LCSAP", "lcsap");
 
   /* Register fields and subtrees */
   proto_register_field_array(proto_lcsap, hf, array_length(hf));
@@ -3664,14 +3871,8 @@ void proto_register_lcsap(void) {
   lcsap_proc_sout_dissector_table = register_dissector_table("lcsap.proc.sout", "LCS-AP-ELEMENTARY-PROCEDURE SuccessfulOutcome", proto_lcsap, FT_UINT32, BASE_DEC);
   lcsap_proc_uout_dissector_table = register_dissector_table("lcsap.proc.uout", "LCS-AP-ELEMENTARY-PROCEDURE UnsuccessfulOutcome", proto_lcsap, FT_UINT32, BASE_DEC);
 
-  /* Register configuration options for ports */
-  lcsap_module = prefs_register_protocol(proto_lcsap, proto_reg_handoff_lcsap);
+  /* lcsap_module = prefs_register_protocol(proto_lcsap, NULL); */
 
-  prefs_register_uint_preference(lcsap_module, "sctp.port",
-                                 "LCSAP SCTP Port",
-                                 "Set the SCTP port for LCSAP messages",
-                                 10,
-                                 &gbl_lcsapSctpPort);
 }
 
 /*

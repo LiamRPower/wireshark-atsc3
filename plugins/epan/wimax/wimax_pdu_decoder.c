@@ -21,14 +21,12 @@
 #include "wimax-int.h"
 #include "wimax_utils.h"
 
-extern gint proto_wimax;
-
 void proto_reg_handoff_wimax_pdu(void);
 
-static dissector_handle_t mac_generic_decoder_handle = NULL;
-static dissector_handle_t mac_header_type1_handle = NULL;
-static dissector_handle_t mac_header_type2_handle = NULL;
-static dissector_handle_t wimax_harq_map_handle = NULL;
+static dissector_handle_t mac_generic_decoder_handle;
+static dissector_handle_t mac_header_type1_handle;
+static dissector_handle_t mac_header_type2_handle;
+static dissector_handle_t wimax_harq_map_handle;
 
 #define WIMAX_PDU_PADDING_MASK           0xFF
 #define WIMAX_INVALID_PDU_MASK           0xF0
@@ -45,44 +43,37 @@ static dissector_handle_t wimax_harq_map_handle = NULL;
 
 #define WIMAX_HARQ_MAP_MSG_LENGTH_MASK1  0x07FC
 /* Global Variables. */
-gboolean first_gmh;
+bool first_gmh;
 
-static gint proto_wimax_pdu_decoder = -1;
-static gint ett_wimax_pdu_decoder = -1;
+static int proto_wimax_pdu_decoder;
+static int ett_wimax_pdu_decoder;
 
-static int hf_wimax_value_bytes = -1;
+static int hf_wimax_value_bytes;
 
 static int dissect_wimax_pdu_decoder(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-	guint offset;
-	guint mac_ht, mac_ec;
-	guint first_byte, length;
-	guint mac_hcs, mac_hcs_calculated;
+	unsigned offset;
+	unsigned mac_ht, mac_ec;
+	unsigned first_byte, length;
+	unsigned mac_hcs, mac_hcs_calculated;
 	proto_item *pdu_item = NULL;
 	proto_tree *pdu_tree = NULL;
-
-#ifndef STATIC_DATA
-	/* generate the table of CRC32  remainders for all possible bytes */
-	wimax_mac_gen_crc32_table();
-	/* generate the table of CRC8 remainders for all possible bytes */
-	wimax_mac_gen_crc8_table();
-#endif
 
 	/* parsing the PDU burst */
 	for(offset = 0; offset < tvb_reported_length(tvb); )
 	{
 		if (offset == 0)
 		{
-			first_gmh = TRUE;
+			first_gmh = true;
 		}
 		else
 		{
-			first_gmh = FALSE;
+			first_gmh = false;
 		}
 		/* get the length of the remainder */
 		length = tvb_reported_length_remaining(tvb, offset);
 		/* get the first byte at offset */
-		first_byte = tvb_get_guint8(tvb, offset);
+		first_byte = tvb_get_uint8(tvb, offset);
 		/* check for padding */
 		if(first_byte == WIMAX_PDU_PADDING_MASK)
 		{	/* Padding */
@@ -112,11 +103,11 @@ static int dissect_wimax_pdu_decoder(tvbuff_t *tvb, packet_info *pinfo, proto_tr
 			{	/* decode compressed dl-map without mac header */
 				if ((first_byte & REDUCED_PRIVATE_MAP_MASK) == REDUCED_PRIVATE_MAP_MASK)
 				{
-					length = wimax_decode_dlmap_reduced_aas(tvb, pinfo, tree);
+					length = wimax_decode_dlmap_reduced_aas(tvb_new_subset_remaining(tvb, offset), pinfo, tree);
 				}
 				else
 				{
-					length = wimax_decode_dlmapc(tvb, pinfo, tree);
+					length = wimax_decode_dlmapc(tvb_new_subset_remaining(tvb, offset), pinfo, tree);
 				}
 				offset += length;
 				continue;
@@ -137,7 +128,7 @@ static int dissect_wimax_pdu_decoder(tvbuff_t *tvb, packet_info *pinfo, proto_tr
 		/* calculate the MAC header HCS */
 		mac_hcs_calculated = wimax_mac_calc_crc8(tvb_get_ptr(tvb, offset, WIMAX_MAC_HEADER_INFO_FIELDS), WIMAX_MAC_HEADER_INFO_FIELDS);
 		/* get the Header Check Sequence (HCS) in the header */
-		mac_hcs = tvb_get_guint8(tvb, offset + WIMAX_MAC_HEADER_SIZE - 1);
+		mac_hcs = tvb_get_uint8(tvb, offset + WIMAX_MAC_HEADER_SIZE - 1);
 		/* verify the HCS */
 		if(mac_hcs != mac_hcs_calculated)
 		{
@@ -159,8 +150,8 @@ static int dissect_wimax_pdu_decoder(tvbuff_t *tvb, packet_info *pinfo, proto_tr
 		if(!mac_ht)
 		{	/* Generic MAC Header with payload */
 			/* get the MAC length */
-			length = (tvb_get_guint8(tvb, offset+1) & WIMAX_MAC_HEADER_LENGTH_MSB_MASK);
-			length = ((length<<8) | tvb_get_guint8(tvb, offset+2));
+			length = (tvb_get_uint8(tvb, offset+1) & WIMAX_MAC_HEADER_LENGTH_MSB_MASK);
+			length = ((length<<8) | tvb_get_uint8(tvb, offset+2));
 		}
 		else	/* MAC signaling Headers or Bandwidth Request Headers */
 		{	/* set the mac length */
@@ -220,14 +211,24 @@ void wimax_proto_register_wimax_pdu(void)
 	};
 
 	/* Setup protocol subtree array */
-	static gint *ett[] =
+	static int *ett[] =
 		{
 			&ett_wimax_pdu_decoder,
 		};
 
+#ifndef STATIC_DATA
+	/*
+	 * Generate the CRC tables once, here, rather than when a PDU burst
+	 * is dissected: the MAC header and HARQ-MAP dissectors can be
+	 * reached without going through the PDU burst dissector.
+	 */
+	wimax_mac_gen_crc32_table();
+	wimax_mac_gen_crc8_table();
+#endif
+
 	proto_wimax_pdu_decoder = proto_wimax;
 
-	register_dissector("wimax_pdu_burst_handler", dissect_wimax_pdu_decoder, -1);
+	register_dissector("wimax_pdu_burst_handler", dissect_wimax_pdu_decoder, proto_wimax_pdu_decoder);
 	proto_register_field_array(proto_wimax_pdu_decoder, hf, array_length(hf));
 	proto_register_subtree_array(ett, array_length(ett));
 }

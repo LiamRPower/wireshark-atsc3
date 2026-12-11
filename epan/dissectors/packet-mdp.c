@@ -9,7 +9,6 @@
  */
 
 #include "config.h"
-#include <stdio.h>
 #include <epan/packet.h>
 
 #define MDP_TLV_TYPE            0
@@ -25,20 +24,20 @@
 void proto_register_mdp(void);
 void proto_reg_handoff_mdp(void);
 
-static int proto_mdp = -1;
-static int hf_mdp_preamble_data = -1;
-static int hf_mdp_device_info = -1;
-static int hf_mdp_network_info = -1;
-static int hf_mdp_type = -1;
-static int hf_mdp_length = -1;
-static int hf_mdp_longitude = -1;
-static int hf_mdp_latitude = -1;
-static int hf_mdp_type_six = -1;
-static int hf_mdp_type_seven = -1;
-static int hf_mdp_data = -1;
+static int proto_mdp;
+static int hf_mdp_preamble_data;
+static int hf_mdp_device_info;
+static int hf_mdp_network_info;
+static int hf_mdp_type;
+static int hf_mdp_length;
+static int hf_mdp_longitude;
+static int hf_mdp_latitude;
+static int hf_mdp_type_six;
+static int hf_mdp_type_seven;
+static int hf_mdp_data;
 
-static gint ett_mdp = -1;
-static gint ett_mdp_tlv = -1;
+static int ett_mdp;
+static int ett_mdp_tlv;
 
 static dissector_handle_t mdp_handle;
 
@@ -59,12 +58,11 @@ dissect_mdp(tvbuff_t *mdp_tvb, packet_info *pinfo, proto_tree *tree, void *data 
 {
     proto_tree  *mdp_tree, *tlv_tree;
     proto_item  *mdp_item, *tlv_item;
-    guint32     mdp_type, mdp_length;
-    gint offset = 0;
+    uint32_t    mdp_type, mdp_length;
+    unsigned offset = 0;
 
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "MDP");
-    col_clear(pinfo->cinfo, COL_INFO);
-    col_add_fstr(pinfo->cinfo, COL_INFO, "MDP");
+    col_set_str(pinfo->cinfo, COL_INFO, "MDP");
 
     mdp_item = proto_tree_add_item(tree, proto_mdp, mdp_tvb, 0, -1, ENC_NA);
     mdp_tree = proto_item_add_subtree(mdp_item, ett_mdp);
@@ -82,22 +80,22 @@ dissect_mdp(tvbuff_t *mdp_tvb, packet_info *pinfo, proto_tree *tree, void *data 
 
         switch(mdp_type){
           case MDP_TLV_DEVICE_INFO:
-            proto_tree_add_item(tlv_tree, hf_mdp_device_info, mdp_tvb, offset, mdp_length, ENC_UTF_8 | ENC_NA);
+            proto_tree_add_item(tlv_tree, hf_mdp_device_info, mdp_tvb, offset, mdp_length, ENC_UTF_8);
             break;
           case MDP_TLV_NETWORK_INFO:
-            proto_tree_add_item(tlv_tree, hf_mdp_network_info, mdp_tvb, offset, mdp_length, ENC_UTF_8 | ENC_NA);
+            proto_tree_add_item(tlv_tree, hf_mdp_network_info, mdp_tvb, offset, mdp_length, ENC_UTF_8);
              break;
           case MDP_TLV_LONGITUDE:
-            proto_tree_add_item(tlv_tree, hf_mdp_longitude, mdp_tvb, offset, mdp_length, ENC_UTF_8 | ENC_NA);
+            proto_tree_add_item(tlv_tree, hf_mdp_longitude, mdp_tvb, offset, mdp_length, ENC_UTF_8);
             break;
           case MDP_TLV_LATITUDE:
-            proto_tree_add_item(tlv_tree, hf_mdp_latitude, mdp_tvb, offset, mdp_length, ENC_UTF_8 | ENC_NA);
+            proto_tree_add_item(tlv_tree, hf_mdp_latitude, mdp_tvb, offset, mdp_length, ENC_UTF_8);
             break;
           case MDP_TLV_TYPE_SIX:
-            proto_tree_add_item(tlv_tree, hf_mdp_type_six, mdp_tvb, offset, mdp_length, ENC_UTF_8 | ENC_NA);
+            proto_tree_add_item(tlv_tree, hf_mdp_type_six, mdp_tvb, offset, mdp_length, ENC_UTF_8);
             break;
           case MDP_TLV_TYPE_SEVEN:
-            proto_tree_add_item(tlv_tree, hf_mdp_type_seven, mdp_tvb, offset, mdp_length, ENC_UTF_8 | ENC_NA);
+            proto_tree_add_item(tlv_tree, hf_mdp_type_seven, mdp_tvb, offset, mdp_length, ENC_UTF_8);
             break;
           case MDP_TLV_END:
             break;
@@ -117,18 +115,18 @@ proto_register_mdp(void)
 
     static hf_register_info hf[] = {
         { &hf_mdp_preamble_data, {"Preamble Data","mdp.preamble_data", FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }},
-        { &hf_mdp_device_info, {"Device Info", "mdp.device_info", FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
-        { &hf_mdp_network_info, {"Network Info", "mdp.network_info", FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
-        { &hf_mdp_longitude, {"Longitude", "mdp.longitude", FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
-        { &hf_mdp_latitude, {"Latitude", "mdp.latitude", FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
+        { &hf_mdp_device_info, {"Device Info", "mdp.device_info", FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
+        { &hf_mdp_network_info, {"Network Info", "mdp.network_info", FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
+        { &hf_mdp_longitude, {"Longitude", "mdp.longitude", FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
+        { &hf_mdp_latitude, {"Latitude", "mdp.latitude", FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
         { &hf_mdp_type, {"Type", "mdp.type", FT_UINT8, BASE_DEC, VALS(type_vals), 0x0, NULL, HFILL }},
-        { &hf_mdp_type_six, {"Type 6 UID", "mdp.type_six", FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
-        { &hf_mdp_type_seven, {"Type 7 UID", "mdp.type_seven", FT_STRING, STR_UNICODE, NULL, 0x0, NULL, HFILL }},
+        { &hf_mdp_type_six, {"Type 6 UID", "mdp.type_six", FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
+        { &hf_mdp_type_seven, {"Type 7 UID", "mdp.type_seven", FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
         { &hf_mdp_length, {"Length", "mdp.length", FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }},
-        { &hf_mdp_data, {"Unknown Data", "mdp.data", FT_BYTES, BASE_NONE, NULL, 0X0, NULL, HFILL }}
+        { &hf_mdp_data, {"Unknown Data", "mdp.data", FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }}
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_mdp,
         &ett_mdp_tlv
     };

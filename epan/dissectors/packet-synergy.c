@@ -13,117 +13,147 @@
 
 #include <epan/packet.h>
 
-#include <epan/dissectors/packet-tcp.h>
+#include "packet-tcp.h"
 
 void proto_register_synergy(void);
 void proto_reg_handoff_synergy(void);
 
 #define SYNERGY_PORT        24800 /* Not IANA registered */
 
-static int proto_synergy = -1;
+static int proto_synergy;
 
-static int hf_synergy_packet_len = -1;
-static int hf_synergy_packet_type = -1;
+static int hf_synergy_packet_len;
+static int hf_synergy_packet_type;
 
-static int hf_synergy_unknown = -1;
-static int hf_synergy_handshake = -1;
-static int hf_synergy_handshake_majorversion = -1;
-static int hf_synergy_handshake_minorversion = -1;
-static int hf_synergy_handshake_clientname = -1;
+static int hf_synergy_unknown;
+static int hf_synergy_handshake;
+static int hf_synergy_handshake_majorversion;
+static int hf_synergy_handshake_minorversion;
+static int hf_synergy_handshake_clientname;
 
-static int hf_synergy_cbye = -1;
+static int hf_synergy_cbye;
 
-static int hf_synergy_cinn = -1;
-static int hf_synergy_cinn_x = -1;
-static int hf_synergy_cinn_y = -1;
-static int hf_synergy_cinn_sequence = -1;
-static int hf_synergy_cinn_modifiermask = -1;
+static int hf_synergy_cinn;
+static int hf_synergy_cinn_x;
+static int hf_synergy_cinn_y;
+static int hf_synergy_cinn_sequence;
+static int hf_synergy_cinn_modifiermask;
 
-static int hf_synergy_cout = -1;
+static int hf_synergy_cout;
 
-static int hf_synergy_cclp = -1;
-static int hf_synergy_cclp_clipboardidentifier = -1;
-static int hf_synergy_cclp_sequencenumber = -1;
+static int hf_synergy_cclp;
+static int hf_synergy_cclp_clipboardidentifier;
+static int hf_synergy_cclp_sequencenumber;
 
-static int hf_synergy_csec = -1;
+static int hf_synergy_csec;
 
-static int hf_synergy_crop = -1;
+static int hf_synergy_crop;
 
-static int hf_synergy_ciak = -1;
+static int hf_synergy_ciak;
 
-static int hf_synergy_dkdn = -1;
-static int hf_synergy_dkdn_keyid = -1;
-static int hf_synergy_dkdn_keymodifiermask = -1;
-static int hf_synergy_dkdn_keybutton = -1;
+static int hf_synergy_dkdn;
+static int hf_synergy_dkdn_keyid;
+static int hf_synergy_dkdn_keymodifiermask;
+static int hf_synergy_dkdn_keybutton;
 
-static int hf_synergy_dkrp = -1;
-static int hf_synergy_dkrp_keyid = -1;
-static int hf_synergy_dkrp_keymodifiermask = -1;
-static int hf_synergy_dkrp_numberofrepeats = -1;
-static int hf_synergy_dkrp_keybutton = -1;
+static int hf_synergy_dkrp;
+static int hf_synergy_dkrp_keyid;
+static int hf_synergy_dkrp_keymodifiermask;
+static int hf_synergy_dkrp_numberofrepeats;
+static int hf_synergy_dkrp_keybutton;
 
-static int hf_synergy_dkup = -1;
-static int hf_synergy_dkup_keyid = -1;
-static int hf_synergy_dkup_keymodifiermask = -1;
-static int hf_synergy_dkup_keybutton = -1;
+static int hf_synergy_dkup;
+static int hf_synergy_dkup_keyid;
+static int hf_synergy_dkup_keymodifiermask;
+static int hf_synergy_dkup_keybutton;
 
-static int hf_synergy_dmdn = -1;
-static int hf_synergy_dmup = -1;
+static int hf_synergy_dmdn;
+static int hf_synergy_dmup;
 
-static int hf_synergy_dmmv = -1;
-static int hf_synergy_dmmv_x = -1;
-static int hf_synergy_dmmv_y = -1;
+static int hf_synergy_dmmv;
+static int hf_synergy_dmmv_x;
+static int hf_synergy_dmmv_y;
 
-static int hf_synergy_dmrm = -1;
-static int hf_synergy_dmrm_x = -1;
-static int hf_synergy_dmrm_y = -1;
+static int hf_synergy_dmrm;
+static int hf_synergy_dmrm_x;
+static int hf_synergy_dmrm_y;
 
-static int hf_synergy_dmwm = -1;
+static int hf_synergy_dmwm;
 
-static int hf_synergy_dclp = -1;
-static int hf_synergy_dclp_clipboardidentifier = -1;
-static int hf_synergy_dclp_sequencenumber = -1;
-static int hf_synergy_dclp_clipboarddata = -1;
+static int hf_synergy_dclp;
+static int hf_synergy_dclp_clipboardidentifier;
+static int hf_synergy_dclp_sequencenumber;
+static int hf_synergy_dclp_clipboarddata;
 
-static int hf_synergy_dinf = -1;
-static int hf_synergy_dinf_clp = -1;
-static int hf_synergy_dinf_ctp= -1;
-static int hf_synergy_dinf_wsp = -1;
-static int hf_synergy_dinf_hsp = -1;
-static int hf_synergy_dinf_swz = -1;
-static int hf_synergy_dinf_x = -1;
-static int hf_synergy_dinf_y = -1;
+static int hf_synergy_dinf;
+static int hf_synergy_dinf_clp;
+static int hf_synergy_dinf_ctp;
+static int hf_synergy_dinf_wsp;
+static int hf_synergy_dinf_hsp;
+static int hf_synergy_dinf_swz;
+static int hf_synergy_dinf_x;
+static int hf_synergy_dinf_y;
 
-static int hf_synergy_dsop = -1;
+static int hf_synergy_dsop;
 
-static int hf_synergy_qinf = -1;
+static int hf_synergy_qinf;
 
-static int hf_synergy_eicv = -1;
-static int hf_synergy_eicv_majorversion = -1;
-static int hf_synergy_eicv_minorversion = -1;
+static int hf_synergy_eicv;
+static int hf_synergy_eicv_majorversion;
+static int hf_synergy_eicv_minorversion;
 
-static int hf_synergy_ebsy = -1;
+static int hf_synergy_ebsy;
 
-static int hf_synergy_eunk = -1;
+static int hf_synergy_eunk;
 
-static int hf_synergy_ebad = -1;
+static int hf_synergy_ebad;
 
 /* Initialize the subtree pointers */
-static gint ett_synergy = -1;
+static int ett_synergy;
 
 static dissector_handle_t synergy_handle;
 
-static void dissect_synergy_handshake(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,gint offset);
-static void dissect_synergy_cinn(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,gint offset);
-static void dissect_synergy_cclp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,gint offset);
-static void dissect_synergy_dkdn(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,gint offset);
-static void dissect_synergy_dkrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,gint offset);
-static void dissect_synergy_dkup(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,gint offset);
-static void dissect_synergy_dmmv(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,gint offset);
-static void dissect_synergy_dmrm(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,gint offset);
-static void dissect_synergy_dclp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,gint offset);
-static void dissect_synergy_dinf(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,gint offset);
-static void dissect_synergy_eicv(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,gint offset);
+static const string_string packet_type_vals[] = {
+
+    { "CNOP", "No Operation" },
+    { "CALV", "Keep Alive" },
+    { "CBYE", "Close Connection" },
+    { "CINN", "Enter Screen" },
+    { "COUT", "Leave Screen" },
+    { "CCLP", "Grab Clipboard" },
+    { "CSEC", "Screen Saver Change" },
+    { "CROP", "Reset Options" },
+    { "CIAK", "Resolution Change Acknowledgment" },
+    { "DKDN", "Key Pressed" },
+    { "DKRP", "Key Auto-Repeat" },
+    { "DKUP", "Key Released" },
+    { "DMDN", "Mouse Button Pressed" },
+    { "DMUP", "Mouse Button Released" },
+    { "DMMV", "Mouse Moved" },
+    { "DMRM", "Relative Mouse Move" },
+    { "DMWM", "Mouse Button Pressed" },
+    { "DCLP", "Clipboard Data" },
+    { "DINF", "Client Data" },
+    { "DSOP", "Set Options" },
+    { "QINF", "Query Screen Info" },
+    { "EICV", "Incompatible Versions" },
+    { "EBSY", "Connection Already in Use" },
+    { "EUNK", "Unknown Client" },
+    { "EBAD", "Protocol Violation" },
+    { NULL  , NULL }
+};
+
+static void dissect_synergy_handshake(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,int offset);
+static void dissect_synergy_cinn(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,int offset);
+static void dissect_synergy_cclp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,int offset);
+static void dissect_synergy_dkdn(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,int offset);
+static void dissect_synergy_dkrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,int offset);
+static void dissect_synergy_dkup(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,int offset);
+static void dissect_synergy_dmmv(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,int offset);
+static void dissect_synergy_dmrm(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,int offset);
+static void dissect_synergy_dclp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,int offset);
+static void dissect_synergy_dinf(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,int offset);
+static void dissect_synergy_eicv(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree,int offset);
 
 
 /* Code to dissect a single Synergy packet */
@@ -135,8 +165,8 @@ dissect_synergy_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* d
     col_clear(pinfo->cinfo, COL_INFO);
 
     if (tree) {
-        gint offset=0;
-        char buffer[4+1];
+        int offset=0;
+        const char* packet_type;
         proto_item *ti = NULL;
         proto_tree *synergy_tree = NULL;
         ti = proto_tree_add_protocol_format(tree, proto_synergy, tvb, 0, -1,"Synergy Protocol");
@@ -144,97 +174,69 @@ dissect_synergy_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* d
 
         proto_tree_add_item(synergy_tree,hf_synergy_packet_len,tvb,offset,4,ENC_BIG_ENDIAN);
 
-        /* First 4 bytes of the payload - either "Syne" or a packet type. */
-        tvb_get_raw_bytes_as_string(tvb, offset+4, buffer, sizeof buffer);
+        /* Are the first 7 bytes of the payload "Synergy"?
+         * (Note this never throws an exception)
+         */
+        if (tvb_strneql(tvb, offset+4, "Synergy", 7) == 0) {
+            /* Yes - dissect as a handshake. */
+            dissect_synergy_handshake(tvb,pinfo,synergy_tree,offset+11);
 
-        if(strncmp(buffer,"Syne",4)==0) {
-            /* OK, is it 7 bytes of "Synergy"? */
-            if (tvb_strneql(tvb,offset+4,"rgy",3) == 0) {
-                /* Yes - dissect as a handshake. */
-                dissect_synergy_handshake(tvb,pinfo,synergy_tree,offset+11);
-            } else {
-                /* No - dissect as unknown. */
-                proto_tree_add_item(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,ENC_ASCII|ENC_NA);
-                proto_tree_add_item(synergy_tree,hf_synergy_unknown,tvb,offset+8,-1,ENC_NA);
-            }
             return tvb_captured_length(tvb);
         }
 
-        if(strncmp(buffer,"CNOP",4)==0)
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"No operation (%s)",buffer);
-        else if(strncmp(buffer,"CALV",4)==0)
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Keep Alive (%s)",buffer);
-        else if(strncmp(buffer,"CBYE",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Close Connection (%s)",buffer);
+        /* No, so the first 4 bytes of the payload should be a packet type */
+        packet_type = (char*)tvb_get_string_enc(pinfo->pool, tvb, offset+4, 4, ENC_ASCII);
+        proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4, packet_type, "%s (%s)", str_to_str_wmem(pinfo->pool, packet_type, packet_type_vals, "Unknown"), packet_type);
+
+        if(strncmp(packet_type,"CNOP",4)==0) {
+        } else if(strncmp(packet_type,"CALV",4)==0) {
+        } else if(strncmp(packet_type,"CBYE",4)==0) {
             proto_tree_add_item(synergy_tree,hf_synergy_cbye,tvb,offset+8,-1,ENC_NA);
-        } else if(strncmp(buffer,"CINN",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Enter Screen (%s)",buffer);
+        } else if(strncmp(packet_type,"CINN",4)==0) {
             dissect_synergy_cinn(tvb,pinfo,synergy_tree,offset+8);
-        } else if(strncmp(buffer,"COUT",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Leave Screen (%s)",buffer);
+        } else if(strncmp(packet_type,"COUT",4)==0) {
             proto_tree_add_item(synergy_tree,hf_synergy_cout,tvb,offset+8,-1,ENC_NA);
-        } else if(strncmp(buffer,"CCLP",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Grab Clipboard (%s)",buffer);
+        } else if(strncmp(packet_type,"CCLP",4)==0) {
             dissect_synergy_cclp(tvb,pinfo,synergy_tree,offset+8);
-        } else if(strncmp(buffer,"CSEC",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Screen Saver Change (%s)",buffer);
+        } else if(strncmp(packet_type,"CSEC",4)==0) {
             proto_tree_add_item(synergy_tree,hf_synergy_csec,tvb,offset+8,1,ENC_BIG_ENDIAN);
-        } else if(strncmp(buffer,"CROP",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Reset Options (%s)",buffer);
+        } else if(strncmp(packet_type,"CROP",4)==0) {
             proto_tree_add_item(synergy_tree,hf_synergy_crop,tvb,offset+8,-1,ENC_NA);
-        } else if(strncmp(buffer,"CIAK",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Resolution Chagne Acknowledgment (%s)",buffer);
+        } else if(strncmp(packet_type,"CIAK",4)==0) {
             proto_tree_add_item(synergy_tree,hf_synergy_ciak,tvb,offset+8,-1,ENC_NA);
-        } else if(strncmp(buffer,"DKDN",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Key Pressed (%s)",buffer);
+        } else if(strncmp(packet_type,"DKDN",4)==0) {
             dissect_synergy_dkdn(tvb,pinfo,synergy_tree,offset+8);
-        } else if(strncmp(buffer,"DKRP",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Key Auto-Repeat (%s)",buffer);
+        } else if(strncmp(packet_type,"DKRP",4)==0) {
             dissect_synergy_dkrp(tvb,pinfo,synergy_tree,offset+8);
-        } else if(strncmp(buffer,"DKUP",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Key Released (%s)",buffer);
+        } else if(strncmp(packet_type,"DKUP",4)==0) {
             dissect_synergy_dkup(tvb,pinfo,synergy_tree,offset+8);
-        } else if(strncmp(buffer,"DMDN",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Mouse Button Pressed (%s)",buffer);
+        } else if(strncmp(packet_type,"DMDN",4)==0) {
             proto_tree_add_item(synergy_tree,hf_synergy_dmdn,tvb,offset+8,1,ENC_BIG_ENDIAN);
-        } else if(strncmp(buffer,"DMUP",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Mouse Button Released (%s)",buffer);
+        } else if(strncmp(packet_type,"DMUP",4)==0) {
             proto_tree_add_item(synergy_tree,hf_synergy_dmup,tvb,offset+8,1,ENC_BIG_ENDIAN);
-        } else if(strncmp(buffer,"DMMV",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Mouse Moved (%s)",buffer);
+        } else if(strncmp(packet_type,"DMMV",4)==0) {
             dissect_synergy_dmmv(tvb,pinfo,synergy_tree,offset+8);
-        } else if(strncmp(buffer,"DMRM",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Relative Mouse Move (%s)",buffer);
+        } else if(strncmp(packet_type,"DMRM",4)==0) {
             dissect_synergy_dmrm(tvb,pinfo,synergy_tree,offset+8);
-        } else if(strncmp(buffer,"DMWM",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Mouse Button Pressed (%s)",buffer);
+        } else if(strncmp(packet_type,"DMWM",4)==0) {
             proto_tree_add_item(synergy_tree,hf_synergy_dmwm,tvb,offset+8,2,ENC_BIG_ENDIAN);
-        } else if(strncmp(buffer,"DCLP",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Clipboard Data (%s)",buffer);
+        } else if(strncmp(packet_type,"DCLP",4)==0) {
             dissect_synergy_dclp(tvb,pinfo,synergy_tree,offset+8);
-        } else if(strncmp(buffer,"DINF",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Client Data (%s)",buffer);
+        } else if(strncmp(packet_type,"DINF",4)==0) {
             dissect_synergy_dinf(tvb,pinfo,synergy_tree,offset+8);
-        } else if(strncmp(buffer,"DSOP",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Set Options (%s)",buffer);
+        } else if(strncmp(packet_type,"DSOP",4)==0) {
             proto_tree_add_item(synergy_tree,hf_synergy_dsop,tvb,offset+8,4,ENC_BIG_ENDIAN);
-        } else if(strncmp(buffer,"QINF",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Query Screen Info (%s)",buffer);
+        } else if(strncmp(packet_type,"QINF",4)==0) {
             proto_tree_add_item(synergy_tree,hf_synergy_qinf,tvb,offset+8,-1,ENC_NA);
-        } else if(strncmp(buffer,"EICV",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Incompatible Veersions (%s)",buffer);
+        } else if(strncmp(packet_type,"EICV",4)==0) {
             dissect_synergy_eicv(tvb,pinfo,synergy_tree,offset+8);
-        } else if(strncmp(buffer,"EBSY",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Connection Already in Use (%s)",buffer);
+        } else if(strncmp(packet_type,"EBSY",4)==0) {
             proto_tree_add_item(synergy_tree,hf_synergy_ebsy,tvb,offset+8,-1,ENC_NA);
-        } else if(strncmp(buffer,"EUNK",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Unknown Client (%s)",buffer);
+        } else if(strncmp(packet_type,"EUNK",4)==0) {
             proto_tree_add_item(synergy_tree,hf_synergy_eunk,tvb,offset+8,-1,ENC_NA);
-        } else if(strncmp(buffer,"EBAD",4)==0) {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Protocol Violation (%s)",buffer);
+        } else if(strncmp(packet_type,"EBAD",4)==0) {
             proto_tree_add_item(synergy_tree,hf_synergy_ebad,tvb,offset+8,-1,ENC_NA);
         } else {
-            proto_tree_add_string_format_value(synergy_tree,hf_synergy_packet_type,tvb,offset+4,4,buffer,"Unknown (%s)",buffer);
             proto_tree_add_item(synergy_tree,hf_synergy_unknown,tvb,offset+8,-1,ENC_NA);
         }
     }
@@ -242,7 +244,7 @@ dissect_synergy_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* d
     return tvb_captured_length(tvb);
 }
 
-static void dissect_synergy_handshake( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset )
+static void dissect_synergy_handshake( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, int offset )
 {
     proto_item *ti = NULL;
     proto_tree *sub_tree = NULL;
@@ -255,11 +257,11 @@ static void dissect_synergy_handshake( tvbuff_t *tvb, packet_info *pinfo _U_, pr
     if (tvb_reported_length_remaining(tvb, offset + 4) != 0)
     {
         proto_tree_add_item(sub_tree, hf_synergy_unknown, tvb, offset + 4, 4, ENC_NA);
-        proto_tree_add_item(sub_tree, hf_synergy_handshake_clientname, tvb, offset + 8, -1, ENC_ASCII|ENC_NA);
+        proto_tree_add_item(sub_tree, hf_synergy_handshake_clientname, tvb, offset + 8, -1, ENC_ASCII);
     }
 }
 
-static void dissect_synergy_cinn( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset )
+static void dissect_synergy_cinn( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, int offset )
 {
     proto_item *ti = NULL;
     proto_tree *sub_tree = NULL;
@@ -272,7 +274,7 @@ static void dissect_synergy_cinn( tvbuff_t *tvb, packet_info *pinfo _U_, proto_t
     proto_tree_add_item(sub_tree, hf_synergy_cinn_modifiermask, tvb, offset + 8, 2, ENC_BIG_ENDIAN);
 }
 
-static void dissect_synergy_cclp( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset )
+static void dissect_synergy_cclp( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, int offset )
 {
     proto_item *ti = NULL;
     proto_tree *sub_tree = NULL;
@@ -283,7 +285,7 @@ static void dissect_synergy_cclp( tvbuff_t *tvb, packet_info *pinfo _U_, proto_t
     proto_tree_add_item(sub_tree, hf_synergy_cclp_sequencenumber, tvb, offset + 1, 4, ENC_BIG_ENDIAN);
 }
 
-static void dissect_synergy_dkdn( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset )
+static void dissect_synergy_dkdn( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, int offset )
 {
     proto_item *ti = NULL;
     proto_tree *sub_tree = NULL;
@@ -297,7 +299,7 @@ static void dissect_synergy_dkdn( tvbuff_t *tvb, packet_info *pinfo _U_, proto_t
         proto_tree_add_item(sub_tree, hf_synergy_dkdn_keybutton, tvb, offset + 4, 2, ENC_BIG_ENDIAN);
 }
 
-static void dissect_synergy_dkrp( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset )
+static void dissect_synergy_dkrp( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, int offset )
 {
     proto_item *ti = NULL;
     proto_tree *sub_tree = NULL;
@@ -312,7 +314,7 @@ static void dissect_synergy_dkrp( tvbuff_t *tvb, packet_info *pinfo _U_, proto_t
         proto_tree_add_item(sub_tree, hf_synergy_dkrp_keybutton, tvb, offset + 6, 2, ENC_BIG_ENDIAN);
 }
 
-static void dissect_synergy_dkup( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset )
+static void dissect_synergy_dkup( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, int offset )
 {
     proto_item *ti = NULL;
     proto_tree *sub_tree = NULL;
@@ -326,7 +328,7 @@ static void dissect_synergy_dkup( tvbuff_t *tvb, packet_info *pinfo _U_, proto_t
         proto_tree_add_item(sub_tree, hf_synergy_dkup_keybutton, tvb, offset + 4, 2, ENC_BIG_ENDIAN);
 }
 
-static void dissect_synergy_dmmv( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset )
+static void dissect_synergy_dmmv( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, int offset )
 {
     proto_item *ti = NULL;
     proto_tree *sub_tree = NULL;
@@ -337,7 +339,7 @@ static void dissect_synergy_dmmv( tvbuff_t *tvb, packet_info *pinfo _U_, proto_t
     proto_tree_add_item(sub_tree, hf_synergy_dmmv_y, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
 }
 
-static void dissect_synergy_dmrm( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset )
+static void dissect_synergy_dmrm( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, int offset )
 {
     proto_item *ti = NULL;
     proto_tree *sub_tree = NULL;
@@ -348,7 +350,7 @@ static void dissect_synergy_dmrm( tvbuff_t *tvb, packet_info *pinfo _U_, proto_t
     proto_tree_add_item(sub_tree, hf_synergy_dmrm_y, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
 }
 
-static void dissect_synergy_dclp( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset )
+static void dissect_synergy_dclp( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, int offset )
 {
     proto_item *ti = NULL;
     proto_tree *sub_tree = NULL;
@@ -357,10 +359,10 @@ static void dissect_synergy_dclp( tvbuff_t *tvb, packet_info *pinfo _U_, proto_t
 
     proto_tree_add_item(sub_tree, hf_synergy_dclp_clipboardidentifier, tvb, offset, 1, ENC_BIG_ENDIAN);
     proto_tree_add_item(sub_tree, hf_synergy_dclp_sequencenumber, tvb, offset + 1, 4, ENC_BIG_ENDIAN);
-    proto_tree_add_item(sub_tree, hf_synergy_dclp_clipboarddata, tvb, offset + 5, -1, ENC_ASCII|ENC_NA);
+    proto_tree_add_item(sub_tree, hf_synergy_dclp_clipboarddata, tvb, offset + 5, -1, ENC_ASCII);
 }
 
-static void dissect_synergy_dinf( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset )
+static void dissect_synergy_dinf( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, int offset )
 {
     proto_item *ti = NULL;
     proto_tree *sub_tree = NULL;
@@ -376,7 +378,7 @@ static void dissect_synergy_dinf( tvbuff_t *tvb, packet_info *pinfo _U_, proto_t
     proto_tree_add_item(sub_tree, hf_synergy_dinf_y, tvb, offset + 12, 2, ENC_BIG_ENDIAN);
 }
 
-static void dissect_synergy_eicv( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset )
+static void dissect_synergy_eicv( tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, int offset )
 {
     proto_item *ti = NULL;
     proto_tree *sub_tree = NULL;
@@ -387,7 +389,7 @@ static void dissect_synergy_eicv( tvbuff_t *tvb, packet_info *pinfo _U_, proto_t
     proto_tree_add_item(sub_tree, hf_synergy_eicv_minorversion, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
 }
 
-static guint
+static unsigned
 synergy_get_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb, int offset, void *data _U_)
 {
 	return tvb_get_ntohl(tvb, offset) + 4;
@@ -396,7 +398,7 @@ synergy_get_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb, int offset, void *dat
 static int
 dissect_synergy(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
-    tcp_dissect_pdus(tvb, pinfo, tree, TRUE, 4, synergy_get_pdu_len,
+    tcp_dissect_pdus(tvb, pinfo, tree, true, 4, synergy_get_pdu_len,
                      dissect_synergy_pdu, NULL);
     return tvb_captured_length(tvb);
 }
@@ -596,7 +598,7 @@ proto_register_synergy(void)
 
 
 /* Setup protocol subtree array */
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_synergy,
     };
 

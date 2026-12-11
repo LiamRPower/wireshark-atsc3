@@ -25,6 +25,7 @@
 #include <wsutil/file_util.h>
 #include <wsutil/str_util.h>
 #include <wsutil/report_message.h>
+#include <wsutil/ws_assert.h>
 
 #include <wsutil/filesystem.h>
 #include <epan/packet.h>
@@ -37,15 +38,15 @@
  * instead.
  */
 
-static GPtrArray* all_uats = NULL;
+static GPtrArray* all_uats;
 
 uat_t* uat_new(const char* name,
                size_t size,
                const char* filename,
-               gboolean from_profile,
+               bool from_profile,
                void* data_ptr,
-               guint* numitems_ptr,
-               guint flags,
+               unsigned* numitems_ptr,
+               unsigned flags,
                const char* help,
                uat_copy_cb_t copy_cb,
                uat_update_cb_t update_cb,
@@ -54,8 +55,8 @@ uat_t* uat_new(const char* name,
                uat_reset_cb_t reset_cb,
                uat_field_t* flds_array) {
     /* Create new uat */
-    uat_t* uat = (uat_t *)g_malloc(sizeof(uat_t));
-    guint i;
+    uat_t* uat = g_new(uat_t, 1);
+    unsigned i;
 
     /* Add to global array of uats */
     if (!all_uats)
@@ -64,7 +65,7 @@ uat_t* uat_new(const char* name,
     g_ptr_array_add(all_uats,uat);
 
     /* Check params */
-    g_assert(name && size && filename && data_ptr && numitems_ptr);
+    ws_assert(name && size && filename && data_ptr && numitems_ptr);
 
     /* Set uat values from inputs */
     uat->name = g_strdup(name);
@@ -84,19 +85,27 @@ uat_t* uat_new(const char* name,
     uat->post_update_cb = post_update_cb;
     uat->reset_cb = reset_cb;
     uat->fields = flds_array;
-    uat->user_data = g_array_new(FALSE,FALSE,(guint)uat->record_size);
-    uat->raw_data = g_array_new(FALSE,FALSE,(guint)uat->record_size);
-    uat->valid_data = g_array_new(FALSE,FALSE,sizeof(gboolean));
-    uat->changed = FALSE;
-    uat->loaded = FALSE;
-    uat->from_global = FALSE;
+    uat->default_values = NULL;
+    uat->user_data = g_array_new(false,false,(unsigned)uat->record_size);
+    uat->raw_data = g_array_new(false,false,(unsigned)uat->record_size);
+    uat->valid_data = g_array_new(false,false,sizeof(bool));
+    uat->sources = g_ptr_array_new_with_free_func(g_free);
+    uat->include_parent = false;
+    uat->key_fields = g_array_new(false, false, sizeof(unsigned));
+    uat->enabled_field = -1;
+    uat->own_from_global = false;
+    uat->loading_inherited = false;
+    uat->override_keys = NULL;
+    uat->own_read = false;
+    uat->changed = false;
+    uat->loaded = false;
     uat->rep = NULL;
     uat->free_rep = NULL;
-    uat->help = g_strdup(help);
+    uat->help = (help) ? g_strdup(help) : g_strdup("ChUserTable");
     uat->flags = flags;
 
     for (i=0;flds_array[i].title;i++) {
-        fld_data_t* f = (fld_data_t *)g_malloc(sizeof(fld_data_t));
+        fld_data_t* f = g_new(fld_data_t, 1);
 
         f->colnum = i+1;
         f->rep = NULL;
@@ -113,17 +122,46 @@ uat_t* uat_new(const char* name,
     return uat;
 }
 
-void* uat_add_record(uat_t* uat, const void* data, gboolean valid_rec) {
+void* uat_add_record(uat_t* uat, const void* data, bool valid_rec) {
     void* rec;
-    gboolean* valid;
+    bool* valid;
 
-    uat_insert_record_idx(uat, uat->raw_data->len, data);
+    if (uat->loading_inherited) {
+        /* Records of a parent profile are checked, and exposed to the
+         * dissectors, once the duplicates of nearer records are dropped */
+        uat_insert_record_idx(uat, uat->raw_data->len, data);
+        g_array_index(uat->valid_data, bool, uat->valid_data->len - 1) = valid_rec;
+        return NULL;
+    }
+
+    /*
+     * Any other record is an own record of the profile, which comes before
+     * the records inherited from parent profiles, both in the table and
+     * for the dissectors. Without inherited records, this appends.
+     */
+    unsigned idx = uat->raw_data->len;
+    unsigned user_idx = uat->user_data->len;
+    if (idx > 0 && uat_record_is_inherited(uat, idx - 1)) {
+        /* Inherited records come last */
+        idx = uat_own_count(uat);
+        user_idx = 0;
+        for (unsigned i = 0; i < idx; i++) {
+            if (g_array_index(uat->valid_data, bool, i)) {
+                user_idx++;
+            }
+        }
+        if (user_idx > uat->user_data->len) {
+            user_idx = uat->user_data->len;
+        }
+    }
+
+    uat_insert_record_idx(uat, idx, data);
 
     if (valid_rec) {
         /* Add a "known good" record to the list to be used by the dissector */
-        g_array_append_vals (uat->user_data, data, 1);
+        g_array_insert_vals (uat->user_data, user_idx, data, 1);
 
-        rec = UAT_USER_INDEX_PTR(uat, uat->user_data->len - 1);
+        rec = UAT_USER_INDEX_PTR(uat, user_idx);
 
         if (uat->copy_cb) {
             uat->copy_cb(rec, data, (unsigned int) uat->record_size);
@@ -131,7 +169,7 @@ void* uat_add_record(uat_t* uat, const void* data, gboolean valid_rec) {
 
         UAT_UPDATE(uat);
 
-        valid = &g_array_index(uat->valid_data, gboolean, uat->valid_data->len-1);
+        valid = &g_array_index(uat->valid_data, bool, idx);
         *valid = valid_rec;
     } else {
         rec = NULL;
@@ -141,9 +179,9 @@ void* uat_add_record(uat_t* uat, const void* data, gboolean valid_rec) {
 }
 
 /* Updates the validity of a record. */
-void uat_update_record(uat_t *uat, const void *record, gboolean valid_rec) {
-    guint pos;
-    gboolean *valid;
+void uat_update_record(uat_t *uat, const void *record, bool valid_rec) {
+    unsigned pos;
+    bool *valid;
 
     /* Locate internal UAT data pointer. */
     for (pos = 0; pos < uat->raw_data->len; pos++) {
@@ -153,19 +191,19 @@ void uat_update_record(uat_t *uat, const void *record, gboolean valid_rec) {
     }
     if (pos == uat->raw_data->len) {
         /* Data is not within list?! */
-        g_assert_not_reached();
+        ws_assert_not_reached();
     }
 
-    valid = &g_array_index(uat->valid_data, gboolean, pos);
+    valid = &g_array_index(uat->valid_data, bool, pos);
     *valid = valid_rec;
 }
 
-void uat_swap(uat_t* uat, guint a, guint b) {
+void uat_swap(uat_t* uat, unsigned a, unsigned b) {
     size_t s = uat->record_size;
     void* tmp;
-    gboolean tmp_bool;
+    bool tmp_bool;
 
-    g_assert( a < uat->raw_data->len && b < uat->raw_data->len );
+    ws_assert( a < uat->raw_data->len && b < uat->raw_data->len );
 
     if (a == b) return;
 
@@ -175,16 +213,20 @@ void uat_swap(uat_t* uat, guint a, guint b) {
     memcpy(UAT_INDEX_PTR(uat,b), tmp, s);
     g_free(tmp);
 
-    tmp_bool = *(gboolean*)(uat->valid_data->data + (sizeof(gboolean) * (a)));
-    *(gboolean*)(uat->valid_data->data + (sizeof(gboolean) * (a))) = *(gboolean*)(uat->valid_data->data + (sizeof(gboolean) * (b)));
-    *(gboolean*)(uat->valid_data->data + (sizeof(gboolean) * (b))) = tmp_bool;
+    tmp_bool = *(bool*)(uat->valid_data->data + (sizeof(bool) * (a)));
+    *(bool*)(uat->valid_data->data + (sizeof(bool) * (a))) = *(bool*)(uat->valid_data->data + (sizeof(bool) * (b)));
+    *(bool*)(uat->valid_data->data + (sizeof(bool) * (b))) = tmp_bool;
+
+    void *tmp_source = g_ptr_array_index(uat->sources, a);
+    g_ptr_array_index(uat->sources, a) = g_ptr_array_index(uat->sources, b);
+    g_ptr_array_index(uat->sources, b) = tmp_source;
 
 
 }
 
-void uat_insert_record_idx(uat_t* uat, guint idx, const void *src_record) {
+void uat_insert_record_idx(uat_t* uat, unsigned idx, const void *src_record) {
     /* Allow insert before an existing item or append after the last item. */
-    g_assert( idx <= uat->raw_data->len );
+    ws_assert( idx <= uat->raw_data->len );
 
     /* Store a copy of the record and invoke copy_cb to clone pointers too. */
     g_array_insert_vals(uat->raw_data, idx, src_record, 1);
@@ -197,13 +239,16 @@ void uat_insert_record_idx(uat_t* uat, guint idx, const void *src_record) {
 
     /* Initially assume that the record is invalid, it is not copied to the
      * user-visible records list. */
-    gboolean valid_rec = FALSE;
+    bool valid_rec = false;
     g_array_insert_val(uat->valid_data, idx, valid_rec);
+
+    /* A new record is an own record of the profile */
+    g_ptr_array_insert(uat->sources, idx, NULL);
 }
 
-void uat_remove_record_idx(uat_t* uat, guint idx) {
+void uat_remove_record_idx(uat_t* uat, unsigned idx) {
 
-    g_assert( idx < uat->raw_data->len );
+    ws_assert( idx < uat->raw_data->len );
 
     if (uat->free_cb) {
         uat->free_cb(UAT_INDEX_PTR(uat,idx));
@@ -211,12 +256,32 @@ void uat_remove_record_idx(uat_t* uat, guint idx) {
 
     g_array_remove_index(uat->raw_data, idx);
     g_array_remove_index(uat->valid_data, idx);
+    g_ptr_array_remove_index(uat->sources, idx);
 }
 
-void uat_move_index(uat_t * uat, guint old_idx, guint new_idx)
+void uat_remove_record_range(uat_t* uat, unsigned idx, unsigned count) {
+
+    ws_assert( idx + count <= uat->raw_data->len );
+
+    if (count == 0) {
+        return;
+    }
+
+    if (uat->free_cb) {
+        for (unsigned i = 0; i < count; i++) {
+            uat->free_cb(UAT_INDEX_PTR(uat, idx + i));
+        }
+    }
+
+    g_array_remove_range(uat->raw_data, idx, count);
+    g_array_remove_range(uat->valid_data, idx, count);
+    g_ptr_array_remove_range(uat->sources, idx, count);
+}
+
+void uat_move_index(uat_t * uat, unsigned old_idx, unsigned new_idx)
 {
-    guint dir = 1;
-    guint start = old_idx;
+    unsigned dir = 1;
+    unsigned start = old_idx;
     if ( old_idx > new_idx )
         dir = -1;
 
@@ -228,15 +293,12 @@ void uat_move_index(uat_t * uat, guint old_idx, guint new_idx)
 }
 
 /* The returned filename was g_malloc()'d so the caller must free it */
-gchar* uat_get_actual_filename(uat_t* uat, gboolean for_writing) {
-    gchar *pers_fname = NULL;
+char* uat_get_actual_filename(uat_t* uat, bool for_writing, const char* app_env_var_prefix) {
+    char *pers_fname = NULL;
 
-    if (! uat->from_global) {
-        pers_fname =  get_persconffile_path(uat->filename, uat->from_profile);
-    }
-
+    pers_fname =  get_persconffile_path(uat->filename, uat->from_profile, app_env_var_prefix);
     if ((! for_writing ) && (! file_exists(pers_fname) )) {
-        gchar* data_fname = get_datafile_path(uat->filename);
+        char* data_fname = get_datafile_path(uat->filename, app_env_var_prefix);
 
         if (file_exists(data_fname)) {
             g_free(pers_fname);
@@ -252,7 +314,7 @@ gchar* uat_get_actual_filename(uat_t* uat, gboolean for_writing) {
 }
 
 uat_t* uat_get_table_by_name(const char* name) {
-    guint i;
+    unsigned i;
 
     for (i=0; i < all_uats->len; i++) {
         uat_t* u = (uat_t *)g_ptr_array_index(all_uats,i);
@@ -264,8 +326,13 @@ uat_t* uat_get_table_by_name(const char* name) {
     return NULL;
 }
 
+void uat_set_default_values(uat_t *uat_in, const char *default_values[])
+{
+    uat_in->default_values = default_values;
+}
+
 char *uat_fld_tostr(void *rec, uat_field_t *f) {
-    guint        len;
+    unsigned     len;
     char       *ptr;
     char       *out;
 
@@ -273,29 +340,28 @@ char *uat_fld_tostr(void *rec, uat_field_t *f) {
 
     switch(f->mode) {
         case PT_TXTMOD_NONE:
-        case PT_TXTMOD_STRING:
         case PT_TXTMOD_ENUM:
         case PT_TXTMOD_BOOL:
         case PT_TXTMOD_FILENAME:
         case PT_TXTMOD_DIRECTORYNAME:
         case PT_TXTMOD_DISPLAY_FILTER:
-        case PT_TXTMOD_COLOR:
         case PT_TXTMOD_PROTO_FIELD:
+        case PT_TXTMOD_COLOR:
+        case PT_TXTMOD_STRING:
+        case PT_TXTMOD_DISSECTOR:
             out = g_strndup(ptr, len);
             break;
         case PT_TXTMOD_HEXBYTES: {
             GString *s = g_string_sized_new( len*2 + 1 );
-            guint i;
+            unsigned i;
 
-            for (i=0; i<len;i++) g_string_append_printf(s, "%.2X", ((const guint8*)ptr)[i]);
+            for (i=0; i<len;i++) g_string_append_printf(s, "%.2X", ((const uint8_t*)ptr)[i]);
 
-            out = g_strdup(s->str);
-
-            g_string_free(s, TRUE);
+            out = g_string_free(s, FALSE);
             break;
         }
         default:
-            g_assert_not_reached();
+            ws_assert_not_reached();
             out = NULL;
             break;
     }
@@ -304,8 +370,23 @@ char *uat_fld_tostr(void *rec, uat_field_t *f) {
     return out;
 }
 
+char *uat_record_tostr(const uat_t *uat, void *rec) {
+    unsigned field;
+    wmem_strbuf_t *str;
+
+    str = wmem_strbuf_create(NULL);
+    for (field = 0; field < uat->ncols; field++) {
+        char *fld = uat_fld_tostr(rec, &(uat->fields[field]));
+        if (field > 0)
+            wmem_strbuf_append_c(str, ',');
+        wmem_strbuf_append_printf(str, "\"%s\"", fld);
+        g_free(fld);
+    }
+    return (wmem_strbuf_finalize(str));
+}
+
 static void putfld(FILE* fp, void* rec, uat_field_t* f) {
-    guint fld_len;
+    unsigned fld_len;
     char* fld_ptr;
 
     f->cb.tostr(rec,&fld_ptr,&fld_len,f->cbdata.tostr,f->fld_data);
@@ -318,16 +399,18 @@ static void putfld(FILE* fp, void* rec, uat_field_t* f) {
         case PT_TXTMOD_DISPLAY_FILTER:
         case PT_TXTMOD_PROTO_FIELD:
         case PT_TXTMOD_COLOR:
-        case PT_TXTMOD_STRING: {
-            guint i;
+        case PT_TXTMOD_STRING:
+        case PT_TXTMOD_DISSECTOR:
+        {
+            unsigned i;
 
             putc('"',fp);
 
             for(i=0;i<fld_len;i++) {
                 char c = fld_ptr[i];
 
-                if (c == '"' || c == '\\' || ! g_ascii_isprint((guchar)c) ) {
-                    fprintf(fp,"\\x%02x", (guchar) c);
+                if (c == '"' || c == '\\' || ! g_ascii_isprint((unsigned char)c) ) {
+                    fprintf(fp,"\\x%02x", (unsigned char) c);
                 } else {
                     putc(c,fp);
                 }
@@ -337,10 +420,10 @@ static void putfld(FILE* fp, void* rec, uat_field_t* f) {
             break;
         }
         case PT_TXTMOD_HEXBYTES: {
-            guint i;
+            unsigned i;
 
             for(i=0;i<fld_len;i++) {
-                fprintf(fp,"%02x", (guchar)fld_ptr[i]);
+                fprintf(fp,"%02x", (unsigned char)fld_ptr[i]);
             }
 
             break;
@@ -350,41 +433,42 @@ static void putfld(FILE* fp, void* rec, uat_field_t* f) {
             break;
         }
         default:
-            g_assert_not_reached();
+            ws_assert_not_reached();
     }
 
     g_free(fld_ptr);
 }
 
-gboolean uat_save(uat_t* uat, char** error) {
-    guint i;
-    gchar* fname = uat_get_actual_filename(uat,TRUE);
-    FILE* fp;
+static char *uat_record_key(uat_t *uat, void *rec);
 
-    if (! fname ) return FALSE;
+/* The keys of the own records, or NULL if no record is inherited */
+static GHashTable *uat_own_keys(uat_t *uat) {
+    bool inherited = false;
 
-    fp = ws_fopen(fname,"w");
+    for (unsigned i = 0; i < uat->raw_data->len && !inherited; i++) {
+        inherited = uat_record_is_inherited(uat, i);
+    }
+    if (!inherited) {
+        return NULL;
+    }
 
-    if (!fp && errno == ENOENT) {
-        /* Parent directory does not exist, try creating first */
-        gchar *pf_dir_path = NULL;
-        if (create_persconffile_dir(&pf_dir_path) != 0) {
-            *error = g_strdup_printf("uat_save: error creating '%s'", pf_dir_path);
-            g_free (pf_dir_path);
-            return FALSE;
+    GHashTable *keys = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    for (unsigned i = 0; i < uat->raw_data->len; i++) {
+        if (!uat_record_is_inherited(uat, i)) {
+            g_hash_table_add(keys, uat_record_key(uat, UAT_INDEX_PTR(uat, i)));
         }
-        fp = ws_fopen(fname,"w");
     }
+    return keys;
+}
 
-    if (!fp) {
-        *error = g_strdup_printf("uat_save: error opening '%s': %s",fname,g_strerror(errno));
-        return FALSE;
-    }
-
-    *error = NULL;
-    g_free (fname);
-
-    /* Ensure raw_data is synced with user_data and all "good" entries have been accounted for */
+/*
+ * Expose the valid records, own and inherited, to the dissectors. With
+ * run_update_cb, the update callback sets up what the dissector derives
+ * from a record, as when loading it; an inherited record it rejects is not
+ * exposed. The own records were checked when read.
+ */
+static void uat_rebuild_user_data(uat_t* uat, bool run_update_cb) {
+    unsigned i;
 
     /* Start by clearing current user_data */
     for ( i = 0 ; i < uat->user_data->len ; i++ ) {
@@ -397,28 +481,159 @@ gboolean uat_save(uat_t* uat, char** error) {
     *((uat)->user_ptr) = NULL;
     *((uat)->nrows_p) = 0;
 
+    /* An inherited record the profile overrides is shown while editing, but not used */
+    GHashTable *own_keys = uat_own_keys(uat);
+
     /* Now copy "good" raw_data entries to user_data */
     for ( i = 0 ; i < uat->raw_data->len ; i++ ) {
         void *rec = UAT_INDEX_PTR(uat, i);
-        gboolean valid = g_array_index(uat->valid_data, gboolean, i);
+        bool valid = g_array_index(uat->valid_data, bool, i);
+        if (valid && own_keys && uat_record_is_inherited(uat, i)) {
+            char *key = uat_record_key(uat, rec);
+            valid = !g_hash_table_contains(own_keys, key);
+            g_free(key);
+        }
         if (valid) {
             g_array_append_vals(uat->user_data, rec, 1);
+            void *user_rec = UAT_USER_INDEX_PTR(uat, uat->user_data->len - 1);
             if (uat->copy_cb) {
-                uat->copy_cb(UAT_USER_INDEX_PTR(uat, uat->user_data->len - 1),
-                             rec, (unsigned int) uat->record_size);
+                uat->copy_cb(user_rec, rec, (unsigned int) uat->record_size);
             }
-
-            UAT_UPDATE(uat);
+            /* The copy of an own record also needs what the update callback
+             * derives from it. An own record was checked when read, and one
+             * rejected must not be dropped from the file when saved. */
+            if (run_update_cb && uat->update_cb) {
+                char *err = NULL;
+                if (!uat->update_cb(user_rec, &err)) {
+                    if (uat_record_is_inherited(uat, i)) {
+                        ws_warning("UAT %s: an included record from %s is not used: %s",
+                                   uat->name, uat_record_source(uat, i),
+                                   err ? err : "rejected");
+                        g_array_index(uat->valid_data, bool, i) = false;
+                    }
+                    if (uat->free_cb) {
+                        uat->free_cb(user_rec);
+                    }
+                    g_array_set_size(uat->user_data, uat->user_data->len - 1);
+                }
+                g_free(err);
+            }
         }
     }
 
+    if (own_keys) {
+        g_hash_table_destroy(own_keys);
+    }
 
-    fprintf(fp,"# This file is automatically generated, DO NOT MODIFY.\n");
+    UAT_UPDATE(uat);
+    if (uat->user_data->len == 0) {
+        /* No records: keep the pointer NULL as before inheritance */
+        *((uat)->user_ptr) = NULL;
+    }
+}
 
-    for ( i = 0 ; i < uat->user_data->len ; i++ ) {
-        void* rec = uat->user_data->data + (uat->record_size * i);
+bool uat_save(uat_t* uat, const char* app_env_var_prefix, char** error) {
+    unsigned i;
+    char* fname;
+    FILE* fp;
+
+    unsigned own_count = uat_own_count(uat);
+
+    /* The profile's own file is kept as is if the own records were not
+     * read, and a file without records is written only if the own records
+     * had records when read. Without a file the profile keeps using the
+     * global or inherited records. */
+    if (uat->from_profile && own_count == 0 && !uat->own_read) {
+        *error = NULL;
+        /* Inherited records are only checked when exposed to the dissectors */
+        uat_rebuild_user_data(uat, uat_own_count(uat) < uat->raw_data->len);
+        uat->changed = false;
+        return true;
+    }
+
+    fname = uat_get_actual_filename(uat,true, app_env_var_prefix);
+    if (! fname ) return false;
+
+    fp = ws_fopen(fname,"w");
+
+    if (!fp && errno == ENOENT) {
+        /* Parent directory does not exist, try creating first */
+        char *pf_dir_path = NULL;
+        if (create_persconffile_dir(app_env_var_prefix, &pf_dir_path) != 0) {
+            *error = ws_strdup_printf("uat_save: error creating '%s'", pf_dir_path);
+            g_free (pf_dir_path);
+            return false;
+        }
+        fp = ws_fopen(fname,"w");
+    }
+
+    if (!fp) {
+        *error = ws_strdup_printf("uat_save: error opening '%s': %s",fname,g_strerror(errno));
+        g_free(fname);
+        return false;
+    }
+
+    *error = NULL;
+    g_free(fname);
+
+    /* Ensure raw_data is synced with user_data and all "good" entries have been accounted for */
+    /* Inherited records are only checked when exposed to the dissectors */
+    uat_rebuild_user_data(uat, uat_own_count(uat) < uat->raw_data->len);
+
+
+    fprintf(fp,"# This file is automatically generated. BE CAREFUL MODIFYING.\n");
+    fprintf(fp,"# You can add (but not modify or delete) records with the command line option:\n");
+#ifdef _WIN32
+    /* Powershell 7.3 has UN*X-like treatment of double quotes inside quotes.
+     * Since it's not shipped with Windows, assume someone using PS 7.3 or
+     * later knows how to quote with it.
+     */
+    fprintf(fp,"# -o \"uat:%s:", uat->filename);
+#else
+    fprintf(fp,"# -o 'uat:%s:", uat->filename);
+#endif
+    for (i = 0; i < uat->ncols; ++i) {
+        uat_field_t *field = &uat->fields[i];
+        switch(field->mode) {
+        case PT_TXTMOD_HEXBYTES:
+            fprintf(fp, "%s", field->name);
+            break;
+        default:
+#ifdef _WIN32
+            fprintf(fp, "\\\"%s\\\"", field->name);
+#else
+            fprintf(fp, "\"%s\"", field->name);
+#endif
+        }
+#ifdef _WIN32
+        fputs((i == uat->ncols - 1) ? "\"\n" : "," ,fp);
+#else
+        fputs((i == uat->ncols - 1) ? "'\n" : "," ,fp);
+#endif
+    }
+
+    fprintf(fp,"#");
+    for (i = 0; i < uat->ncols; ++i) {
+        uat_field_t *field = &uat->fields[i];
+        switch(field->mode) {
+        case PT_TXTMOD_HEXBYTES:
+            fprintf(fp, "%s", field->title);
+            break;
+        default:
+            fprintf(fp, "\"%s\"", field->title);
+        }
+        fputs((i == uat->ncols - 1) ? "\n" : "," ,fp);
+    }
+
+    /* Write the valid own records; inherited records belong to a parent profile */
+    for ( i = 0 ; i < uat->raw_data->len ; i++ ) {
+        void* rec = UAT_INDEX_PTR(uat,i);
         uat_field_t* f;
-        guint j;
+        unsigned j;
+
+        if (!g_array_index(uat->valid_data, bool, i) || uat_record_is_inherited(uat, i)) {
+            continue;
+        }
 
         f = uat->fields;
 
@@ -432,13 +647,15 @@ gboolean uat_save(uat_t* uat, char** error) {
 
     fclose(fp);
 
-    uat->changed = FALSE;
+    uat->changed = false;
+    uat->own_from_global = false;
+    uat->own_read = own_count > 0;
 
-    return TRUE;
+    return true;
 }
 
-uat_t *uat_find(gchar *name) {
-    guint i;
+uat_t *uat_find(char *name) {
+    unsigned i;
 
     for (i=0; i < all_uats->len; i++) {
         uat_t* u = (uat_t *)g_ptr_array_index(all_uats,i);
@@ -451,7 +668,7 @@ uat_t *uat_find(gchar *name) {
 }
 
 void uat_clear(uat_t* uat) {
-    guint i;
+    unsigned i;
 
     for ( i = 0 ; i < uat->user_data->len ; i++ ) {
         if (uat->free_cb) {
@@ -468,6 +685,7 @@ void uat_clear(uat_t* uat) {
     g_array_set_size(uat->raw_data,0);
     g_array_set_size(uat->user_data,0);
     g_array_set_size(uat->valid_data,0);
+    g_ptr_array_set_size(uat->sources,0);
 
     *((uat)->user_ptr) = NULL;
     *((uat)->nrows_p) = 0;
@@ -478,58 +696,387 @@ void uat_clear(uat_t* uat) {
 }
 
 void uat_unload_all(void) {
-    guint i;
+    unsigned i;
 
     for (i=0; i < all_uats->len; i++) {
         uat_t* u = (uat_t *)g_ptr_array_index(all_uats,i);
         /* Do not unload if not in profile */
         if (u->from_profile) {
             uat_clear(u);
-            u->loaded = FALSE;
+            u->loaded = false;
         }
     }
 }
 
+static void free_uat(uat_t *uat)
+{
+    unsigned j;
+
+    uat_clear(uat);
+    g_free(uat->help);
+    g_free(uat->name);
+    g_free(uat->filename);
+    g_array_free(uat->user_data, true);
+    g_array_free(uat->raw_data, true);
+    g_array_free(uat->valid_data, true);
+    g_ptr_array_free(uat->sources, true);
+    g_array_free(uat->key_fields, true);
+    for (j = 0; uat->fields[j].title; j++)
+        g_free(uat->fields[j].priv);
+    g_free(uat);
+}
+
 void uat_cleanup(void) {
-    guint i;
-    guint j;
+    unsigned i;
     uat_t* uat;
 
     for (i = 0; i < all_uats->len; i++) {
         uat = (uat_t *)g_ptr_array_index(all_uats, i);
-        uat_clear(uat);
-        g_free(uat->help);
-        g_free(uat->name);
-        g_free(uat->filename);
-        g_array_free(uat->user_data, TRUE);
-        g_array_free(uat->raw_data, TRUE);
-        g_array_free(uat->valid_data, TRUE);
-        for (j = 0; uat->fields[j].title; j++)
-            g_free(uat->fields[j].priv);
-        g_free(uat);
+        free_uat(uat);
     }
 
-    g_ptr_array_free(all_uats,TRUE);
+    g_ptr_array_free(all_uats,true);
+}
+
+void uat_destroy(uat_t *uat)
+{
+    g_ptr_array_remove(all_uats, uat);
+    free_uat(uat);
 }
 
 void uat_foreach_table(uat_cb_t cb,void* user_data) {
-    guint i;
+    unsigned i;
 
     for (i=0; i < all_uats->len; i++)
         cb(g_ptr_array_index(all_uats,i), user_data);
 
 }
 
-void uat_load_all(void) {
-    guint i;
-    gchar* err;
+void uat_set_key_fields(uat_t *uat, const unsigned *fields, unsigned num_fields) {
+    g_array_set_size(uat->key_fields, 0);
+    for (unsigned i = 0; i < num_fields; i++) {
+        if (fields[i] < uat->ncols) {
+            g_array_append_val(uat->key_fields, fields[i]);
+        }
+    }
+}
+
+void uat_set_enabled_field(uat_t *uat, int field) {
+    uat->enabled_field = (field >= 0 && (unsigned)field < uat->ncols) ? field : -1;
+}
+
+bool uat_record_is_inherited(uat_t *uat, unsigned idx) {
+    return idx < uat->sources->len && g_ptr_array_index(uat->sources, idx) != NULL;
+}
+
+const char *uat_record_source(uat_t *uat, unsigned idx) {
+    return idx < uat->sources->len ? (const char *)g_ptr_array_index(uat->sources, idx) : NULL;
+}
+
+unsigned uat_own_count(uat_t *uat) {
+    unsigned count = 0;
+    for (unsigned i = 0; i < uat->sources->len; i++) {
+        if (g_ptr_array_index(uat->sources, i) == NULL) {
+            count++;
+        }
+    }
+    return count;
+}
+
+bool uat_get_include_parent(uat_t *uat) {
+    return uat->include_parent;
+}
+
+/* A string identifying a record when ignoring duplicates from parent profiles */
+static char *uat_record_key(uat_t *uat, void *rec) {
+    GString *key = g_string_new(NULL);
+    unsigned nfields = uat->key_fields->len ? uat->key_fields->len : uat->ncols;
+
+    for (unsigned i = 0; i < nfields; i++) {
+        unsigned col = uat->key_fields->len ? g_array_index(uat->key_fields, unsigned, i) : i;
+        /* A disabled copy of a record still overrides it */
+        if ((int)col == uat->enabled_field)
+            continue;
+        char *str = uat_fld_tostr(rec, &uat->fields[col]);
+        g_string_append(key, str);
+        g_string_append_c(key, '\x1f');
+        g_free(str);
+    }
+
+    return g_string_free(key, FALSE);
+}
+
+char *uat_record_key_string(uat_t *uat, unsigned idx) {
+    return uat_record_key(uat, UAT_INDEX_PTR(uat, idx));
+}
+
+static bool uat_record_is_enabled(uat_t *uat, void *rec) {
+    if (uat->enabled_field < 0) {
+        return true;
+    }
+
+    char *str = uat_fld_tostr(rec, &uat->fields[uat->enabled_field]);
+    /* The I/O Graphs write "Enabled" instead of "TRUE" */
+    bool enabled = g_ascii_strcasecmp(str, "TRUE") == 0 || g_strcmp0(str, "Enabled") == 0;
+    g_free(str);
+    return enabled;
+}
+
+/*
+ * Loading a file adds its valid records to the records exposed to the
+ * dissectors. Drop the ones added since, so that records shown while
+ * editing are only applied when the UAT is saved.
+ */
+static void uat_truncate_user_data(uat_t *uat, unsigned len) {
+    for (unsigned i = len; i < uat->user_data->len; i++) {
+        if (uat->free_cb) {
+            uat->free_cb(UAT_USER_INDEX_PTR(uat, i));
+        }
+    }
+    if (uat->user_data->len > len) {
+        g_array_set_size(uat->user_data, len);
+    }
+    UAT_UPDATE(uat);
+}
+
+/*
+ * Append the records inherited from the parent profiles, nearest parent
+ * first. A record is skipped if its key was seen in a nearer profile or if
+ * it is disabled; a disabled record still hides the same record from
+ * profiles further up. Records of one profile don't hide each other.
+ */
+/* Read the records of one parent profile, keeping the new ones it enables */
+static bool uat_read_layer(const profile_inherit_layer_t *layer, const char *path, const char *filename _U_,
+                           profile_inherit_seen_t *seen, void *user_data, char **errx) {
+    uat_t *uat = (uat_t *)user_data;
+    unsigned first = uat->raw_data->len;
+    char *err = NULL;
+
+    uat->loading_inherited = true;
+    bool ok = uat_load_file(uat, path, &err, NULL);
+    uat->loading_inherited = false;
+    if (!ok) {
+        *errx = ws_strdup_printf("%s: %s", path, err ? err : "error");
+    }
+    g_free(err);
+
+    unsigned idx = first;
+    while (idx < uat->raw_data->len) {
+        void *rec = UAT_INDEX_PTR(uat, idx);
+        char *key = uat_record_key(uat, rec);
+        bool duplicate = profile_inherit_seen_check(seen, key, NULL);
+        /* A duplicate of an own record is kept to be shown, but not used */
+        bool keep = (!duplicate || (uat->override_keys && g_hash_table_contains(uat->override_keys, key))) &&
+                    uat_record_is_enabled(uat, rec);
+
+        g_free(key);
+        if (!keep) {
+            uat_remove_record_idx(uat, idx);
+            continue;
+        }
+        g_free(g_ptr_array_index(uat->sources, idx));
+        g_ptr_array_index(uat->sources, idx) = g_strdup(layer->source);
+        idx++;
+    }
+    return ok;
+}
+
+static bool uat_add_inherited(uat_t *uat, bool keep_overridden, const char *app_env_var_prefix, char **errx) {
+    profile_inherit_seen_t *seen = profile_inherit_seen_new();
+    GHashTable *own_keys = keep_overridden ?
+        g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL) : NULL;
+
+    /* The records already in the table come first, and win over duplicates */
+    for (unsigned i = 0; i < uat->raw_data->len; i++) {
+        char *key = uat_record_key(uat, UAT_INDEX_PTR(uat, i));
+        profile_inherit_seen_check(seen, key, NULL);
+        if (own_keys) {
+            g_hash_table_add(own_keys, key);
+        } else {
+            g_free(key);
+        }
+    }
+    profile_inherit_seen_next(seen);
+    uat->override_keys = own_keys;
+
+    bool ok = profile_inherit_read_layers(app_env_var_prefix, uat->filename, NULL, true, true, seen,
+                                          uat_read_layer, uat, errx);
+
+    uat->override_keys = NULL;
+    if (own_keys) {
+        g_hash_table_destroy(own_keys);
+    }
+    profile_inherit_seen_free(seen);
+    return ok;
+}
+
+bool uat_move_inherited_last(uat_t *uat) {
+    unsigned len = uat->raw_data->len;
+    unsigned pos = 0;
+    bool moved = false;
+
+    /* Nothing to do if no own record follows an inherited record */
+    bool grouped = true;
+    for (unsigned i = 1; i < len && grouped; i++) {
+        if (uat_record_is_inherited(uat, i - 1) && !uat_record_is_inherited(uat, i)) {
+            grouped = false;
+        }
+    }
+    if (grouped) {
+        return false;
+    }
+
+    /* Moving each inherited record to the end keeps their order */
+    for (unsigned k = 0; k < len && pos < len; k++) {
+        if (uat_record_is_inherited(uat, pos)) {
+            if (pos != len - 1) {
+                uat_move_index(uat, pos, len - 1);
+                moved = true;
+            } else {
+                pos++;
+            }
+        } else {
+            pos++;
+        }
+    }
+
+    if (moved) {
+        /* Own records come first for the dissectors as well */
+        uat_rebuild_user_data(uat, true);
+    }
+    return moved;
+}
+
+void uat_remove_inherited_records(uat_t *uat) {
+    unsigned i = 0;
+    while (i < uat->raw_data->len) {
+        if (uat_record_is_inherited(uat, i)) {
+            uat_remove_record_idx(uat, i);
+        } else {
+            i++;
+        }
+    }
+}
+
+bool uat_add_inherited_records(uat_t *uat, const char *app_env_var_prefix, char **errx) {
+    *errx = NULL;
+    if (!uat->from_profile || !uat->include_parent) {
+        return true;
+    }
+
+    unsigned user_len = uat->user_data->len;
+    bool ok = uat_add_inherited(uat, true, app_env_var_prefix, errx);
+    uat_truncate_user_data(uat, user_len);
+    return ok;
+}
+
+void uat_own_records_edited(uat_t *uat) {
+    /* Records from the global file that were changed are the profile's own */
+    uat->own_from_global = false;
+}
+
+/*
+ * Load the profile's own records. A profile that does not include its parent profiles
+ * falls back to the global file, which is then marked as such.
+ */
+static bool uat_load_own(uat_t *uat, bool include_parent, const char *app_env_var_prefix, char **errx) {
+    bool ok = true;
+    char *fname = get_persconffile_path(uat->filename, true, app_env_var_prefix);
+
+    *errx = NULL;
+    uat->own_read = false;
+    if (file_exists(fname)) {
+        ok = uat_load_file(uat, fname, errx, NULL);
+    } else if (!include_parent) {
+        g_free(fname);
+        fname = get_datafile_path(uat->filename, app_env_var_prefix);
+        if (file_exists(fname)) {
+            ok = uat_load_file(uat, fname, errx, NULL);
+            uat->own_from_global = true;
+        }
+    }
+    g_free(fname);
+    uat->own_read = uat_own_count(uat) > 0;
+    return ok;
+}
+
+bool uat_load_inherited(uat_t *uat, const char *app_env_var_prefix, char **errx) {
+    char *err = NULL;
+
+    uat->include_parent = true;
+    uat->own_from_global = false;
+
+    /* The profile's own records come first */
+    bool own_ok = uat_load_own(uat, true, app_env_var_prefix, errx);
+    bool ok = own_ok;
+    if (!uat_add_inherited(uat, false, app_env_var_prefix, ok ? errx : &err)) {
+        ok = false;
+    }
+    g_free(err);
+
+    uat->changed = false;
+    uat->loaded = true;
+    /* The inherited records are only checked now */
+    uat_rebuild_user_data(uat, true);
+
+    /* An error in a parent's file doesn't keep the own records from being used */
+    if (own_ok && uat->post_update_cb) {
+        uat->post_update_cb();
+    }
+
+    return ok;
+}
+
+bool uat_set_include_parent(uat_t *uat, bool include_parent, const char *app_env_var_prefix, char **errx) {
+    bool ok = true;
+    char *err = NULL;
+
+    *errx = NULL;
+    if (!uat->from_profile || include_parent == uat->include_parent) {
+        return true;
+    }
+
+    unsigned user_len = uat->user_data->len;
+
+    uat_remove_inherited_records(uat);
+
+    if (uat->own_from_global) {
+        /* Unchanged records from the global file are defaults, not own records */
+        uat_remove_record_range(uat, 0, uat->raw_data->len);
+        uat->own_from_global = false;
+        uat->own_read = false;
+    } else if (!include_parent && uat->raw_data->len == 0) {
+        /* Without own records or a file, the global records are used, as
+         * a fresh load would; records deleted from a file stay deleted */
+        char *fname = get_persconffile_path(uat->filename, true, app_env_var_prefix);
+        if (!file_exists(fname)) {
+            ok = uat_load_own(uat, false, app_env_var_prefix, errx);
+        }
+        g_free(fname);
+    }
+
+    uat->include_parent = include_parent;
+    if (include_parent && !uat_add_inherited(uat, true, app_env_var_prefix, ok ? errx : &err)) {
+        ok = false;
+    }
+    g_free(err);
+
+    /* The records shown are applied when the UAT is saved */
+    uat_truncate_user_data(uat, user_len);
+    uat->changed = true;
+    return ok;
+}
+
+void uat_load_all(const char* app_env_var_prefix) {
+    unsigned i;
+    char* err;
 
     for (i=0; i < all_uats->len; i++) {
         uat_t* u = (uat_t *)g_ptr_array_index(all_uats,i);
 
         if (!u->loaded) {
             err = NULL;
-            if (!uat_load(u, NULL, &err)) {
+            if (!uat_load(u, NULL, app_env_var_prefix, &err)) {
                 report_failure("Error loading table '%s': %s",u->name,err);
                 g_free(err);
             }
@@ -538,44 +1085,44 @@ void uat_load_all(void) {
 }
 
 
-gboolean uat_fld_chk_str(void* u1 _U_, const char* strptr, guint len _U_, const void* u2 _U_, const void* u3 _U_, char** err) {
+bool uat_fld_chk_str(void* u1 _U_, const char* strptr, unsigned len _U_, const void* u2 _U_, const void* u3 _U_, char** err) {
     if (strptr == NULL) {
         *err = g_strdup("NULL pointer");
-        return FALSE;
+        return false;
     }
 
     *err = NULL;
-    return TRUE;
+    return true;
 }
 
-gboolean uat_fld_chk_oid(void* u1 _U_, const char* strptr, guint len, const void* u2 _U_, const void* u3 _U_, char** err) {
+bool uat_fld_chk_oid(void* u1 _U_, const char* strptr, unsigned len, const void* u2 _U_, const void* u3 _U_, char** err) {
   unsigned int i;
     *err = NULL;
 
     if (strptr == NULL) {
       *err = g_strdup("NULL pointer");
-      return FALSE;
+      return false;
     }
 
     if (len == 0) {
       *err = g_strdup("Empty OID");
-      return FALSE;
+      return false;
     }
 
     for(i = 0; i < len; i++)
       if(!(g_ascii_isdigit(strptr[i]) || strptr[i] == '.')) {
         *err = g_strdup("Only digits [0-9] and \".\" allowed in an OID");
-        return FALSE;
+        return false;
       }
 
     if(strptr[len-1] == '.') {
       *err = g_strdup("OIDs must not be terminated with a \".\"");
-      return FALSE;
+      return false;
     }
 
     if(!((*strptr == '0' || *strptr == '1' || *strptr =='2') && (len > 1 && strptr[1] == '.'))) {
       *err = g_strdup("OIDs must start with \"0.\" (ITU-T assigned), \"1.\" (ISO assigned) or \"2.\" (joint ISO/ITU-T assigned)");
-      return FALSE;
+      return false;
     }
 
     /* should also check that the second arc is in the range 0-39 */
@@ -583,112 +1130,189 @@ gboolean uat_fld_chk_oid(void* u1 _U_, const char* strptr, guint len, const void
     return *err == NULL;
 }
 
-gboolean uat_fld_chk_proto(void* u1 _U_, const char* strptr, guint len, const void* u2 _U_, const void* u3 _U_, char** err) {
+bool uat_fld_chk_proto(void* u1 _U_, const char* strptr, unsigned len, const void* u2 _U_, const void* u3 _U_, char** err) {
     if (len) {
         char* name = g_strndup(strptr,len);
-        ascii_strdown_inplace(name);
-        g_strchug(name);
+        g_strstrip(name);
 
         if (find_dissector(name)) {
             *err = NULL;
             g_free(name);
-            return TRUE;
+            return true;
         } else {
             *err = g_strdup("dissector not found");
             g_free(name);
-            return FALSE;
+            return false;
         }
     } else {
         *err = NULL;
-        return TRUE;
+        return true;
     }
 }
 
-static gboolean uat_fld_chk_num(int base, const char* strptr, guint len, char** err) {
+bool uat_fld_chk_field(void* u1 _U_, const char* strptr, unsigned len, const void* u2 _U_, const void* u3 _U_, char** err) {
+    if (len) {
+        char* name = g_strndup(strptr,len);
+        g_strstrip(name);
+
+        if (proto_registrar_get_byname(name) || proto_registrar_get_byalias(name)) {
+            *err = NULL;
+            g_free(name);
+            return true;
+        } else {
+            *err = g_strdup("field not found");
+            g_free(name);
+            return false;
+        }
+    } else {
+        *err = NULL;
+        return true;
+    }
+}
+
+static bool uat_fld_chk_num_check_result(bool result, const char* strn, char** err) {
+    if (result && ((*strn != '\0') && (*strn != ' '))) {
+        /* string valid, but followed by something other than a space */
+        result = false;
+        errno = EINVAL;
+    }
+    if (!result) {
+        switch (errno) {
+
+        case EINVAL:
+            *err = g_strdup("Invalid value");
+            break;
+
+        case ERANGE:
+            *err = g_strdup("Value too large");
+            break;
+
+        default:
+            *err = g_strdup(g_strerror(errno));
+            break;
+        }
+    }
+
+    return result;
+}
+
+static bool uat_fld_chk_num(int base, const char* strptr, unsigned len, char** err) {
     if (len > 0) {
         char* str = g_strndup(strptr, len);
         const char* strn;
-        gboolean result;
-        guint32 value;
+        bool result;
+        uint32_t value;
 
         result = ws_basestrtou32(str, &strn, &value, base);
-        if (result && ((*strn != '\0') && (*strn != ' '))) {
-            /* string valid, but followed by something other than a space */
-            result = FALSE;
-            errno = EINVAL;
-        }
-        if (!result) {
-            switch (errno) {
-
-            case EINVAL:
-                *err = g_strdup("Invalid value");
-                break;
-
-            case ERANGE:
-                *err = g_strdup("Value too large");
-                break;
-
-            default:
-                *err = g_strdup(g_strerror(errno));
-                break;
-            }
-        }
+        result = uat_fld_chk_num_check_result(result, strn, err);
         g_free(str);
-
         return result;
     }
 
     *err = NULL;
-    return TRUE;
+    return true;
 }
 
-gboolean uat_fld_chk_num_dec(void* u1 _U_, const char* strptr, guint len, const void* u2 _U_, const void* u3 _U_, char** err) {
+static bool uat_fld_chk_num64(int base, const char* strptr, unsigned len, char** err) {
+    if (len > 0) {
+        char* str = g_strndup(strptr, len);
+        const char* strn;
+        bool result;
+        uint64_t value64;
+
+        result = ws_basestrtou64(str, &strn, &value64, base);
+        result = uat_fld_chk_num_check_result(result, strn, err);
+        g_free(str);
+        return result;
+    }
+
+    *err = NULL;
+    return true;
+}
+
+bool uat_fld_chk_num_dec(void* u1 _U_, const char* strptr, unsigned len, const void* u2 _U_, const void* u3 _U_, char** err) {
     return uat_fld_chk_num(10, strptr, len, err);
 }
 
-gboolean uat_fld_chk_num_hex(void* u1 _U_, const char* strptr, guint len, const void* u2 _U_, const void* u3 _U_, char** err) {
+bool uat_fld_chk_num_hex(void* u1 _U_, const char* strptr, unsigned len, const void* u2 _U_, const void* u3 _U_, char** err) {
     return uat_fld_chk_num(16, strptr, len, err);
 }
 
-gboolean uat_fld_chk_num_signed_dec(void* u1 _U_, const char* strptr, guint len, const void* u2 _U_, const void* u3 _U_, char** err) {
+bool uat_fld_chk_num_dec64(void* u1 _U_, const char* strptr, unsigned len, const void* u2 _U_, const void* u3 _U_, char** err) {
+    return uat_fld_chk_num64(10, strptr, len, err);
+}
+
+bool uat_fld_chk_num_hex64(void* u1 _U_, const char* strptr, unsigned len, const void* u2 _U_, const void* u3 _U_, char** err) {
+    return uat_fld_chk_num64(16, strptr, len, err);
+}
+
+bool uat_fld_chk_num_signed_dec(void* u1 _U_, const char* strptr, unsigned len, const void* u2 _U_, const void* u3 _U_, char** err) {
     if (len > 0) {
         char* str = g_strndup(strptr,len);
         const char* strn;
-        gboolean result;
-        gint32 value;
+        bool result;
+        int32_t value;
 
         result = ws_strtoi32(str, &strn, &value);
-        if (result && ((*strn != '\0') && (*strn != ' '))) {
-            /* string valid, but followed by something other than a space */
-            result = FALSE;
-            errno = EINVAL;
-        }
-        if (!result) {
-            switch (errno) {
-
-            case EINVAL:
-                *err = g_strdup("Invalid value");
-                break;
-
-            case ERANGE:
-                *err = g_strdup("Value too large");
-                break;
-
-            default:
-                *err = g_strdup(g_strerror(errno));
-                break;
-            }
-        }
+        result = uat_fld_chk_num_check_result(result, strn, err);
         g_free(str);
 
         return result;
     }
 
     *err = NULL;
-    return TRUE;
+    return true;
 }
 
-gboolean uat_fld_chk_bool(void* u1 _U_, const char* strptr, guint len, const void* u2 _U_, const void* u3 _U_, char** err)
+bool uat_fld_chk_num_signed_dec64(void* u1 _U_, const char* strptr, unsigned len, const void* u2 _U_, const void* u3 _U_, char** err) {
+    if (len > 0) {
+        char* str = g_strndup(strptr, len);
+        const char* strn;
+        bool result;
+        int64_t value;
+
+        result = ws_strtoi64(str, &strn, &value);
+        result = uat_fld_chk_num_check_result(result, strn, err);
+        g_free(str);
+
+        return result;
+    }
+
+    *err = NULL;
+    return true;
+}
+
+bool uat_fld_chk_num_dbl(void* u1 _U_, const char* strptr, unsigned len, const void* u2 _U_, const void* u3 _U_, char** err) {
+    if (len > 0) {
+        char* str = g_strndup(strptr, len);
+        char* strn;
+
+        double value = g_ascii_strtod(str, &strn);
+        bool result = true;
+        if (errno == ERANGE) {
+            /* Distinguish between underflow and overflow.
+             * The function used for integers handles overflow. */
+            if (value == 0) {
+                *err = g_strdup("Value would underflow");
+                return false;
+            }
+            result = false;
+        } else if ((value == 0 && strn == str)) {
+            /* No conversion could be performed. (The ws_strtoi
+             * functions in libwsutil do this check.) */
+            errno = EINVAL;
+            result = false;
+        }
+        result = uat_fld_chk_num_check_result(result, strn, err);
+        g_free(str);
+        return result;
+    }
+
+    *err = NULL;
+    return true;
+}
+
+bool uat_fld_chk_bool(void* u1 _U_, const char* strptr, unsigned len, const void* u2 _U_, const void* u3 _U_, char** err)
 {
     char* str = g_strndup(strptr,len);
 
@@ -696,55 +1320,55 @@ gboolean uat_fld_chk_bool(void* u1 _U_, const char* strptr, guint len, const voi
         (g_strcmp0(str, "FALSE") == 0)) {
         *err = NULL;
         g_free(str);
-        return TRUE;
+        return true;
     }
 
-    *err = g_strdup_printf("invalid value: %s (must be TRUE or FALSE)", str);
+    *err = ws_strdup_printf("invalid value: %s (must be true or false)", str);
     g_free(str);
-    return FALSE;
+    return false;
 }
 
 
-gboolean uat_fld_chk_enum(void* u1 _U_, const char* strptr, guint len, const void* v, const void* u3 _U_, char** err) {
+bool uat_fld_chk_enum(void* u1 _U_, const char* strptr, unsigned len, const void* v, const void* u3 _U_, char** err) {
     char* str = g_strndup(strptr,len);
-    guint i;
+    unsigned i;
     const value_string* vs = (const value_string *)v;
 
     for(i=0;vs[i].strptr;i++) {
         if (g_strcmp0(vs[i].strptr,str) == 0) {
             *err = NULL;
             g_free(str);
-            return TRUE;
+            return true;
         }
     }
 
-    *err = g_strdup_printf("invalid value: %s",str);
+    *err = ws_strdup_printf("invalid value: %s",str);
     g_free(str);
-    return FALSE;
+    return false;
 }
 
-gboolean uat_fld_chk_range(void* u1 _U_, const char* strptr, guint len, const void* v _U_, const void* u3, char** err) {
+bool uat_fld_chk_range(void* u1 _U_, const char* strptr, unsigned len, const void* v _U_, const void* u3, char** err) {
     char* str = g_strndup(strptr,len);
     range_t* r = NULL;
     convert_ret_t ret = range_convert_str(NULL, &r, str,GPOINTER_TO_UINT(u3));
-    gboolean ret_value = FALSE;
+    bool ret_value = false;
 
     switch (  ret ) {
         case CVT_NO_ERROR:
             *err = NULL;
-            ret_value = TRUE;
+            ret_value = true;
             break;
         case CVT_SYNTAX_ERROR:
-            *err = g_strdup_printf("syntax error in range: %s",str);
-            ret_value = FALSE;
+            *err = ws_strdup_printf("syntax error in range: %s",str);
+            ret_value = false;
             break;
         case CVT_NUMBER_TOO_BIG:
-            *err = g_strdup_printf("value too large in range: '%s' (max = %u)",str,GPOINTER_TO_UINT(u3));
-            ret_value = FALSE;
+            *err = ws_strdup_printf("value too large in range: '%s' (max = %u)",str,GPOINTER_TO_UINT(u3));
+            ret_value = false;
             break;
         default:
             *err = g_strdup("Unable to convert range. Please report this to wireshark-dev@wireshark.org");
-            ret_value = FALSE;
+            ret_value = false;
             break;
     }
 
@@ -753,20 +1377,20 @@ gboolean uat_fld_chk_range(void* u1 _U_, const char* strptr, guint len, const vo
     return ret_value;
 }
 
-gboolean uat_fld_chk_color(void* u1 _U_, const char* strptr, guint len, const void* v _U_, const void* u3 _U_, char** err) {
+bool uat_fld_chk_color(void* u1 _U_, const char* strptr, unsigned len, const void* v _U_, const void* u3 _U_, char** err) {
 
     if ((len != 7) || (*strptr != '#')) {
         *err = g_strdup("Color must be of the format #RRGGBB");
-        return FALSE;
+        return false;
     }
 
     /* Color is just # followed by hex string, so use hex verification */
     return uat_fld_chk_num(16, strptr + 1, len - 1, err);
 }
 
-char* uat_unbinstring(const char* si, guint in_len, guint* len_p) {
-    guint8* buf;
-    guint len = in_len/2;
+char* uat_unbinstring(const char* si, unsigned in_len, unsigned* len_p) {
+    uint8_t* buf;
+    unsigned len = in_len/2;
     int i = 0;
     int d0, d1;
 
@@ -774,7 +1398,7 @@ char* uat_unbinstring(const char* si, guint in_len, guint* len_p) {
         return NULL;
     }
 
-    buf= (guint8 *)g_malloc0(len+1);
+    buf= (uint8_t *)g_malloc0(len+1);
     if (len_p) *len_p = len;
 
     while(in_len) {
@@ -789,10 +1413,10 @@ char* uat_unbinstring(const char* si, guint in_len, guint* len_p) {
     return (char*)buf;
 }
 
-char* uat_unesc(const char* si, guint in_len, guint* len_p) {
-    char* buf = (char *)g_malloc0(in_len+1);
-    char* p = buf;
-    guint len = 0;
+uint8_t* uat_unesc(const char* si, unsigned in_len, unsigned* len_p) {
+    uint8_t* buf = (uint8_t *)g_malloc0(in_len+1);
+    uint8_t* p = buf;
+    unsigned len = 0;
     const char* s;
     const char* in_end = si+in_len;
 
@@ -871,20 +1495,20 @@ char* uat_unesc(const char* si, guint in_len, guint* len_p) {
     return buf;
 }
 
-char* uat_undquote(const char* si, guint in_len, guint* len_p) {
-    return uat_unesc(si+1,in_len-2,len_p);
+char* uat_undquote(const char* si, unsigned in_len, unsigned* len_p) {
+    return (char*)uat_unesc(si+1,in_len-2,len_p);
 }
 
 
-char* uat_esc(const char* buf, guint len) {
-    const guint8* end = ((const guint8*)buf)+len;
+char* uat_esc(const uint8_t* buf, unsigned len) {
+    const uint8_t* end = ((const uint8_t*)buf)+len;
     char* out = (char *)g_malloc0((4*len)+1);
-    const guint8* b;
+    const uint8_t* b;
     char* s = out;
 
-    for (b = (const guint8 *)buf; b < end; b++) {
+    for (b = (const uint8_t *)buf; b < end; b++) {
         if (*b == '"' || *b == '\\' || ! g_ascii_isprint(*b) ) {
-            g_snprintf(s,5,"\\x%02x",((guint)*b));
+            snprintf(s,5,"\\x%02x",((unsigned)*b));
             s+=4;
         } else {
             *(s++) = (*b);
@@ -895,74 +1519,74 @@ char* uat_esc(const char* buf, guint len) {
 
 }
 
-gboolean uat_fld_chk_str_isprint(void* u1 _U_, const char* strptr, guint len, const void* u2 _U_, const void* u3 _U_, char** err) {
-    guint i;
+bool uat_fld_chk_str_isprint(void* u1 _U_, const char* strptr, unsigned len, const void* u2 _U_, const void* u3 _U_, char** err) {
+    unsigned i;
 
     for (i = 0; i < len; i++) {
         char c = strptr[i];
         if (! g_ascii_isprint(c)) {
-            *err = g_strdup_printf("invalid char pos=%d value=%02x", i, (guchar) c);
-            return FALSE;
+            *err = ws_strdup_printf("invalid char pos=%d value=%02x", i, (unsigned char) c);
+            return false;
         }
     }
     *err = NULL;
-    return TRUE;
+    return true;
 }
 
-gboolean uat_fld_chk_str_isalpha(void* u1 _U_, const char* strptr, guint len, const void* u2 _U_, const void* u3 _U_, char** err) {
-    guint i;
+bool uat_fld_chk_str_isalpha(void* u1 _U_, const char* strptr, unsigned len, const void* u2 _U_, const void* u3 _U_, char** err) {
+    unsigned i;
 
     for (i = 0; i < len; i++) {
         char c = strptr[i];
         if (! g_ascii_isalpha(c)) {
-            *err = g_strdup_printf("invalid char pos=%d value=%02x", i, (guchar) c);
-            return FALSE;
+            *err = ws_strdup_printf("invalid char pos=%d value=%02x", i, (unsigned char) c);
+            return false;
         }
     }
     *err = NULL;
-    return TRUE;
+    return true;
 }
 
-gboolean uat_fld_chk_str_isalnum(void* u1 _U_, const char* strptr, guint len, const void* u2 _U_, const void* u3 _U_, char** err) {
-    guint i;
+bool uat_fld_chk_str_isalnum(void* u1 _U_, const char* strptr, unsigned len, const void* u2 _U_, const void* u3 _U_, char** err) {
+    unsigned i;
 
     for (i = 0; i < len; i++) {
         char c = strptr[i];
         if (! g_ascii_isalnum(c)) {
-            *err = g_strdup_printf("invalid char pos=%d value=%02x", i, (guchar) c);
-            return FALSE;
+            *err = ws_strdup_printf("invalid char pos=%d value=%02x", i, (unsigned char) c);
+            return false;
         }
     }
     *err = NULL;
-    return TRUE;
+    return true;
 }
 
-gboolean uat_fld_chk_str_isdigit(void* u1 _U_, const char* strptr, guint len, const void* u2 _U_, const void* u3 _U_, char** err) {
-    guint i;
+bool uat_fld_chk_str_isdigit(void* u1 _U_, const char* strptr, unsigned len, const void* u2 _U_, const void* u3 _U_, char** err) {
+    unsigned i;
 
     for (i = 0; i < len; i++) {
         char c = strptr[i];
         if (! g_ascii_isdigit(c)) {
-            *err = g_strdup_printf("invalid char pos=%d value=%02x", i, (guchar) c);
-            return FALSE;
+            *err = ws_strdup_printf("invalid char pos=%d value=%02x", i, (unsigned char) c);
+            return false;
         }
     }
     *err = NULL;
-    return TRUE;
+    return true;
 }
 
-gboolean uat_fld_chk_str_isxdigit(void* u1 _U_, const char* strptr, guint len, const void* u2 _U_, const void* u3 _U_, char** err) {
-    guint i;
+bool uat_fld_chk_str_isxdigit(void* u1 _U_, const char* strptr, unsigned len, const void* u2 _U_, const void* u3 _U_, char** err) {
+    unsigned i;
 
     for (i = 0; i < len; i++) {
         char c = strptr[i];
         if (! g_ascii_isxdigit(c)) {
-            *err = g_strdup_printf("invalid char pos=%d value=%02x", i, (guchar) c);
-            return FALSE;
+            *err = ws_strdup_printf("invalid char pos=%d value=%02x", i, (unsigned char) c);
+            return false;
         }
     }
     *err = NULL;
-    return TRUE;
+    return true;
 }
 
 

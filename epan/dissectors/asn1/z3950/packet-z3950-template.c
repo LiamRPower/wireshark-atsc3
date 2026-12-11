@@ -14,23 +14,20 @@
  *
  * References:
  * ISO 2709: https://www.iso.org/standard/41319.html
- * MARC21: http://www.loc.gov/marc/bibliographic/
- * Z39.50 Maintenance Agency: http://www.loc.gov/z3950/agency/
- * Z39.50 2003 standard: http://www.loc.gov/z3950/agency/Z39-50-2003.pdf
+ * MARC21: https://www.loc.gov/marc/bibliographic/
+ * Z39.50 Maintenance Agency: https://www.loc.gov/z3950/agency/
+ * Z39.50 2003 standard: https://www.loc.gov/z3950/agency/Z39-50-2003.pdf
  * Z39.50 1995 ASN.1: https://www.loc.gov/z3950/agency/asn1.html
  * Registered Z39.50 Object Identifiers:
- *   http://www.loc.gov/z3950/agency/defns/oids.html
+ *   https://www.loc.gov/z3950/agency/defns/oids.html
  * Bib-1 Attribute Set: https://www.loc.gov/z3950/agency/defns/bib1.html
  * Bib-1 Diagnostics: https://www.loc.gov/z3950/agency/defns/bib1diag.html
  * RFC for Z39.50 over TCP/IP: https://tools.ietf.org/html/rfc1729
  *
  */
 
-#ifdef HAVE_CONFIG_H
-# include "config.h"
-#endif
+#include "config.h"
 
-#include <glib.h>
 #include <epan/packet.h>
 #include <epan/conversation.h>
 #include <epan/exceptions.h>
@@ -39,25 +36,22 @@
 #include <epan/proto_data.h>
 #include <wsutil/str_util.h>
 
-#include <stdio.h>
+
 #include <string.h>
 
 #include "packet-ber.h"
 #include "packet-tcp.h"
 
 typedef struct z3950_atinfo_t {
-    gint     atsetidx;
-    gint     attype;
+    int      atsetidx;
+    int      attype;
 } z3950_atinfo_t;
 
 typedef struct z3950_diaginfo_t {
-    gint     diagsetidx;
-    gint     diagcondition;
+    int      diagsetidx;
+    int      diagcondition;
 } z3950_diaginfo_t;
 
-#define PNAME  "Z39.50 Protocol"
-#define PSNAME "Z39.50"
-#define PFNAME "z3950"
 #define Z3950_PORT 210    /* UDP port */
 
 /* Known attribute set ids */
@@ -98,20 +92,20 @@ typedef struct z3950_diaginfo_t {
 #define marc_char_to_int(x)        ((x) - '0')
 
 typedef struct marc_directory_entry {
-    guint32 tag;
-    guint32 length;
-    guint32 starting_character;
+    uint32_t tag;
+    uint32_t length;
+    uint32_t starting_character;
 } marc_directory_entry;
 
-static dissector_handle_t z3950_handle=NULL;
+static dissector_handle_t z3950_handle;
 
 void proto_reg_handoff_z3950(void);
 void proto_register_z3950(void);
 
 /* Initialize the protocol and registered fields */
-static int proto_z3950 = -1;
+static int proto_z3950;
 static int global_z3950_port = Z3950_PORT;
-static gboolean z3950_desegment = TRUE;
+static bool z3950_desegment = true;
 
 static const value_string z3950_bib1_att_types[] = {
     { Z3950_BIB1_AT_USE, "Use" },
@@ -223,7 +217,7 @@ static const value_string z3950_bib1_at_use[] = {
     { 1034, "Content-type" },
     { 1035, "Anywhere" },
     { 1036, "Author-Title-Subject" },
-    { 1037, "Serial Item and Contribution Identifer (SICI)" },
+    { 1037, "Serial Item and Contribution Identifier (SICI)" },
     { 1038, "Abstract-language" },
     { 1039, "Application-kind" },
     { 1040, "Classification" },
@@ -297,7 +291,7 @@ static const value_string z3950_bib1_at_use[] = {
     { 1108, "DC-Source" },
     { 1109, "DC-Relation" },
     { 1110, "DC-Coverage" },
-    { 1111, "DC-RightsManagment" },
+    { 1111, "DC-RightsManagement" },
     { 1112, "GILS Controlled Subject Index" },
     { 1113, "GILS Subject Thesaurus" },
     { 1114, "GILS Index Terms -- Controlled" },
@@ -625,8 +619,8 @@ static const value_string z3950_bib1_diagconditions[] = {
     { 1045, "ES: Unknown schema" },
     { 1046, "ES: Too many records in package" },
     { 1047, "ES: Invalid wait action" },
-    { 1048, "ES: Cannot create task package -- exceeds maximum permissable size" },
-    { 1049, "ES: Cannot return task package -- exceeds maximum permissable size" },
+    { 1048, "ES: Cannot create task package -- exceeds maximum permissible size" },
+    { 1049, "ES: Cannot return task package -- exceeds maximum permissible size" },
     { 1050, "ES: Extended services request too large" },
     { 1051, "Scan: Attribute set id required -- not supplied" },
     { 1052, "ES: Cannot process task package record -- exceeds maximum permissible record size for ES" },
@@ -647,7 +641,7 @@ static const value_string z3950_bib1_diagconditions[] = {
     { 1067, "Encapsulation: Encapsulated sequence of PDUs not supported" },
     { 1068, "Encapsulation: Base operation (and encapsulated PDUs) not executed based on pre-screening analysis" },
     { 1069, "No syntaxes available for this request" },
-    { 1070, "user not authorized to receive record(s) in requested syntax" },
+    { 1070, "User not authorized to receive record(s) in requested syntax" },
     { 1071, "preferredRecordSyntax not supplied" },
     { 1072, "Query term includes characters that do not translate into the target character set" },
     { 1073, "Database records do not contain data associated with access point" },
@@ -657,11 +651,11 @@ static const value_string z3950_bib1_diagconditions[] = {
 
 #include "packet-z3950-hf.c"
 
-static int hf_z3950_referenceId_printable = -1;
-static int hf_z3950_general_printable = -1;
+static int hf_z3950_referenceId_printable;
+static int hf_z3950_general_printable;
 
 /* Initialize the subtree pointers */
-static int ett_z3950 = -1;
+static int ett_z3950;
 
 #include "packet-z3950-ett.c"
 
@@ -670,52 +664,53 @@ static int ett_z3950 = -1;
 static int dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * data _U_);
 
 /* MARC fields */
-static int hf_marc_record = -1;
-static int hf_marc_record_terminator = -1;
-static int hf_marc_leader = -1;
-static int hf_marc_leader_length = -1;
-static int hf_marc_leader_status = -1;
-static int hf_marc_leader_type = -1;
-static int hf_marc_leader_biblevel = -1;
-static int hf_marc_leader_control = -1;
-static int hf_marc_leader_encoding = -1;
-static int hf_marc_leader_indicator_count = -1;
-static int hf_marc_leader_subfield_count = -1;
-static int hf_marc_leader_data_offset = -1;
-static int hf_marc_leader_encoding_level = -1;
-static int hf_marc_leader_descriptive_cataloging = -1;
-static int hf_marc_leader_multipart_level = -1;
-static int hf_marc_leader_length_of_field_length = -1;
-static int hf_marc_leader_starting_character_position_length = -1;
-static int hf_marc_leader_implementation_defined_length = -1;
-static int hf_marc_directory = -1;
-static int hf_marc_directory_entry = -1;
-static int hf_marc_directory_entry_tag = -1;
-static int hf_marc_directory_entry_length = -1;
-static int hf_marc_directory_entry_starting_position = -1;
-static int hf_marc_directory_terminator = -1;
-static int hf_marc_fields = -1;
-static int hf_marc_field = -1;
-static int hf_marc_field_control = -1;
-static int hf_marc_field_terminator = -1;
-static int hf_marc_field_indicator1 = -1;
-static int hf_marc_field_indicator2 = -1;
-static int hf_marc_field_subfield_indicator = -1;
-static int hf_marc_field_subfield_tag = -1;
-static int hf_marc_field_subfield = -1;
+static int hf_marc_record;
+static int hf_marc_record_terminator;
+static int hf_marc_leader;
+static int hf_marc_leader_length;
+static int hf_marc_leader_status;
+static int hf_marc_leader_type;
+static int hf_marc_leader_biblevel;
+static int hf_marc_leader_control;
+static int hf_marc_leader_encoding;
+static int hf_marc_leader_indicator_count;
+static int hf_marc_leader_subfield_count;
+static int hf_marc_leader_data_offset;
+static int hf_marc_leader_encoding_level;
+static int hf_marc_leader_descriptive_cataloging;
+static int hf_marc_leader_multipart_level;
+static int hf_marc_leader_length_of_field_length;
+static int hf_marc_leader_starting_character_position_length;
+static int hf_marc_leader_implementation_defined_length;
+static int hf_marc_directory;
+static int hf_marc_directory_entry;
+static int hf_marc_directory_entry_tag;
+static int hf_marc_directory_entry_length;
+static int hf_marc_directory_entry_starting_position;
+static int hf_marc_directory_terminator;
+static int hf_marc_fields;
+static int hf_marc_field;
+static int hf_marc_field_control;
+static int hf_marc_field_terminator;
+static int hf_marc_field_indicator1;
+static int hf_marc_field_indicator2;
+static int hf_marc_field_subfield_indicator;
+static int hf_marc_field_subfield_tag;
+static int hf_marc_field_subfield;
 
 /* MARC subtree pointers */
-static int ett_marc_record = -1;
-static int ett_marc_leader = -1;
-static int ett_marc_directory = -1;
-static int ett_marc_directory_entry = -1;
-static int ett_marc_fields = -1;
-static int ett_marc_field = -1;
+static int ett_marc_record;
+static int ett_marc_leader;
+static int ett_marc_directory;
+static int ett_marc_directory_entry;
+static int ett_marc_fields;
+static int ett_marc_field;
 
 /* MARC expert fields */
-static expert_field ei_marc_invalid_length = EI_INIT;
-static expert_field ei_marc_invalid_value = EI_INIT;
-static expert_field ei_marc_invalid_record_length = EI_INIT;
+static expert_field ei_marc_invalid_length;
+static expert_field ei_marc_invalid_value;
+static expert_field ei_marc_invalid_record_length;
+static expert_field ei_z3950_nesting_too_deep;
 
 /* MARC value strings */
 
@@ -723,7 +718,7 @@ static const value_string marc_tag_names[] = {
     { 1, "Control Number" },
     { 3, "Control Number Identifier" },
     { 5, "Date and Time of Latest Transaction" },
-    { 6, "Fixed-length Data Elements - Addiional Matieral Characteristics" },
+    { 6, "Fixed-length Data Elements - Additional Material Characteristics" },
     { 8, "Fixed-length Data Elements" },
     { 7, "Physical Description Fixed Field" },
     { 10, "Library of Congress Control Number" },
@@ -879,17 +874,17 @@ static const value_string marc_tag_names[] = {
     { 955, "Local LoC Functional Identifying Information" },
     { 984, "Local LoC Shelflist Compare Status" },
     { 985, "Local LoC Record History" },
-    { 987, "Local LoC Converstion History" },
+    { 987, "Local LoC Conversation History" },
     { 991, "Local LoC Location Information" },
     { 992, "Local LoC Location Information" },
     { 0, NULL}
 };
 
-static int
-dissect_z3950_printable_OCTET_STRING(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_z3950_printable_OCTET_STRING(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
     tvbuff_t *next_tvb = NULL;
-    int hf_alternate = -1;
-    guint old_offset = offset;
+    int hf_alternate = 0;
+    unsigned old_offset = offset;
 
     if (hf_index == hf_z3950_referenceId) {
         hf_alternate = hf_z3950_referenceId_printable;
@@ -900,8 +895,8 @@ dissect_z3950_printable_OCTET_STRING(gboolean implicit_tag _U_, tvbuff_t *tvb _U
 
     if (hf_alternate > 0) {
         /* extract the value of the octet string so we can look at it. */
-        /* This does not display anything because tree is NULL. */
-        offset = dissect_ber_octet_string(implicit_tag, actx, NULL, tvb, offset, hf_index, &next_tvb);
+        /* This does not display anything because hf_index is -1. */
+        offset = dissect_ber_octet_string(implicit_tag, actx, tree, tvb, offset, -1, &next_tvb);
 
         if (next_tvb &&
             tvb_ascii_isprint(next_tvb, 0, tvb_reported_length(next_tvb))) {
@@ -921,6 +916,34 @@ dissect_z3950_printable_OCTET_STRING(gboolean implicit_tag _U_, tvbuff_t *tvb _U
     return offset;
 }
 
+/* RPN queries, structured element data types and GRS-1 subtrees can nest
+ * without limit. asn2wrs bounds the cycles with increment_dissection_depth_by_n(),
+ * which asserts at the tree depth limit, so stop well before that. */
+#define Z3950_MAX_NESTING 32
+
+static bool
+z3950_enter_nesting(asn1_ctx_t *actx, proto_tree *tree, tvbuff_t *tvb, unsigned offset)
+{
+    unsigned depth = p_get_proto_depth(actx->pinfo, proto_z3950);
+
+    if (depth >= Z3950_MAX_NESTING) {
+        proto_tree_add_expert_remaining(tree, actx->pinfo, &ei_z3950_nesting_too_deep, tvb, offset);
+        return false;
+    }
+    p_set_proto_depth(actx->pinfo, proto_z3950, depth + 1);
+    return true;
+}
+
+static void
+z3950_leave_nesting(asn1_ctx_t *actx)
+{
+    unsigned depth = p_get_proto_depth(actx->pinfo, proto_z3950);
+
+    if (depth > 0) {
+        p_set_proto_depth(actx->pinfo, proto_z3950, depth - 1);
+    }
+}
+
 #include "packet-z3950-fn.c"
 
 static int
@@ -930,24 +953,24 @@ dissect_z3950(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U
     proto_tree      *z3950_tree = NULL;
     int                     offset = 0;
     asn1_ctx_t asn1_ctx;
-    asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
+    asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
 
 
     /* make entry in the Protocol column on summary display */
-    col_set_str(pinfo->cinfo, COL_PROTOCOL, PSNAME);
+    col_set_str(pinfo->cinfo, COL_PROTOCOL, "Z39.50");
 
     /* create the z3950 protocol tree */
-    z3950_item = proto_tree_add_item(tree, proto_z3950, tvb, 0, -1, FALSE);
+    z3950_item = proto_tree_add_item(tree, proto_z3950, tvb, 0, -1, ENC_NA);
     z3950_tree = proto_item_add_subtree(z3950_item, ett_z3950);
 
-    return dissect_z3950_PDU(FALSE, tvb, offset, &asn1_ctx, z3950_tree, -1);
+    return dissect_z3950_PDU(false, tvb, offset, &asn1_ctx, z3950_tree, -1);
 }
 
-static guint
+static unsigned
 get_z3950_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb, int offset, void *data _U_)
 {
-    guint plen;
-    guint ber_offset;
+    unsigned plen;
+    unsigned ber_offset;
     TRY {
         /* Skip past identifier */
         ber_offset = get_ber_identifier(tvb, offset, NULL, NULL, NULL);
@@ -966,7 +989,7 @@ static int
 dissect_z3950_segment(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * data _U_)
 {
 
-    /* Min length of 8 assumes 3 for identifer and 5 for length. */
+    /* Min length of 8 assumes 3 for identifier and 5 for length. */
     tcp_dissect_pdus(tvb, pinfo, tree, z3950_desegment, 8, get_z3950_pdu_len, dissect_z3950, data);
     return tvb_captured_length(tvb);
 }
@@ -1125,7 +1148,7 @@ void proto_register_z3950(void) {
     };
 
     /* List of subtrees */
-    static gint *ett[] = {
+    static int *ett[] = {
 		  &ett_z3950,
 /* MARC etts */
                   &ett_marc_record,
@@ -1150,13 +1173,15 @@ void proto_register_z3950(void) {
                                      "MARC field has invalid value", EXPFILL }},
         { &ei_marc_invalid_record_length, { "marc.invalid_record_length", PI_MALFORMED, PI_ERROR,
                                      "MARC length field has invalid value", EXPFILL }},
+        { &ei_z3950_nesting_too_deep, { "z3950.nesting_too_deep", PI_MALFORMED, PI_ERROR,
+                                     "Z39.50 structure nested too deeply", EXPFILL }},
     };
 
     expert_module_t* expert_z3950;
 
 
     /* Register protocol */
-    proto_z3950 = proto_register_protocol(PNAME, PSNAME, PFNAME);
+    proto_z3950 = proto_register_protocol("Z39.50 Protocol", "Z39.50", "z3950");
     /* Register fields and subtrees */
     proto_register_field_array(proto_z3950, hf, array_length(hf));
     proto_register_subtree_array(ett, array_length(ett));
@@ -1172,7 +1197,7 @@ void proto_register_z3950(void) {
                                    &z3950_desegment);
 
     /* Allow dissector to be found by name. */
-    z3950_handle = register_dissector(PSNAME, dissect_z3950_segment,
+    z3950_handle = register_dissector("Z39.50", dissect_z3950_segment,
 					      proto_z3950);
 
 }
@@ -1187,7 +1212,7 @@ proto_reg_handoff_z3950(void)
 
 #include "packet-z3950-dis-tab.c"
 
-    register_ber_oid_dissector(Z3950_RECORDSYNTAX_MARC21_OID, dissect_marc_record, proto_z3950, "MARC21");
+    register_ber_oid_dissector(Z3950_RECORDSYNTAX_MARC21_OID, dissect_marc_record, proto_z3950, "MARC21 (formerly USMARC)");
 
     oid_add_from_string("Z39.50", "1.2.840.10003");
     oid_add_from_string("Z39.50-APDU", "1.2.840.10003.2");
@@ -1208,7 +1233,6 @@ proto_reg_handoff_z3950(void)
     oid_add_from_string("UNIMARC","1.2.840.10003.5.1");
     oid_add_from_string("INTERMARC","1.2.840.10003.5.2");
     oid_add_from_string("CCF","1.2.840.10003.5.3");
-    oid_add_from_string("MARC21 (formerly USMARC)",Z3950_RECORDSYNTAX_MARC21_OID);
     oid_add_from_string("UKMARC","1.2.840.10003.5.11");
     oid_add_from_string("NORMARC","1.2.840.10003.5.12");
     oid_add_from_string("Librismarc","1.2.840.10003.5.13");
@@ -1233,14 +1257,8 @@ proto_reg_handoff_z3950(void)
     oid_add_from_string("MARC21-fin","1.2.840.10003.5.32");
     oid_add_from_string("COMARC","1.2.840.10003.5.33");
     /* Non-MARC record syntaxes */
-    oid_add_from_string("Explain","1.2.840.10003.5.100");
     oid_add_from_string("Explain with ZSQL","1.2.840.10003.5.100.1");
-    oid_add_from_string("SUTRS","1.2.840.10003.5.101");
-    oid_add_from_string("OPAC","1.2.840.10003.5.102");
-    oid_add_from_string("Summary","1.2.840.10003.5.103");
     oid_add_from_string("GRS-0","1.2.840.10003.5.104");
-    oid_add_from_string("GRS-1","1.2.840.10003.5.105");
-    oid_add_from_string("ESTaskPackage","1.2.840.10003.5.106");
     oid_add_from_string("fragment","1.2.840.10003.5.108");
     /* Attribute sets */
     oid_add_from_string("bib-1",Z3950_ATSET_BIB1_OID);
@@ -1279,10 +1297,11 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
     proto_tree *marc_tree, *leader_tree,
                *directory_tree,
                *fields_tree;
+    wmem_array_t *marc_directory_array;
     marc_directory_entry *marc_directory;
-    guint len = tvb_reported_length(tvb);
-    const guint8 *marc_value_str;
-    guint record_length = 0,
+    unsigned len = tvb_reported_length(tvb);
+    const char *marc_value_str;
+    unsigned record_length = 0,
           data_offset = 0,
           length_of_field_size,
           starting_character_position_size,
@@ -1290,7 +1309,7 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
           directory_entry_count,
           dir_index,
           offset = 0;
-    guint32 marc_value_char;
+    uint32_t marc_value_char;
 
     record_item = proto_tree_add_item(tree, hf_marc_record,
                            tvb, 0, len, ENC_NA);
@@ -1307,12 +1326,12 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
     marc_value_str = NULL;
     item = proto_tree_add_item_ret_string(leader_tree,
                       hf_marc_leader_length, tvb, offset, 5, ENC_ASCII|ENC_NA,
-                      wmem_packet_scope(),&marc_value_str);
+                      pinfo->pool,(const uint8_t**)&marc_value_str);
     offset += 5;
 
     if (marc_value_str) {
         if (isdigit_string(marc_value_str)) {
-            record_length = (guint)strtoul(marc_value_str, NULL, 10);
+            record_length = (unsigned)strtoul(marc_value_str, NULL, 10);
         }
         else {
             expert_add_info_format(pinfo, item,
@@ -1345,7 +1364,7 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
     if (marc_value_char != MARC_CHAR_UNINITIALIZED) {
         if (!marc_isdigit(marc_value_char)) {
             expert_add_info_format(pinfo, item, &ei_marc_invalid_value,
-                "Indicator count '%c' is invalid", marc_value_char);
+                "Indicator count 0x%02x is invalid", marc_value_char);
         }
         else {
             if (marc_char_to_int(marc_value_char) != 2) {
@@ -1363,7 +1382,7 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
     if (marc_value_char != MARC_CHAR_UNINITIALIZED) {
         if (!marc_isdigit(marc_value_char)) {
             expert_add_info_format(pinfo, item, &ei_marc_invalid_value,
-                "Subfield count '%c' is invalid", marc_value_char);
+                "Subfield count 0x%02x is invalid", marc_value_char);
         }
         else {
             if (marc_char_to_int(marc_value_char) != 2) {
@@ -1376,11 +1395,11 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
 
     item = proto_tree_add_item_ret_string(leader_tree, hf_marc_leader_data_offset,
                tvb, offset, 5, ENC_ASCII|ENC_NA,
-               wmem_packet_scope(),&marc_value_str);
+               pinfo->pool,(const uint8_t**)&marc_value_str);
     offset += 5;
     if (marc_value_str) {
         if (isdigit_string(marc_value_str)) {
-            data_offset = (guint)strtoul(marc_value_str, NULL, 10);
+            data_offset = (unsigned)strtoul(marc_value_str, NULL, 10);
         }
         else {
             expert_add_info_format(pinfo, item,
@@ -1410,7 +1429,7 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
     if (marc_value_char != MARC_CHAR_UNINITIALIZED) {
         if (!marc_isdigit(marc_value_char)) {
             expert_add_info_format(pinfo, item, &ei_marc_invalid_value,
-                "Length-of field-length '%c' is invalid", marc_value_char);
+                "Length-of field-length 0x%02x is invalid", marc_value_char);
         }
         else {
             if (marc_char_to_int(marc_value_char) != 4) {
@@ -1429,7 +1448,7 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
     if (marc_value_char != MARC_CHAR_UNINITIALIZED) {
         if (!marc_isdigit(marc_value_char)) {
             expert_add_info_format(pinfo, item, &ei_marc_invalid_value,
-                "Starting-character-position length '%c' is invalid", marc_value_char);
+                "Starting-character-position length 0x%02x is invalid", marc_value_char);
         }
         else {
             if (marc_char_to_int(marc_value_char) != 5) {
@@ -1451,10 +1470,8 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
 
     directory_entry_len = 3 + length_of_field_size
                             + starting_character_position_size;
-    directory_entry_count = ((data_offset - 1) - MARC_LEADER_LENGTH) / directory_entry_len;
 
-    marc_directory = (marc_directory_entry *)wmem_alloc0(wmem_packet_scope(),
-                                 directory_entry_count * sizeof(marc_directory_entry));
+    marc_directory_array = wmem_array_new(pinfo->pool, sizeof(marc_directory_entry));
 
     directory_item = proto_tree_add_item(marc_tree, hf_marc_directory,
                          tvb, offset, data_offset - offset, ENC_NA);
@@ -1463,9 +1480,7 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
     dir_index = 0;
     /* Minus one for the terminator character */
     while (offset < (data_offset - 1)) {
-        guint32 tag_value = 0,
-                length_value = 0,
-                starting_char_value = 0;
+        marc_directory_entry new_entry = {0};
         proto_item *length_item;
         proto_item *directory_entry_item;
         proto_tree *directory_entry_tree;
@@ -1477,11 +1492,11 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
         marc_value_str = NULL;
         item = proto_tree_add_item_ret_string(directory_entry_tree, hf_marc_directory_entry_tag,
                    tvb, offset, 3, ENC_ASCII,
-                   wmem_packet_scope(), &marc_value_str);
+                   pinfo->pool, (const uint8_t**)&marc_value_str);
         offset += 3;
         if (marc_value_str) {
             if (isdigit_string(marc_value_str)) {
-                tag_value = (guint)strtoul(marc_value_str, NULL, 10);
+                new_entry.tag = (unsigned)strtoul(marc_value_str, NULL, 10);
             }
             else {
                 expert_add_info_format(pinfo, item,
@@ -1494,11 +1509,11 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
         length_item = proto_tree_add_item_ret_string(directory_entry_tree,
             hf_marc_directory_entry_length,
             tvb, offset, length_of_field_size, ENC_ASCII,
-            wmem_packet_scope(), &marc_value_str);
+            pinfo->pool, (const uint8_t**)&marc_value_str);
         offset += length_of_field_size;
         if (marc_value_str) {
             if (isdigit_string(marc_value_str)) {
-                length_value = (guint)strtoul(marc_value_str, NULL, 10);
+                new_entry.length = (unsigned)strtoul(marc_value_str, NULL, 10);
             }
             else {
                 expert_add_info_format(pinfo, length_item,
@@ -1510,11 +1525,11 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
         marc_value_str = NULL;
         item = proto_tree_add_item_ret_string(directory_entry_tree, hf_marc_directory_entry_starting_position,
             tvb, offset, starting_character_position_size, ENC_ASCII,
-            wmem_packet_scope(), &marc_value_str);
+            pinfo->pool, (const uint8_t**)&marc_value_str);
         offset += starting_character_position_size;
         if (marc_value_str) {
             if (isdigit_string(marc_value_str)) {
-                starting_char_value = (guint)strtoul(marc_value_str, NULL, 10);
+                new_entry.starting_character = (unsigned)strtoul(marc_value_str, NULL, 10);
             }
             else {
                 expert_add_info_format(pinfo, item,
@@ -1524,23 +1539,24 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
             }
         }
 
-        if (starting_char_value >= (record_length - data_offset)) {
+        if (new_entry.starting_character >= (record_length - data_offset)) {
             expert_add_info_format(pinfo, item,
                 &ei_marc_invalid_value,
                 "MARC directory entry %d starting char value %d is outside record size %d",
-                dir_index, starting_char_value, (record_length - data_offset));
+                dir_index, new_entry.starting_character, (record_length - data_offset));
         }
-        if ((starting_char_value + length_value) >= (record_length - data_offset)) {
+        if ((new_entry.starting_character + new_entry.length) >= (record_length - data_offset)) {
             expert_add_info_format(pinfo, length_item,
                 &ei_marc_invalid_value,
                 "MARC directory entry %d length value %d goes outside record size %d",
-                dir_index, length_value, (record_length - data_offset));
+                dir_index, new_entry.length, (record_length - data_offset));
         }
-        marc_directory[dir_index].tag = tag_value;
-        marc_directory[dir_index].length = length_value;
-        marc_directory[dir_index].starting_character = starting_char_value;
+        wmem_array_append_one(marc_directory_array, new_entry);
         dir_index++;
     }
+    directory_entry_count = wmem_array_get_count(marc_directory_array);
+    marc_directory = (marc_directory_entry *)wmem_array_finalize(marc_directory_array);
+
     proto_tree_add_item(directory_tree, hf_marc_directory_terminator,
         tvb, offset, 1, ENC_ASCII);
     offset += 1;
@@ -1550,7 +1566,7 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
     fields_tree = proto_item_add_subtree(fields_item, ett_marc_fields);
 
     for (dir_index = 0; dir_index < directory_entry_count; dir_index++) {
-        const gchar *tag_str;
+        const char *tag_str;
         proto_item *field_item;
         proto_tree *field_tree;
 
@@ -1570,14 +1586,14 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
 
         if (marc_directory[dir_index].tag < 10) {
             proto_tree_add_item(field_tree, hf_marc_field_control,
-                    tvb, offset, marc_directory[dir_index].length - 1, ENC_ASCII|ENC_NA);
+                    tvb, offset, marc_directory[dir_index].length - 1, ENC_ASCII);
             offset += marc_directory[dir_index].length - 1;
             proto_tree_add_item(field_tree, hf_marc_field_terminator,
                     tvb, offset, 1, ENC_ASCII);
             offset += 1;
         }
         else {
-            guint next_offset = offset + marc_directory[dir_index].length - 1;
+            unsigned next_offset = offset + marc_directory[dir_index].length - 1;
             proto_tree_add_item(field_tree, hf_marc_field_indicator1,
                     tvb, offset, 1, ENC_ASCII);
             offset += 1;
@@ -1585,23 +1601,21 @@ dissect_marc_record(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void * 
                     tvb, offset, 1, ENC_ASCII);
             offset += 1;
             do {
-                gint next_subfield;
+                unsigned next_subfield;
                 proto_tree_add_item(field_tree, hf_marc_field_subfield_indicator,
                         tvb, offset, 1, ENC_ASCII);
                 offset += 1;
                 proto_tree_add_item(field_tree, hf_marc_field_subfield_tag,
                         tvb, offset, 1, ENC_ASCII);
                 offset += 1;
-                next_subfield = tvb_find_guint8(tvb, offset, next_offset - offset,
-                                                MARC_SUBFIELD_INDICATOR);
-                if (next_subfield >= 0) {
+                if (tvb_find_uint8_length(tvb, offset, next_offset - offset, MARC_SUBFIELD_INDICATOR, &next_subfield)) {
                     proto_tree_add_item(field_tree, hf_marc_field_subfield,
-                            tvb, offset, next_subfield - offset, ENC_ASCII|ENC_NA);
+                            tvb, offset, next_subfield - offset, ENC_ASCII);
                     offset += (next_subfield - offset);
                 }
                 else {
                     proto_tree_add_item(field_tree, hf_marc_field_subfield,
-                            tvb, offset, next_offset - offset, ENC_ASCII|ENC_NA);
+                            tvb, offset, next_offset - offset, ENC_ASCII);
                     offset = next_offset;
                 }
             } while (offset < next_offset);

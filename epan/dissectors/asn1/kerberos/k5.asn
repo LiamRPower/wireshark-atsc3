@@ -35,6 +35,8 @@ MESSAGE-TYPE ::= INTEGER {
 	krb-tgs-rep(13), -- Response to KRB_TGS_REQ request
 	krb-ap-req(14), -- application request to server
 	krb-ap-rep(15), -- Response to KRB_AP_REQ_MUTUAL
+	krb-tgt-req(16), -- TGT-REQ used in U2U
+	krb-tgt-rep(17), -- TGT-REP used in U2U
 	krb-safe(20), -- Safe (checksummed) application message
 	krb-priv(21), -- Private (encrypted) application message
 	krb-cred(22), -- Private (encrypted) message to forward credentials
@@ -69,7 +71,7 @@ PADATA-TYPE ::= INTEGER {
 	pA-USE-SPECIFIED-KVNO(20),	-- [RFC4120]
 --	pA-SVR-REFERRAL-INFO(20), --	-- [REFERRALS]
 	pA-SAM-REDIRECT(21),		-- [KRB-WG.SAM]
-	pA-GET-FROM-TYPED-DATA(22),	-- (embedded in typed data) [RFC4120]
+--	pA-GET-FROM-TYPED-DATA(22), --	-- (embedded in typed data) [RFC4120]
 	tD-PADATA(22),			-- (embeds padata) [RFC4120]
 	pA-SAM-ETYPE-INFO(23),		-- (sam/otp) [KRB-WG.SAM]
 	pA-ALT-PRINC(24),		-- (crawdad@fnal.gov) [HW-AUTH]
@@ -113,9 +115,16 @@ PADATA-TYPE ::= INTEGER {
 	pA-PKINIT-KX(147),		-- [RFC6112]
 	pA-PKU2U-NAME(148),		-- [PKU2U]
 	pA-REQ-ENC-PA-REP(149), 	-- [RFC6806]
+	pA-AS-FRESHNESS(150),		-- [RFC8070]
+	pA-SPAKE(151),			-- [RFC9588]
+	pA-REDHAT-IDP-OAUTH2(152),	-- (pbrezina@redhat.com)
+	pA-REDHAT-PASSKEY(153),		-- (pbrezina@redhat.com)
+	pA-KERB-KEY-LIST-REQ(161), -- [MS-KILE]
+	pA-KERB-KEY-LIST-REP(162), -- [MS-KILE]
 	pA-SUPPORTED-ETYPES(165),	-- [MS-KILE]
 	pA-EXTENDED-ERROR(166),		-- [MS-KILE]
 	pA-PAC-OPTIONS(167),		-- [MS-KILE]
+	pA-SRP(250),			-- (lha@apple.com)
 	pA-PROV-SRV-LOCATION(-1)	-- 0xffffffff (gint32)0xFF) packetcable stuff
 }
 
@@ -135,6 +144,8 @@ AUTHDATA-TYPE ::= INTEGER {
 	aD-authentication-strength(70),	-- [RFC6113]
 	aD-fx-fast-armor(71),		-- [RFC6113]
 	aD-fx-fast-used(72),			-- [RFC6113]
+	aD-CAMMAC(96),  			-- [RFC7751]
+	aD-AUTHENTICATION-INDICATOR(97),        -- [RFC8129]
 	aD-WIN2K-PAC(128), 			-- [RFC4120] [MS-PAC]
 	aD-GSS-API-ETYPE-NEGOTIATION(129), -- Authenticator only
 	aD-TOKEN-RESTRICTIONS(141),		-- [MS-KILE]
@@ -143,7 +154,8 @@ AUTHDATA-TYPE ::= INTEGER {
 	aD-TARGET-PRINCIPAL(144),		-- [MS-KILE]
 	aD-SIGNTICKET-OLDER(-17),
 	-- aD-SIGNTICKET-OLD(142),
-	aD-SIGNTICKET(512)
+	aD-SIGNTICKET(512),
+	aD-PFS(513)				-- (lha@apple.com)
 }
 
 -- checksumtypes
@@ -233,7 +245,7 @@ ADDR-TYPE ::= INTEGER {
 
 -- error-codes (WS extension)
 ERROR-CODE ::= INTEGER {
---error table constants 
+--error table constants
 	eRR-NONE(0),
 	eRR-NAME-EXP(1),
 	eRR-SERVICE-EXP(2),
@@ -302,7 +314,16 @@ ERROR-CODE ::= INTEGER {
 	eRR-REVOCATION-STATUS-UNKNOWN(73),
 	eRR-REVOCATION-STATUS-UNAVAILABLE(74),
 	eRR-CLIENT-NAME-MISMATCH(75),
-	eRR-KDC-NAME-MISMATCH(76)
+	eRR-KDC-NAME-MISMATCH(76),
+	eRR-INCONSISTENT-KEY-PURPOSE(77),
+	eRR-DIGEST-IN-CERT-NOT-ACCEPTED(78),
+	eRR-PA-CHECKSUM-MUST-BE-INCLUDED(79),
+	eRR-DIGEST-IN-SIGNED-DATA-NOT-ACCEPTED(80),
+	eRR-PUBLIC-KEY-ENCRYPTION-NOT-SUPPORTED(81),
+	eRR-IAKERB-KDC-NOT-FOUND(85),
+	eRR-IAKERB-KDC-NO-RESPONSE(86),
+	eRR-KDC-MORE-PREAUTH-DATA-REQUIRED(91),
+	eRR-NO-ACCEPTABLE-KDF(100)
 }
 
 -- this is sugar to make something ASN1 does not have: unsigned
@@ -554,7 +575,7 @@ LR-TYPE ::= INTEGER {
 -- MS-KILE: https://docs.microsoft.com/en-us/openspecs/windows_protocols/ms-kile
 -- MS-SFU: https://docs.microsoft.com/en-us/openspecs/windows_protocols/ms-sfu
 PA-PAC-REQUEST ::= SEQUENCE {
-	include-pac[0]		BOOLEAN -- Indicates whether a PAC 
+	include-pac[0]		BOOLEAN -- Indicates whether a PAC
 					-- should be included or not
 }
 
@@ -809,7 +830,7 @@ KRB5SignedPathData ::= SEQUENCE {
 
 KRB5SignedPath ::= SEQUENCE {
 	-- DERcoded KRB5SignedPathData
-	-- krbtgt key (etype), KeyUsage = XXX 
+	-- krbtgt key (etype), KeyUsage = XXX
 	etype[0]	ENCTYPE,
 	cksum[1]	Checksum,
 	-- srvs delegated though
@@ -863,6 +884,140 @@ PA-PAC-OPTIONS ::= SEQUENCE {
 KERB-AD-RESTRICTION-ENTRY ::= [UNIVERSAL 16] SEQUENCE {
 	restriction-type	[0] Int32,
 	restriction		[1] OCTET STRING -- LSAP_TOKEN_INFO_INTEGRITY structure
+}
+
+-- [MS-KILE]
+
+-- Section 2.2.11
+PA-KERB-KEY-LIST-REQ ::= SEQUENCE OF ENCTYPE
+
+-- Section 2.2.12
+
+-- This is EncryptionKey but we're redefining it so it's named
+PA-KERB-KEY-LIST-REP-Key ::= EncryptionKey
+
+PA-KERB-KEY-LIST-REP ::= SEQUENCE OF PA-KERB-KEY-LIST-REP-Key
+
+--
+-- [SRP]
+-- https://github.com/apple-oss-distributions/Heimdal/blob/main/doc/standardisation/draft-srp.txt
+-- https://github.com/apple-oss-distributions/Heimdal/blob/main/lib/asn1/krb5.asn1
+--
+
+KRB5-SRP-GROUP ::= INTEGER {
+	kRB5-SRP-GROUP-INVALID(0),
+	kRB5-SRP-GROUP-RFC5054-4096-PBKDF2-SHA512(1)
+}
+
+KRB5-SRP-PA ::= SEQUENCE {
+	group		[0] KRB5-SRP-GROUP,
+	salt		[1] OCTET STRING,
+	iterations	[2] UInt32
+}
+
+KRB5-SRP-PA-ANNOUNCE ::= SEQUENCE {
+	groups		[0] SET OF KRB5-SRP-PA,		-- allowed groups and their salt
+	as-req		[1] Checksum			-- an unkeyed checksum of the AS-REQ using
+							-- an non weak checksum type that the KDC support
+							-- given the list of etype from the client
+}
+
+KRB5-SRP-PA-INIT ::= [APPLICATION 0] SEQUENCE  {
+	group	[0] UInt32,
+	a	[1] OCTET STRING
+}
+
+KRB5-SRP-PA-SERVER-CHALLENGE ::= [APPLICATION 1] OCTET STRING -- b
+
+KRB5-SRP-PA-CLIENT-RESPONSE ::= [APPLICATION 2] OCTET STRING -- m
+
+KRB5-SRP-PA-SERVER-VERIFIER ::= [APPLICATION 3] OCTET STRING -- hamk
+
+--
+-- PFS from
+-- https://github.com/apple-oss-distributions/Heimdal/blob/main/lib/asn1/krb5.asn1
+--
+KRB5-PFS-GROUP ::= INTEGER {
+	kRB5-PFS-INVALID(0),
+	kRB5-PFS-NIST-P256(1),
+	kRB5-PFS-X25519(2)
+}
+
+KRB5-PFS-SELECTION ::= SEQUENCE {
+	group		[0] KRB5-PFS-GROUP,
+	public-key	[1] OCTET STRING
+}
+
+KRB5-PFS-SELECTIONS ::= SEQUENCE OF KRB5-PFS-SELECTION
+
+KRB5-PFS-PROPOSE ::= SEQUENCE {
+	checksum	[0] Checksum OPTIONAL,
+	selections	[1] KRB5-PFS-SELECTIONS
+}
+
+KRB5-PFS-ACCEPT ::= SEQUENCE {
+	checksum	[0] Checksum OPTIONAL,
+	selection	[1] KRB5-PFS-SELECTION
+}
+
+KRB5-PFS-ERROR ::= SEQUENCE {
+	groups		[0] SEQUENCE OF KRB5-PFS-GROUP
+}
+
+AD-AUTHENTICATION-INDICATOR ::= SEQUENCE OF UTF8String -- RFC8129
+
+END
+
+-- RFC7751
+-- Kerberos Authorization Data Container Authenticated by Multiple
+--               Message Authentication Codes (MACs)
+
+KerberosV5CAMMAC {
+        iso(1) identified-organization(3) dod(6) internet(1)
+        security(5) kerberosV5(2) modules(4) cammac(7)
+} DEFINITIONS EXPLICIT TAGS ::= BEGIN
+
+IMPORTS
+      AuthorizationData, PrincipalName, Checksum, UInt32, Int32
+        FROM KerberosV5Spec2 { iso(1) identified-organization(3)
+          dod(6) internet(1) security(5) kerberosV5(2)
+          modules(4) krb5spec2(2) };
+          -- as defined in RFC 4120.
+
+AD-CAMMAC                   ::= SEQUENCE {
+      elements              [0] AuthorizationData,
+      kdc-verifier          [1] Verifier-MAC OPTIONAL,
+      svc-verifier          [2] Verifier-MAC OPTIONAL,
+      other-verifiers       [3] SEQUENCE (SIZE (1..MAX))
+                                OF Verifier OPTIONAL
+}
+
+Verifier             ::= CHOICE {
+      mac            Verifier-MAC,
+      ...
+}
+
+Verifier-MAC         ::= SEQUENCE {
+      identifier     [0] PrincipalName OPTIONAL,
+      kvno           [1] UInt32 OPTIONAL,
+      enctype        [2] Int32 OPTIONAL,
+      mac            [3] Checksum
+}
+
+END
+
+-- draft-ietf-kitten-iakerb-03, Section 4.
+IAKERB DEFINITIONS EXPLICIT TAGS ::= BEGIN
+
+IMPORTS
+    Checksum
+        FROM KerberosV5Spec2 { iso(1) identified-organization(3)
+            dod(6) internet(1) security(5) kerberosV5(2)
+            modules(4) krb5spec2(2) };
+
+IAKERB-FINISHED ::= SEQUENCE {
+    gss-mic [1] Checksum,
+    ...
 }
 
 END

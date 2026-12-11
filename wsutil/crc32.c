@@ -15,8 +15,8 @@
 
 #include "config.h"
 
-#include <glib.h>
 #include <wsutil/crc32.h>
+#include <wsutil/zlib_compat.h>
 
 #define CRC32_ACCUMULATE(c,d,table) (c=(c>>8)^(table)[(c^(d))&0xFF])
 
@@ -30,7 +30,7 @@
 /*                                                               */
 /*    Width   : 4 bytes.                                         */
 /*    Poly    : 0x1EDC6F41L                                      */
-/*    Reverse : TRUE.                                            */
+/*    Reverse : true.                                            */
 /*                                                               */
 /* For more information on the Rocksoft^tm Model CRC Algorithm,  */
 /* see the document titled "A Painless Guide to CRC Error        */
@@ -41,7 +41,7 @@
 /*****************************************************************/
 #define CRC32C(c,d) CRC32_ACCUMULATE(c,d,crc32c_table)
 
-static const guint32 crc32c_table[256] = {
+static const uint32_t crc32c_table[256] = {
 		0x00000000U, 0xF26B8303U, 0xE13B70F7U, 0x1350F3F4U, 0xC79A971FU,
 		0x35F1141CU, 0x26A1E7E8U, 0xD4CA64EBU, 0x8AD958CFU, 0x78B2DBCCU,
 		0x6BE22838U, 0x9989AB3BU, 0x4D43CFD0U, 0xBF284CD3U, 0xAC78BF27U,
@@ -103,7 +103,7 @@ static const guint32 crc32c_table[256] = {
  *  x^32 + x^26 + x^23 + x^22 + x^16 + x^12 + x^11 + x^10 + x^8 +
  *      x^7 + x^5 + x^4 + x^2 + x + 1
  */
-static const guint32 crc32_ccitt_table[256] = {
+static const uint32_t crc32_ccitt_table[256] = {
 	0x00000000, 0x77073096, 0xee0e612c, 0x990951ba, 0x076dc419,
 	0x706af48f, 0xe963a535, 0x9e6495a3, 0x0edb8832, 0x79dcb8a4,
 	0xe0d5e91e, 0x97d2d988, 0x09b64c2b, 0x7eb17cbd, 0xe7b82d07,
@@ -170,7 +170,7 @@ static const guint32 crc32_ccitt_table[256] = {
  *
  * NOTE: this is also used for ATM AAL5.
  */
-static const guint32 crc32_mpeg2_table[256] = {
+static const uint32_t crc32_mpeg2_table[256] = {
 		0x00000000, 0x04c11db7, 0x09823b6e, 0x0d4326d9, 0x130476dc, 0x17c56b6b,
 		0x1a864db2, 0x1e475005, 0x2608edb8, 0x22c9f00f, 0x2f8ad6d6, 0x2b4bcb61,
 		0x350c9b64, 0x31cd86d3, 0x3c8ea00a, 0x384fbdbd, 0x4c11db70, 0x48d0c6c7,
@@ -217,7 +217,7 @@ static const guint32 crc32_mpeg2_table[256] = {
 };
 
 /* This table was compiled using the polynom: 0x0AA725CF*/
-static const guint32 crc32_0AA725CF_reverse[] = {
+static const uint32_t crc32_0AA725CF_reverse[] = {
 		0x00000000U, 0xCEAA95CEU, 0x7A1CE13DU, 0xB4B674F3U,
 		0xF439C27AU, 0x3A9357B4U, 0x8E252347U, 0x408FB689U,
 		0x0F3A4E55U, 0xC190DB9BU, 0x7526AF68U, 0xBB8C3AA6U,
@@ -285,7 +285,7 @@ static const guint32 crc32_0AA725CF_reverse[] = {
 };
 
 /* This table was compiled using the polynom: 0x5D6DCB */
-static const guint32 crc32_5D6DCB[] =
+static const uint32_t crc32_5D6DCB[] =
 {
 		0x00000000, 0x005d6dcb, 0x00badb96, 0x00e7b65d,
 		0x0028dae7, 0x0075b72c, 0x00920171, 0x00cf6cba,
@@ -353,22 +353,86 @@ static const guint32 crc32_5D6DCB[] =
 		0x0098206c, 0x00c54da7, 0x0022fbfa, 0x007f9631
 };
 
-guint32
-crc32c_table_lookup (guchar pos)
+/*
+ * Table for the SC-32 CRC, also referred to as "CRC-32/6 corrected"
+ * Defined in IEC 61784-3-3 (Safety fieldbuses aka ProfiSafe) and
+ * referred in 61375-2-3 (TRDP SDTv2)
+ * Xor{in,out}: no
+ * Reflect{in,out}: no
+ * Polynomial: 0x1F4ACFB13
+ */
+
+static const uint32_t crc32_sc32_table[256] = {
+	0x00000000U, 0xF4ACFB13U, 0x1DF50D35U, 0xE959F626U, 0x3BEA1A6AU,
+	0xCF46E179U, 0x261F175FU, 0xD2B3EC4CU, 0x77D434D4U, 0x8378CFC7U,
+	0x6A2139E1U, 0x9E8DC2F2U, 0x4C3E2EBEU, 0xB892D5ADU, 0x51CB238BU,
+	0xA567D898U, 0xEFA869A8U, 0x1B0492BBU, 0xF25D649DU, 0x06F19F8EU,
+	0xD44273C2U, 0x20EE88D1U, 0xC9B77EF7U, 0x3D1B85E4U, 0x987C5D7CU,
+	0x6CD0A66FU, 0x85895049U, 0x7125AB5AU, 0xA3964716U, 0x573ABC05U,
+	0xBE634A23U, 0x4ACFB130U, 0x2BFC2843U, 0xDF50D350U, 0x36092576U,
+	0xC2A5DE65U, 0x10163229U, 0xE4BAC93AU, 0x0DE33F1CU, 0xF94FC40FU,
+	0x5C281C97U, 0xA884E784U, 0x41DD11A2U, 0xB571EAB1U, 0x67C206FDU,
+	0x936EFDEEU, 0x7A370BC8U, 0x8E9BF0DBU, 0xC45441EBU, 0x30F8BAF8U,
+	0xD9A14CDEU, 0x2D0DB7CDU, 0xFFBE5B81U, 0x0B12A092U, 0xE24B56B4U,
+	0x16E7ADA7U, 0xB380753FU, 0x472C8E2CU, 0xAE75780AU, 0x5AD98319U,
+	0x886A6F55U, 0x7CC69446U, 0x959F6260U, 0x61339973U, 0x57F85086U,
+	0xA354AB95U, 0x4A0D5DB3U, 0xBEA1A6A0U, 0x6C124AECU, 0x98BEB1FFU,
+	0x71E747D9U, 0x854BBCCAU, 0x202C6452U, 0xD4809F41U, 0x3DD96967U,
+	0xC9759274U, 0x1BC67E38U, 0xEF6A852BU, 0x0633730DU, 0xF29F881EU,
+	0xB850392EU, 0x4CFCC23DU, 0xA5A5341BU, 0x5109CF08U, 0x83BA2344U,
+	0x7716D857U, 0x9E4F2E71U, 0x6AE3D562U, 0xCF840DFAU, 0x3B28F6E9U,
+	0xD27100CFU, 0x26DDFBDCU, 0xF46E1790U, 0x00C2EC83U, 0xE99B1AA5U,
+	0x1D37E1B6U, 0x7C0478C5U, 0x88A883D6U, 0x61F175F0U, 0x955D8EE3U,
+	0x47EE62AFU, 0xB34299BCU, 0x5A1B6F9AU, 0xAEB79489U, 0x0BD04C11U,
+	0xFF7CB702U, 0x16254124U, 0xE289BA37U, 0x303A567BU, 0xC496AD68U,
+	0x2DCF5B4EU, 0xD963A05DU, 0x93AC116DU, 0x6700EA7EU, 0x8E591C58U,
+	0x7AF5E74BU, 0xA8460B07U, 0x5CEAF014U, 0xB5B30632U, 0x411FFD21U,
+	0xE47825B9U, 0x10D4DEAAU, 0xF98D288CU, 0x0D21D39FU, 0xDF923FD3U,
+	0x2B3EC4C0U, 0xC26732E6U, 0x36CBC9F5U, 0xAFF0A10CU, 0x5B5C5A1FU,
+	0xB205AC39U, 0x46A9572AU, 0x941ABB66U, 0x60B64075U, 0x89EFB653U,
+	0x7D434D40U, 0xD82495D8U, 0x2C886ECBU, 0xC5D198EDU, 0x317D63FEU,
+	0xE3CE8FB2U, 0x176274A1U, 0xFE3B8287U, 0x0A977994U, 0x4058C8A4U,
+	0xB4F433B7U, 0x5DADC591U, 0xA9013E82U, 0x7BB2D2CEU, 0x8F1E29DDU,
+	0x6647DFFBU, 0x92EB24E8U, 0x378CFC70U, 0xC3200763U, 0x2A79F145U,
+	0xDED50A56U, 0x0C66E61AU, 0xF8CA1D09U, 0x1193EB2FU, 0xE53F103CU,
+	0x840C894FU, 0x70A0725CU, 0x99F9847AU, 0x6D557F69U, 0xBFE69325U,
+	0x4B4A6836U, 0xA2139E10U, 0x56BF6503U, 0xF3D8BD9BU, 0x07744688U,
+	0xEE2DB0AEU, 0x1A814BBDU, 0xC832A7F1U, 0x3C9E5CE2U, 0xD5C7AAC4U,
+	0x216B51D7U, 0x6BA4E0E7U, 0x9F081BF4U, 0x7651EDD2U, 0x82FD16C1U,
+	0x504EFA8DU, 0xA4E2019EU, 0x4DBBF7B8U, 0xB9170CABU, 0x1C70D433U,
+	0xE8DC2F20U, 0x0185D906U, 0xF5292215U, 0x279ACE59U, 0xD336354AU,
+	0x3A6FC36CU, 0xCEC3387FU, 0xF808F18AU, 0x0CA40A99U, 0xE5FDFCBFU,
+	0x115107ACU, 0xC3E2EBE0U, 0x374E10F3U, 0xDE17E6D5U, 0x2ABB1DC6U,
+	0x8FDCC55EU, 0x7B703E4DU, 0x9229C86BU, 0x66853378U, 0xB436DF34U,
+	0x409A2427U, 0xA9C3D201U, 0x5D6F2912U, 0x17A09822U, 0xE30C6331U,
+	0x0A559517U, 0xFEF96E04U, 0x2C4A8248U, 0xD8E6795BU, 0x31BF8F7DU,
+	0xC513746EU, 0x6074ACF6U, 0x94D857E5U, 0x7D81A1C3U, 0x892D5AD0U,
+	0x5B9EB69CU, 0xAF324D8FU, 0x466BBBA9U, 0xB2C740BAU, 0xD3F4D9C9U,
+	0x275822DAU, 0xCE01D4FCU, 0x3AAD2FEFU, 0xE81EC3A3U, 0x1CB238B0U,
+	0xF5EBCE96U, 0x01473585U, 0xA420ED1DU, 0x508C160EU, 0xB9D5E028U,
+	0x4D791B3BU, 0x9FCAF777U, 0x6B660C64U, 0x823FFA42U, 0x76930151U,
+	0x3C5CB061U, 0xC8F04B72U, 0x21A9BD54U, 0xD5054647U, 0x07B6AA0BU,
+	0xF31A5118U, 0x1A43A73EU, 0xEEEF5C2DU, 0x4B8884B5U, 0xBF247FA6U,
+	0x567D8980U, 0xA2D17293U, 0x70629EDFU, 0x84CE65CCU, 0x6D9793EAU,
+	0x993B68F9U
+};
+
+uint32_t
+crc32c_table_lookup (unsigned char pos)
 {
 	return crc32c_table[pos];
 }
 
-guint32
-crc32_ccitt_table_lookup (guchar pos)
+uint32_t
+crc32_ccitt_table_lookup (unsigned char pos)
 {
 	return crc32_ccitt_table[pos];
 }
 
-guint32
-crc32c_calculate(const void *buf, int len, guint32 crc)
+uint32_t
+crc32c_calculate(const void *buf, int len, uint32_t crc)
 {
-	const guint8 *p = (const guint8 *)buf;
+	const uint8_t *p = (const uint8_t *)buf;
 	crc = CRC32C_SWAP(crc);
 	while (len-- > 0) {
 		CRC32C(crc, *p++);
@@ -376,10 +440,10 @@ crc32c_calculate(const void *buf, int len, guint32 crc)
 	return CRC32C_SWAP(crc);
 }
 
-guint32
-crc32c_calculate_no_swap(const void *buf, int len, guint32 crc)
+uint32_t
+crc32c_calculate_no_swap(const void *buf, int len, uint32_t crc)
 {
-	const guint8 *p = (const guint8 *)buf;
+	const uint8_t *p = (const uint8_t *)buf;
 	while (len-- > 0) {
 		CRC32C(crc, *p++);
 	}
@@ -387,29 +451,33 @@ crc32c_calculate_no_swap(const void *buf, int len, guint32 crc)
 	return crc;
 }
 
-guint32
-crc32_ccitt(const guint8 *buf, guint len)
+uint32_t
+crc32_ccitt(const uint8_t *buf, unsigned len)
 {
 	return (crc32_ccitt_seed(buf, len, CRC32_CCITT_SEED));
 }
 
-guint32
-crc32_ccitt_seed(const guint8 *buf, guint len, guint32 seed)
+uint32_t
+crc32_ccitt_seed(const uint8_t *buf, unsigned len, uint32_t seed)
 {
-	guint i;
-	guint32 crc32 = seed;
+#if defined (HAVE_ZLIB) || defined (HAVE_ZLIBNG)
+	return (unsigned)ZLIB_PREFIX(crc32)(~seed, buf, len);
+#else /* USE_ZLIB_OR_ZLIBNG */
+	unsigned i;
+	uint32_t crc32 = seed;
 
 	for (i = 0; i < len; i++)
 		CRC32_ACCUMULATE(crc32, buf[i], crc32_ccitt_table);
 
 	return ( ~crc32 );
+#endif /* USE_ZLIB_OR_ZLIBNG */
 }
 
-guint32
-crc32_mpeg2_seed(const guint8 *buf, guint len, guint32 seed)
+uint32_t
+crc32_mpeg2_seed(const uint8_t *buf, unsigned len, uint32_t seed)
 {
-	guint i;
-	guint32 crc32;
+	unsigned i;
+	uint32_t crc32;
 
 	crc32 = seed;
 
@@ -419,27 +487,27 @@ crc32_mpeg2_seed(const guint8 *buf, guint len, guint32 seed)
 	return ( crc32 );
 }
 
-guint32
-crc32_0x0AA725CF_seed(const guint8 *buf, guint len, guint32 seed)
+uint32_t
+crc32_0x0AA725CF_seed(const uint8_t *buf, unsigned len, uint32_t seed)
 {
-	guint crc32;
+	unsigned crc32;
 
-	crc32 = (guint)seed;
+	crc32 = (unsigned)seed;
 	while( len-- != 0 )
 		CRC32_ACCUMULATE(crc32, *buf++, crc32_0AA725CF_reverse);
 
-	return (guint32)crc32;
+	return (uint32_t)crc32;
 }
 
-guint32
-crc32_0x5D6DCB_seed(const guint8 *buf, guint len, guint32 seed)
+uint32_t
+crc32_0x5D6DCB_seed(const uint8_t *buf, unsigned len, uint32_t seed)
 {
-	guint32 crc = seed;
+	uint32_t crc = seed;
 	if (len > 0)
 	{
 		while (len-- > 0)
 		{
-			guint8 data = *buf++;
+			uint8_t data = *buf++;
 			/* XOR data with CRC2, look up result, then XOR that with CRC; */
 			crc = crc32_5D6DCB[((crc >> 16) ^ data) & 0xff] ^ (crc << 8);
 		}
@@ -447,6 +515,19 @@ crc32_0x5D6DCB_seed(const guint8 *buf, guint len, guint32 seed)
 	return (crc & 0x00ffffff);
 }
 
+uint32_t
+crc32_sc32_seed(const uint8_t *buf, unsigned len, uint32_t seed)
+{
+	unsigned i;
+	uint32_t crc32;
+
+	crc32 = seed;
+
+	for (i = 0; i < len; i++)
+		crc32 = (crc32 << 8) ^ crc32_sc32_table[((crc32 >> 24) ^ buf[i]) & 0xff];
+
+	return ( crc32 );
+}
 
 /*
  * Editor modelines  -  https://www.wireshark.org/tools/modelines.html

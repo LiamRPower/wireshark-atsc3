@@ -14,20 +14,35 @@
 
 #include <epan/ftypes/ftypes.h>
 #include <epan/prefs.h>
+#include <epan/print.h>
 #include <epan/epan.h>
 #include <epan/epan_dissect.h>
-#include <cfile.h>
+#include <epan/dissectors/packet-frame.h>
+#include <epan/tag_rules.h>
+#include <epan/dfilter/dfilter.h>
+#include <epan/cfile.h>
 
 #include <ui/qt/utils/color_utils.h>
+#include <ui/qt/utils/coloring_rule_utils.h>
+#include <ui/qt/utils/font_manager.h>
+#include <ui/qt/utils/theme_manager.h>
 #include <ui/qt/utils/variant_pointer.h>
 #include <ui/qt/utils/wireshark_mime_data.h>
 #include <ui/qt/widgets/drag_label.h>
 #include <ui/qt/widgets/wireshark_file_dialog.h>
 #include <ui/qt/show_packet_bytes_dialog.h>
 #include <ui/qt/filter_action.h>
+#include <ui/qt/follow_stream_action.h>
+#include <ui/qt/main_window.h>
+#include <ui/qt/io_graph_action.h>
+#include <ui/qt/plot_action.h>
+#include <ui/qt/protocol_preferences_menu.h>
+#include <ui/qt/models/pref_models.h>
+#include <ui/qt/models/distribution_model.h>
+#include <ui/simple_dialog.h>
 #include <ui/all_files_wildcard.h>
-#include <ui/alert_box.h>
-#include "wireshark_application.h"
+#include <ui/urls.h>
+#include "main_application.h"
 
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -36,6 +51,7 @@
 #include <QItemSelectionModel>
 #include <QScrollBar>
 #include <QStack>
+#include <QTimer>
 #include <QUrl>
 #include <QClipboard>
 #include <QWindow>
@@ -53,55 +69,55 @@ ProtoTree::ProtoTree(QWidget *parent, epan_dissect_t *edt_fixed) :
     cap_file_(NULL),
     edt_(edt_fixed)
 {
-    setAccessibleName(tr("Packet details"));
-    // Leave the uniformRowHeights property as-is (false) since items might
-    // have multiple lines (e.g. packet comments). If this slows things down
-    // too much we should add a custom delegate which handles SizeHintRole
-    // similar to PacketListModel::data.
+    // Leave the uniformRowHeights property as-is (false) since items might have
+    // have multiple lines (e.g. packet or event comments). If this slows things
+    // down too much we should add a custom delegate which handles SizeHintRole.
     setHeaderHidden(true);
+    setFocusPolicy(Qt::StrongFocus);
 
-#if !defined(Q_OS_WIN)
-#if defined(Q_OS_MAC)
-    QPalette default_pal = QApplication::palette();
-    default_pal.setCurrentColorGroup(QPalette::Active);
-    QColor hover_color = default_pal.highlight().color();
-#else
-    QColor hover_color = ColorUtils::alphaBlend(palette().window(), palette().highlight(), 0.5);
+#ifdef Q_OS_MACOS
+    setAttribute(Qt::WA_MacShowFocusRect, true);
 #endif
 
-    setStyleSheet(QString(
-        "QTreeView:item:hover {"
-        "  background-color: %1;"
-        "  color: palette(text);"
-        "}").arg(hover_color.name(QColor::HexArgb)));
-#endif
+    updateStyleSheet();
+    connect(ThemeManager::instance(), &ThemeManager::themeChanged,
+            this, &ProtoTree::updateStyleSheet);
 
     // Shrink down to a small but nonzero size in the main splitter.
     int one_em = fontMetrics().height();
     setMinimumSize(one_em, one_em);
 
+    verticalScrollBar()->setFocusPolicy(Qt::NoFocus);
+    horizontalScrollBar()->setFocusPolicy(Qt::NoFocus);
+
     setModel(proto_tree_model_);
 
-    connect(this, SIGNAL(expanded(QModelIndex)), this, SLOT(syncExpanded(QModelIndex)));
-    connect(this, SIGNAL(collapsed(QModelIndex)), this, SLOT(syncCollapsed(QModelIndex)));
-    connect(this, SIGNAL(clicked(QModelIndex)),
-            this, SLOT(itemClicked(QModelIndex)));
-    connect(this, SIGNAL(doubleClicked(QModelIndex)),
-            this, SLOT(itemDoubleClicked(QModelIndex)));
+    connect(this, &ProtoTree::expanded, this, &ProtoTree::syncExpanded);
+    connect(this, &ProtoTree::collapsed, this, &ProtoTree::syncCollapsed);
+    connect(this, &ProtoTree::clicked, this, &ProtoTree::itemClicked);
+    connect(this, &ProtoTree::doubleClicked, this, &ProtoTree::itemDoubleClicked);
 
-    connect(&proto_prefs_menu_, SIGNAL(showProtocolPreferences(QString)),
-            this, SIGNAL(showProtocolPreferences(QString)));
-    connect(&proto_prefs_menu_, SIGNAL(editProtocolPreference(preference*,pref_module*)),
-            this, SIGNAL(editProtocolPreference(preference*,pref_module*)));
+    // Own the font: seed it now and follow the FontManager for later changes.
+    connect(FontManager::instance(), &FontManager::monospaceFontChanged, this, &ProtoTree::setMonospaceFont);
+    setMonospaceFont(FontManager::zoomedMonospaceFont());
 
     // resizeColumnToContents checks 1000 items by default. The user might
     // have scrolled to an area with a different width at this point.
-    connect(verticalScrollBar(), SIGNAL(sliderReleased()),
-            this, SLOT(updateContentWidth()));
+    connect(verticalScrollBar(), &QScrollBar::sliderReleased, this, &ProtoTree::updateContentWidth);
 
-    connect(wsApp, SIGNAL(appInitialized()), this, SLOT(connectToMainWindow()));
+    // Only the main-window tree follows the main window's field/frame
+    // selection. A fixed-edt tree (the packet dialog) shows one frozen packet
+    // and wires its own selection signals, so it must not connect here.
+    if (!edt_) {
+        mainApp->whenInitialized(this, [this]() { connectToMainWindow(); });
+    }
 
     viewport()->installEventFilter(this);
+}
+
+void ProtoTree::updateStyleSheet()
+{
+    setStyleSheet(ColorUtils::itemHoverStyleSheet(QStringLiteral("QTreeView")));
 }
 
 void ProtoTree::clear() {
@@ -111,13 +127,13 @@ void ProtoTree::clear() {
 
 void ProtoTree::connectToMainWindow()
 {
-    if (wsApp->mainWindow())
-    {
-        connect(wsApp->mainWindow(), SIGNAL(fieldSelected(FieldInformation *)),
-                this, SLOT(selectedFieldChanged(FieldInformation *)));
-        connect(wsApp->mainWindow(), SIGNAL(framesSelected(QList<int>)),
-                this, SLOT(selectedFrameChanged(QList<int>)));
-    }
+    // Reached only for the main-window tree, and only once the app is
+    // initialized (the window is shown by then), so mainWindow() is non-null.
+    MainWindow *main_window = mainApp->mainWindow();
+    connect(main_window, &MainWindow::fieldSelected,
+            this, &ProtoTree::selectedFieldChanged);
+    connect(main_window, &MainWindow::framesSelected,
+            this, &ProtoTree::selectedFrameChanged);
 }
 
 void ProtoTree::ctxCopyVisibleItems()
@@ -135,13 +151,13 @@ void ProtoTree::ctxCopyVisibleItems()
         clip = toString();
 
     if (clip.length() > 0)
-        wsApp->clipboard()->setText(clip);
+        mainApp->clipboard()->setText(clip);
 }
 
 void ProtoTree::ctxCopyAsFilter()
 {
     QModelIndex idx = selectionModel()->selectedIndexes().first();
-    FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(idx).protoNode());
+    FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(idx));
     if (finfo.isValid())
     {
         epan_dissect_t *edt = cap_file_ ? cap_file_->edt : edt_;
@@ -150,7 +166,7 @@ void ProtoTree::ctxCopyAsFilter()
         wmem_free(Q_NULLPTR, field_filter);
 
         if (filter.length() > 0)
-            wsApp->clipboard()->setText(filter);
+            mainApp->clipboard()->setText(filter);
     }
 }
 
@@ -163,7 +179,7 @@ void ProtoTree::ctxCopySelectedInfo()
         val = send->property("field_type").toInt();
 
     QModelIndex idx = selectionModel()->selectedIndexes().first();
-    FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(idx).protoNode());
+    FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(idx));
     if (! finfo.isValid())
         return;
 
@@ -180,8 +196,8 @@ void ProtoTree::ctxCopySelectedInfo()
     case ProtoTree::Value:
         {
             epan_dissect_t *edt = cap_file_ ? cap_file_->edt : edt_;
-            gchar* field_str = get_node_field_value(finfo.fieldInfo(), edt);
-            clip.append(field_str);
+            char* field_str = get_node_field_value(finfo.fieldInfo(), edt);
+            clip.append(field_str[0] ? field_str : "(null)");
             g_free(field_str);
         }
         break;
@@ -190,24 +206,30 @@ void ProtoTree::ctxCopySelectedInfo()
     }
 
     if (clip.length() > 0)
-        wsApp->clipboard()->setText(clip);
+        mainApp->clipboard()->setText(clip);
 }
 
 void ProtoTree::ctxOpenUrlWiki()
 {
-    QUrl url;
+    QString url;
     bool is_field_reference = false;
     QAction * send = qobject_cast<QAction *>(sender());
     if (send && send->property("field_reference").isValid())
         is_field_reference = send->property("field_reference").toBool();
     QModelIndex idx = selectionModel()->selectedIndexes().first();
-    FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(idx).protoNode());
+    FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(idx));
 
-    const QString proto_abbrev = proto_registrar_get_abbrev(finfo.headerInfo().id);
+    int field_id = finfo.headerInfo().id;
+    bool protocol_field_selected = false;
+    if (!proto_registrar_is_protocol(field_id) && (field_id != hf_text_only)) {
+        protocol_field_selected = true;
+        field_id = proto_registrar_get_parent(field_id);
+    }
+    const QString proto_abbrev = proto_registrar_get_abbrev(field_id);
 
     if (! is_field_reference)
     {
-        int ret = QMessageBox::question(this, wsApp->windowTitleString(tr("Wiki Page for %1").arg(proto_abbrev)),
+        int ret = QMessageBox::question(this, mainApp->windowTitleString(tr("Wiki Page for %1").arg(proto_abbrev)),
                                         tr("<p>The Wireshark Wiki is maintained by the community.</p>"
                                         "<p>The page you are about to load might be wonderful, "
                                         "incomplete, wrong, or nonexistent.</p>"
@@ -216,13 +238,25 @@ void ProtoTree::ctxOpenUrlWiki()
 
         if (ret != QMessageBox::Yes) return;
 
-        url = QString("https://wiki.wireshark.org/Protocols/%1").arg(proto_abbrev);
+        url = QString(WS_WIKI_URL("Protocols/%1")).arg(proto_abbrev);
     }
     else
     {
-        url = QString("https://www.wireshark.org/docs/dfref/%1/%2")
+        if (field_id != hf_text_only) {
+            url = QString(WS_DOCS_URL "dfref/%1/%2.html")
                 .arg(proto_abbrev[0])
                 .arg(proto_abbrev);
+
+            if (protocol_field_selected)
+            {
+                const QString proto_field_abbrev = proto_registrar_get_abbrev(finfo.headerInfo().id);
+                url.append(QStringLiteral("#%1").arg(proto_field_abbrev));
+            }
+        } else {
+            QMessageBox::information(this, tr("Not a field or protocol"),
+                tr("No field reference available for text labels."),
+                QMessageBox::Ok);
+        }
     }
 
     QDesktopServices::openUrl(url);
@@ -239,14 +273,16 @@ void ProtoTree::contextMenuEvent(QContextMenuEvent *event)
     if (! window()->findChild<QAction *>("actionViewExpandSubtrees"))
         buildForDialog = true;
 
-    QMenu ctx_menu(this);
+    QMenu * ctx_menu = new QMenu(this);
+    ctx_menu->setAttribute(Qt::WA_DeleteOnClose);
+    ctx_menu->setProperty("toolTipsVisible", QVariant::fromValue(true));
 
     QMenu *main_menu_item, *submenu;
     QAction *action;
 
-     bool have_subtree = false;
-    FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(index).protoNode());
-    field_info * fi = finfo.fieldInfo();
+    bool have_subtree = false;
+    FieldInformation *finfo = new FieldInformation(proto_tree_model_->protoNodeFromIndex(index), ctx_menu);
+    field_info * fi = finfo->fieldInfo();
     bool is_selected = false;
     epan_dissect_t *edt = cap_file_ ? cap_file_->edt : edt_;
 
@@ -262,25 +298,30 @@ void ProtoTree::contextMenuEvent(QContextMenuEvent *event)
         }
     }
 
-    action = ctx_menu.addAction(tr("Expand Subtrees"), this, SLOT(expandSubtrees()));
+    action = ctx_menu->addAction(tr("Expand Subtrees"), this, &ProtoTree::expandSubtrees);
     action->setEnabled(have_subtree);
-    action = ctx_menu.addAction(tr("Collapse Subtrees"), this, SLOT(collapseSubtrees()));
+    action = ctx_menu->addAction(tr("Collapse Subtrees"), this, &ProtoTree::collapseSubtrees);
     action->setEnabled(have_subtree);
-    ctx_menu.addAction(tr("Expand All"), this, SLOT(expandAll()));
-    ctx_menu.addAction(tr("Collapse All"), this, SLOT(collapseAll()));
-    ctx_menu.addSeparator();
+    ctx_menu->addAction(tr("Expand All"), this, &ProtoTree::expandAll);
+    ctx_menu->addAction(tr("Collapse All"), this, &ProtoTree::collapseAll);
+    ctx_menu->addSeparator();
 
     if (! buildForDialog)
     {
-        action = window()->findChild<QAction *>("actionAnalyzeCreateAColumn");
-        ctx_menu.addAction(action);
-        ctx_menu.addSeparator();
+        if (finfo->headerInfo().type == FT_IPv4 || finfo->headerInfo().type == FT_IPv6) {
+            action = window()->findChild<QAction *>("actionViewEditResolvedName");
+            ctx_menu->addAction(action);
+            ctx_menu->addSeparator();
+        }
+        action = window()->findChild<QAction *>("actionAnalyzeApplyAsColumn");
+        ctx_menu->addAction(action);
+        ctx_menu->addSeparator();
     }
 
-    char * selectedfilter = proto_construct_match_selected_string(finfo.fieldInfo(), edt);
-    bool can_match_selected = proto_can_match_selected(finfo.fieldInfo(), edt);
-    ctx_menu.addMenu(FilterAction::createFilterMenu(FilterAction::ActionApply, selectedfilter, can_match_selected, &ctx_menu));
-    ctx_menu.addMenu(FilterAction::createFilterMenu(FilterAction::ActionPrepare, selectedfilter, can_match_selected, &ctx_menu));
+    char * selectedfilter = proto_construct_match_selected_string(finfo->fieldInfo(), edt);
+    bool can_match_selected = proto_can_match_selected(finfo->fieldInfo(), edt);
+    ctx_menu->addMenu(FilterAction::createFilterMenu(FilterAction::ActionApply, selectedfilter, can_match_selected, ctx_menu));
+    ctx_menu->addMenu(FilterAction::createFilterMenu(FilterAction::ActionPrepare, selectedfilter, can_match_selected, ctx_menu));
     if (selectedfilter)
         wmem_free(Q_NULLPTR, selectedfilter);
 
@@ -293,76 +334,237 @@ void ProtoTree::contextMenuEvent(QContextMenuEvent *event)
             conv_menu_.addAction(action);
         }
 
-        ctx_menu.addMenu(&conv_menu_);
+        ctx_menu->addMenu(&conv_menu_);
 
         colorize_menu_.setTitle(tr("Colorize with Filter"));
-        ctx_menu.addMenu(&colorize_menu_);
+        ctx_menu->addMenu(&colorize_menu_);
 
+        /* XXX: Should we just get a Follow action (if it exists) for the currently
+         * selected field info, similar to preferences and filters?
+         */
         main_menu_item = window()->findChild<QMenu *>("menuFollow");
-        submenu = new QMenu(main_menu_item->title(), &ctx_menu);
-        ctx_menu.addMenu(submenu);
-        submenu->addAction(window()->findChild<QAction *>("actionAnalyzeFollowTCPStream"));
-        submenu->addAction(window()->findChild<QAction *>("actionAnalyzeFollowUDPStream"));
-        submenu->addAction(window()->findChild<QAction *>("actionAnalyzeFollowTLSStream"));
-        submenu->addAction(window()->findChild<QAction *>("actionAnalyzeFollowHTTPStream"));
-        submenu->addAction(window()->findChild<QAction *>("actionAnalyzeFollowHTTP2Stream"));
-        submenu->addAction(window()->findChild<QAction *>("actionAnalyzeFollowQUICStream"));
-        ctx_menu.addSeparator();
+        if (main_menu_item) {
+            submenu = new QMenu(main_menu_item->title(), ctx_menu);
+            ctx_menu->addMenu(submenu);
+            foreach (FollowStreamAction *follow_action, main_menu_item->findChildren<FollowStreamAction *>()) {
+                if (follow_action->isEnabled()) {
+                    submenu->addAction(follow_action);
+                }
+            }
+        }
+
+        ctx_menu->addSeparator();
     }
 
-    submenu = ctx_menu.addMenu(tr("Copy"));
-    submenu->addAction(tr("All Visible Items"), this, SLOT(ctxCopyVisibleItems()));
-    action = submenu->addAction(tr("All Visible Selected Tree Items"), this, SLOT(ctxCopyVisibleItems()));
+    ctx_menu->addMenu(IOGraphAction::createMenu(finfo->headerInfo(), ctx_menu));
+
+    ctx_menu->addMenu(PlotAction::createMenu(finfo->headerInfo(), ctx_menu));
+
+    // Enabled for the field types the Distribution dialog can count.
+    bool isDistributable = false;
+    QString abbrev;
+    if (fi && fi->hfinfo) {
+        abbrev = QString::fromUtf8(fi->hfinfo->abbrev);
+        isDistributable = DistributionModel::supportsField(fi->hfinfo);
+    }
+    if (abbrev.isEmpty())
+        isDistributable = false;
+
+    action = ctx_menu->addAction(tr("Distribution…"), [this, abbrev]() {
+        emit showDistributionDialog(abbrev);
+    });
+    action->setEnabled(isDistributable);
+
+    submenu = ctx_menu->addMenu(tr("Copy"));
+    submenu->setToolTipsVisible(true);
+    submenu->addAction(tr("All Visible Items"), this, &ProtoTree::ctxCopyVisibleItems);
+    action = submenu->addAction(tr("All Visible Selected Tree Items"), this, &ProtoTree::ctxCopyVisibleItems);
     action->setProperty("selected_tree", QVariant::fromValue(true));
-    action = submenu->addAction(tr("Description"), this, SLOT(ctxCopySelectedInfo()));
+    action = submenu->addAction(tr("Description"), this, &ProtoTree::ctxCopySelectedInfo);
     action->setProperty("field_type", ProtoTree::Description);
-    action = submenu->addAction(tr("Field Name"), this, SLOT(ctxCopySelectedInfo()));
+    action = submenu->addAction(tr("Field Name"), this, &ProtoTree::ctxCopySelectedInfo);
     action->setProperty("field_type", ProtoTree::Name);
-    action = submenu->addAction(tr("Value"), this, SLOT(ctxCopySelectedInfo()));
+    action = submenu->addAction(tr("Value"), this, &ProtoTree::ctxCopySelectedInfo);
     action->setProperty("field_type", ProtoTree::Value);
     submenu->addSeparator();
-    submenu->addAction(tr("As Filter"), this, SLOT(ctxCopyAsFilter()));
+    submenu->addAction(tr("As Filter"), this, &ProtoTree::ctxCopyAsFilter);
     submenu->addSeparator();
-    QActionGroup * copyEntries = DataPrinter::copyActions(this, &finfo);
+    QActionGroup * copyEntries = DataPrinter::copyActions(this, finfo);
     submenu->addActions(copyEntries->actions());
-    ctx_menu.addSeparator();
+    ctx_menu->addSeparator();
 
     if (! buildForDialog)
     {
         action = window()->findChild<QAction *>("actionAnalyzeShowPacketBytes");
-        ctx_menu.addAction(action);
+        ctx_menu->addAction(action);
         action = window()->findChild<QAction *>("actionFileExportPacketBytes");
-        ctx_menu.addAction(action);
+        if (action) {
+            ctx_menu->addAction(action);
+        }
 
-        ctx_menu.addSeparator();
+        ctx_menu->addSeparator();
     }
 
-    ctx_menu.addAction(tr("Wiki Protocol Page"), this, SLOT(ctxOpenUrlWiki()));
-    action = ctx_menu.addAction(tr("Filter Field Reference"), this, SLOT(ctxOpenUrlWiki()));
+    int field_id = finfo->headerInfo().id;
+    bool protocol_field_selected = false;
+    if (!proto_registrar_is_protocol(field_id) && (field_id != hf_text_only)) {
+        protocol_field_selected = true;
+        field_id = proto_registrar_get_parent(field_id);
+    }
+    action = ctx_menu->addAction(tr("Wiki Protocol Page"), this, &ProtoTree::ctxOpenUrlWiki);
+    action->setProperty("toolTip", QString(WS_WIKI_URL("Protocols/%1")).arg(proto_registrar_get_abbrev(field_id)));
+
+    action = ctx_menu->addAction(tr("Filter Field Reference"), this, &ProtoTree::ctxOpenUrlWiki);
     action->setProperty("field_reference", QVariant::fromValue(true));
-    ctx_menu.addMenu(&proto_prefs_menu_);
-    ctx_menu.addSeparator();
+    if (field_id != hf_text_only) {
+        action->setEnabled(true);
+        const QString proto_abbrev = proto_registrar_get_abbrev(field_id);
+        QString url = QString(WS_DOCS_URL "dfref/%1/%2.html")
+                    .arg(proto_abbrev[0])
+                    .arg(proto_abbrev);
+
+        if (protocol_field_selected)
+        {
+            const QString proto_field_abbrev = proto_registrar_get_abbrev(finfo->headerInfo().id);
+            url.append(QStringLiteral("#%1").arg(proto_field_abbrev));
+        }
+        action->setProperty("toolTip", url);
+    }
+    else {
+        action->setEnabled(false);
+        action->setProperty("toolTip", tr("No field reference available for text labels."));
+    }
+
+    // The "text only" header field will not give preferences for the selected protocol.
+    // Use parent in this case.
+    ProtoNode *node = proto_tree_model_->protoNodeFromIndex(index);
+    while (node && node->isValid() && node->protoNode()->finfo && node->protoNode()->finfo->hfinfo && node->protoNode()->finfo->hfinfo->id == hf_text_only) {
+        node = node->parentNode();
+    }
+
+    FieldInformation pref_finfo(node);
+
+    ProtocolPreferencesMenu *proto_prefs_menu = new ProtocolPreferencesMenu(ctx_menu);
+    proto_prefs_menu->setModule(pref_finfo.moduleName());
+
+    connect(proto_prefs_menu, &ProtocolPreferencesMenu::showProtocolPreferences,
+            this, &ProtoTree::showProtocolPreferences);
+    connect(proto_prefs_menu, SIGNAL(editProtocolPreference(pref_t*,module_t*)),
+            this, SIGNAL(editProtocolPreference(pref_t*,module_t*)));
+
+    ctx_menu->addMenu(proto_prefs_menu);
+
+    main_menu_item = window()->findChild<QMenu *>("menuTcpStreamGraphs");
+    if (main_menu_item) {
+        QList<QAction *> enabled_actions;
+        foreach (QAction *a, main_menu_item->actions()) {
+            if (!a->isSeparator() && a->isEnabled())
+                enabled_actions << a;
+        }
+        if (!enabled_actions.isEmpty()) {
+            submenu = new QMenu(main_menu_item->title(), ctx_menu);
+            foreach (QAction *a, enabled_actions)
+                submenu->addAction(a);
+            ctx_menu->addMenu(submenu);
+        }
+    }
+
+    // Add "Tagging Rules..." and "Tag Links" submenu when right-clicking a frame.tag field
+    bool is_tag_field = fi && fi->hfinfo &&
+        strcmp(fi->hfinfo->abbrev, "frame.tag") == 0;
+    if (is_tag_field && !buildForDialog) {
+        ctx_menu->addAction(tr("Tagging Rules..."), [this]() {
+            QAction *tagging_rules_action = window()->findChild<QAction *>("actionViewTaggingRules");
+            if (tagging_rules_action)
+                tagging_rules_action->trigger();
+        });
+
+        // Build "Tag Links" submenu from all matching rules that have a URL
+        if (edt) {
+            QMenu *linkSubmenu = nullptr;
+            const GSList *rule_list = tag_rules_get_list();
+            for (const GSList *r = rule_list; r; r = g_slist_next(r)) {
+                const tag_rule_t *rule = (const tag_rule_t *)r->data;
+                if (rule->disabled || !rule->c_tagfilter || !rule->tag_url || !rule->tag_url[0])
+                    continue;
+                if (!dfilter_apply_edt(rule->c_tagfilter, edt))
+                    continue;
+                if (!linkSubmenu)
+                    linkSubmenu = new QMenu(tr("Tag Links"), ctx_menu);
+                QString name = QString::fromUtf8(rule->rule_name);
+                QString url  = QString::fromUtf8(rule->tag_url);
+                QString displayUrl = url.length() > 50 ? url.left(50) + "..." : url;
+                QString label = name + ": " + displayUrl;
+                QAction *linkAction = linkSubmenu->addAction(label);
+                connect(linkAction, &QAction::triggered, this, [url]() {
+                    QDesktopServices::openUrl(QUrl(url));
+                });
+            }
+            if (linkSubmenu)
+                ctx_menu->addMenu(linkSubmenu);
+        }
+
+        ctx_menu->addSeparator();
+    }
+
+    // Add actions for coloring rule entries
+    const QVariant rule_entry_data = index.data(ProtoTreeModel::ColoringRuleEntryRole);
+    if (rule_entry_data.isValid()) {
+        const ColoringRuleEntry rule_entry = rule_entry_data.value<ColoringRuleEntry>();
+        // "Coloring Rule Preferences..." positioned right below Protocol Preferences
+        ctx_menu->addAction(tr("Coloring Rule Preferences..."), [this]() {
+            emit showProtocolPreferences(PrefsModel::typeToString(PrefsModel::Layout));
+        });
+
+        // "Coloring Rules..." opens the View -> Coloring Rules dialog
+        ctx_menu->addAction(tr("Coloring Rules..."), [this]() {
+            QAction *coloring_rules_action = window()->findChild<QAction *>("actionViewColoringRules");
+            if (coloring_rules_action)
+                coloring_rules_action->trigger();
+        });
+
+        if (!rule_entry.name.isEmpty()) {
+            const bool enable = rule_entry.disabled;
+            const QString action_text = enable ? tr("Enable Coloring Rule") : tr("Disable Coloring Rule");
+
+            QAction *rule_action = ctx_menu->addAction(action_text, [this, rule_entry, enable]() {
+                QString err;
+                if (!ColoringRuleUtils::setRuleEnabled(rule_entry, enable, &err)) {
+                    return;
+                }
+                if (!err.isEmpty()) {
+                    simple_dialog(ESD_TYPE_ERROR, ESD_BTN_OK, "%s", err.toUtf8().constData());
+                }
+                QTimer::singleShot(0, this, [this]() {
+                    emit redissectPacketsRequested();
+                });
+            });
+
+            // Rules inherited from a parent profile cannot be changed here
+            const QString source_profile = ColoringRuleUtils::inheritedFrom(rule_entry);
+            if (!source_profile.isEmpty()) {
+                rule_action->setEnabled(false);
+                rule_action->setToolTip(tr("This coloring rule is included from profile '%1'. Change it there.").arg(source_profile));
+                ctx_menu->setToolTipsVisible(true);
+            }
+        }
+    }
+
+    ctx_menu->addSeparator();
 
     if (! buildForDialog)
     {
-        QAction *decode_as_ = window()->findChild<QAction *>("actionAnalyzeDecodeAs");
-        ctx_menu.addAction(decode_as_);
-        decode_as_->setProperty("create_new", QVariant::fromValue(true));
+        QAction *decode_as = window()->findChild<QAction *>("actionAnalyzeDecodeAs");
+        if (decode_as) {
+            ctx_menu->addAction(decode_as);
+            decode_as->setProperty("create_new", QVariant::fromValue(true));
 
-        ctx_menu.addAction(window()->findChild<QAction *>("actionGoGoToLinkedPacket"));
-        ctx_menu.addAction(window()->findChild<QAction *>("actionContextShowLinkedPacketInNewWindow"));
-
-        // The "text only" header field will not give preferences for the selected protocol.
-        // Use parent in this case.
-        proto_node *node = proto_tree_model_->protoNodeFromIndex(index).protoNode();
-        while (node && node->finfo && node->finfo->hfinfo && node->finfo->hfinfo->id == hf_text_only)
-            node = node->parent;
-
-        FieldInformation pref_finfo(node);
-        proto_prefs_menu_.setModule(pref_finfo.moduleName());
+            ctx_menu->addAction(window()->findChild<QAction *>("actionGoGoToLinkedPacket"));
+            ctx_menu->addAction(window()->findChild<QAction *>("actionContextShowLinkedPacketInNewWindow"));
+        }
     }
 
-    ctx_menu.exec(event->globalPos());
+    ctx_menu->popup(event->globalPos());
 }
 
 void ProtoTree::timerEvent(QTimerEvent *event)
@@ -396,6 +598,28 @@ void ProtoTree::keyReleaseEvent(QKeyEvent *event)
     }
 }
 
+void ProtoTree::focusInEvent(QFocusEvent *event)
+{
+    QTreeView::focusInEvent(event);
+
+    if (event->reason() == Qt::TabFocusReason || event->reason() == Qt::BacktabFocusReason) {
+        if (model() && model()->rowCount() > 0 && selectionModel()) {
+            if (!selectionModel()->hasSelection()) {
+                QModelIndex first = model()->index(0, 0);
+                if (first.isValid()) {
+                    selectionModel()->setCurrentIndex(first, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+                    setCurrentIndex(first);
+                }
+            }
+
+            // ALWAYS scroll to the current index if we have one
+            if (currentIndex().isValid()) {
+                scrollTo(currentIndex());
+            }
+        }
+    }
+}
+
 void ProtoTree::updateContentWidth()
 {
     if (column_resize_timer_ == 0) {
@@ -409,7 +633,7 @@ void ProtoTree::setMonospaceFont(const QFont &mono_font)
     update();
 }
 
-void ProtoTree::foreachTreeNode(proto_node *node, gpointer proto_tree_ptr)
+void ProtoTree::foreachTreeNode(proto_node *node, void *proto_tree_ptr)
 {
     ProtoTree *tree_view = static_cast<ProtoTree *>(proto_tree_ptr);
     ProtoTreeModel *model = qobject_cast<ProtoTreeModel *>(tree_view->model());
@@ -417,19 +641,33 @@ void ProtoTree::foreachTreeNode(proto_node *node, gpointer proto_tree_ptr)
         return;
     }
 
-    // Expanded state
-    if (tree_expanded(node->finfo->tree_type)) {
-        ProtoNode expand_node = ProtoNode(node);
-        tree_view->expand(model->indexFromProtoNode(expand_node));
-    }
-
-    // Related frames
+    // Related frames - there might be hidden FT_FRAMENUM nodes, so do this
+    // for each proto_node and not just the ProtoNodes in the model
     if (node->finfo->hfinfo->type == FT_FRAMENUM) {
         ft_framenum_type_t framenum_type = (ft_framenum_type_t)GPOINTER_TO_INT(node->finfo->hfinfo->strings);
-        tree_view->emitRelatedFrame(node->finfo->value.value.uinteger, framenum_type);
+        tree_view->emitRelatedFrame(fvalue_get_uinteger(node->finfo->value), framenum_type);
     }
 
     proto_tree_children_foreach(node, foreachTreeNode, proto_tree_ptr);
+}
+
+// NOLINTNEXTLINE(misc-no-recursion)
+void ProtoTree::foreachExpand(const QModelIndex &index = QModelIndex()) {
+
+    // Restore expanded state. (Note QModelIndex() refers to the root node)
+    int children = proto_tree_model_->rowCount(index);
+    QModelIndex childIndex;
+    for (int child = 0; child < children; child++) {
+        childIndex = proto_tree_model_->index(child, 0, index);
+        if (childIndex.isValid()) {
+            ProtoNode *node = proto_tree_model_->protoNodeFromIndex(childIndex);
+            if (node && node->isValid() && tree_expanded(node->protoNode()->finfo->tree_type)) {
+                expand(childIndex);
+            }
+            // We recurse here, but we're limited by tree depth checks in epan
+            foreachExpand(childIndex);
+        }
+    }
 }
 
 // setRootNode sets the new contents for the protocol tree and subsequently
@@ -440,9 +678,10 @@ void ProtoTree::setRootNode(proto_node *root_node) {
     // The expanded state will be reset as well and will be re-expanded below.
     proto_tree_model_->setRootNode(root_node);
 
-    disconnect(this, SIGNAL(expanded(QModelIndex)), this, SLOT(syncExpanded(QModelIndex)));
+    disconnect(this, &ProtoTree::expanded, this, &ProtoTree::syncExpanded);
     proto_tree_children_foreach(root_node, foreachTreeNode, this);
-    connect(this, SIGNAL(expanded(QModelIndex)), this, SLOT(syncExpanded(QModelIndex)));
+    foreachExpand();
+    connect(this, &ProtoTree::expanded, this, &ProtoTree::syncExpanded);
 
     updateContentWidth();
 }
@@ -484,14 +723,14 @@ void ProtoTree::selectionChanged(const QItemSelection &selected, const QItemSele
     // Find and highlight the protocol bytes. select above won't call
     // selectionChanged if the current and selected indexes are the same
     // so we do this here.
-    FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(index).protoNode(), this);
+    FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(index), this);
     if (finfo.isValid()) {
         QModelIndex parent = index;
         while (parent.isValid() && parent.parent().isValid()) {
             parent = parent.parent();
         }
         if (parent.isValid()) {
-            FieldInformation parent_finfo(proto_tree_model_->protoNodeFromIndex(parent).protoNode());
+            FieldInformation parent_finfo(proto_tree_model_->protoNodeFromIndex(parent));
             finfo.setParentField(parent_finfo.fieldInfo());
         }
         emit fieldSelected(&finfo);
@@ -499,7 +738,7 @@ void ProtoTree::selectionChanged(const QItemSelection &selected, const QItemSele
 }
 
 void ProtoTree::syncExpanded(const QModelIndex &index) {
-    FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(index).protoNode());
+    FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(index));
     if (!finfo.isValid()) return;
 
     /*
@@ -507,12 +746,12 @@ void ProtoTree::syncExpanded(const QModelIndex &index) {
      * are thus presumably leaf nodes and cannot be expanded.
      */
     if (finfo.treeType() != -1) {
-        tree_expanded_set(finfo.treeType(), TRUE);
+        tree_expanded_set(finfo.treeType(), true);
     }
 }
 
 void ProtoTree::syncCollapsed(const QModelIndex &index) {
-    FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(index).protoNode());
+    FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(index));
     if (!finfo.isValid()) return;
 
     /*
@@ -520,7 +759,7 @@ void ProtoTree::syncCollapsed(const QModelIndex &index) {
      * are thus presumably leaf nodes and cannot be collapsed.
      */
     if (finfo.treeType() != -1) {
-        tree_expanded_set(finfo.treeType(), FALSE);
+        tree_expanded_set(finfo.treeType(), false);
     }
 }
 
@@ -571,7 +810,7 @@ void ProtoTree::collapseSubtrees()
 void ProtoTree::expandAll()
 {
     for (int i = 0; i < num_tree_types; i++) {
-        tree_expanded_set(i, TRUE);
+        tree_expanded_set(i, true);
     }
     QTreeView::expandAll();
     updateContentWidth();
@@ -580,36 +819,86 @@ void ProtoTree::expandAll()
 void ProtoTree::collapseAll()
 {
     for (int i = 0; i < num_tree_types; i++) {
-        tree_expanded_set(i, FALSE);
+        tree_expanded_set(i, false);
     }
     QTreeView::collapseAll();
     updateContentWidth();
 }
 
-void ProtoTree::itemClicked(const QModelIndex &index) {
-    if (index == selectionModel()->selectedIndexes().first()) {
-        FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(index).protoNode());
+void ProtoTree::itemClicked(const QModelIndex &index)
+{
+    // selectionChanged() is not issued when some action would select
+    // the same item as currently selected - but we want to make sure
+    // HexDataSourceView is highlighting that field. The BVT highlighted bytes
+    // might be different, due to hover highlighting or Find Packet "bytes".
+    //
+    // Unfortunately, clicked() is singled after selectionChanged(), so
+    // we emit fieldSelected() twice after clicking on a new frame, once
+    // in selectionChanged(), and once here.
+    //
+    // We can't get rid of the fieldSelected() handling because there are
+    // non-mouse event ways to select a field, such as keyboard navigation.
+    //
+    // All this would be easier if Qt had a signal similar to
+    // selectionChanged() that was triggered even if the new selection
+    // was the same as the old one.
+    if (selectionModel()->selectedIndexes().isEmpty()) {
+        emit fieldSelected(0);
+    } else if (index == selectionModel()->selectedIndexes().first()) {
+        FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(index), this);
 
         if (finfo.isValid()) {
+            // Find and highlight the protocol bytes.
+            QModelIndex parent = index;
+            while (parent.isValid() && parent.parent().isValid()) {
+                parent = parent.parent();
+            }
+            if (parent.isValid()) {
+                FieldInformation parent_finfo(proto_tree_model_->protoNodeFromIndex(parent));
+                finfo.setParentField(parent_finfo.fieldInfo());
+            }
             emit fieldSelected(&finfo);
         }
     }
 }
 
-void ProtoTree::itemDoubleClicked(const QModelIndex &index) {
-    FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(index).protoNode());
+void ProtoTree::itemDoubleClicked(const QModelIndex &index)
+{
+    FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(index));
     if (!finfo.isValid()) return;
 
     if (finfo.headerInfo().type == FT_FRAMENUM) {
         if (QApplication::queryKeyboardModifiers() & Qt::ShiftModifier) {
             emit openPacketInNewWindow(true);
         } else {
-            wsApp->gotoFrame(finfo.fieldInfo()->value.value.uinteger);
+            mainApp->gotoFrame(fvalue_get_uinteger(finfo.fieldInfo()->value));
         }
     } else {
+        // For frame.tag fields, look up the URL from the matching tag rule.
+        const header_field_info *hfi = finfo.fieldInfo() ? finfo.fieldInfo()->hfinfo : nullptr;
+        if (hfi && strcmp(hfi->abbrev, "frame.tag") == 0) {
+            if (tag_rules_get_prefs().link_click == TAG_LINK_CLICK_NONE)
+                return;
+            QString tag_name = finfo.toString();
+            const GSList *rule_list = tag_rules_get_list();
+            for (const GSList *r = rule_list; r; r = g_slist_next(r)) {
+                const tag_rule_t *rule = (const tag_rule_t *)r->data;
+                if (tag_name == QString::fromUtf8(rule->rule_name)) {
+                    if (rule->tag_url && rule->tag_url[0]) {
+                        QDesktopServices::openUrl(QUrl(QString::fromUtf8(rule->tag_url)));
+                        return;
+                    }
+                    break;
+                }
+            }
+            return; // no URL configured for this rule
+        }
+
         QString url = finfo.url();
         if (!url.isEmpty()) {
-            QDesktopServices::openUrl(QUrl(url));
+            QApplication::clipboard()->setText(url);
+            QString push_msg = tr("Copied %1").arg(url);
+            mainApp->pushStatus(MainApplication::TemporaryStatus, push_msg);
         }
     }
 }
@@ -652,7 +941,7 @@ void ProtoTree::saveSelectedField(QModelIndex &index)
     selected_hfid_path_.clear();
     QModelIndex save_index = index;
     while (save_index.isValid()) {
-        FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(save_index).protoNode());
+        FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(save_index));
         if (!finfo.isValid()) break;
         selected_hfid_path_.prepend(QPair<int,int>(save_index.row(), finfo.headerInfo().id));
         save_index = save_index.parent();
@@ -670,7 +959,7 @@ void ProtoTree::restoreSelectedField()
         int row = path_entry.first;
         int hf_id = path_entry.second;
         cur_index = proto_tree_model_->index(row, 0, cur_index);
-        FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(cur_index).protoNode());
+        FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(cur_index));
         if (!finfo.isValid() || finfo.headerInfo().id != hf_id) {
             // Did not find the selected hfid path in the selected packet
             cur_index = QModelIndex();
@@ -682,13 +971,14 @@ void ProtoTree::restoreSelectedField()
     autoScrollTo(cur_index);
 }
 
+// NOLINTNEXTLINE(misc-no-recursion)
 QString ProtoTree::traverseTree(const QModelIndex & travTree, int identLevel) const
 {
     QString result = "";
 
     if (travTree.isValid())
     {
-        result.append(QString("    ").repeated(identLevel));
+        result.append(QStringLiteral("    ").repeated(identLevel));
         result.append(travTree.data().toString());
         result.append("\n");
 
@@ -698,6 +988,7 @@ QString ProtoTree::traverseTree(const QModelIndex & travTree, int identLevel) co
             int children = proto_tree_model_->rowCount(travTree);
             identLevel++;
             for (int child = 0; child < children; child++)
+                // We recurse here, but we're limited by tree depth checks in epan
                 result += traverseTree(proto_tree_model_->index(child, 0, travTree), identLevel);
         }
     }
@@ -753,7 +1044,7 @@ bool ProtoTree::eventFilter(QObject * obj, QEvent * event)
                  > QApplication::startDragDistance())
         {
             QModelIndex idx = indexAt(drag_start_position_);
-            FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(idx).protoNode());
+            FieldInformation finfo(proto_tree_model_->protoNodeFromIndex(idx));
             if (finfo.isValid())
             {
                 /* Hack to prevent QItemSelection taking the item which has been dragged over at start
@@ -781,7 +1072,7 @@ bool ProtoTree::eventFilter(QObject * obj, QEvent * event)
                     QDrag * drag = new QDrag(this);
                     drag->setMimeData(mimeData);
 
-                    QString lblTxt = QString("%1\n%2").arg(finfo.headerInfo().name, filter);
+                    QString lblTxt = QStringLiteral("%1\n%2").arg(finfo.headerInfo().name, filter);
 
                     DragLabel * content = new DragLabel(lblTxt, this);
 
@@ -813,16 +1104,3 @@ QModelIndex ProtoTree::moveCursor(QAbstractItemView::CursorAction cursorAction, 
     }
     return QTreeView::moveCursor(cursorAction, modifiers);
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

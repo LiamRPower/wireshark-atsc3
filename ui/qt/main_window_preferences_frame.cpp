@@ -7,19 +7,22 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#include "wireshark_application.h"
 #include "main_window_preferences_frame.h"
 #include <ui/qt/utils/qt_ui_utils.h>
+#include "main_application.h"
 
 #include <ui_main_window_preferences_frame.h>
 #include "ui/language.h"
 
 #include <epan/prefs-int.h>
 #include <ui/qt/models/pref_models.h>
+#include <ui/qt/utils/theme_manager.h>
 #include <wsutil/filesystem.h>
+#include <app/application_flavor.h>
 #include "ui/qt/widgets/wireshark_file_dialog.h"
 
 #include <QDebug>
+#include <QCollator>
 
 MainWindowPreferencesFrame::MainWindowPreferencesFrame(QWidget *parent) :
     QFrame(parent),
@@ -41,55 +44,90 @@ MainWindowPreferencesFrame::MainWindowPreferencesFrame(QWidget *parent) :
     pref_prepend_window_title_ = prefFromPrefPtr(&prefs.gui_prepend_window_title);
 
     QStyleOption style_opt;
-    QString indent_ss = QString(
-                "QRadioButton, QLineEdit, QLabel {"
-                "  margin-left: %1px;"
-                "}"
-                ).arg(ui->geometryCheckBox->style()->subElementRect(QStyle::SE_CheckBoxContents, &style_opt).left());
-    ui->foStyleLastOpenedRadioButton->setStyleSheet(indent_ss);
-    ui->foStyleSpecifiedRadioButton->setStyleSheet(indent_ss);
-    ui->maxFilterLineEdit->setStyleSheet(indent_ss);
-    ui->maxRecentLineEdit->setStyleSheet(indent_ss);
+    int indent = ui->geometryCheckBox->style()->subElementRect(QStyle::SE_CheckBoxContents, &style_opt).left();
+    ui->gridLayout->setContentsMargins(indent, 0, 0, 0);
+    ui->horizontalLayout_2->setContentsMargins(indent, 0, 0, 0);
+    ui->horizontalLayout_3->setContentsMargins(indent, 0, 0, 0);
 
     int num_entry_width = ui->maxFilterLineEdit->fontMetrics().height() * 3;
-    ui->maxFilterLineEdit->setMaximumWidth(num_entry_width);
-    ui->maxRecentLineEdit->setMaximumWidth(num_entry_width);
+    int num_entry_height = ui->maxFilterLineEdit->fontMetrics().height();
+    // Some styles (e.g., adwaita) add some extra space around the contents.
+    // Find the actual maximum size to set the widget.
+    QStyleOptionFrame opt;
+    initStyleOption(&opt);
+    QSize num_entry_size = ui->maxRecentLineEdit->style()->sizeFromContents(QStyle::CT_LineEdit, &opt, QSize(num_entry_width, num_entry_height));
+    ui->maxFilterLineEdit->setMaximumWidth(num_entry_size.width());
+    ui->maxRecentLineEdit->setMaximumWidth(num_entry_size.width());
 
-    QString globalLanguagesPath(QString(get_datafile_dir()) + "/languages/");
-    QString userLanguagesPath(gchar_free_to_qstring(get_persconffile_path("languages/", FALSE)));
+    // For the same reason that it's helpful to present a language in its native
+    // term when someone is trying to switch to it, it makes sense to present
+    // the "Use system setting" in the system language instead of the current
+    // language. (If the user doesn't understand the resulting translation,
+    // then switching to the system setting isn't going to help.)
+    ui->languageComboBox->setItemText(0, mainApp->translateSystemLocale("MainWindowPreferencesFrame", "Use system setting"));
+    QString li_path = QStringLiteral(":/languages/language%1.svg").arg(ThemeManager::isDark() ? ".dark" : "");
+    QIcon language_icon = QIcon(li_path);
+    ui->languageComboBox->setItemIcon(0, language_icon);
+    ui->languageComboBox->setItemData(0, USE_SYSTEM_LANGUAGE);
+    ui->languageComboBox->insertSeparator(1);
 
+    QString globalLanguagesPath(QStringLiteral("%1/languages/").arg(get_datafile_dir(application_configuration_environment_prefix())));
+    QString userLanguagesPath(gchar_free_to_qstring(get_persconffile_path("languages/", false, application_configuration_environment_prefix())));
+
+    // Get the list of languages for which we have translations.
     QStringList filenames = QDir(":/i18n/").entryList(QStringList("wireshark_*.qm"));
     filenames += QDir(globalLanguagesPath).entryList(QStringList("wireshark_*.qm"));
     filenames += QDir(userLanguagesPath).entryList(QStringList("wireshark_*.qm"));
 
+    // Present languages with their native name. Germanic languages generally
+    // capitalize the names of languages; Romance languages generally don't.
+    // Other languages have their own rules. It looks a little better IMO to
+    // capitalize the first letter of each language regardless as the first
+    // word of a combo box entry.
+    QList<QPair<QString, QVariant>> langs;
     for (int i = 0; i < filenames.size(); i += 1) {
         QString locale;
         locale = filenames[i];
         locale.truncate(locale.lastIndexOf('.'));
         locale.remove(0, locale.indexOf('_') + 1);
 
-        QString lang = QLocale::languageToString(QLocale(locale).language());
-        QIcon ico = QIcon();
-        if (QFile::exists(QString(":/languages/%1.svg").arg(locale)))
-            ico.addFile(QString(":/languages/%1.svg").arg(locale));
-        if (QFile::exists(globalLanguagesPath + locale + ".svg"))
-            ico.addFile(globalLanguagesPath + locale + ".svg");
-        if (QFile::exists(userLanguagesPath + locale + ".svg"))
-            ico.addFile(userLanguagesPath + locale + ".svg");
-
-        ui->languageComboBox->addItem(ico, lang, locale);
-    }
-
-    ui->languageComboBox->setItemData(0, USE_SYSTEM_LANGUAGE);
-    ui->languageComboBox->model()->sort(0);
-
-    for (int i = 0; i < ui->languageComboBox->count(); i += 1) {
-        if (QString(language) == ui->languageComboBox->itemData(i).toString()) {
-            ui->languageComboBox->setCurrentIndex(i);
-            break;
+        QString lang = QLocale(locale).nativeLanguageName();
+        if (!lang.isEmpty()) { // empty *would* be weird
+            lang.replace(0, 1, lang.at(0).toUpper());
         }
+
+        langs.emplaceBack(lang, locale);
     }
 
+    // Use the system locale for collation (Qt uses the CLDR guidelines.) That
+    // means that, e.g., if the system locale is a Cyrillic script language all
+    // the Cyrillic script native language names will be sorted before others.
+    QCollator collator(QLocale::system().collation());
+    //collator.setCaseSensitivity(Qt::CaseInsensitive);
+
+    std::sort(langs.begin(), langs.end(), [&collator](const auto &a, const auto &b) {
+        return collator.compare(a.first, b.first) < 0;
+    });
+
+    // Now add the languages. Sorting first means that "Use system setting"
+    // is the first option regardless of locale.
+    //
+    // Note that since we use the system locale for collation and translating
+    // "Use system setting" and native language names for the others, we don't
+    // have to change the entries if the current locale changes.
+    for (const auto &lang : langs) {
+        ui->languageComboBox->addItem(lang.first, lang.second);
+    }
+
+    int i = ui->languageComboBox->findData(QString(get_language_used()));
+    if (i != -1) {
+        ui->languageComboBox->setCurrentIndex(i);
+    }
+
+    connect(ui->languageComboBox, &QComboBox::currentIndexChanged,
+        this, &MainWindowPreferencesFrame::languageComboBoxCurrentIndexChanged);
+
+    set_section_title_font(ui->appearanceGroupBox);
 }
 
 MainWindowPreferencesFrame::~MainWindowPreferencesFrame()
@@ -111,27 +149,33 @@ void MainWindowPreferencesFrame::updateWidgets()
         ui->geometryCheckBox->setChecked(false);
     }
 
-    if (prefs_get_enum_value(pref_fileopen_style_, pref_stashed) == FO_STYLE_LAST_OPENED) {
+    switch (prefs_get_enum_value(pref_fileopen_style_, pref_stashed)) {
+
+    case FO_STYLE_LAST_OPENED:
         ui->foStyleLastOpenedRadioButton->setChecked(true);
-    } else {
+        break;
+    case FO_STYLE_CWD:
+        ui->foStyleCWDRadioButton->setChecked(true);
+        break;
+    case FO_STYLE_SPECIFIED:
+    default:
         ui->foStyleSpecifiedRadioButton->setChecked(true);
+        break;
     }
 
     ui->foStyleSpecifiedLineEdit->setText(prefs_get_string_value(pref_fileopen_dir_, pref_stashed));
 
-    ui->maxFilterLineEdit->setText(QString::number(prefs_get_uint_value_real(pref_recent_df_entries_max_, pref_stashed)));
-    ui->maxRecentLineEdit->setText(QString::number(prefs_get_uint_value_real(pref_recent_files_count_max_, pref_stashed)));
+    ui->maxFilterLineEdit->setText(QString::number(prefs_get_uint_value(pref_recent_df_entries_max_, pref_stashed)));
+    ui->maxRecentLineEdit->setText(QString::number(prefs_get_uint_value(pref_recent_files_count_max_, pref_stashed)));
 
     ui->confirmUnsavedCheckBox->setChecked(prefs_get_bool_value(pref_ask_unsaved_, pref_stashed));
     ui->displayAutoCompleteCheckBox->setChecked(prefs_get_bool_value(pref_autocomplete_filter_, pref_stashed));
 
     ui->mainToolbarComboBox->setCurrentIndex(prefs_get_enum_value(pref_toolbar_main_style_, pref_stashed));
 
-    for (int i = 0; i < ui->languageComboBox->count(); i += 1) {
-        if (QString(language) == ui->languageComboBox->itemData(i).toString()) {
-            ui->languageComboBox->setCurrentIndex(i);
-            break;
-        }
+    int i = ui->languageComboBox->findData(QString(get_language_used()));
+    if (i != -1) {
+        ui->languageComboBox->setCurrentIndex(i);
     }
 
     ui->windowTitle->setText(prefs_get_string_value(pref_window_title_, pref_stashed));
@@ -143,6 +187,13 @@ void MainWindowPreferencesFrame::on_geometryCheckBox_toggled(bool checked)
     prefs_set_bool_value(pref_geometry_save_position_, checked, pref_stashed);
     prefs_set_bool_value(pref_geometry_save_size_, checked, pref_stashed);
     prefs_set_bool_value(pref_geometry_save_maximized_, checked, pref_stashed);
+}
+
+void MainWindowPreferencesFrame::on_foStyleCWDRadioButton_toggled(bool checked)
+{
+    if (checked) {
+        prefs_set_enum_value(pref_fileopen_style_, FO_STYLE_CWD, pref_stashed);
+    }
 }
 
 void MainWindowPreferencesFrame::on_foStyleLastOpenedRadioButton_toggled(bool checked)
@@ -162,8 +213,7 @@ void MainWindowPreferencesFrame::on_foStyleSpecifiedRadioButton_toggled(bool che
 void MainWindowPreferencesFrame::on_foStyleSpecifiedLineEdit_textEdited(const QString &new_dir)
 {
     prefs_set_string_value(pref_fileopen_dir_, new_dir.toStdString().c_str(), pref_stashed);
-    prefs_set_enum_value(pref_fileopen_style_, FO_STYLE_SPECIFIED, pref_stashed);
-    updateWidgets();
+    ui->foStyleSpecifiedRadioButton->setChecked(true);
 }
 
 void MainWindowPreferencesFrame::on_foStyleSpecifiedPushButton_clicked()
@@ -174,8 +224,7 @@ void MainWindowPreferencesFrame::on_foStyleSpecifiedPushButton_clicked()
 
     ui->foStyleSpecifiedLineEdit->setText(specified_dir);
     prefs_set_string_value(pref_fileopen_dir_, specified_dir.toStdString().c_str(), pref_stashed);
-    prefs_set_enum_value(pref_fileopen_style_, FO_STYLE_SPECIFIED, pref_stashed);
-    updateWidgets();
+    ui->foStyleSpecifiedRadioButton->setChecked(true);
 }
 
 void MainWindowPreferencesFrame::on_maxFilterLineEdit_textEdited(const QString &new_max)
@@ -203,11 +252,9 @@ void MainWindowPreferencesFrame::on_mainToolbarComboBox_currentIndexChanged(int 
     prefs_set_enum_value(pref_toolbar_main_style_, index, pref_stashed);
 }
 
-void MainWindowPreferencesFrame::on_languageComboBox_currentIndexChanged(int index)
+void MainWindowPreferencesFrame::languageComboBoxCurrentIndexChanged(int index _U_)
 {
-    g_free(language);
-
-    language = g_strdup(ui->languageComboBox->itemData(index).toString().toStdString().c_str());
+    set_language_used(ui->languageComboBox->currentData().toString().toUtf8().constData());
 }
 
 void MainWindowPreferencesFrame::on_windowTitle_textEdited(const QString &new_title)
@@ -219,16 +266,3 @@ void MainWindowPreferencesFrame::on_prependWindowTitle_textEdited(const QString 
 {
     prefs_set_string_value(pref_prepend_window_title_, new_prefix.toStdString().c_str(), pref_stashed);
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

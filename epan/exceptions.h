@@ -1,4 +1,5 @@
-/* exceptions.h
+/** @file
+ *
  * Wireshark's exceptions.
  *
  * Wireshark - Network traffic analyzer
@@ -7,11 +8,9 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-
-#ifndef __EXCEPTIONS_H__
-#define __EXCEPTIONS_H__
-
+#pragma once
 #include "except.h"
+#include <wsutil/ws_assert.h>
 
 /* Wireshark has only one exception group, to make these macros simple */
 #define XCEPT_GROUP_WIRESHARK 1
@@ -48,8 +47,12 @@
 #define ReportedBoundsError	3
 
 /**
-    Index is beyond the fragment length but not the reported length.
-    This means that the packet wasn't reassembled.
+    Index is beyond the contained length, and possibly the reported length,
+    of the tvbuff, but we believe it is an unreassembled fragment, either
+    because the "this is an unreassembled fragment" flag or pinfo->fragmented
+    is set.  This means that the packet wasn't reassembled, but could possibly
+    be correctly dissected if reassembly preferences were changed.  It is
+    therefore not reported as a "Malformed packet".
 **/
 #define FragmentBoundsError	4
 
@@ -201,29 +204,29 @@
  * This is really something like:
  *
  * {
- * 	caught = FALSE:
+ * 	caught = false:
  * 	x = setjmp();
  * 	if (x == 0) {
  * 		<TRY code>
  * 	}
  * 	if (!caught && x == 1) {
- * 		caught = TRUE;
+ * 		caught = true;
  * 		<CATCH(1) code>
  * 	}
  * 	if (!caught && x == 2) {
- * 		caught = TRUE;
+ * 		caught = true;
  * 		<CATCH(2) code>
  * 	}
  * 	if (!caught && (x == 3 || x == 4)) {
- * 		caught = TRUE;
+ * 		caught = true;
  * 		<CATCH2(3,4) code>
  * 	}
  * 	if (!caught && (x == 5 || x == 6 || x == 7)) {
- * 		caught = TRUE;
+ * 		caught = true;
  * 		<CATCH3(5,6,7) code>
  * 	}
  * 	if (!caught && x != 0) {
- *		caught = TRUE;
+ *		caught = true;
  * 		<CATCH_ALL code>
  * 	}
  * 	<FINALLY code>
@@ -279,8 +282,8 @@
 		{ XCEPT_GROUP_WIRESHARK, XCEPT_CODE_ANY } }; \
 	except_try_push(catch_spec, 1, &exc); \
 	                                               \
-    	if(except_state & EXCEPT_CAUGHT)               \
-            except_state |= EXCEPT_RETHROWN;           \
+	if(except_state & EXCEPT_CAUGHT)               \
+	    except_state |= EXCEPT_RETHROWN;           \
 	except_state &= ~EXCEPT_CAUGHT;                \
 	                                               \
 	if (except_state == 0 && exc == 0)             \
@@ -396,12 +399,12 @@
 #define GET_MESSAGE			except_message(exc)
 
 #define RETHROW                                     \
-    {                                               \
-        /* check we're in a catch block */          \
-        g_assert(except_state == EXCEPT_CAUGHT);    \
+{                                                   \
+	/* check we're in a catch block */          \
+	ws_assert(except_state == EXCEPT_CAUGHT);    \
 	/* we can't use except_rethrow here, as that pops a catch block \
 	 * off the stack, and we don't want to do that, because we want to \
-	 * excecute the FINALLY {} block first.     \
+	 * execute the FINALLY {} block first.     \
 	 * except_throw doesn't provide an interface to rethrow an existing \
 	 * exception; however, longjmping back to except_try_push() has the \
 	 * desired effect.			    \
@@ -411,8 +414,8 @@
 	 * about with except_state in here would indicate that THROW is \
 	 * doing the wrong thing.                   \
 	 */					    \
-        longjmp(except_ch.except_jmp,1);            \
-    }
+	longjmp(except_ch.except_jmp,1);            \
+}
 
 #define EXCEPT_CODE			except_code(exc)
 
@@ -488,6 +491,15 @@
 #define CLEANUP_POP_PFX(pfx)		except_cleanup_pop_pfx(pfx,0)
 #define CLEANUP_CALL_AND_POP_PFX(pfx)	except_cleanup_pop_pfx(pfx,1)
 
-
-
-#endif /* __EXCEPTIONS_H__ */
+/*
+ * Editor modelines  -  https://www.wireshark.org/tools/modelines.html
+ *
+ * Local variables:
+ * c-basic-offset: 8
+ * tab-width: 8
+ * indent-tabs-mode: t
+ * End:
+ *
+ * vi: set shiftwidth=8 tabstop=8 noexpandtab:
+ * :indentSize=8:tabSize=8:noTabs=false:
+ */

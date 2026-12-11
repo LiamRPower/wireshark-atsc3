@@ -20,7 +20,8 @@
 *.lo
 *.obj
 *.pyc
-*.so*
+*.so
+*.so.*
 *.[oa]
 *.dylib
 *grammar.out
@@ -28,7 +29,6 @@
 *scanner.c
 *_dict.c
 *_lex.h
-init.lua
 epan/dissectors/dcerpc/idl2wrs
 epan/dissectors/dcerpc/*/packet-dcerpc-*.[hc]
 epan/dissectors/mesa
@@ -36,8 +36,13 @@ epan/dissectors/xcbproto
 epan/dissectors/packet-ncp2222.c
 epan/dissectors/dissectors.c
 epan/dissectors/dissectors.in.txt
+epan/dissectors/event-dissectors.c
+epan/dissectors/event-dissectors.in.txt
 epan/dtd_parse.c
 epan/dtd_preparse.c
+epan/protobuf_lang_parser.c
+epan/protobuf_lang_parser.h
+epan/protobuf_lang_parser.out
 epan/uat_load.c
 epan/wslua/declare_wslua.h
 epan/wslua/register_wslua.c
@@ -50,19 +55,30 @@ plugins/codecs/*/plugin.c
 plugins/epan/mate/mate_parser.c
 tools/lemon/lemon
 tshark-tap-register.c
-wiretap/ascend.c
-wiretap/ascend.h
+wiretap/ascend_parser.c
+wiretap/ascend_parser.h
+wiretap/ascend_parser.out
+wiretap/busmaster_parser.c
+wiretap/busmaster_parser.h
+wiretap/busmaster_parser.out
 wiretap/k12text.c
+wiretap/wtap_modules.c
+wiretap/wtap_modules.in.txt
 wireshark-tap-register.c
+wireshark_autogen/
+wsutil/path_config.h
+# Version headers
+/ws_version.h
+/vcs_version.h
 
 # CMake #
 ##################
-cmake-build-*/
-build/
+/*build*/
 CMakeCache.txt
 CMakeFiles
-CMakeLists.txt.user*
+CMakeUserPresets.json
 cmake_install.cmake
+cmake_uninstall.cmake
 CPackConfig.cmake
 CPackSourceConfig.cmake
 lib/
@@ -77,44 +93,41 @@ rules.ninja
 epan/dissectors/asn1/*/*-stamp
 epan/dissectors/pidl/*-stamp
 epan/dissectors/dcerpc/*-stamp
+_download
+# Wireshark uses only CMake-generated Makefiles
+Makefile
+/config.h
+packaging/source/git-export-release.sh
 
 # Doc #
 ########
-*.html
-*.[14]
-AUTHORS.git
-AUTHORS-SHORT
-AUTHORS-SHORT-FORMAT
-help/faq.txt
-pod2htm[di].tmp
-wireshark.pod
-docbook/developer-guide-toc.hhc
-docbook/developer-guide.hhp
-docbook/developer-guide*.xml
-docbook/user-guide-toc.hhc
-docbook/user-guide.hhp
-docbook/user-guide*.xml
-docbook/*-guide-*.pdf
-docbook/ws?g_html/
-docbook/ws?g_html_chunked/
-docbook/ws?g_chm/
-docbook/release-notes-*.pdf
-docbook/release-notes.txt
-docbook/wsluarm
-docbook/wsluarm_src/
+doc/man_pages/*.html
+doc/man_pages/*.[14]
+doc/developer-guide*.xml
+doc/user-guide*.xml
+doc/*-guide-*.pdf
+doc/ws?g_html/
+doc/ws?g_html_chunked/
+doc/Wireshark Release Notes.html
+doc/Stratoshark Release Notes.html
+doc/wsluarm
+doc/wsluarm_src/
 wsar_html/
 wsar_html.zip
+/doxygen.cfg
 
 # Qt #
 ######
 /ui/qt/__/
 /ui/qt/*.qm
 /ui/qt/**/moc_*.cpp
-/ui/qt/i18n.qrc
+/ui/qt/authors.*
+/ui/qt/i18n.qrc*
 /ui/qt/qrc_*.cpp
+/ui/qt/qtui_autogen/
 /ui/qt/ui_*.h
-/ui/qt/console.lua
-/wireshark-qt*
+*.ui.autosave
+/.qt/
 
 # Windows Stuff #
 #################
@@ -122,7 +135,6 @@ wsar_html.zip
 *.dir/
 *.dsp
 *.dsw
-*.chm
 *.exp
 *.lib
 *.ilk
@@ -137,37 +149,87 @@ wsar_html.zip
 /News.txt
 /README.txt
 /README.windows.txt
-Win32/
 Wireshark.opensdf
 Wireshark.sdf
 Wireshark.sln
 Wireshark.*.suo
-x64/
-_libs_check_
-doc/ws.css
 packaging/nsis/all-manifest.nsh
-/packaging/portableapps/WiresharkPortable/
+packaging/nsis/config.nsh
+packaging/nsis/qt-dll-manifest.nsh
+packaging/portableapps/WiresharkPortable/
+packaging/portableapps/Files/
+packaging/portableapps/appinfo.ini
 wireshark-win??-libs*/
+# MSBuild response file
+Directory.Build.rsp
+
+# macOS Stuff
+.DS_Store
+macosx-support-libs
+packaging/macosx/osx-app.sh
+packaging/macosx/osx-dmg.sh
+packaging/macosx/PkgInfo
+packaging/macosx/WiresharkInfo.plist
+packaging/macosx/wireshark-app.dmgbuild
+packaging/macosx/wireshark-dsym.dmgbuild
+
+# clangd #
+##########
+.cache
+compile_commands.json
+
+# Qt Creator
+CMakeLists.txt.user*
+
+# Debian packaging
+/debian/
+
+# RPM packaging
+packaging/rpm/SPECS
 
 # Misc #
 ########
 .vagrant
 .vscode
 .idea
-*.swp
+*.sw?
 *~
-.DS_Store
 cscope.*
 tags
 TAGS
-macosx-support-libs
-packaging/macosx/Info.plist
-packaging/macosx/osx-dmg.sh
-packaging/macosx/PkgInfo
-packaging/nsis/config.nsh
-packaging/nsis/qt-dll-manifest.nsh
-packaging/portableapps/Files/
-packaging/portableapps/appinfo.ini
 vgcore.*
 .pytest_cache/
 test/*.log
+*.code-workspace
+__pycache__/
+
+
+# LLM / AI Agent control & context files
+Claude.md
+Agents.md
+Agent.md
+AI.md
+LLM.md
+SYSTEM.md
+PROMPT.md
+
+# Variations & Conventions
+*.agent.md
+*.llm.md
+*.prompt.md
+*.system.md
+*.ai.md
+
+# Tool-specific
+.openai/
+.anthropic/
+.claude/
+.cursor/
+.copilot/
+.aider*
+
+# Session- / Context-Dumps
+*.context
+*.conversation
+*.chat
+*.trace

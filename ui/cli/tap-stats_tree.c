@@ -1,5 +1,5 @@
 /* tap-stats_tree.c
- * tshark's tap implememntation of stats_tree
+ * tshark's tap implementation of stats_tree
  * 2005, Luis E. G. Ontanon
  *
  * Wireshark - Network traffic analyzer
@@ -17,6 +17,7 @@
 
 #include <wsutil/report_message.h>
 
+#include <epan/prefs.h>
 #include <epan/stats_tree_priv.h>
 #include <epan/stat_tap_ui.h>
 
@@ -32,7 +33,7 @@ struct _tree_pres {
 };
 
 struct _tree_cfg_pres {
-	gchar *init_string;
+	char *init_string;
 };
 
 static void
@@ -41,7 +42,7 @@ draw_stats_tree(void *psp)
 	stats_tree *st = (stats_tree *)psp;
 	GString *s;
 
-	s= stats_tree_format_as_str(st, ST_FORMAT_PLAIN, stats_tree_get_default_sort_col(st),
+	s= stats_tree_format_as_str(st, prefs.st_format, stats_tree_get_default_sort_col(st),
 				    stats_tree_is_default_sort_DESC(st));
 
 	printf("%s", s->str);
@@ -49,33 +50,46 @@ draw_stats_tree(void *psp)
 }
 
 static void
+free_stats_tree(void *psp)
+{
+	stats_tree *st = (stats_tree *)psp;
+	stats_tree_free(st);
+}
+
+static bool
 init_stats_tree(const char *opt_arg, void *userdata _U_)
 {
 	char *abbr = stats_tree_get_abbr(opt_arg);
 	GString	*error_string;
 	stats_tree_cfg *cfg = NULL;
 	stats_tree *st = NULL;
+	const char* filter = NULL;
+	size_t len;
 
 	if (abbr) {
 		cfg = stats_tree_get_cfg_by_abbr(abbr);
 
 		if (cfg != NULL) {
-			if (strncmp (opt_arg, cfg->pr->init_string, strlen(cfg->pr->init_string)) == 0) {
-				st = stats_tree_new(cfg, NULL, opt_arg+strlen(cfg->pr->init_string));
+			len = strlen(cfg->pr->init_string);
+			if (strncmp(opt_arg, cfg->pr->init_string, len) == 0) {
+				if (opt_arg[len] == ',') {
+					filter = opt_arg + len + 1;
+				}
+				st = stats_tree_new(cfg, NULL, filter);
 			} else {
 				report_failure("Wrong stats_tree (%s) found when looking at ->init_string", abbr);
-				return;
+				return false;
 			}
 		} else {
 			report_failure("no such stats_tree (%s) found in stats_tree registry", abbr);
-			return;
+			return false;
 		}
 
 		g_free(abbr);
 
 	} else {
 		report_failure("could not obtain stats_tree from arg '%s'", opt_arg);
-		return;
+		return false;
 	}
 
 	error_string = register_tap_listener(st->cfg->tapname,
@@ -85,19 +99,21 @@ init_stats_tree(const char *opt_arg, void *userdata _U_)
 					     stats_tree_reset,
 					     stats_tree_packet,
 					     draw_stats_tree,
-					     NULL);
+					     free_stats_tree);
 
 	if (error_string) {
-		report_failure("stats_tree for: %s failed to attach to the tap: %s", cfg->name, error_string->str);
-		return;
+		report_failure("stats_tree for: %s failed to attach to the tap: %s", cfg->path, error_string->str);
+		return false;
 	}
 
-	if (cfg->init) cfg->init(st);
+	if (cfg->init)
+		cfg->init(st);
 
+	return true;
 }
 
 static void
-register_stats_tree_tap (gpointer k _U_, gpointer v, gpointer p _U_)
+register_stats_tree_tap (void *k _U_, void *v, void *p _U_)
 {
 	stats_tree_cfg *cfg = (stats_tree_cfg *)v;
 	stat_tap_ui ui_info;

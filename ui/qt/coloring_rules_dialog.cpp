@@ -18,17 +18,25 @@
 #include <wsutil/utf8_entities.h>
 
 #include "wsutil/filesystem.h"
+#include "app/application_flavor.h"
 #include "epan/dfilter/dfilter.h"
 
-#include "wireshark_application.h"
+#include "main_application.h"
+
 #include "ui/qt/utils/qt_ui_utils.h"
+#include "ui/qt/utils/themes/themed_icon.h"
 #include "ui/qt/widgets/copy_from_profile_button.h"
+#include "ui/qt/widgets/include_parent_check_box.h"
+#include "ui/qt/utils/inherit_selection.h"
+#include <ui/qt/utils/hide_overridden_rows.h>
+#include <ui/qt/widgets/list_edit_buttons.h>
 #include "ui/qt/widgets/wireshark_file_dialog.h"
 
 #include <functional>
 #include <QColorDialog>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSet>
 #include <QUrl>
 
 /*
@@ -41,70 +49,86 @@
 // - Make the filter column narrower? It's easy to run into Qt's annoying
 //   habit of horizontally scrolling QTreeWidgets here.
 
-ColoringRulesDialog::ColoringRulesDialog(QWidget *parent, QString add_filter) :
+ColoringRulesDialog::ColoringRulesDialog(QWidget *parent, QString add_filter, QString add_name) :
     GeometryStateDialog(parent),
     ui(new Ui::ColoringRulesDialog),
+    import_button_(nullptr),
+    export_button_(nullptr),
+    copy_button_(nullptr),
+    include_parent_check_box_(nullptr),
     colorRuleModel_(palette().color(QPalette::Text), palette().color(QPalette::Base), this),
     colorRuleDelegate_(this)
 {
     ui->setupUi(this);
+    commit_editor_on_click(ui->buttonBox);
+
+    ListEditButtons::ToolTips tool_tips;
+    tool_tips.add = tr("Add a new coloring rule.");
+    tool_tips.remove = tr("Delete the selected coloring rules.");
+    tool_tips.copy = tr("Duplicate this coloring rule.");
+    tool_tips.moveUp = tr("Move the selected coloring rules up.");
+    tool_tips.moveDown = tr("Move the selected coloring rules down.");
+    tool_tips.clear = tr("Clear all coloring rules.");
+    ui->editButtons->setToolTips(tool_tips);
+    connect(ui->editButtons, &ListEditButtons::newClicked, this, &ColoringRulesDialog::newClicked);
+    connect(ui->editButtons, &ListEditButtons::deleteClicked, this, &ColoringRulesDialog::deleteClicked);
+    connect(ui->editButtons, &ListEditButtons::copyClicked, this, &ColoringRulesDialog::copyClicked);
+    connect(ui->editButtons, &ListEditButtons::clearClicked, this, &ColoringRulesDialog::clearClicked);
+    connect(ui->editButtons, &ListEditButtons::moveUpClicked, ui->coloringRulesTreeView, &RowMoveTreeView::moveSelectedRowsUp);
+    connect(ui->editButtons, &ListEditButtons::moveDownClicked, ui->coloringRulesTreeView, &RowMoveTreeView::moveSelectedRowsDown);
     if (parent) loadGeometry(parent->width() * 2 / 3, parent->height() * 4 / 5);
 
-    setWindowTitle(wsApp->windowTitleString(tr("Coloring Rules %1").arg(get_profile_name())));
+    setWindowTitle(mainApp->windowTitleString(tr("Coloring Rules %1").arg(get_profile_name())));
 
     ui->coloringRulesTreeView->setModel(&colorRuleModel_);
     ui->coloringRulesTreeView->setItemDelegate(&colorRuleDelegate_);
-
-    ui->coloringRulesTreeView->viewport()->setAcceptDrops(true);
 
     for (int i = 0; i < colorRuleModel_.columnCount(); i++) {
         ui->coloringRulesTreeView->resizeColumnToContents(i);
     }
 
-    ui->newToolButton->setStockIcon("list-add");
-    ui->deleteToolButton->setStockIcon("list-remove");
-    ui->copyToolButton->setStockIcon("list-copy");
-    ui->clearToolButton->setStockIcon("list-clear");
-
-#ifdef Q_OS_MAC
-    ui->newToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-    ui->deleteToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-    ui->copyToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-    ui->clearToolButton->setAttribute(Qt::WA_MacSmallSize, true);
+#ifdef Q_OS_MACOS
     ui->pathLabel->setAttribute(Qt::WA_MacSmallSize, true);
 #endif
 
-    connect(ui->coloringRulesTreeView->selectionModel(), SIGNAL(selectionChanged(const QItemSelection &, const QItemSelection &)),
-            this, SLOT(colorRuleSelectionChanged(const QItemSelection &, const QItemSelection &)));
-    connect(&colorRuleDelegate_, SIGNAL(invalidField(const QModelIndex&, const QString&)),
-            this, SLOT(invalidField(const QModelIndex&, const QString&)));
-    connect(&colorRuleDelegate_, SIGNAL(validField(const QModelIndex&)),
-            this, SLOT(validField(const QModelIndex&)));
+    connect(ui->coloringRulesTreeView->selectionModel(), &QItemSelectionModel::selectionChanged, this, &ColoringRulesDialog::colorRuleSelectionChanged);
+    connect(&colorRuleDelegate_, &ColoringRulesDelegate::invalidField, this, &ColoringRulesDialog::invalidField);
+    connect(&colorRuleDelegate_, &ColoringRulesDelegate::validField, this, &ColoringRulesDialog::validField);
     connect(ui->coloringRulesTreeView, &QTreeView::clicked, this, &ColoringRulesDialog::treeItemClicked);
-    connect(&colorRuleModel_, SIGNAL(rowsInserted(const QModelIndex &, int, int)), this, SLOT(rowCountChanged()));
-    connect(&colorRuleModel_, SIGNAL(rowsRemoved(const QModelIndex &, int, int)), this, SLOT(rowCountChanged()));
+    connect(&colorRuleModel_, &ColoringRulesModel::rowsInserted, this, &ColoringRulesDialog::rowCountChanged);
+    connect(&colorRuleModel_, &ColoringRulesModel::rowsRemoved, this, &ColoringRulesDialog::rowCountChanged);
+    connect(&colorRuleModel_, &ColoringRulesModel::rowsMoved, this, &ColoringRulesDialog::updateWidgets);
 
-    rowCountChanged();
+    // Whether the parent profiles are included, next to the button clearing them
+    include_parent_check_box_ = IncludeParentCheckBox::addNextTo(this, ui->horizontalLayout, ui->editButtons, COLORING_RULES_FILE_NAME);
+    connect(include_parent_check_box_, &IncludeParentCheckBox::includeParentChanged, this, &ColoringRulesDialog::includeParentChanged);
 
-    import_button_ = ui->buttonBox->addButton(tr("Import" UTF8_HORIZONTAL_ELLIPSIS), QDialogButtonBox::ApplyRole);
+    // Not used entries can be hidden, which is not stored
+    connect(addHideNotUsedCheckBox(this, ui->horizontalLayout, include_parent_check_box_, ui->coloringRulesTreeView, &colorRuleModel_),
+            &QCheckBox::toggled, this, &ColoringRulesDialog::updateWidgets);
+
+    import_button_ = ui->buttonBox->addButton(tr("Import…"), QDialogButtonBox::ApplyRole);
     import_button_->setToolTip(tr("Select a file and add its filters to the end of the list."));
-    export_button_ = ui->buttonBox->addButton(tr("Export" UTF8_HORIZONTAL_ELLIPSIS), QDialogButtonBox::ApplyRole);
+    export_button_ = ui->buttonBox->addButton(tr("Export…"), QDialogButtonBox::ApplyRole);
     export_button_->setToolTip(tr("Save filters in a file."));
 
-    CopyFromProfileButton * copy_button = new CopyFromProfileButton(this, COLORFILTERS_FILE_NAME, tr("Copy coloring rules from another profile."));
-    ui->buttonBox->addButton(copy_button, QDialogButtonBox::ActionRole);
-    connect(copy_button, &CopyFromProfileButton::copyProfile, this, &ColoringRulesDialog::copyFromProfile);
+    copy_button_ = new CopyFromProfileButton(this, COLORING_RULES_FILE_NAME,
+                                             tr("Copy coloring rules from another profile."),
+                                             COLORFILTERS_FILE_NAME);
+    ui->buttonBox->addButton(copy_button_, QDialogButtonBox::ActionRole);
+    connect(copy_button_, &CopyFromProfileButton::copyProfile, this, &ColoringRulesDialog::copyFromProfile);
 
-    QString abs_path = gchar_free_to_qstring(get_persconffile_path(COLORFILTERS_FILE_NAME, TRUE));
-    if (file_exists(abs_path.toUtf8().constData())) {
-        ui->pathLabel->setText(abs_path);
-        ui->pathLabel->setUrl(QUrl::fromLocalFile(abs_path).toString());
-        ui->pathLabel->setToolTip(tr("Open ") + COLORFILTERS_FILE_NAME);
-        ui->pathLabel->setEnabled(true);
-    }
+    updatePathLabel();
+    followInheritedProfiles(&colorRuleModel_, this, &ColoringRulesDialog::updatePathLabel);
+    rowCountChanged();
 
     if (!add_filter.isEmpty()) {
-        colorRuleModel_.addColor(false, add_filter, palette().color(QPalette::Text), palette().color(QPalette::Base));
+        colorRuleModel_.addColor(true, add_filter, palette().color(QPalette::Text), palette().color(QPalette::Base));
+
+        if (!add_name.isEmpty()) {
+            colorRuleModel_.setData(colorRuleModel_.index(0, ColoringRulesModel::colName),
+                                    add_name, Qt::EditRole);
+        }
 
         //setup the buttons appropriately
         ui->coloringRulesTreeView->setCurrentIndex(colorRuleModel_.index(0, 0));
@@ -115,30 +139,12 @@ ColoringRulesDialog::ColoringRulesDialog(QWidget *parent, QString add_filter) :
         ui->coloringRulesTreeView->setCurrentIndex(QModelIndex());
     }
 
-    checkUnknownColorfilters();
-
     updateHint();
 }
 
 ColoringRulesDialog::~ColoringRulesDialog()
 {
     delete ui;
-}
-
-void ColoringRulesDialog::checkUnknownColorfilters()
-{
-    if (prefs.unknown_colorfilters) {
-        QMessageBox *mb = new QMessageBox();
-        mb->setText(tr("Your coloring rules file contains unknown rules"));
-        mb->setInformativeText(tr("Wireshark doesn't recognize one or more of your coloring rules. "
-                                 "They have been disabled."));
-        mb->setStandardButtons(QMessageBox::Ok);
-
-        mb->setWindowModality(Qt::ApplicationModal);
-        mb->setAttribute(Qt::WA_DeleteOnClose);
-        mb->show();
-        prefs.unknown_colorfilters = FALSE;
-    }
 }
 
 void ColoringRulesDialog::copyFromProfile(QString filename)
@@ -152,43 +158,66 @@ void ColoringRulesDialog::copyFromProfile(QString filename)
     for (int i = 0; i < colorRuleModel_.columnCount(); i++) {
         ui->coloringRulesTreeView->resizeColumnToContents(i);
     }
-
-    checkUnknownColorfilters();
 }
 
 void ColoringRulesDialog::showEvent(QShowEvent *)
 {
-    ui->fGPushButton->setFixedHeight(ui->copyToolButton->geometry().height());
-    ui->bGPushButton->setFixedHeight(ui->copyToolButton->geometry().height());
-#ifndef Q_OS_MAC
-    ui->displayFilterPushButton->setFixedHeight(ui->copyToolButton->geometry().height());
+    ui->fGPushButton->setFixedHeight(ui->editButtons->copyButton()->geometry().height());
+    ui->bGPushButton->setFixedHeight(ui->editButtons->copyButton()->geometry().height());
+#ifndef Q_OS_MACOS
+    ui->displayFilterPushButton->setFixedHeight(ui->editButtons->copyButton()->geometry().height());
 #endif
 }
 
 void ColoringRulesDialog::rowCountChanged()
 {
-    ui->clearToolButton->setEnabled(colorRuleModel_.rowCount() > 0);
+    updateWidgets();
+}
+
+void ColoringRulesDialog::updatePathLabel()
+{
+    include_parent_check_box_->updatePathLabel(ui->pathLabel, inheritedProfiles(&colorRuleModel_), colorRuleModel_.ownFilePath());
+}
+
+void ColoringRulesDialog::updateWidgets()
+{
+    if (!include_parent_check_box_)
+        return;
+
+    InheritSelection sel = inheritSelection(&colorRuleModel_, ui->coloringRulesTreeView->selectionModel()->selectedIndexes(), ui->coloringRulesTreeView);
+
+    // Inherited rules can be copied into the own rules, but not changed
+    ui->editButtons->setSelection(sel);
+
+    ui->fGPushButton->setVisible(sel.selected_count == 1 && !sel.inherited_selected);
+    ui->bGPushButton->setVisible(sel.selected_count == 1 && !sel.inherited_selected);
+    ui->displayFilterPushButton->setVisible(sel.selected_count == 1);
+}
+
+void ColoringRulesDialog::includeParentChanged(bool include_parent)
+{
+    colorRuleModel_.setIncludeParent(include_parent);
+    for (int i = 0; i < colorRuleModel_.columnCount(); i++) {
+        ui->coloringRulesTreeView->resizeColumnToContents(i);
+    }
+    updatePathLabel();
+    updateWidgets();
 }
 
 bool ColoringRulesDialog::isValidFilter(QString filter, QString * error)
 {
     dfilter_t *dfp = NULL;
-    gchar *err_msg;
-    if (dfilter_compile(filter.toUtf8().constData(), &dfp, &err_msg)) {
-        GPtrArray *depr = NULL;
-        if (dfp) {
-            depr = dfilter_deprecated_tokens(dfp);
-        }
-        if (! depr) {
-            return true;
-        }
-    }
-    dfilter_free(dfp);
+    df_error_t *df_err = NULL;
 
-    if (err_msg)
+    if (dfilter_compile(filter.toUtf8().constData(), &dfp, &df_err)) {
+        dfilter_free(dfp);
+        return true;
+    }
+
+    if (df_err)
     {
-        error->append(err_msg);
-        g_free(err_msg);
+        error->append(df_err->msg);
+        df_error_free(&df_err);
     }
 
     return false;
@@ -253,13 +282,13 @@ void ColoringRulesDialog::updateHint(QModelIndex idx)
 
     if (errors_.count() > 0) {
         //take the list of QModelIndexes and sort them so first color rule error is displayed
-        //This isn't the most efficent algorithm, but the list shouldn't be large to matter
+        //This isn't the most efficient algorithm, but the list shouldn't be large to matter
         QList<QModelIndex> keys = errors_.keys();
 
         //list is not guaranteed to be sorted, so force it
         std::sort(keys.begin(), keys.end());
         const QModelIndex& error_key = keys[0];
-        error_text = QString("%1: %2")
+        error_text = QStringLiteral("%1: %2")
                             .arg(colorRuleModel_.data(colorRuleModel_.index(error_key.row(), ColoringRulesModel::colName), Qt::DisplayRole).toString())
                             .arg(errors_[error_key]);
     }
@@ -321,16 +350,12 @@ void ColoringRulesDialog::colorRuleSelectionChanged(const QItemSelection&, const
         selectedRows.insert(index.row(), index);
     }
 
-    int num_selected = selectedRows.count();
+    qsizetype num_selected = selectedRows.count();
     if (num_selected == 1) {
         setColorButtons(selectedList[0]);
     }
 
-    ui->copyToolButton->setEnabled(num_selected == 1);
-    ui->deleteToolButton->setEnabled(num_selected > 0);
-    ui->fGPushButton->setVisible(num_selected == 1);
-    ui->bGPushButton->setVisible(num_selected == 1);
-    ui->displayFilterPushButton->setVisible(num_selected == 1);
+    updateWidgets();
 }
 
 void ColoringRulesDialog::changeColor(bool foreground)
@@ -339,7 +364,7 @@ void ColoringRulesDialog::changeColor(bool foreground)
     if (!current.isValid())
         return;
 
-    QColorDialog *color_dlg = new QColorDialog();
+    QColorDialog *color_dlg = new QColorDialog(this);
     color_dlg->setCurrentColor(colorRuleModel_.data(current, foreground ? Qt::ForegroundRole : Qt::BackgroundRole).toString());
 
     connect(color_dlg, &QColorDialog::colorSelected, std::bind(&ColoringRulesDialog::colorChanged, this, foreground, std::placeholders::_1));
@@ -393,44 +418,30 @@ void ColoringRulesDialog::addRule(bool copy_from_current)
         }
     }
 
-    //set edit on display filter
+    // Select the new rule, not the copied one, and edit its display filter
+    ui->coloringRulesTreeView->setCurrentIndex(colorRuleModel_.index(0, 1));
     ui->coloringRulesTreeView->edit(colorRuleModel_.index(0, 1));
 }
 
-void ColoringRulesDialog::on_newToolButton_clicked()
+void ColoringRulesDialog::newClicked()
 {
     addRule();
 }
 
-void ColoringRulesDialog::on_deleteToolButton_clicked()
+void ColoringRulesDialog::deleteClicked()
 {
-    QModelIndexList selectedList = ui->coloringRulesTreeView->selectionModel()->selectedIndexes();
-    int num_selected = selectedList.count()/colorRuleModel_.columnCount();
-    if (num_selected > 0) {
-        //list is not guaranteed to be sorted, so force it
-        std::sort(selectedList.begin(), selectedList.end());
-
-        //walk the list from the back because deleting a value in
-        //the middle will leave the selectedList out of sync and
-        //delete the wrong elements
-        for (int i = selectedList.count()-1; i >= 0; i--) {
-            QModelIndex deleteIndex = selectedList[i];
-            //selectedList includes all cells, use first column as key to remove row
-            if (deleteIndex.isValid() && (deleteIndex.column() == 0)) {
-                colorRuleModel_.removeRows(deleteIndex.row(), 1);
-            }
-        }
-    }
+    for (int row : rowsLastFirst(ui->coloringRulesTreeView->selectionModel()->selectedRows()))
+        colorRuleModel_.removeRows(row, 1);
 }
 
-void ColoringRulesDialog::on_copyToolButton_clicked()
+void ColoringRulesDialog::copyClicked()
 {
     addRule(true);
 }
 
-void ColoringRulesDialog::on_clearToolButton_clicked()
+void ColoringRulesDialog::clearClicked()
 {
-    colorRuleModel_.removeRows(0, colorRuleModel_.rowCount());
+    removeVisibleOwnRows(ui->coloringRulesTreeView, &colorRuleModel_);
 }
 
 void ColoringRulesDialog::on_buttonBox_clicked(QAbstractButton *button)
@@ -438,17 +449,15 @@ void ColoringRulesDialog::on_buttonBox_clicked(QAbstractButton *button)
     QString err;
 
     if (button == import_button_) {
-        QString file_name = WiresharkFileDialog::getOpenFileName(this, wsApp->windowTitleString(tr("Import Coloring Rules")),
-                                                         wsApp->lastOpenDir().path());
+        QString file_name = WiresharkFileDialog::getOpenFileName(this, mainApp->windowTitleString(tr("Import Coloring Rules")),
+                                                         mainApp->openDialogInitialDir().path());
         if (!file_name.isEmpty()) {
             if (!colorRuleModel_.importColors(file_name, err)) {
                 simple_dialog(ESD_TYPE_ERROR, ESD_BTN_OK, "%s", err.toUtf8().constData());
             }
-
-            checkUnknownColorfilters();
         }
     } else if (button == export_button_) {
-        int num_items = ui->coloringRulesTreeView->selectionModel()->selectedIndexes().count()/colorRuleModel_.columnCount();
+        int num_items = static_cast<int>(ui->coloringRulesTreeView->selectionModel()->selectedIndexes().count()) / colorRuleModel_.columnCount();
 
         if (num_items < 1) {
             num_items = colorRuleModel_.rowCount();
@@ -457,9 +466,9 @@ void ColoringRulesDialog::on_buttonBox_clicked(QAbstractButton *button)
         if (num_items < 1)
             return;
 
-        QString caption = wsApp->windowTitleString(tr("Export %1 Coloring Rules").arg(num_items));
+        QString caption = mainApp->windowTitleString(tr("Export %1 Coloring Rules").arg(num_items));
         QString file_name = WiresharkFileDialog::getSaveFileName(this, caption,
-                                                         wsApp->lastOpenDir().path());
+                                                         mainApp->openDialogInitialDir().path());
         if (!file_name.isEmpty()) {
             if (!colorRuleModel_.exportColors(file_name, err)) {
                 simple_dialog(ESD_TYPE_ERROR, ESD_BTN_OK, "%s", err.toUtf8().constData());
@@ -471,25 +480,18 @@ void ColoringRulesDialog::on_buttonBox_clicked(QAbstractButton *button)
 void ColoringRulesDialog::on_buttonBox_accepted()
 {
     QString err;
+    int ret = QDialog::Accepted;
     if (!colorRuleModel_.writeColors(err)) {
         simple_dialog(ESD_TYPE_ERROR, ESD_BTN_OK, "%s", err.toUtf8().constData());
+        ret = QDialog::Rejected;
+    } else if (!include_parent_check_box_->saveIncludeParent(err)) {
+        // The include parent setting is only kept with the rules written for it
+        simple_dialog(ESD_TYPE_ERROR, ESD_BTN_OK, "%s", err.toUtf8().constData());
     }
+    done(ret);
 }
 
 void ColoringRulesDialog::on_buttonBox_helpRequested()
 {
-    wsApp->helpTopicAction(HELP_COLORING_RULES_DIALOG);
+    mainApp->helpTopicAction(HELP_COLORING_RULES_DIALOG);
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

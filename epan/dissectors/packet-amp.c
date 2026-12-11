@@ -10,10 +10,12 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "config.h"
-#include <stdio.h>
 
 #include <epan/exceptions.h>
+#include <epan/expert.h>
 #include <epan/packet.h>
+#include <epan/tfs.h>
+#include "packet-amp.h"
 
 /* The AMP standard can be found here:
  * https://tools.ietf.org/html/draft-birrane-dtn-amp-04
@@ -25,12 +27,10 @@
                           data-payload as AMP. Later in the future, when a dedicated field is given to
                           this, this should be filled. */
 
-void dissect_amp_as_subtree(tvbuff_t *tvb,  packet_info *pinfo, proto_tree *tree, int offset);
-
 /*
  */
 static void
-add_value_time_to_tree(guint64 value, int len, proto_tree *tree, tvbuff_t *tvb, int offset, int hf_time_format)
+add_value_time_to_tree(uint64_t value, int len, proto_tree *tree, tvbuff_t *tvb, unsigned offset, int hf_time_format)
 {
     nstime_t dtn_time;
 
@@ -75,66 +75,57 @@ static dissector_handle_t amp_handle;
 void proto_register_amp(void);
 void proto_reg_handoff_amp(void);
 
-static int hf_amp_message_header = -1;
-static int hf_amp_report_bytestring = -1;
-static int hf_amp_report_data = -1;
-static int hf_amp_report_integer8_small = -1;
-static int hf_amp_report_integer = -1;
-static int hf_amp_cbor_header = -1;
-static int hf_amp_primary_timestamp = -1;
-static int hf_amp_agent_name = -1;
-static int hf_amp_text_string = -1;
-static int hf_amp_ari_flags = -1;
-static int hf_ari_value = -1;
-static int hf_ari_struct = -1;
-static int hf_ari_nickname = -1;
-static int hf_ari_parameters = -1;
-static int hf_ari_issuer = -1;
-static int hf_ari_tag = -1;
-static int hf_amp_tnvc_flags = -1;
-static int hf_amp_tnvc_reserved = -1;
-static int hf_amp_tnvc_mixed = -1;
-static int hf_amp_tnvc_typed = -1;
-static int hf_amp_tnvc_name = -1;
-static int hf_amp_tnvc_values = -1;
+static int hf_amp_message_header;
+static int hf_amp_report_bytestring;
+static int hf_amp_report_data;
+static int hf_amp_report_integer8_small;
+static int hf_amp_report_integer;
+static int hf_amp_cbor_header;
+static int hf_amp_primary_timestamp;
+static int hf_amp_agent_name;
+static int hf_amp_text_string;
+static int hf_amp_ari_flags;
+static int hf_ari_value;
+static int hf_ari_struct;
+static int hf_ari_nickname;
+static int hf_ari_parameters;
+static int hf_ari_issuer;
+static int hf_ari_tag;
+static int hf_amp_tnvc_flags;
+static int hf_amp_tnvc_reserved;
+static int hf_amp_tnvc_mixed;
+static int hf_amp_tnvc_typed;
+static int hf_amp_tnvc_name;
+static int hf_amp_tnvc_values;
 
 /* Initialize the protocol and registered fields */
-static int proto_amp = -1;
+static int proto_amp;
 
-static gint ett_amp_message_header = -1;
-static gint ett_amp_proto = -1;
-static gint ett_amp = -1;
-static gint ett_amp_cbor_header = -1;
-static gint ett_amp_message = -1;
-static gint ett_amp_register = -1;
-static gint ett_amp_report_set = -1;
-static gint ett_amp_report = -1;
-static gint ett_amp_tnvc_flags = -1;
-static gint ett_amp_ari_flags = -1;
+static int ett_amp_message_header;
+static int ett_amp_proto;
+static int ett_amp;
+static int ett_amp_cbor_header;
+static int ett_amp_message;
+static int ett_amp_register;
+static int ett_amp_report_set;
+static int ett_amp_report;
+static int ett_amp_tnvc_flags;
+static int ett_amp_ari_flags;
 
-static int hf_amp_reserved = -1;
-static int hf_amp_acl = -1;
-static int hf_amp_nack = -1;
-static int hf_amp_ack = 0;
-static int hf_amp_opcode = -1;
-static int hf_amp_rx_name = -1;
+static int hf_amp_reserved;
+static int hf_amp_acl;
+static int hf_amp_nack;
+static int hf_amp_ack;
+static int hf_amp_opcode;
+static int hf_amp_rx_name;
+
+static expert_field ei_amp_cbor_malformed;
 
 static const value_string opcode[] = {
     { 0, "Register Agent" },
     { 1, "Report Set" },
     { 2, "Perform Control" },
-    { 0, NULL }
-};
-
-static const value_string tnvc_yesno[] = {
-    { 0, "no" },
-    { 1, "yes" },
-    { 0, NULL }
-};
-
-static const value_string tnvc_present_notpresent[] = {
-    { 0, "not present" },
-    { 1, "present" },
+    { 3, "Table Set" },
     { 0, NULL }
 };
 
@@ -155,16 +146,12 @@ static const value_string amp_ari_struct_type[] = {
     { 13, "Reserved" },
     { 14, "Reserved" },
     { 15, "Reserved" },
-    { 16, "Reserved" },
-    { 17, "Reserved" },
-    { 18, "Reserved" },
-    { 19, "Reserved" },
     { 0, NULL }
 };
 
 
 /* AMP Message Header */
-static const int *amp_message_header[] = {
+static int * const amp_message_header[] = {
     &hf_amp_reserved,
     &hf_amp_acl,
     &hf_amp_nack,
@@ -174,7 +161,7 @@ static const int *amp_message_header[] = {
 };
 
 /* TNVC Flags */
-static const int *amp_tnvc_flags[] = {
+static int * const amp_tnvc_flags[] = {
     &hf_amp_tnvc_reserved,
     &hf_amp_tnvc_mixed,
     &hf_amp_tnvc_typed,
@@ -184,7 +171,7 @@ static const int *amp_tnvc_flags[] = {
 };
 
 /* ARI Flags */
-static const int *amp_ari_flags[] = {
+static int * const amp_ari_flags[] = {
     &hf_ari_nickname,
     &hf_ari_parameters,
     &hf_ari_issuer,
@@ -211,26 +198,25 @@ typedef struct {
     int size; // for integers, the value
               // for bytestrings and textstrings, the size of the string
               // for arrays, the number of elements in the array
-    guint64 totalSize; // total size (including size above and any bytestring
+    uint64_t totalSize; // total size (including size above and any bytestring
                        // size).
-    guint64 uint;
+    uint64_t uint;
 } cborObj;
 
 
 // Decode the CBOR object at the given offset in the tvb.
 // The returned cborObj contains the object (with type) and the size
 // (including the CBOR identifier).
-static cborObj cbor_info(tvbuff_t *tvb, int offset)
+static cborObj cbor_info(tvbuff_t *tvb, unsigned offset)
 {
     int tmp = 0;
     cborObj ret;
-    ret.type = CBOR_UNKNOWN;
     ret.size = 0;
     ret.totalSize = 0;
     ret.uint = -1;
     int theSize;
 
-    tmp = tvb_get_guint8(tvb, offset);
+    tmp = tvb_get_uint8(tvb, offset);
 
     offset += 1;
     ret.size += 1;
@@ -244,16 +230,16 @@ static cborObj cbor_info(tvbuff_t *tvb, int offset)
         if ( theSize<24 ) {
             ret.uint = (tmp & 0x1F); // May be actual size or indication of follow-on size
         } else if (theSize==24) { // next byte is uint8_t data
-            ret.uint = tvb_get_guint8(tvb, offset);
+            ret.uint = tvb_get_uint8(tvb, offset);
             ret.size += 1;
         } else if (theSize==25) { // next 2 bytes are uint16_t data
-            ret.uint = tvb_get_guint16(tvb, offset, 0);
+            ret.uint = tvb_get_uint16(tvb, offset, ENC_BIG_ENDIAN);
             ret.size += 2;
         } else if (theSize==26) { // next 4 bytes are uint32_t data
-            ret.uint = tvb_get_guint32(tvb, offset, 0);
+            ret.uint = tvb_get_uint32(tvb, offset, ENC_BIG_ENDIAN);
             ret.size += 4;
         } else if (theSize==27) { // next 8 bytes are uint64_t data
-            ret.uint = tvb_get_guint64(tvb, offset, 0);
+            ret.uint = tvb_get_uint64(tvb, offset, ENC_BIG_ENDIAN);
             ret.size += 8;
         }
         ret.totalSize = ret.size;
@@ -263,16 +249,16 @@ static cborObj cbor_info(tvbuff_t *tvb, int offset)
         if ( theSize<24 ) { // Array size is contained in the identifier byte
             ret.uint = (tmp & 0x1F);
         } else if (theSize==24) { // next byte is uint8_t data (length)
-            ret.uint = tvb_get_guint8(tvb, offset);
+            ret.uint = tvb_get_uint8(tvb, offset);
             ret.size += 1;
         } else if (theSize==25) { // next 2bytes are uint16_t data (length)
-            ret.uint = tvb_get_guint16(tvb, offset, 0);
+            ret.uint = tvb_get_uint16(tvb, offset, ENC_BIG_ENDIAN);
             ret.size += 2;
         } else if (theSize==26) { // next 4bytes are uint32_t data
-            ret.uint = tvb_get_guint32(tvb, offset, 0);
+            ret.uint = tvb_get_uint32(tvb, offset, ENC_BIG_ENDIAN);
             ret.size += 4;
         } else if (theSize==27) { // next byte is uint64_t data
-            ret.uint = tvb_get_guint64(tvb, offset, 0);
+            ret.uint = tvb_get_uint64(tvb, offset, ENC_BIG_ENDIAN);
             ret.size += 8;
         }
         ret.totalSize = ret.size+ret.uint;
@@ -284,19 +270,19 @@ static cborObj cbor_info(tvbuff_t *tvb, int offset)
             ret.uint = (tmp & 0x1F);
         } else if (theSize==24) // next byte is uint8_t data
         {
-            ret.uint = tvb_get_guint8(tvb, offset);
+            ret.uint = tvb_get_uint8(tvb, offset);
             ret.size += 1;
         } else if (theSize==25) // next 2bytes are uint16_t data
         {
-            ret.uint = tvb_get_guint16(tvb, offset, 0);
+            ret.uint = tvb_get_uint16(tvb, offset, ENC_BIG_ENDIAN);
             ret.size += 2;
         } else if (theSize==26) // next 4bytes are uint32_t data
         {
-            ret.uint = tvb_get_guint32(tvb, offset, 0);
+            ret.uint = tvb_get_uint32(tvb, offset, ENC_BIG_ENDIAN);
             ret.size += 4;
         } else if (theSize==27) // next byte is uint64_t data
         {
-            ret.uint = tvb_get_guint64(tvb, offset, 0);
+            ret.uint = tvb_get_uint64(tvb, offset, ENC_BIG_ENDIAN);
             ret.size += 8;
         }
         ret.totalSize = ret.size+ret.uint;
@@ -308,19 +294,19 @@ static cborObj cbor_info(tvbuff_t *tvb, int offset)
             ret.uint = (tmp & 0x1F);
         } else if (theSize==24) // next byte is uint8_t data
         {
-            ret.uint = tvb_get_guint8(tvb, offset);
+            ret.uint = tvb_get_uint8(tvb, offset);
             ret.size += 1;
         } else if (theSize==25) // next 2bytes are uint16_t data
         {
-            ret.uint = tvb_get_guint16(tvb, offset, 0);
+            ret.uint = tvb_get_uint16(tvb, offset, ENC_BIG_ENDIAN);
             ret.size += 2;
         } else if (theSize==26) // next 4bytes are uint32_t data
         {
-            ret.uint = tvb_get_guint32(tvb, offset, 0);
+            ret.uint = tvb_get_uint32(tvb, offset, ENC_BIG_ENDIAN);
             ret.size += 4;
         } else if (theSize==27) // next byte is uint64_t data
         {
-            ret.uint = tvb_get_guint64(tvb, offset, 0);
+            ret.uint = tvb_get_uint64(tvb, offset, ENC_BIG_ENDIAN);
             ret.size += 8;
         }
         // I know how many elements are in the array, but NOT the total
@@ -342,20 +328,19 @@ static cborObj cbor_info(tvbuff_t *tvb, int offset)
         // TODO -- not supported yet.
         break;
     }
-    return(ret);
+    return ret;
 }
 
 void
-dissect_amp_as_subtree(tvbuff_t *tvb,  packet_info *pinfo _U_, proto_tree *tree, int offset)
+dissect_amp_as_subtree(tvbuff_t *tvb,  packet_info *pinfo, proto_tree *tree, unsigned offset)
 {
-    guint64 messages = 0;
+    uint64_t messages = 0;
     unsigned int i=0;
     unsigned int j=0;
     unsigned int k=0;
     unsigned int numTNVCEntries = 0;
 
     proto_tree *amp_tree = NULL;
-    proto_tree *amp_items_tree = NULL;
     proto_tree *amp_register_tree = NULL;
     proto_tree *amp_report_set_tree = NULL;
     proto_tree *amp_report_tree = NULL;
@@ -376,7 +361,7 @@ dissect_amp_as_subtree(tvbuff_t *tvb,  packet_info *pinfo _U_, proto_tree *tree,
     cborObj tmpObj3;
     cborObj tmpObj4;
     int reportHasTimestamp = 0;
-    int report_types_offset = 0;
+    unsigned report_types_offset = 0;
 
     amp_tree = proto_tree_add_subtree(tree, tvb, offset, -1, ett_amp_proto,
                                        &payload_item, "Payload Data: AMP Protocol");
@@ -393,7 +378,6 @@ dissect_amp_as_subtree(tvbuff_t *tvb,  packet_info *pinfo _U_, proto_tree *tree,
     offset += myObj.size;
 
     for ( i=1; i<messages; i++ ) {
-
         // Get the bytestring object that gives the total length of the AMP chunk
         myObj = cbor_info(tvb, offset);
         offset += myObj.size; // Note: myObj.uint is the length of the amp chunk; used later
@@ -402,13 +386,14 @@ dissect_amp_as_subtree(tvbuff_t *tvb,  packet_info *pinfo _U_, proto_tree *tree,
         // The first byte of this byte string (the AMP message) is going to be the message header
         // This is just a byte, not a CBOR uint8
         int ampHeader;
-        ampHeader = tvb_get_guint8(tvb, offset);
+        ampHeader = tvb_get_uint8(tvb, offset);
         amp_message_tree = proto_tree_add_subtree(amp_tree, tvb, offset, -1,
                                                   ett_amp_message, &amp_message, "AMP Message");
 
         proto_tree_add_bitmask(amp_message_tree, tvb, offset, hf_amp_message_header, ett_amp_message_header,
                                amp_message_header, ENC_BIG_ENDIAN);
         offset += 1;
+        unsigned old_offset;
 
         switch ( ampHeader & 0x07)
         {
@@ -420,7 +405,12 @@ dissect_amp_as_subtree(tvbuff_t *tvb,  packet_info *pinfo _U_, proto_tree *tree,
             offset += tmpObj.size;
             proto_tree_add_item(amp_register_tree, hf_amp_agent_name, tvb, offset,
                                 (int) tmpObj.uint, ENC_ASCII|ENC_NA);
+            old_offset = offset;
             offset += (int) tmpObj.uint;
+            if (offset < old_offset) {
+                proto_tree_add_expert_remaining(amp_tree, pinfo, &ei_amp_cbor_malformed, tvb, offset);
+                return;
+            }
             break;
 
         case 0x01: // Report set
@@ -439,12 +429,17 @@ dissect_amp_as_subtree(tvbuff_t *tvb,  packet_info *pinfo _U_, proto_tree *tree,
                 offset += tmpObj2.size;
                 proto_tree_add_item(amp_report_set_tree, hf_amp_rx_name, tvb, offset,
                                     (int) tmpObj2.uint, ENC_ASCII|ENC_NA);
-                offset += (int) tmpObj2.uint;
+                old_offset = offset;
+                offset +=  (unsigned)tmpObj2.uint;
+                if (offset < old_offset) {
+                    proto_tree_add_expert_remaining(amp_tree, pinfo, &ei_amp_cbor_malformed, tvb, offset);
+                    return;
+                }
             }
 
             // How many reports?
             tmpObj2 = cbor_info(tvb, offset); // Should come back a CBOR array of some size
-            offset += tmpObj.size;
+            offset += tmpObj2.size;
 
             for ( j=0; j<tmpObj2.uint; j++ ) {
                 // Internals of each report per section 8.4.7 of https://tools.ietf.org/pdf/draft-birrane-dtn-amp-07.pdf
@@ -453,7 +448,7 @@ dissect_amp_as_subtree(tvbuff_t *tvb,  packet_info *pinfo _U_, proto_tree *tree,
                                                              ett_amp_report, &amp_report, "Report");
 
                 // Each Report is a:
-                //     Tempate [ARI]
+                //     Template [ARI]
                 //     Timestamp [TS] (opt)
                 //     Entries [TNVC] (bytestring containing a TNVC)
                 tmpObj3 = cbor_info(tvb, offset); // Should come back a CBOR array of size 2 or 3
@@ -466,11 +461,11 @@ dissect_amp_as_subtree(tvbuff_t *tvb,  packet_info *pinfo _U_, proto_tree *tree,
                     reportHasTimestamp = 0;
                 }
 
-                // Tempate (bytestring); starts with ARI
+                // Template (bytestring); starts with ARI
                 tmpObj3 = cbor_info(tvb, offset);
                 offset += tmpObj3.size;
-                guint8 ariFlags;
-                ariFlags = tvb_get_guint8(tvb, offset);
+                uint8_t ariFlags;
+                ariFlags = tvb_get_uint8(tvb, offset);
 
                 if ( (ariFlags&0x0F)==0x03 ) {
                     // Literal
@@ -483,12 +478,17 @@ dissect_amp_as_subtree(tvbuff_t *tvb,  packet_info *pinfo _U_, proto_tree *tree,
                 }
                 //proto_tree_add_uint(amp_ari_tree, hf_ari_struct, tvb, offset, 1, ariFlags);
 
-                if ( (ariFlags & 0x0F) != 0x03 )
+                if ( (ariFlags & 0x0F) != 0x03 && tmpObj3.uint > 0 )
                 {
                     // ARI is NOT Literal
-                    proto_tree_add_item(amp_report_tree, hf_amp_report_bytestring, tvb, offset+1, (int) tmpObj3.uint-1, 0x00);
+                    proto_tree_add_item(amp_report_tree, hf_amp_report_bytestring, tvb, offset+1, (int) tmpObj3.uint-1, ENC_NA);
                 }
+                old_offset = offset;
                 offset += (int) tmpObj3.uint;
+                if (offset < old_offset) {
+                    proto_tree_add_expert_remaining(amp_tree, pinfo, &ei_amp_cbor_malformed, tvb, offset);
+                    return;
+                }
 
                 if ( reportHasTimestamp )
                 {
@@ -524,18 +524,22 @@ dissect_amp_as_subtree(tvbuff_t *tvb,  packet_info *pinfo _U_, proto_tree *tree,
                 offset += tmpObj3.size;
                 report_types_offset = offset;
                 offset += (int) tmpObj3.uint;
+                if (offset < report_types_offset) {
+                    proto_tree_add_expert_remaining(amp_tree, pinfo, &ei_amp_cbor_malformed, tvb, offset);
+                    return;
+                }
 
                 // TNVC data items
-                for ( k=0; k<numTNVCEntries-2; k++ ) {
+                for ( k=0; k+2<numTNVCEntries; k++ ) {
                     tmpObj3 = cbor_info(tvb, offset);
                     switch ( tmpObj3.type ) {
                     case 0x02: // bytestring
                         // Get the type from the type dictionary
-                        switch ( tvb_get_guint8(tvb, report_types_offset+k) ) {
+                        switch ( tvb_get_uint8(tvb, report_types_offset+k) ) {
                         case 0x12: // string
                             // It's a text string of some size INSIDE a byte string
                             tmpObj4 = cbor_info(tvb, offset+tmpObj3.size);
-                            // printf("tmpObj4.type of (%02x) is (%d)\n", tvb_get_guint8(tvb, offset+tmpObj3.size), tmpObj4.type);
+                            // printf("tmpObj4.type of (%02x) is (%d)\n", tvb_get_uint8(tvb, offset+tmpObj3.size), tmpObj4.type);
                             proto_tree_add_item(amp_report_TNVC_tree, hf_amp_text_string, tvb,
                                         offset+tmpObj3.size+tmpObj4.size,
                                         (int) tmpObj3.uint-tmpObj4.size, 0x00);
@@ -564,12 +568,15 @@ dissect_amp_as_subtree(tvbuff_t *tvb,  packet_info *pinfo _U_, proto_tree *tree,
                         proto_tree_add_item(amp_report_TNVC_tree, hf_amp_report_data, tvb, offset+tmpObj3.size, (int) tmpObj3.uint, 0x00);
                         break;
                     }
-                    if ( tmpObj3.totalSize > 0 ) {
-                        DISSECTOR_ASSERT(tmpObj3.totalSize <= G_MAXINT32);
-                        offset += (int)tmpObj3.totalSize;
-                    } else {
+                    if ( tmpObj3.totalSize == 0 ) {
                         break;
                     }
+                    /* Arrays have no known size, and a string length can exceed the packet */
+                    if ( tmpObj3.totalSize > tvb_reported_length_remaining(tvb, offset) ) {
+                        proto_tree_add_expert_remaining(amp_tree, pinfo, &ei_amp_cbor_malformed, tvb, offset);
+                        return;
+                    }
+                    offset += (unsigned)tmpObj3.totalSize;
                 }
 
             }
@@ -580,15 +587,15 @@ dissect_amp_as_subtree(tvbuff_t *tvb,  packet_info *pinfo _U_, proto_tree *tree,
             //amp_control_sub_tree = proto_item_add_subtree(amp_message_tree, ett_amp);
             amp_control_tree = proto_tree_add_subtree(amp_message_tree, tvb, offset-1, -1,
                                             ett_amp_message, &amp_message, "Perform-Control");
-            proto_tree_add_item(amp_control_tree, hf_amp_cbor_header, tvb, offset, 1, 0x00);
+            proto_tree_add_item(amp_control_tree, hf_amp_cbor_header, tvb, offset, 1, ENC_BIG_ENDIAN);
             break;
 
         case 0x03: // Table Set
             // TODO
-            //amp_table_sub_tree = proto_item_add_subtree(amp_items_tree, ett_amp);
-            amp_table_tree = proto_tree_add_subtree(amp_items_tree, tvb, offset, -1,
+            //amp_table_sub_tree = proto_item_add_subtree(amp_message_tree, ett_amp);
+            amp_table_tree = proto_tree_add_subtree(amp_message_tree, tvb, offset-1, -1,
                                             ett_amp_message, &amp_message, "AMP Message: Table-Set");
-            proto_tree_add_item(amp_table_tree, hf_amp_cbor_header, tvb, offset, 1, 0x00);
+            proto_tree_add_item(amp_table_tree, hf_amp_cbor_header, tvb, offset, 1, ENC_BIG_ENDIAN);
             break;
         default:
             break;
@@ -605,7 +612,7 @@ dissect_amp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
   int offset = 0;
   proto_item  *amp_packet;
   proto_item  *amp_tree;
-  gint amp_packet_reported_length;
+  int amp_packet_reported_length;
 
   col_set_str(pinfo->cinfo, COL_PROTOCOL, "AMP");
   col_clear(pinfo->cinfo, COL_INFO);
@@ -671,27 +678,27 @@ proto_register_amp(void)
         },
         { &hf_amp_tnvc_mixed,
         { "Mixed", "amp.tnvc.mixed",
-          FT_UINT8, BASE_DEC, VALS(tnvc_yesno), AMP_TNVC_MIXED,
+          FT_BOOLEAN, 8, TFS(&tfs_yes_no), AMP_TNVC_MIXED,
           NULL, HFILL }
         },
         { &hf_amp_tnvc_typed,
         { "TNVC Values are Typed", "amp.tnvc.typed",
-          FT_UINT8, BASE_DEC, VALS(tnvc_yesno), AMP_TNVC_TYPE,
+          FT_BOOLEAN, 8, TFS(&tfs_yes_no), AMP_TNVC_TYPE,
           NULL, HFILL }
         },
         { &hf_amp_tnvc_name,
         { "Name", "amp.tnvc.name",
-          FT_UINT8, BASE_DEC, VALS(tnvc_yesno), AMP_TNVC_NAME,
+          FT_BOOLEAN, 8, TFS(&tfs_yes_no), AMP_TNVC_NAME,
           NULL, HFILL }
         },
         { &hf_amp_tnvc_values,
         { "Values", "amp.tnvc.value",
-          FT_UINT8, BASE_DEC, VALS(tnvc_yesno), AMP_TNVC_VALUE,
+          FT_BOOLEAN, 8, TFS(&tfs_yes_no), AMP_TNVC_VALUE,
           NULL, HFILL }
         },
         { &hf_ari_nickname,
         { "Nickname", "amp.nickname",
-          FT_UINT8, BASE_DEC, VALS(tnvc_present_notpresent), AMP_ARI_NICKNAME,
+          FT_BOOLEAN, 8, TFS(&tfs_present_not_present), AMP_ARI_NICKNAME,
           NULL, HFILL }
         },
         { &hf_amp_ari_flags,
@@ -701,17 +708,17 @@ proto_register_amp(void)
         },
         { &hf_ari_parameters,
         { "Parameters", "amp.parameters",
-          FT_UINT8, BASE_DEC, VALS(tnvc_present_notpresent), AMP_ARI_PARAMETERS,
+          FT_BOOLEAN, 8, TFS(&tfs_present_not_present), AMP_ARI_PARAMETERS,
           NULL, HFILL }
         },
         { &hf_ari_issuer,
         { "Issuer", "amp.issuer",
-          FT_UINT8, BASE_DEC, VALS(tnvc_present_notpresent), AMP_ARI_ISSUER,
+          FT_BOOLEAN, 8, TFS(&tfs_present_not_present), AMP_ARI_ISSUER,
           NULL, HFILL }
         },
         { &hf_ari_tag,
         { "Tag", "amp.tag",
-          FT_UINT8, BASE_DEC, VALS(tnvc_present_notpresent), AMP_ARI_TAG,
+          FT_BOOLEAN, 8, TFS(&tfs_present_not_present), AMP_ARI_TAG,
           NULL, HFILL }
         },
         { &hf_ari_value,
@@ -731,17 +738,17 @@ proto_register_amp(void)
         },
         { &hf_amp_acl,
           { "ACL", "amp.acl",
-          FT_UINT8, BASE_DEC, VALS(tnvc_present_notpresent), AMP_HDR_ACL,
+          FT_BOOLEAN, 8, TFS(&tfs_present_not_present), AMP_HDR_ACL,
           NULL, HFILL }
         },
         { &hf_amp_nack,
           { "NACK", "amp.nack",
-          FT_UINT8, BASE_DEC, VALS(tnvc_present_notpresent), AMP_HDR_NACK,
+          FT_BOOLEAN, 8, TFS(&tfs_present_not_present), AMP_HDR_NACK,
           NULL, HFILL }
         },
         { &hf_amp_ack,
           { "ACK", "amp.ack",
-          FT_UINT8, BASE_DEC, VALS(tnvc_present_notpresent), AMP_HDR_ACK,
+          FT_BOOLEAN, 8, TFS(&tfs_present_not_present), AMP_HDR_ACK,
           NULL, HFILL }
         },
         { &hf_amp_opcode,
@@ -765,7 +772,7 @@ proto_register_amp(void)
     };
 
     /* Setup protocol subtree array */
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_amp,
         &ett_amp_message_header,
         &ett_amp_cbor_header,
@@ -778,7 +785,9 @@ proto_register_amp(void)
         &ett_amp_proto
     };
 
-    // expert_module_t* expert_amp;
+    static ei_register_info ei[] = {
+        { &ei_amp_cbor_malformed, { "amp.cbor.malformed", PI_MALFORMED, PI_ERROR, "Malformed CBOR object", EXPFILL }},
+    };
 
     /* Register the protocol name and description */
     proto_amp = proto_register_protocol("AMP", "AMP", "amp");
@@ -786,8 +795,8 @@ proto_register_amp(void)
     /* Required function calls to register the header fields and subtrees used */
     proto_register_field_array(proto_amp, hf, array_length(hf));
     proto_register_subtree_array(ett, array_length(ett));
-    // expert_amp = expert_register_protocol(proto_amp);
-    // expert_register_field_array(expert_amp, ei, array_length(ei));
+    expert_module_t* expert_amp = expert_register_protocol(proto_amp);
+    expert_register_field_array(expert_amp, ei, array_length(ei));
 
     amp_handle = register_dissector("amp", dissect_amp, proto_amp);
 }

@@ -1,4 +1,5 @@
-/* recent_utils.h
+/** @file
+ *
  * Routines called to write stuff to the recent file; their implementations
  * are GUI-dependent, but the API's aren't
  *
@@ -16,10 +17,6 @@
 extern "C" {
 #endif /* __cplusplus */
 
-/* Add a new recent capture filename to the "Recent Files" submenu
-   (duplicates will be ignored) */
-extern void add_menu_recent_capture_file(const gchar *cf_name);
-
 /** Write all recent capture filenames to the user's recent file.
  * @param rf recent file
  */
@@ -32,40 +29,24 @@ extern void menu_recent_file_write_all(FILE *rf);
  */
 extern void cfilter_combo_recent_write_all(FILE *rf);
 
-/** Add a display filter coming from the user's recent file to the dfilter combo box.
+/**
+ * @brief Add a display filter coming from the user's recent file to the
+ * recent display-filter list.
  *
  * @param dftext the filter string
+ * @return true if the filter was added to the recent list, false otherwise
  */
-extern gboolean dfilter_combo_add_recent(const gchar *dftext);
+extern bool dfilter_recent_add(const char *dftext);
 
 /** Write all non-empty display filters (until maximum count)
- *  of the combo box GList to the user's recent file.
+ *  from the recent display-filter list to the user's recent file.
  *
  * @param rf the recent file
  */
-extern void dfilter_recent_combo_write_all(FILE *rf);
-
-/** Write all packet list geometry values to the recent file.
- *
- *  @param rf recent file handle from caller
- */
-extern void packet_list_recent_write_all(FILE *rf);
+extern void dfilter_recent_write_all(FILE *rf);
 
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
 
 #endif /* __UI_RECENT_UTILS_H__ */
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

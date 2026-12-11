@@ -7,20 +7,16 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 
-include_directories(
-	${CMAKE_CURRENT_BINARY_DIR}
-	${CMAKE_CURRENT_SOURCE_DIR}
-)
+add_subdirectory(lrexlib)
 
 set(WSLUA_MODULES
-	${CMAKE_CURRENT_SOURCE_DIR}/lrexlib.c
-	${CMAKE_CURRENT_SOURCE_DIR}/lrexlib_glib.c
-	${CMAKE_CURRENT_SOURCE_DIR}/lrexlib_glib_f.c
 	${CMAKE_CURRENT_SOURCE_DIR}/lua_bitop.c
 	${CMAKE_CURRENT_SOURCE_DIR}/wslua_address.c
 	${CMAKE_CURRENT_SOURCE_DIR}/wslua_byte_array.c
 	${CMAKE_CURRENT_SOURCE_DIR}/wslua_capture_info.c
 	${CMAKE_CURRENT_SOURCE_DIR}/wslua_column.c
+	${CMAKE_CURRENT_SOURCE_DIR}/wslua_conversation.c
+	${CMAKE_CURRENT_SOURCE_DIR}/wslua_debugger.c
 	${CMAKE_CURRENT_SOURCE_DIR}/wslua_dir.c
 	${CMAKE_CURRENT_SOURCE_DIR}/wslua_dissector.c
 	${CMAKE_CURRENT_SOURCE_DIR}/wslua_dumper.c
@@ -39,10 +35,13 @@ set(WSLUA_MODULES
 	${CMAKE_CURRENT_SOURCE_DIR}/wslua_proto.c
 	${CMAKE_CURRENT_SOURCE_DIR}/wslua_proto_expert.c
 	${CMAKE_CURRENT_SOURCE_DIR}/wslua_proto_field.c
+	${CMAKE_CURRENT_SOURCE_DIR}/wslua_proto_helpers.c
 	${CMAKE_CURRENT_SOURCE_DIR}/wslua_struct.c
 	${CMAKE_CURRENT_SOURCE_DIR}/wslua_tree.c
 	${CMAKE_CURRENT_SOURCE_DIR}/wslua_tvb.c
-	${CMAKE_CURRENT_SOURCE_DIR}/wslua_util.c
+	${CMAKE_CURRENT_SOURCE_DIR}/wslua_utility.c
+	${CMAKE_CURRENT_SOURCE_DIR}/wslua_wtap.c
+	${CMAKE_CURRENT_SOURCE_DIR}/wslua_gcrypt.c
 )
 
 set(WSLUA_FILES
@@ -59,7 +58,7 @@ set_source_files_properties(
 	COMPILE_FLAGS "${WERROR_COMMON_FLAGS}"
 )
 
-# make-taps.pl depends on the current working directory
+# make-taps.py depends on the current working directory
 # to find the dissector files (contents of taps file
 # depend on this actually, so just changing the paths
 # in these lists won't help).
@@ -76,73 +75,63 @@ set(WSLUA_TAPS_USED
 add_custom_command(
 	OUTPUT
 		${CMAKE_BINARY_DIR}/epan/wslua/taps_wslua.c
+		# XXX taps.txt doesn't appear to be used anywhere.
 		${CMAKE_BINARY_DIR}/epan/wslua/taps.txt
 	COMMAND
-		${PERL_EXECUTABLE}
-		${CMAKE_SOURCE_DIR}/epan/wslua/make-taps.pl
-		${CMAKE_SOURCE_DIR}/epan/wslua/taps
+		${Python3_EXECUTABLE}
+		${CMAKE_SOURCE_DIR}/epan/wslua/make-taps.py
 		${CMAKE_BINARY_DIR}/epan/wslua/taps_wslua.c
 		${CMAKE_BINARY_DIR}/epan/wslua/taps.txt
-		${CMAKE_SOURCE_DIR}/epan/wslua
 	DEPENDS
-		${CMAKE_SOURCE_DIR}/epan/wslua/taps
-		${CMAKE_SOURCE_DIR}/epan/wslua/make-taps.pl
-		# Only here to add dependencies for the taps "source"files
+		${CMAKE_SOURCE_DIR}/epan/wslua/taps.ini
+		${CMAKE_SOURCE_DIR}/epan/wslua/make-taps.py
+		# Only here to add dependencies for the taps "source" files
 		${WSLUA_TAPS_USED}
 )
 
+add_custom_target(taps_wslua DEPENDS taps_wslua.c)
 
 add_custom_command(
 	OUTPUT
-		${CMAKE_BINARY_DIR}/epan/wslua/declare_wslua.h
-		${CMAKE_BINARY_DIR}/epan/wslua/register_wslua.c
+		declare_wslua.h
+		register_wslua.c
 	COMMAND
-		${PERL_EXECUTABLE}
-		${CMAKE_SOURCE_DIR}/epan/wslua/make-reg.pl
+		${Python3_EXECUTABLE}
+		${CMAKE_SOURCE_DIR}/epan/wslua/make-reg.py
 		${WSLUA_MODULES}
-	WORKING_DIRECTORY
-		${CMAKE_BINARY_DIR}/epan/wslua
 	DEPENDS
-		${CMAKE_SOURCE_DIR}/epan/wslua/make-reg.pl
+		${CMAKE_SOURCE_DIR}/epan/wslua/make-reg.py
 		${WSLUA_MODULES}
 		# ${CMAKE_CURRENT_BINARY_DIR}/taps_wslua.c
 )
 
-add_custom_command(
-	OUTPUT init.lua
-	COMMAND ${PERL_EXECUTABLE}
-		${CMAKE_CURRENT_SOURCE_DIR}/make-init-lua.pl
-		${CMAKE_SOURCE_DIR}
-		${CMAKE_CURRENT_SOURCE_DIR}/template-init.lua
-		> init.lua
-	DEPENDS
-		${CMAKE_CURRENT_SOURCE_DIR}/make-init-lua.pl
-		${CMAKE_CURRENT_SOURCE_DIR}/template-init.lua
-		${CMAKE_SOURCE_DIR}/epan/ftypes/ftypes.h
-		${CMAKE_SOURCE_DIR}/wiretap/wtap.h
-		${CMAKE_SOURCE_DIR}/epan/epan.h
-		${CMAKE_SOURCE_DIR}/epan/stat_groups.h
-)
-
 add_custom_target(
-	wsluaauxiliary ALL
+	register_wslua ALL
 	DEPENDS
-		init.lua
+		declare_wslua.h
+		register_wslua.c
 )
 
-set_target_properties(wsluaauxiliary PROPERTIES FOLDER "Auxiliary")
-
-install(
-	FILES
-		console.lua
-		dtd_gen.lua
-		${CMAKE_CURRENT_BINARY_DIR}/init.lua
-	DESTINATION
-		${CMAKE_INSTALL_DATADIR}
-)
+set_target_properties(register_wslua PROPERTIES FOLDER "Libs/epan/wslua")
 
 add_library(wslua OBJECT
 	${WSLUA_FILES}
+)
+
+add_dependencies(wslua taps_wslua register_wslua)
+
+if(FETCH_lua)
+	add_dependencies(wslua lua54)
+endif()
+
+target_include_directories(wslua
+	SYSTEM PRIVATE
+		${GCRYPT_INCLUDE_DIRS}
+		${GNUTLS_INCLUDE_DIRS}
+		${LUA_INCLUDE_DIRS}
+	PRIVATE
+		${CMAKE_CURRENT_BINARY_DIR}
+		${CMAKE_CURRENT_SOURCE_DIR}
 )
 
 set_target_properties(wslua PROPERTIES
@@ -154,10 +143,10 @@ CHECKAPI(
 	NAME
 	  wslua
 	SWITCHES
-	  --group termoutput:6 --summary-group termoutput --build
 	SOURCES
 	  ${WSLUA_FILES}
 )
+add_dependencies(checkAPI_wslua taps_wslua register_wslua)
 
 #
 # Editor modelines  -  https://www.wireshark.org/tools/modelines.html

@@ -1,4 +1,4 @@
-/* libpcap.h
+/** @file
  *
  * Wiretap Library
  * Copyright (c) 1998 by Gilbert Ramirez <gram@alumni.rice.edu>
@@ -9,9 +9,7 @@
 #ifndef __W_LIBPCAP_H__
 #define __W_LIBPCAP_H__
 
-#include <glib.h>
 #include <wiretap/wtap.h>
-#include "ws_symbol_export.h"
 
 /* Magic numbers in "libpcap" files.
 
@@ -48,56 +46,68 @@
 #define	PCAP_NSEC_MAGIC			0xa1b23c4d
 #define	PCAP_SWAPPED_NSEC_MAGIC		0x4d3cb2a1
 
-/* "libpcap" file header (minus magic number). */
+/**
+ * @brief File header for a libpcap capture file, immediately following the magic number.
+ */
 struct pcap_hdr {
-	guint16	version_major;	/* major version number */
-	guint16	version_minor;	/* minor version number */
-	gint32	thiszone;	/* GMT to local correction */
-	guint32	sigfigs;	/* accuracy of timestamps */
-	guint32	snaplen;	/* max length of captured packets, in octets */
-	guint32	network;	/* data link type */
+    uint16_t version_major; /**< Major version number of the libpcap file format. */
+    uint16_t version_minor; /**< Minor version number of the libpcap file format. */
+    int32_t  thiszone;      /**< Offset in seconds between GMT and the local timezone used for timestamps; typically 0. */
+    uint32_t sigfigs;       /**< Accuracy of the timestamps in the file; typically 0. */
+    uint32_t snaplen;       /**< Maximum number of octets captured per packet; packets longer than this are truncated. */
+    uint32_t network;       /**< Data link type of the captured packets, as a LINKTYPE_* value. */
 };
 
-/* "libpcap" record header. */
+/**
+ * @brief Per-packet record header in a standard libpcap capture file.
+ */
 struct pcaprec_hdr {
-	guint32	ts_sec;		/* timestamp seconds */
-	guint32	ts_usec;	/* timestamp microseconds (nsecs for PCAP_NSEC_MAGIC) */
-	guint32	incl_len;	/* number of octets of packet saved in file */
-	guint32	orig_len;	/* actual length of packet */
+    uint32_t ts_sec;   /**< Timestamp seconds component of the packet arrival time. */
+    uint32_t ts_usec;  /**< Timestamp sub-second component: microseconds for standard pcap, nanoseconds for PCAP_NSEC_MAGIC files. */
+    uint32_t incl_len; /**< Number of octets of the packet actually saved in the file. */
+    uint32_t orig_len; /**< Original on-wire length of the packet in octets before any truncation. */
 };
 
-/* "libpcap" record header for Alexey's patched version. */
+/**
+ * @brief Per-packet record header for Alexey Kuznetsov's modified libpcap format, extending the standard header with interface and protocol metadata.
+ */
 struct pcaprec_modified_hdr {
-	struct pcaprec_hdr hdr;	/* the regular header */
-	guint32 ifindex;	/* index, in *capturing* machine's list of
-				   interfaces, of the interface on which this
-				   packet came in. */
-	guint16 protocol;	/* Ethernet packet type */
-	guint8 pkt_type;	/* broadcast/multicast/etc. indication */
-	guint8 pad;		/* pad to a 4-byte boundary */
+    struct pcaprec_hdr hdr; /**< Standard libpcap record header with timestamps and lengths. */
+    uint32_t ifindex;       /**< Index of the capture interface in the capturing machine's interface list on which this packet arrived. */
+    uint16_t protocol;      /**< Ethernet protocol type (EtherType) of the captured packet. */
+    uint8_t  pkt_type;      /**< Packet type indicator (e.g. broadcast, multicast, unicast to host). */
+    uint8_t  pad;           /**< Padding byte to align the header to a 4-byte boundary. */
 };
 
-/* "libpcap" record header for Alexey's patched version in its ss990915
-   incarnation; this version shows up in SuSE Linux 6.3. */
+/**
+ * @brief Per-packet record header for the ss990915 incarnation of Alexey's modified libpcap format, as found in SuSE Linux 6.3.
+ */
 struct pcaprec_ss990915_hdr {
-	struct pcaprec_hdr hdr;	/* the regular header */
-	guint32 ifindex;	/* index, in *capturing* machine's list of
-				   interfaces, of the interface on which this
-				   packet came in. */
-	guint16 protocol;	/* Ethernet packet type */
-	guint8 pkt_type;	/* broadcast/multicast/etc. indication */
-	guint8 cpu1, cpu2;	/* SMP debugging gunk? */
-	guint8 pad[3];		/* pad to a 4-byte boundary */
+    struct pcaprec_hdr hdr; /**< Standard libpcap record header with timestamps and lengths. */
+    uint32_t ifindex;       /**< Index of the capture interface in the capturing machine's interface list on which this packet arrived. */
+    uint16_t protocol;      /**< Ethernet protocol type (EtherType) of the captured packet. */
+    uint8_t  pkt_type;      /**< Packet type indicator (e.g. broadcast, multicast, unicast to host). */
+    uint8_t  cpu1;          /**< First SMP CPU identifier; possibly used for SMP debugging. */
+    uint8_t  cpu2;          /**< Second SMP CPU identifier; possibly used for SMP debugging. */
+    uint8_t  pad[3];        /**< Padding bytes to align the header to a 4-byte boundary. */
 };
 
-/* "libpcap" record header for version used on some Nokia boxes (firewalls?) */
+/**
+ * @brief Per-packet record header for the Nokia-variant libpcap format, as used on some Nokia firewall devices.
+ */
 struct pcaprec_nokia_hdr {
-	struct pcaprec_hdr hdr;	/* the regular header */
-	guint8 stuff[4];	/* mysterious stuff */
+    struct pcaprec_hdr hdr; /**< Standard libpcap record header with timestamps and lengths. */
+    uint8_t stuff[4];       /**< Device-specific metadata of unknown purpose appended by Nokia firmware. */
 };
 
-wtap_open_return_val libpcap_open(wtap *wth, int *err, gchar **err_info);
-gboolean libpcap_dump_open(wtap_dumper *wdh, int *err);
-int libpcap_dump_can_write_encap(int encap);
+/**
+ * @brief Opens a capture file using libpcap format.
+ *
+ * @param wth Pointer to the wtap structure.
+ * @param err Pointer to an integer that will hold any error code if an error occurs.
+ * @param err_info Pointer to a char pointer that will hold any error information if an error occurs.
+ * @return wtap_open_return_val The result of the open operation, indicating success or failure.
+ */
+wtap_open_return_val libpcap_open(wtap *wth, int *err, char **err_info);
 
 #endif

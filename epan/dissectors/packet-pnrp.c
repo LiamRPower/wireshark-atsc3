@@ -21,6 +21,7 @@
 #include "config.h"
 
 #include <epan/packet.h>
+#include <epan/exceptions.h>
 #include <epan/reassemble.h>
 
 #define PROTONAME "Peer Name Resolution Protocol"
@@ -95,19 +96,21 @@
 void proto_register_pnrp(void);
 void proto_reg_handoff_pnrp(void);
 
+static dissector_handle_t pnrp_handle;
+
 /* Define all helper methods  */
-static void dissect_pnrp_ids(tvbuff_t *tvb, gint offset, gint length, proto_tree *tree);
-static void dissect_ipv6_address(tvbuff_t *tvb, gint offset, gint length, proto_tree *tree);
-static void dissect_route_entry(tvbuff_t *tvb, gint offset, gint length, proto_tree *tree);
-static void dissect_ipv6_endpoint_structure(tvbuff_t *tvb, gint offset, gint length, proto_tree *tree);
-static void dissect_encodedCPA_structure(tvbuff_t *tvb, gint offset, gint length, proto_tree *tree);
-static void dissect_payload_structure(tvbuff_t *tvb, gint offset, gint length, proto_tree *tree);
-static void dissect_publicKey_structure(tvbuff_t *tvb, gint offset, gint length, proto_tree *tree);
-static void dissect_signature_structure(tvbuff_t *tvb, gint offset, gint length, proto_tree *tree);
+static void dissect_pnrp_ids(tvbuff_t *tvb, int offset, int length, proto_tree *tree);
+static void dissect_ipv6_address(tvbuff_t *tvb, int offset, int length, proto_tree *tree);
+static void dissect_route_entry(tvbuff_t *tvb, int offset, int length, proto_tree *tree);
+static void dissect_ipv6_endpoint_structure(tvbuff_t *tvb, int offset, int length, proto_tree *tree);
+static void dissect_encodedCPA_structure(tvbuff_t *tvb, int offset, int length, proto_tree *tree);
+static void dissect_payload_structure(tvbuff_t *tvb, int offset, int length, proto_tree *tree);
+static void dissect_publicKey_structure(tvbuff_t *tvb, int offset, int length, proto_tree *tree);
+static void dissect_signature_structure(tvbuff_t *tvb, int offset, int length, proto_tree *tree);
 
 /* Define global variables
  ----------------------------*/
-static int proto_pnrp = -1;
+static int proto_pnrp;
 
 /* Define FieldIDs */
 static const value_string fieldID[] = {
@@ -174,30 +177,30 @@ static const value_string reasonCode[] = {
 
 /* Define IDs for subcomponents */
 /* Message Header */
-static gint hf_pnrp_header = -1;
-static gint hf_pnrp_header_fieldID = -1;
-static gint hf_pnrp_header_length = -1;
-static gint hf_pnrp_header_ident = -1;
-static gint hf_pnrp_header_versionMajor = -1;
-static gint hf_pnrp_header_versionMinor = -1;
-static gint hf_pnrp_header_messageType = -1;
-static gint hf_pnrp_header_messageID = -1;
+static int hf_pnrp_header;
+static int hf_pnrp_header_fieldID;
+static int hf_pnrp_header_length;
+static int hf_pnrp_header_ident;
+static int hf_pnrp_header_versionMajor;
+static int hf_pnrp_header_versionMinor;
+static int hf_pnrp_header_messageType;
+static int hf_pnrp_header_messageID;
 /* Message Body */
-static gint hf_pnrp_message_type = -1;
-static gint hf_pnrp_message_length = -1;
-static gint hf_pnrp_message_headerack = -1;
-static gint hf_pnrp_message_pnrpID = -1;    /* Generic variable to display pnrp ID in various situations */
+static int hf_pnrp_message_type;
+static int hf_pnrp_message_length;
+static int hf_pnrp_message_headerack;
+static int hf_pnrp_message_pnrpID;    /* Generic variable to display pnrp ID in various situations */
 /* Inquire Message Flags */
-static gint hf_pnrp_message_inquire_flags = -1;
-static gint hf_pnrp_message_inquire_flags_reserved1 = -1;
-static gint hf_pnrp_message_inquire_flags_Abit = -1;
-static gint hf_pnrp_message_inquire_flags_Xbit = -1;
-static gint hf_pnrp_message_inquire_flags_Cbit = -1;
-static gint hf_pnrp_message_inquire_flags_reserved2 = -1;
+static int hf_pnrp_message_inquire_flags;
+static int hf_pnrp_message_inquire_flags_reserved1;
+static int hf_pnrp_message_inquire_flags_Abit;
+static int hf_pnrp_message_inquire_flags_Xbit;
+static int hf_pnrp_message_inquire_flags_Cbit;
+static int hf_pnrp_message_inquire_flags_reserved2;
 
-static gint hf_pnrp_padding = -1;
+static int hf_pnrp_padding;
 
-static const int *inquire_flags[] = {
+static int * const inquire_flags[] = {
     &hf_pnrp_message_inquire_flags_reserved1,
     &hf_pnrp_message_inquire_flags_Abit,
     &hf_pnrp_message_inquire_flags_Xbit,
@@ -207,29 +210,29 @@ static const int *inquire_flags[] = {
 };
 
 /* Classifier */
-static gint hf_pnrp_message_classifier_unicodeCount = -1;
-static gint hf_pnrp_message_classifier_arrayLength = -1;
-static gint hf_pnrp_message_classifier_entryLength = -1;
-static gint hf_pnrp_message_classifier_string = -1;
+static int hf_pnrp_message_classifier_unicodeCount;
+static int hf_pnrp_message_classifier_arrayLength;
+static int hf_pnrp_message_classifier_entryLength;
+static int hf_pnrp_message_classifier_string;
 /* ACK Message Flags */
-static gint hf_pnrp_message_ack_flags_reserved = -1;
-static gint hf_pnrp_message_ack_flags_Nbit = -1;
+static int hf_pnrp_message_ack_flags_reserved;
+static int hf_pnrp_message_ack_flags_Nbit;
 /* SplitControls */
-static gint hf_pnrp_message_splitControls_authorityBuffer = -1;
+static int hf_pnrp_message_splitControls_authorityBuffer;
 /* IPv6 Endpoint Array */
-static gint hf_pnrp_message_ipv6EndpointArray_NumberOfEntries = -1;
-static gint hf_pnrp_message_ipv6EndpointArray_ArrayLength = -1;
-static gint hf_pnrp_message_ipv6EndpointArray_EntryLength = -1;
+static int hf_pnrp_message_ipv6EndpointArray_NumberOfEntries;
+static int hf_pnrp_message_ipv6EndpointArray_ArrayLength;
+static int hf_pnrp_message_ipv6EndpointArray_EntryLength;
 /* AUTHORITY Message Flags */
-static gint hf_pnrp_message_authority_flags = -1;
-static gint hf_pnrp_message_authority_flags_reserved1 = -1;
-static gint hf_pnrp_message_authority_flags_Lbit = -1;
-static gint hf_pnrp_message_authority_flags_reserved2 = -1;
-static gint hf_pnrp_message_authority_flags_Bbit = -1;
-static gint hf_pnrp_message_authority_flags_reserved3= -1;
-static gint hf_pnrp_message_authority_flags_Nbit = -1;
+static int hf_pnrp_message_authority_flags;
+static int hf_pnrp_message_authority_flags_reserved1;
+static int hf_pnrp_message_authority_flags_Lbit;
+static int hf_pnrp_message_authority_flags_reserved2;
+static int hf_pnrp_message_authority_flags_Bbit;
+static int hf_pnrp_message_authority_flags_reserved3;
+static int hf_pnrp_message_authority_flags_Nbit;
 
-static const int *authority_flags[] = {
+static int * const authority_flags[] = {
     &hf_pnrp_message_authority_flags_reserved1,
     &hf_pnrp_message_authority_flags_Lbit,
     &hf_pnrp_message_authority_flags_reserved2,
@@ -240,35 +243,35 @@ static const int *authority_flags[] = {
 };
 
 /* Flood Control Flags */
-static gint hf_pnrp_message_flood_flags_reserved1 = -1;
-static gint hf_pnrp_message_flood_flags_Dbit = -1;
+static int hf_pnrp_message_flood_flags_reserved1;
+static int hf_pnrp_message_flood_flags_Dbit;
 
 /* PNRP ID Array */
-static gint hf_pnrp_message_idArray_NumEntries = -1;
-static gint hf_pnrp_message_idArray_Length = -1;
-static gint hf_pnrp_message_ElementFieldType = -1;
-static gint hf_pnrp_message_idarray_Entrylength = -1;
+static int hf_pnrp_message_idArray_NumEntries;
+static int hf_pnrp_message_idArray_Length;
+static int hf_pnrp_message_ElementFieldType;
+static int hf_pnrp_message_idarray_Entrylength;
 
-static gint hf_pnrp_message_solicitType = -1;
-static gint hf_pnrp_message_certChain = -1;
-static gint hf_pnrp_message_nonce = -1;
-static gint hf_pnrp_message_hashednonce = -1;
-static gint hf_pnrp_message_ipv6 = -1;
+static int hf_pnrp_message_solicitType;
+static int hf_pnrp_message_certChain;
+static int hf_pnrp_message_nonce;
+static int hf_pnrp_message_hashednonce;
+static int hf_pnrp_message_ipv6;
 
 /* Encoded CPA */
-static gint hf_pnrp_encodedCPA = -1;
-static gint hf_pnrp_encodedCPA_length = -1;
-static gint hf_pnrp_encodedCPA_minorVersion = -1;
-static gint hf_pnrp_encodedCPA_majorVersion = -1;
-static gint hf_pnrp_encodedCPA_flags = -1;
-static gint hf_pnrp_encodedCPA_flags_reserved = -1;
-static gint hf_pnrp_encodedCPA_flags_Xbit = -1;
-static gint hf_pnrp_encodedCPA_flags_Fbit = -1;
-static gint hf_pnrp_encodedCPA_flags_Cbit = -1;
-static gint hf_pnrp_encodedCPA_flags_Abit = -1;
-static gint hf_pnrp_encodedCPA_flags_Ubit = -1;
-static gint hf_pnrp_encodedCPA_flags_Rbit = -1;
-static const int *encodedCPA_flags[] = {
+static int hf_pnrp_encodedCPA;
+static int hf_pnrp_encodedCPA_length;
+static int hf_pnrp_encodedCPA_minorVersion;
+static int hf_pnrp_encodedCPA_majorVersion;
+static int hf_pnrp_encodedCPA_flags;
+static int hf_pnrp_encodedCPA_flags_reserved;
+static int hf_pnrp_encodedCPA_flags_Xbit;
+static int hf_pnrp_encodedCPA_flags_Fbit;
+static int hf_pnrp_encodedCPA_flags_Cbit;
+static int hf_pnrp_encodedCPA_flags_Abit;
+static int hf_pnrp_encodedCPA_flags_Ubit;
+static int hf_pnrp_encodedCPA_flags_Rbit;
+static int * const encodedCPA_flags[] = {
     &hf_pnrp_encodedCPA_flags_reserved,
     &hf_pnrp_encodedCPA_flags_Xbit,
     &hf_pnrp_encodedCPA_flags_Fbit,
@@ -278,92 +281,92 @@ static const int *encodedCPA_flags[] = {
     &hf_pnrp_encodedCPA_flags_Rbit,
     NULL
 };
-static gint hf_pnrp_encodedCPA_notAfter = -1;
-static gint hf_pnrp_encodedCPA_serviceLocation = -1;
-static gint hf_pnrp_encodedCPA_binaryAuthority = -1;
-static gint hf_pnrp_encodedCPA_classifiertHash = -1;
-static gint hf_pnrp_encodedCPA_friendlyName = -1;
+static int hf_pnrp_encodedCPA_notAfter;
+static int hf_pnrp_encodedCPA_serviceLocation;
+static int hf_pnrp_encodedCPA_binaryAuthority;
+static int hf_pnrp_encodedCPA_classifierHash;
+static int hf_pnrp_encodedCPA_friendlyName;
 
 /* Lookup Controls */
-static gint hf_pnrp_message_lookupControls_flags = -1;
-static gint hf_pnrp_message_lookupControls_flags_reserved = -1;
-static gint hf_pnrp_message_lookupControls_flags_Abit = -1;
-static gint hf_pnrp_message_lookupControls_flags_0bit = -1;
-static const int *lookupControls_flags[] = {
+static int hf_pnrp_message_lookupControls_flags;
+static int hf_pnrp_message_lookupControls_flags_reserved;
+static int hf_pnrp_message_lookupControls_flags_Abit;
+static int hf_pnrp_message_lookupControls_flags_0bit;
+static int * const lookupControls_flags[] = {
     &hf_pnrp_message_lookupControls_flags_reserved,
     &hf_pnrp_message_lookupControls_flags_Abit,
     &hf_pnrp_message_lookupControls_flags_0bit,
     NULL
 };
-static gint hf_pnrp_message_lookupControls_precision =-1;
-static gint hf_pnrp_message_lookupControls_resolveCriteria =-1;
-static gint hf_pnrp_message_lookupControls_reasonCode =-1;
+static int hf_pnrp_message_lookupControls_precision;
+static int hf_pnrp_message_lookupControls_resolveCriteria;
+static int hf_pnrp_message_lookupControls_reasonCode;
 
 /* Dissect Route Entry */
-static gint hf_pnrp_message_routeEntry_portNumber = -1;
-static gint hf_pnrp_message_routeEntry_flags = -1;
-static gint hf_pnrp_message_routeEntry_addressCount = -1;
+static int hf_pnrp_message_routeEntry_portNumber;
+static int hf_pnrp_message_routeEntry_flags;
+static int hf_pnrp_message_routeEntry_addressCount;
 
 /* Public Key Structure */
-static gint hf_pnrp_publicKey_objID = -1;
-static gint hf_pnrp_publicKey_publicKeyData = -1;
+static int hf_pnrp_publicKey_objID;
+static int hf_pnrp_publicKey_publicKeyData;
 
 /* Signature Structure */
-static gint hf_pnrp_signature_signatureData = -1;
+static int hf_pnrp_signature_signatureData;
 
 /* Generated from convert_proto_tree_add_text.pl */
-static int hf_pnrp_payload_port = -1;
-static int hf_pnrp_signature_length = -1;
-static int hf_pnrp_signature_structure_length = -1;
-static int hf_pnrp_encodedCPA_total_bytes_of_payload = -1;
-static int hf_pnrp_signature_hash_id = -1;
-static int hf_pnrp_message_flags = -1;
-static int hf_pnrp_encodedCPA_number_of_service_addresses = -1;
-static int hf_pnrp_payload_iana_proto = -1;
-static int hf_pnrp_reserved8 = -1;
-static int hf_pnrp_reserved16 = -1;
-static int hf_pnrp_encodedCPA_service_address_length = -1;
-static int hf_pnrp_message_data = -1;
-static int hf_pnrp_publicKey_length_of_structure = -1;
-static int hf_pnrp_publicKey_size_of_cbdata = -1;
-static int hf_pnrp_payload_type = -1;
-static int hf_pnrp_publicKey_size_of_algorithm_oid = -1;
-static int hf_pnrp_message_port_number = -1;
-static int hf_pnrp_publicKey_reserved = -1;
-static int hf_pnrp_encodedCPA_friendlyName_length = -1;
-static int hf_pnrp_message_offset = -1;
-static int hf_pnrp_publicKey_unused_bits = -1;
-static int hf_pnrp_length_of_data = -1;
-static int hf_pnrp_encodedCPA_number_of_payload_structures = -1;
+static int hf_pnrp_payload_port;
+static int hf_pnrp_signature_length;
+static int hf_pnrp_signature_structure_length;
+static int hf_pnrp_encodedCPA_total_bytes_of_payload;
+static int hf_pnrp_signature_hash_id;
+static int hf_pnrp_message_flags;
+static int hf_pnrp_encodedCPA_number_of_service_addresses;
+static int hf_pnrp_payload_iana_proto;
+static int hf_pnrp_reserved8;
+static int hf_pnrp_reserved16;
+static int hf_pnrp_encodedCPA_service_address_length;
+static int hf_pnrp_message_data;
+static int hf_pnrp_publicKey_length_of_structure;
+static int hf_pnrp_publicKey_size_of_cbdata;
+static int hf_pnrp_payload_type;
+static int hf_pnrp_publicKey_size_of_algorithm_oid;
+static int hf_pnrp_message_port_number;
+static int hf_pnrp_publicKey_reserved;
+static int hf_pnrp_encodedCPA_friendlyName_length;
+static int hf_pnrp_message_offset;
+static int hf_pnrp_publicKey_unused_bits;
+static int hf_pnrp_length_of_data;
+static int hf_pnrp_encodedCPA_number_of_payload_structures;
 
 /* Reassembly */
-static int hf_pnrp_fragments = -1;
-static int hf_pnrp_fragment = -1;
-static int hf_pnrp_fragment_overlap = -1;
-static int hf_pnrp_fragment_overlap_conflict = -1;
-static int hf_pnrp_fragment_multiple_tails = -1;
-static int hf_pnrp_fragment_too_long_fragment = -1;
-static int hf_pnrp_fragment_error = -1;
-static int hf_pnrp_fragment_count = -1;
-static int hf_pnrp_reassembled_in = -1;
-static int hf_pnrp_reassembled_length = -1;
-static int hf_pnrp_reassembled_data = -1;
-static int hf_pnrp_fragmented_payload = -1;
+static int hf_pnrp_fragments;
+static int hf_pnrp_fragment;
+static int hf_pnrp_fragment_overlap;
+static int hf_pnrp_fragment_overlap_conflict;
+static int hf_pnrp_fragment_multiple_tails;
+static int hf_pnrp_fragment_too_long_fragment;
+static int hf_pnrp_fragment_error;
+static int hf_pnrp_fragment_count;
+static int hf_pnrp_reassembled_in;
+static int hf_pnrp_reassembled_length;
+static int hf_pnrp_reassembled_data;
+static int hf_pnrp_fragmented_payload;
 
 /* Define variables to reference subtrees */
-static gint ett_pnrp = -1;
-static gint ett_pnrp_header = -1;
-static gint ett_pnrp_message = -1;
-static gint ett_pnrp_message_inquire_flags = -1;
-static gint ett_pnrp_message_authority_flags = -1;
-static gint ett_pnrp_message_encodedCPA = -1;
-static gint ett_pnrp_message_encodedCPA_flags = -1;
-static gint ett_pnrp_message_lookupControls_flags = -1;
-static gint ett_pnrp_message_payloadStructure = -1;
-static gint ett_pnrp_message_publicKeyStructure = -1;
-static gint ett_pnrp_message_signatureStructure = -1;
-static gint ett_pnrp_fragment = -1;
-static gint ett_pnrp_fragments = -1;
+static int ett_pnrp;
+static int ett_pnrp_header;
+static int ett_pnrp_message;
+static int ett_pnrp_message_inquire_flags;
+static int ett_pnrp_message_authority_flags;
+static int ett_pnrp_message_encodedCPA;
+static int ett_pnrp_message_encodedCPA_flags;
+static int ett_pnrp_message_lookupControls_flags;
+static int ett_pnrp_message_payloadStructure;
+static int ett_pnrp_message_publicKeyStructure;
+static int ett_pnrp_message_signatureStructure;
+static int ett_pnrp_fragment;
+static int ett_pnrp_fragments;
 
 static reassembly_table pnrp_reassembly_table;
 
@@ -388,17 +391,18 @@ static const fragment_items pnrp_frag_items = {
 static int dissect_pnrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
 {
     /* Variable declaration */
-    gint offset;
-    gint padding_bytes;
-    guint8 message_type;
-    guint16 field_type;
-    guint16 data_length;
+    int offset, start_offset;
+    int padding_bytes;
+    uint8_t message_type;
+    char* str_message_type;
+    uint16_t field_type;
+    unsigned data_length;
     proto_item *ti;
     proto_tree *pnrp_tree;
     proto_item *pnrp_header_item;
     proto_tree *pnrp_header_tree;
     proto_item *pnrp_message_tree = NULL;
-    guint32 msg_id;
+    uint32_t msg_id;
 
     /*----------------------------------------
      * Validate if it is really a PNRP Packet
@@ -423,7 +427,7 @@ static int dissect_pnrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
         return 0;
     }
     /* Identifier must 0x51 */
-    if (tvb_get_guint8(tvb,4) != 0x51) {
+    if (tvb_get_uint8(tvb,4) != 0x51) {
         return 0;
     }
 
@@ -432,20 +436,19 @@ static int dissect_pnrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
     /* Use to track data */
     offset= 0;
     /* Get the message Information beforehand */
-    message_type = tvb_get_guint8(tvb,7);
+    message_type = tvb_get_uint8(tvb,7);
+    str_message_type = val_to_str(pinfo->pool, message_type, messageType, "Unknown (0x%02x)");
 
 
     /* Simply Display the Protocol Name in the INFO column */
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "PNRP");
     /* Clear out stuff in the info column */
-    col_add_fstr(pinfo->cinfo, COL_INFO, "PNRP %s Message ",
-                 val_to_str(message_type, messageType, "Unknown (0x%02x)"));
+    col_add_fstr(pinfo->cinfo, COL_INFO, "PNRP %s Message ", str_message_type);
 
 
     /* Lets add a subtree to our dissection to display the info */
     ti = proto_tree_add_item(tree, proto_pnrp, tvb, 0, -1, ENC_NA);
-    proto_item_append_text(ti, ", Message Type %s",
-                           val_to_str(message_type, messageType, "Unknown (0x%02x)"));
+    proto_item_append_text(ti, ", Message Type %s", str_message_type);
     /* Get a main tree for the whole protocol */
     pnrp_tree = proto_item_add_subtree(ti, ett_pnrp);
 
@@ -484,6 +487,7 @@ static int dissect_pnrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
      *------------------------------*/
 
     /* The following part has dynamic length depending on message type */
+    start_offset = offset;
     while (tvb_reported_length_remaining(tvb, offset) > 0) {
         /* Determine the Field Type */
         field_type = tvb_get_ntohs(tvb,offset );
@@ -492,12 +496,10 @@ static int dissect_pnrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
 
         /* Length must be at least 4, because field_type and data_length are part of data_length information */
         if (data_length < 4) {
-            if (tree) {
-                pnrp_message_tree = proto_tree_add_subtree_format(pnrp_tree, tvb, offset, 4, ett_pnrp_message, NULL,
-                                    "Message with invalid length %u (< 4)", data_length);
-                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset, 2, ENC_BIG_ENDIAN);
-                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-            }
+            pnrp_message_tree = proto_tree_add_subtree_format(pnrp_tree, tvb, offset, 4, ett_pnrp_message, NULL,
+                                "Message with invalid length %u (< 4)", data_length);
+            proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset, 2, ENC_BIG_ENDIAN);
+            proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
             offset += 4;
             /* Don't continue parsing this message segment */
             break;
@@ -506,39 +508,33 @@ static int dissect_pnrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
         switch (field_type) {
             /* First Field in ACK Message */
             case PNRP_HEADER_ACKED:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                    data_length, ett_pnrp_message, NULL, "Message ACK ID: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_headerack, tvb, offset + 4, data_length -4, ENC_BIG_ENDIAN);
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                data_length, ett_pnrp_message, NULL, "Message ACK ID: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_headerack, tvb, offset + 4, data_length -4, ENC_BIG_ENDIAN);
 
-                }
                 offset += data_length;
                 break;
 
                 /* A validate pnrp id follows as found in FLOOD */
             case VALIDATE_PNRP_ID:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "Validate PNRP ID: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                    /* We can have a large number of pnrp IDs here */
-                    dissect_pnrp_ids(tvb,offset+4,data_length-4,pnrp_message_tree);
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "Validate PNRP ID: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
+                /* We can have a large number of pnrp IDs here */
+                dissect_pnrp_ids(tvb,offset+4,data_length-4,pnrp_message_tree);
 
-                }
                 offset += data_length;
                 break;
 
                 /* The Flags have different meaning, depending on the message */
             case FLAGS_FIELD:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "Flags Field: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                }
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "Flags Field: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
                 switch (message_type) {
                     case INQUIRE:
                         proto_tree_add_bitmask(pnrp_message_tree, tvb, offset+4, hf_pnrp_message_inquire_flags, ett_pnrp_message_inquire_flags, inquire_flags, ENC_BIG_ENDIAN);
@@ -568,7 +564,6 @@ static int dissect_pnrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
                         }
                         break;
 
-
                     default:
                         proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_flags, tvb, offset + 4, data_length -4, ENC_BIG_ENDIAN);
                         offset += data_length;
@@ -578,109 +573,94 @@ static int dissect_pnrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
 
                 /* Flood controls found in FLOOD Message */
             case FLOOD_CONTROLS:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "Flood Control: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                    /* Reserved 1 - 15 bits */
-                    proto_tree_add_bits_item(pnrp_message_tree, hf_pnrp_message_flood_flags_reserved1, tvb, (offset + 4)*8, 15, ENC_BIG_ENDIAN);
-                    /* D - Bit */
-                    proto_tree_add_bits_item(pnrp_message_tree, hf_pnrp_message_flood_flags_Dbit, tvb,((offset + 4)*8)+15, 1, ENC_BIG_ENDIAN);
-                    /* Reserved 2 */
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_reserved8, tvb, offset + 6, 1, ENC_NA);
-                    /* Padding 1 */
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_padding, tvb, offset + 7, 1, ENC_NA);
-                }
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "Flood Control: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
+                /* Reserved 1 - 15 bits */
+                proto_tree_add_bits_item(pnrp_message_tree, hf_pnrp_message_flood_flags_reserved1, tvb, (offset + 4)*8, 15, ENC_BIG_ENDIAN);
+                /* D - Bit */
+                proto_tree_add_bits_item(pnrp_message_tree, hf_pnrp_message_flood_flags_Dbit, tvb,((offset + 4)*8)+15, 1, ENC_BIG_ENDIAN);
+                /* Reserved 2 */
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_reserved8, tvb, offset + 6, 1, ENC_NA);
+                /* Padding 1 */
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_padding, tvb, offset + 7, 1, ENC_NA);
 
                 offset += data_length+1;
                 break;
 
                 /* Solicit Controls found in SOLICIT Message */
             case SOLICIT_CONTROLS:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "Solicit Controls: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_reserved8, tvb, offset + 4, 1, ENC_NA);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_solicitType, tvb, offset + 5, 1, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_reserved16, tvb, offset + 6, 2, ENC_LITTLE_ENDIAN);
-                }
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "Solicit Controls: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_reserved8, tvb, offset + 4, 1, ENC_NA);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_solicitType, tvb, offset + 5, 1, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_reserved16, tvb, offset + 6, 2, ENC_LITTLE_ENDIAN);
                 offset += data_length +2;   /* Padding involved */
                 break;
                 /* Lookup controls found in LOOKUP Message */
             case LOOKUP_CONTROLS:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "Lookup Control: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                    /* 2 Bytes of Flags */
-                    proto_tree_add_bitmask(pnrp_message_tree, tvb, offset+4, hf_pnrp_message_lookupControls_flags, ett_pnrp_message_lookupControls_flags, lookupControls_flags, ENC_BIG_ENDIAN);
-                    /* Precision Bytes */
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_lookupControls_precision, tvb, offset + 6, 2, ENC_BIG_ENDIAN);
-                    /* Resolve Criteria */
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_lookupControls_resolveCriteria, tvb, offset + 8, 1, ENC_BIG_ENDIAN);
-                    /* Reason Code */
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_lookupControls_reasonCode, tvb, offset + 9, 1, ENC_BIG_ENDIAN);
-                    /* Reserved */
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_reserved16, tvb, offset + 10, 2, ENC_LITTLE_ENDIAN);
-
-                }
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "Lookup Control: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
+                /* 2 Bytes of Flags */
+                proto_tree_add_bitmask(pnrp_message_tree, tvb, offset+4, hf_pnrp_message_lookupControls_flags, ett_pnrp_message_lookupControls_flags, lookupControls_flags, ENC_BIG_ENDIAN);
+                /* Precision Bytes */
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_lookupControls_precision, tvb, offset + 6, 2, ENC_BIG_ENDIAN);
+                /* Resolve Criteria */
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_lookupControls_resolveCriteria, tvb, offset + 8, 1, ENC_BIG_ENDIAN);
+                /* Reason Code */
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_lookupControls_reasonCode, tvb, offset + 9, 1, ENC_BIG_ENDIAN);
+                /* Reserved */
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_reserved16, tvb, offset + 10, 2, ENC_LITTLE_ENDIAN);
 
                 offset += data_length;
                 break;
                 /* Target PNRP ID found in Lookup Message */
             case TARGET_PNRP_ID:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "Target PNRP ID: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                    dissect_pnrp_ids(tvb, offset+4, data_length-4, pnrp_message_tree);
-                }
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "Target PNRP ID: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
+                dissect_pnrp_ids(tvb, offset+4, data_length-4, pnrp_message_tree);
 
                 offset += data_length;
                 break;
 
                 /* Extended Payload found in AUTHORITY Message */
             case EXTENDED_PAYLOAD:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "Extended Payload: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                    /* TODO: Do actual parsing */
-                }
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "Extended Payload: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
+                /* TODO: Do actual parsing */
 
                 offset += data_length;
                 break;
                 /* Pnrp id Array as found in REQUEST & ADVERTISE Message */
             case PNRP_ID_ARRAY:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "PNRP ID Array: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_idArray_NumEntries, tvb, offset + 4, 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_idArray_Length, tvb, offset + 6, 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_ElementFieldType, tvb, offset + 8, 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_idarray_Entrylength, tvb, offset + 10, 2, ENC_BIG_ENDIAN);
-                    dissect_pnrp_ids(tvb,offset+12,data_length-12,pnrp_message_tree);
-                }
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "PNRP ID Array: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_idArray_NumEntries, tvb, offset + 4, 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_idArray_Length, tvb, offset + 6, 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_ElementFieldType, tvb, offset + 8, 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_idarray_Entrylength, tvb, offset + 10, 2, ENC_BIG_ENDIAN);
+                dissect_pnrp_ids(tvb,offset+12,data_length-12,pnrp_message_tree);
 
                 offset += data_length;
                 break;
                 /* Cert Chain follows as found in AUTHORITY */
             case CERT_CHAIN:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "CERT Chain: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_certChain, tvb, offset + 4, data_length-4, ENC_NA);
-                }
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "CERT Chain: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_certChain, tvb, offset + 4, data_length-4, ENC_NA);
 
                 /* There might be padding, so fill up to the next byte */
                 padding_bytes = 0;
@@ -696,22 +676,20 @@ static int dissect_pnrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
                 break;
                 /* classifier: A classifier string follows as found in AUTHORITY */
             case CLASSIFIER:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "Classifier: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                    /* NumEntries */
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_classifier_unicodeCount, tvb, offset + 4, 2, ENC_BIG_ENDIAN);
-                    /* Array Length: 8+(NumEntries*EntryLength */
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_classifier_arrayLength, tvb, offset + 6, 2, ENC_BIG_ENDIAN);
-                    /* Element Field Type: WCHAR */
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset+8 , 2, ENC_BIG_ENDIAN);
-                    /* Entry Length: Must be 0x0002 */
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_classifier_entryLength, tvb, offset + 10, 2, ENC_BIG_ENDIAN);
-                    /* The actual classifier String */
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_classifier_string, tvb, offset + 12, tvb_get_ntohs(tvb,offset+6)-8, ENC_UTF_16|ENC_BIG_ENDIAN);
-                }
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "Classifier: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
+                /* NumEntries */
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_classifier_unicodeCount, tvb, offset + 4, 2, ENC_BIG_ENDIAN);
+                /* Array Length: 8+(NumEntries*EntryLength */
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_classifier_arrayLength, tvb, offset + 6, 2, ENC_BIG_ENDIAN);
+                /* Element Field Type: WCHAR */
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset+8 , 2, ENC_BIG_ENDIAN);
+                /* Entry Length: Must be 0x0002 */
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_classifier_entryLength, tvb, offset + 10, 2, ENC_BIG_ENDIAN);
+                /* The actual classifier String */
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_classifier_string, tvb, offset + 12, tvb_get_ntohs(tvb,offset+6)-8, ENC_UTF_16|ENC_BIG_ENDIAN);
 
                 /* There might be padding, so fill up to the next byte */
                 padding_bytes = 0;
@@ -727,27 +705,22 @@ static int dissect_pnrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
                 break;
                 /* A hashed nonce follows as found in ADVERTISE & SOLICIT */
             case HASHED_NONCE:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "Hashed Nonce: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_hashednonce, tvb, offset + 4, data_length-4, ENC_NA);
-
-                }
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "Hashed Nonce: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_hashednonce, tvb, offset + 4, data_length-4, ENC_NA);
 
                 offset += data_length;
                 break;
 
                 /* A nonce follows as found in REQUEST & INQUIRE */
             case NONCE:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "Nonce: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_nonce, tvb, offset + 4, data_length-4, ENC_NA);
-                }
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "Nonce: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_nonce, tvb, offset + 4, data_length-4, ENC_NA);
 
                 offset += data_length;
                 break;
@@ -757,14 +730,12 @@ static int dissect_pnrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
             {
                 fragment_head *frag_data;
                 tvbuff_t *frag_tvb;
-                guint32 buffer_len, frag_offset, remaining_len;
+                uint32_t buffer_len, frag_offset, remaining_len;
 
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "Split controls: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                }
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "Split controls: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
                 /* Size of Authority Buffer */
                 proto_tree_add_item_ret_uint(pnrp_message_tree, hf_pnrp_message_splitControls_authorityBuffer,
                                              tvb, offset + 4, 2, ENC_BIG_ENDIAN, &buffer_len);
@@ -784,7 +755,7 @@ static int dissect_pnrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
                     offset = 0;
                 } else {
                     proto_tree_add_item(pnrp_message_tree, hf_pnrp_fragmented_payload, tvb, offset, -1, ENC_NA);
-                    col_append_fstr(pinfo->cinfo, COL_INFO, " [Fragmented message]");
+                    col_append_str(pinfo->cinfo, COL_INFO, " [Fragmented message]");
                     return tvb_captured_length(tvb);
                 }
                 break;
@@ -792,13 +763,11 @@ static int dissect_pnrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
 
                 /* routing entry: A route entry follows as found in ADVERTISE, INQUIRE, LOOKUP & AUTHORITY */
             case ROUTING_ENTRY:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "Routing Entry: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                    dissect_route_entry(tvb,offset+4, tvb_get_ntohs(tvb,offset+2)-4, pnrp_message_tree);
-                }
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "Routing Entry: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
+                dissect_route_entry(tvb,offset+4, tvb_get_ntohs(tvb,offset+2)-4, pnrp_message_tree);
 
                 /* There might be padding, so fill up to the next byte */
                 padding_bytes = 0;
@@ -815,15 +784,12 @@ static int dissect_pnrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
 
                 /* validate cpa: an encoded CPA structure follows as found in AUTHORITY */
             case VALIDATE_CPA:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "Validate CPA: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                    /* Do the actual parsing in own method */
-                    dissect_encodedCPA_structure(tvb, offset+4, data_length-4, pnrp_message_tree);
-
-                }
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "Validate CPA: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
+                /* Do the actual parsing in own method */
+                dissect_encodedCPA_structure(tvb, offset+4, data_length-4, pnrp_message_tree);
 
                 offset += data_length;
                 break;
@@ -831,43 +797,43 @@ static int dissect_pnrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
 
                 /* IPV6 Endpoint: an ipv6 endpoint array structure follows as found in LOOKUP */
             case IPV6_ENDPOINT_ARRAY:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "IPv6 Endpoint Array: ");
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                    /* Number of route entries */
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_ipv6EndpointArray_NumberOfEntries, tvb, offset + 4, 2, ENC_BIG_ENDIAN);
-                    /* Array length */
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_ipv6EndpointArray_ArrayLength, tvb, offset + 6, 2, ENC_BIG_ENDIAN);
-                    /* Element Field Type */
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset+8 , 2, ENC_BIG_ENDIAN);
-                    /* Entry Length: must be 0x0012 (18 bytes) */
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_ipv6EndpointArray_EntryLength, tvb, offset + 10, 2, ENC_BIG_ENDIAN);
-                    /* Flagged Path */
-                    dissect_ipv6_endpoint_structure(tvb, offset+12, tvb_get_ntohs(tvb,offset+6)-8,pnrp_message_tree);
-                }
+                pnrp_message_tree = proto_tree_add_subtree(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "IPv6 Endpoint Array: ");
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
+                /* Number of route entries */
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_ipv6EndpointArray_NumberOfEntries, tvb, offset + 4, 2, ENC_BIG_ENDIAN);
+                /* Array length */
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_ipv6EndpointArray_ArrayLength, tvb, offset + 6, 2, ENC_BIG_ENDIAN);
+                /* Element Field Type */
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset+8 , 2, ENC_BIG_ENDIAN);
+                /* Entry Length: must be 0x0012 (18 bytes) */
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_ipv6EndpointArray_EntryLength, tvb, offset + 10, 2, ENC_BIG_ENDIAN);
+                /* Flagged Path */
+                dissect_ipv6_endpoint_structure(tvb, offset+12, tvb_get_ntohs(tvb,offset+6)-8,pnrp_message_tree);
 
                 offset += data_length;
                 break;
 
             default:
-                if (tree) {
-                    pnrp_message_tree = proto_tree_add_subtree_format(pnrp_tree, tvb, offset,
-                                                            data_length, ett_pnrp_message, NULL, "Type: %s, length: %u",
-                                                            val_to_str(field_type, fieldID, "Unknown (0x%04x)"), data_length);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
-                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
-                    if(data_length > 4)
-                    {
-                        proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_data, tvb, offset + 4, data_length -4, ENC_NA);
-                    }
-                    else {
-                        return 0;
-                    }
+                pnrp_message_tree = proto_tree_add_subtree_format(pnrp_tree, tvb, offset,
+                                                        data_length, ett_pnrp_message, NULL, "Type: %s, length: %u",
+                                                        val_to_str(pinfo->pool, field_type, fieldID, "Unknown (0x%04x)"), data_length);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_type, tvb, offset , 2, ENC_BIG_ENDIAN);
+                proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_length, tvb, offset + 2, 2, ENC_BIG_ENDIAN);
+                if(data_length > 4)
+                {
+                    proto_tree_add_item(pnrp_message_tree, hf_pnrp_message_data, tvb, offset + 4, data_length -4, ENC_NA);
+                }
+                else {
+                    return 0;
                 }
                 offset += data_length;
                 break;
+        }
+        // SPLIT_CONTROLS might reset our offset.
+        if (start_offset <= offset) {
+            THROW(ReportedBoundsError);
         }
     }
     return offset;
@@ -878,7 +844,7 @@ static int dissect_pnrp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
  * Dissecting helper methods                                    *
  *--------------------------------------------------------------*/
 
-static void dissect_pnrp_ids(tvbuff_t *tvb, gint offset, gint length, proto_tree *tree)
+static void dissect_pnrp_ids(tvbuff_t *tvb, int offset, int length, proto_tree *tree)
 {
     while (32 <=length) {
         proto_tree_add_item(tree, hf_pnrp_message_pnrpID, tvb, offset, 32, ENC_NA);
@@ -888,39 +854,36 @@ static void dissect_pnrp_ids(tvbuff_t *tvb, gint offset, gint length, proto_tree
 
 }
 
-static void dissect_route_entry(tvbuff_t *tvb, gint offset, gint length, proto_tree *tree)
+static void dissect_route_entry(tvbuff_t *tvb, int offset, int length, proto_tree *tree)
 {
-    gint tmp_offset;
-    /* Check if we don't run out of data */
-    if (0 <= tvb_reported_length_remaining(tvb, offset+length)) {
-        tmp_offset = 0;
-        /* First, we have a 32 Bit long PNRP ID */
-        proto_tree_add_item(tree, hf_pnrp_message_pnrpID, tvb, offset+tmp_offset, 32, ENC_NA);
-        tmp_offset +=32;
-        /* Add PNRP Major Version */
-        proto_tree_add_item(tree,hf_pnrp_header_versionMajor,tvb,offset+tmp_offset,1,ENC_BIG_ENDIAN);
-        tmp_offset += 1;
-        /* Add Minor Version */
-        proto_tree_add_item(tree,hf_pnrp_header_versionMinor,tvb,offset+tmp_offset,1,ENC_BIG_ENDIAN);
-        tmp_offset +=1;
-        /* Port Number */
-        proto_tree_add_item(tree,hf_pnrp_message_routeEntry_portNumber,tvb,offset+tmp_offset,2,ENC_BIG_ENDIAN);
-        tmp_offset +=2;
-        /* Flags */
-        proto_tree_add_item(tree,hf_pnrp_message_routeEntry_flags,tvb,offset+tmp_offset,1,ENC_BIG_ENDIAN);
-        tmp_offset +=1;
-        /* Address count */
-        proto_tree_add_item(tree,hf_pnrp_message_routeEntry_addressCount,tvb,offset+tmp_offset,1,ENC_BIG_ENDIAN);
-        tmp_offset +=1;
-        /* IPv6 Addresses */
-        dissect_ipv6_address(tvb, offset+tmp_offset, length -tmp_offset, tree);
-    }
+    int tmp_offset;
+    tmp_offset = 0;
+    /* First, we have a 32 Bit long PNRP ID */
+    proto_tree_add_item(tree, hf_pnrp_message_pnrpID, tvb, offset+tmp_offset, 32, ENC_NA);
+    tmp_offset +=32;
+    /* Add PNRP Major Version */
+    proto_tree_add_item(tree,hf_pnrp_header_versionMajor,tvb,offset+tmp_offset,1,ENC_BIG_ENDIAN);
+    tmp_offset += 1;
+    /* Add Minor Version */
+    proto_tree_add_item(tree,hf_pnrp_header_versionMinor,tvb,offset+tmp_offset,1,ENC_BIG_ENDIAN);
+    tmp_offset +=1;
+    /* Port Number */
+    proto_tree_add_item(tree,hf_pnrp_message_routeEntry_portNumber,tvb,offset+tmp_offset,2,ENC_BIG_ENDIAN);
+    tmp_offset +=2;
+    /* Flags */
+    proto_tree_add_item(tree,hf_pnrp_message_routeEntry_flags,tvb,offset+tmp_offset,1,ENC_BIG_ENDIAN);
+    tmp_offset +=1;
+    /* Address count */
+    proto_tree_add_item(tree,hf_pnrp_message_routeEntry_addressCount,tvb,offset+tmp_offset,1,ENC_BIG_ENDIAN);
+    tmp_offset +=1;
+    /* IPv6 Addresses */
+    dissect_ipv6_address(tvb, offset+tmp_offset, length -tmp_offset, tree);
 }
 
-static void dissect_ipv6_endpoint_structure(tvbuff_t *tvb, gint offset, gint length, proto_tree *tree)
+static void dissect_ipv6_endpoint_structure(tvbuff_t *tvb, int offset, int length, proto_tree *tree)
 {
     /* Check if we don't run out of data */
-    while (0 <= tvb_reported_length_remaining(tvb, offset+18) && 18 <=length) {
+    while (18 <= length) {
         /* Port Number */
         proto_tree_add_item(tree, hf_pnrp_message_port_number, tvb, offset, 2, ENC_BIG_ENDIAN);
         /* IPv6 Addresses */
@@ -930,101 +893,98 @@ static void dissect_ipv6_endpoint_structure(tvbuff_t *tvb, gint offset, gint len
     }
 }
 
-static void dissect_ipv6_address(tvbuff_t *tvb, gint offset, gint length, proto_tree *tree)
+static void dissect_ipv6_address(tvbuff_t *tvb, int offset, int length, proto_tree *tree)
 {
-    while (0 <= tvb_reported_length_remaining(tvb, offset+16) && 16 <=length) {
+    while (16 <= length) {
         proto_tree_add_item(tree, hf_pnrp_message_ipv6, tvb, offset, 16, ENC_NA);
         offset += 16;
         length -= 16;
     }
 }
 
-static void dissect_encodedCPA_structure(tvbuff_t *tvb, gint offset, gint length, proto_tree *tree)
+static void dissect_encodedCPA_structure(tvbuff_t *tvb, int offset, int length, proto_tree *tree)
 {
-    /* Check if we don't run out of data */
-    if (0 <= tvb_reported_length_remaining(tvb, offset+length)) {
-        guint8 flagsField;
-        /* Add a new subtree */
-        proto_item *pnrp_encodedCPA_tree = NULL;
-        proto_item *pnrp_encodedCPA_item = NULL;
-        pnrp_encodedCPA_item = proto_tree_add_item(tree, hf_pnrp_encodedCPA, tvb, offset,length,ENC_NA);
-        pnrp_encodedCPA_tree = proto_item_add_subtree(pnrp_encodedCPA_item, ett_pnrp_message_encodedCPA);
+    uint8_t flagsField;
+    /* Add a new subtree */
+    proto_item *pnrp_encodedCPA_tree = NULL;
+    proto_item *pnrp_encodedCPA_item = NULL;
+    pnrp_encodedCPA_item = proto_tree_add_item(tree, hf_pnrp_encodedCPA, tvb, offset,length,ENC_NA);
+    pnrp_encodedCPA_tree = proto_item_add_subtree(pnrp_encodedCPA_item, ett_pnrp_message_encodedCPA);
 
-        /* Length information */
-        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_length, tvb, offset, 2, ENC_BIG_ENDIAN);
-        /* CPA Minor Version */
-        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_minorVersion, tvb, offset+2, 1, ENC_BIG_ENDIAN);
-        /* CPA Major Version */
-        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_majorVersion, tvb, offset+3, 1, ENC_BIG_ENDIAN);
-        /* PNRP Minor Version */
-        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_header_versionMinor, tvb, offset+4, 1, ENC_BIG_ENDIAN);
-        /* PNRP Major Version */
-        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_header_versionMajor, tvb, offset+5, 1, ENC_BIG_ENDIAN);
-        /* Flags Field */
-        proto_tree_add_bitmask(pnrp_encodedCPA_tree, tvb, offset+6, hf_pnrp_encodedCPA_flags, ett_pnrp_message_encodedCPA_flags, encodedCPA_flags, ENC_BIG_ENDIAN);
-        flagsField = tvb_get_guint8(tvb,offset+6);
-        /* Reserved */
-        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_reserved8, tvb, offset + 7, 1, ENC_NA);
-        /* Not After */
-        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_notAfter, tvb, offset+8, 8, ENC_BIG_ENDIAN);
-        /* Service Location */
-        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_serviceLocation, tvb, offset+16, 16, ENC_NA);
+    /* Length information */
+    proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_length, tvb, offset, 2, ENC_BIG_ENDIAN);
+    /* CPA Minor Version */
+    proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_minorVersion, tvb, offset+2, 1, ENC_BIG_ENDIAN);
+    /* CPA Major Version */
+    proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_majorVersion, tvb, offset+3, 1, ENC_BIG_ENDIAN);
+    /* PNRP Minor Version */
+    proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_header_versionMinor, tvb, offset+4, 1, ENC_BIG_ENDIAN);
+    /* PNRP Major Version */
+    proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_header_versionMajor, tvb, offset+5, 1, ENC_BIG_ENDIAN);
+    /* Flags Field */
+    proto_tree_add_bitmask(pnrp_encodedCPA_tree, tvb, offset+6, hf_pnrp_encodedCPA_flags, ett_pnrp_message_encodedCPA_flags, encodedCPA_flags, ENC_BIG_ENDIAN);
+    flagsField = tvb_get_uint8(tvb,offset+6);
+    /* Reserved */
+    proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_reserved8, tvb, offset + 7, 1, ENC_NA);
+    /* Not After */
+    proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_notAfter, tvb, offset+8, 8, ENC_BIG_ENDIAN);
+    /* Service Location */
+    proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_serviceLocation, tvb, offset+16, 16, ENC_NA);
 
-        /* now, the structure is variable, so add bytes to offset */
-        offset +=32;
+    /* now, the structure is variable, so add bytes to offset */
+    offset +=32;
 
-        /* Check if R Flag is set */
-        if ((flagsField & FLAGS_ENCODED_CPA_R)==0x00) {
-            /* Nonce follows */
-            proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_message_nonce, tvb, offset, 16, ENC_NA);
-            offset +=16;
-        }
-        /* Check if A Flag is set */
-        if (flagsField & FLAGS_ENCODED_CPA_A) {
-            /* Binary authority */
-            proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_binaryAuthority, tvb, offset, 20, ENC_NA);
-            offset +=20;
-        }
-        /* Check if C Flag is set */
-        if (flagsField & FLAGS_ENCODED_CPA_C) {
-            /* Classifiert Hash */
-            proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_classifiertHash, tvb, offset, 20, ENC_NA);
-            offset +=20;
-        }
-        /* Check if F Flag is set */
-        if (flagsField & FLAGS_ENCODED_CPA_F) {
-            /* Friendly Name Length */
-            proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_friendlyName_length, tvb, offset, 2, ENC_LITTLE_ENDIAN);
-            /* Friendly Name */
-            proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_friendlyName, tvb, offset+2, tvb_get_letohs(tvb,offset), ENC_ASCII|ENC_NA);
-            offset +=tvb_get_letohs(tvb,offset)+2;
-        }
-        /* Service Address List */
-        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_number_of_service_addresses, tvb, offset, 2, ENC_LITTLE_ENDIAN);
-        offset += 2;
-        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_service_address_length, tvb, offset, 2, ENC_LITTLE_ENDIAN);
-        offset += 2;
-        /* A list of IPV6_Endpoint Structures follows */
-        dissect_ipv6_endpoint_structure(tvb, offset,tvb_get_letohs(tvb,offset-4)*tvb_get_letohs(tvb,offset-2) , pnrp_encodedCPA_tree);
-        offset += tvb_get_letohs(tvb,offset-4)*tvb_get_letohs(tvb,offset-2);
-        /* A number of Payload Structures */
-        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_number_of_payload_structures, tvb, offset, 2, ENC_LITTLE_ENDIAN);
-        offset += 2;
-        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_total_bytes_of_payload, tvb, offset, 2, ENC_LITTLE_ENDIAN);
-        offset += 2;
-        dissect_payload_structure(tvb,offset, tvb_get_letohs(tvb,offset-2)-4,pnrp_encodedCPA_tree);
-        offset += tvb_get_letohs(tvb,offset-2)-4;
-        /* Public Key */
-        dissect_publicKey_structure(tvb, offset,tvb_get_letohs(tvb,offset),pnrp_encodedCPA_tree);
-        offset += tvb_get_letohs(tvb,offset);
-        /* Signature */
-        dissect_signature_structure(tvb, offset,tvb_get_letohs(tvb,offset),pnrp_encodedCPA_tree);
-        /*offset += tvb_get_letohs(tvb,offset);*/
+    /* Check if R Flag is set */
+    if ((flagsField & FLAGS_ENCODED_CPA_R)==0x00) {
+        /* Nonce follows */
+        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_message_nonce, tvb, offset, 16, ENC_NA);
+        offset +=16;
     }
+    /* Check if A Flag is set */
+    if (flagsField & FLAGS_ENCODED_CPA_A) {
+        /* Binary authority */
+        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_binaryAuthority, tvb, offset, 20, ENC_NA);
+        offset +=20;
+    }
+    /* Check if C Flag is set */
+    if (flagsField & FLAGS_ENCODED_CPA_C) {
+        /* Classifier Hash */
+        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_classifierHash, tvb, offset, 20, ENC_NA);
+        offset +=20;
+    }
+    /* Check if F Flag is set */
+    if (flagsField & FLAGS_ENCODED_CPA_F) {
+        /* Friendly Name Length */
+        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_friendlyName_length, tvb, offset, 2, ENC_LITTLE_ENDIAN);
+        /* Friendly Name */
+        proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_friendlyName, tvb, offset+2, tvb_get_letohs(tvb,offset), ENC_ASCII);
+        offset +=tvb_get_letohs(tvb,offset)+2;
+    }
+    /* Service Address List */
+    proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_number_of_service_addresses, tvb, offset, 2, ENC_LITTLE_ENDIAN);
+    offset += 2;
+    proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_service_address_length, tvb, offset, 2, ENC_LITTLE_ENDIAN);
+    offset += 2;
+    /* A list of IPV6_Endpoint Structures follows */
+    dissect_ipv6_endpoint_structure(tvb, offset,tvb_get_letohs(tvb,offset-4)*tvb_get_letohs(tvb,offset-2) , pnrp_encodedCPA_tree);
+    offset += tvb_get_letohs(tvb,offset-4)*tvb_get_letohs(tvb,offset-2);
+    /* A number of Payload Structures */
+    proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_number_of_payload_structures, tvb, offset, 2, ENC_LITTLE_ENDIAN);
+    offset += 2;
+    proto_tree_add_item(pnrp_encodedCPA_tree, hf_pnrp_encodedCPA_total_bytes_of_payload, tvb, offset, 2, ENC_LITTLE_ENDIAN);
+    offset += 2;
+    dissect_payload_structure(tvb,offset, tvb_get_letohs(tvb,offset-2)-4,pnrp_encodedCPA_tree);
+    offset += tvb_get_letohs(tvb,offset-2)-4;
+    /* Public Key */
+    dissect_publicKey_structure(tvb, offset,tvb_get_letohs(tvb,offset),pnrp_encodedCPA_tree);
+    offset += tvb_get_letohs(tvb,offset);
+    /* Signature */
+    dissect_signature_structure(tvb, offset,tvb_get_letohs(tvb,offset),pnrp_encodedCPA_tree);
+    /*offset += tvb_get_letohs(tvb,offset);*/
 }
-static void dissect_payload_structure(tvbuff_t *tvb, gint offset, gint length, proto_tree *tree)
+static void dissect_payload_structure(tvbuff_t *tvb, int offset, int length, proto_tree *tree)
 {
-    guint16 lengthOfData;
+    uint16_t lengthOfData;
     /* Add a new Subtree */
     proto_item *pnrp_payload_tree;
     /* Check if we actually should display something */
@@ -1042,7 +1002,7 @@ static void dissect_payload_structure(tvbuff_t *tvb, gint offset, gint length, p
     proto_tree_add_item(pnrp_payload_tree, hf_pnrp_length_of_data, tvb, offset, 2, ENC_LITTLE_ENDIAN);
     offset += 2;
     /* IPV6_APP_ENDPOINT Structure */
-    while (0 <= tvb_reported_length_remaining(tvb, offset+20)&& 20 <= lengthOfData) {
+    while (20 <= lengthOfData) {
         dissect_ipv6_address(tvb, offset, 16, pnrp_payload_tree);
         offset += 16;
         proto_tree_add_item(pnrp_payload_tree, hf_pnrp_payload_port, tvb, offset, 2, ENC_LITTLE_ENDIAN);
@@ -1053,14 +1013,14 @@ static void dissect_payload_structure(tvbuff_t *tvb, gint offset, gint length, p
     }
 }
 
-static void dissect_publicKey_structure(tvbuff_t *tvb, gint offset, gint length, proto_tree *tree)
+static void dissect_publicKey_structure(tvbuff_t *tvb, int offset, int length, proto_tree *tree)
 {
-    guint16 objIDLength;
-    guint16 cbDataLength;
+    uint16_t objIDLength;
+    uint16_t cbDataLength;
     /* Add a new Subtree */
     proto_tree *pnrp_publicKey_tree;
     /* Check if we can safely parse Data */
-    if (0 < length && 0 <= tvb_reported_length_remaining(tvb, offset+length)) {
+    if (0 < length) {
         pnrp_publicKey_tree = proto_tree_add_subtree(tree, tvb, offset, length, ett_pnrp_message_publicKeyStructure, NULL, "CPA Public Key Structure");
         /* Parsing of Data */
         /* Field Length of Structure */
@@ -1081,20 +1041,20 @@ static void dissect_publicKey_structure(tvbuff_t *tvb, gint offset, gint length,
         proto_tree_add_item(pnrp_publicKey_tree, hf_pnrp_publicKey_unused_bits, tvb, offset, 1, ENC_NA);
         offset +=1;
         /* Algorithm ObjID */
-        proto_tree_add_item(pnrp_publicKey_tree, hf_pnrp_publicKey_objID, tvb, offset, objIDLength, ENC_ASCII|ENC_NA);
+        proto_tree_add_item(pnrp_publicKey_tree, hf_pnrp_publicKey_objID, tvb, offset, objIDLength, ENC_ASCII);
         offset += objIDLength;
         /*  Public Key Data */
-        proto_tree_add_item(pnrp_publicKey_tree, hf_pnrp_publicKey_publicKeyData, tvb, offset, cbDataLength, ENC_ASCII|ENC_NA);
+        proto_tree_add_item(pnrp_publicKey_tree, hf_pnrp_publicKey_publicKeyData, tvb, offset, cbDataLength, ENC_ASCII);
     }
 }
-static void dissect_signature_structure(tvbuff_t *tvb, gint offset, gint length, proto_tree *tree)
+static void dissect_signature_structure(tvbuff_t *tvb, int offset, int length, proto_tree *tree)
 {
-    guint16 signatureLength;
+    uint16_t signatureLength;
     /* Add a new Subtree */
     proto_tree *pnrp_signature_tree;
 
     /* Check if we can safely parse Data */
-    if (0 < length && 0 <= tvb_reported_length_remaining(tvb, offset+length)) {
+    if (0 < length) {
         pnrp_signature_tree = proto_tree_add_subtree(tree, tvb, offset, length, ett_pnrp_message_signatureStructure, NULL, "Signature Structure");
         /* Parsing of Data */
         /* Field Length of Structure */
@@ -1191,7 +1151,7 @@ void proto_register_pnrp(void)
             { "Entry Length", "pnrp.segment.classifier.entryLength", FT_UINT16, BASE_DEC, NULL, 0x0,
                 NULL, HFILL }},
         { &hf_pnrp_message_classifier_string,
-            { "Classifier", "pnrp.segment.classifier.string", FT_STRING, STR_UNICODE, NULL, 0x0,
+            { "Classifier", "pnrp.segment.classifier.string", FT_STRING, BASE_NONE, NULL, 0x0,
                 NULL, HFILL }},
         /* Ack Flags */
         { &hf_pnrp_message_ack_flags_reserved,
@@ -1243,7 +1203,7 @@ void proto_register_pnrp(void)
         { &hf_pnrp_message_ipv6EndpointArray_EntryLength,
             { "Entry Length", "pnrp.segment.ipv6EndpointArray.EntryLength", FT_UINT16, BASE_DEC, NULL, 0x0,
                 NULL, HFILL }},
-        /* Encoded CPA structrue */
+        /* Encoded CPA structure */
         { &hf_pnrp_encodedCPA,
             { "Encoded CPA structure", "pnrp.encodedCPA", FT_NONE, BASE_NONE, NULL, 0x0,
                 NULL, HFILL }},
@@ -1291,8 +1251,8 @@ void proto_register_pnrp(void)
         { &hf_pnrp_encodedCPA_binaryAuthority,
             { "Binary Authority", "pnrp.encodedCPA.binaryAuthority", FT_BYTES,BASE_NONE, NULL, 0x0,
                 "SHA-1 Hash of PublicKey Data field", HFILL }},
-        { &hf_pnrp_encodedCPA_classifiertHash,
-            { "Classifiert Hash", "pnrp.encodedCPA.classifierHash", FT_BYTES,BASE_NONE, NULL, 0x0,
+        { &hf_pnrp_encodedCPA_classifierHash,
+            { "Classifier Hash", "pnrp.encodedCPA.classifierHash", FT_BYTES,BASE_NONE, NULL, 0x0,
                 "SHA-1 Hash of the classifier text", HFILL }},
         { &hf_pnrp_encodedCPA_friendlyName,
             { "Friendly Name of PNRP ID", "pnrp.encodedCPA.friendlyName", FT_STRING,BASE_NONE, NULL, 0x0,
@@ -1348,7 +1308,7 @@ void proto_register_pnrp(void)
             { "Hashed Nonce", "pnrp.segment.hashednonce", FT_BYTES, BASE_NONE, NULL, 0x0,
                 NULL, HFILL }},
         { &hf_pnrp_message_idArray_NumEntries,
-            { "Number of Entries", "pnrp.segment.idArray.NumEnries", FT_UINT16, BASE_DEC, NULL, 0x0,
+            { "Number of Entries", "pnrp.segment.idArray.NumEntries", FT_UINT16, BASE_DEC, NULL, 0x0,
                 NULL, HFILL }},
         { &hf_pnrp_message_idArray_Length,
             { "Length of Array", "pnrp.segment.idArray.Length", FT_UINT16, BASE_DEC, NULL, 0x0,
@@ -1433,7 +1393,7 @@ void proto_register_pnrp(void)
     };
 
     /* Protocol subtree array */
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_pnrp,
         &ett_pnrp_header,
         &ett_pnrp_message,
@@ -1454,6 +1414,8 @@ void proto_register_pnrp(void)
     proto_register_field_array(proto_pnrp,hf,array_length(hf));
     proto_register_subtree_array (ett, array_length(ett));
 
+    pnrp_handle = register_dissector(PROTOABBREV, dissect_pnrp, proto_pnrp);
+
     reassembly_table_register(&pnrp_reassembly_table,
                           &addresses_reassembly_table_functions);
 }
@@ -1461,8 +1423,6 @@ void proto_register_pnrp(void)
 /* Initialise the dissector */
 void proto_reg_handoff_pnrp(void)
 {
-    dissector_handle_t pnrp_handle;
-    pnrp_handle = create_dissector_handle(dissect_pnrp, proto_pnrp);
     dissector_add_uint_with_preference("udp.port",PNRP_PORT,pnrp_handle);
 }
 

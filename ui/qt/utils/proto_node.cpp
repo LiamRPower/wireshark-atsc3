@@ -8,12 +8,37 @@
  */
 
 #include <ui/qt/utils/proto_node.h>
+#include <ui/qt/utils/field_information.h>
 
 #include <epan/prefs.h>
 
-ProtoNode::ProtoNode(proto_node *node) :
-    node_(node)
+// NOLINTNEXTLINE(misc-no-recursion)
+ProtoNode::ProtoNode(proto_node *node, ProtoNode *parent) :
+    node_(node), parent_(parent)
 {
+    if (node_) {
+
+        int num_children = 0;
+        for (proto_node *child = node_->first_child; child; child = child->next) {
+            if (!isHidden(child)) {
+                num_children++;
+            }
+        }
+
+        m_children.reserve(num_children);
+
+        for (proto_node *child = node_->first_child; child; child = child->next) {
+            if (!isHidden(child)) {
+                // We recurse here, but we're limited by tree depth checks in epan
+                m_children.append(new ProtoNode(child, this));
+            }
+        }
+    }
+}
+
+ProtoNode::~ProtoNode()
+{
+    qDeleteAll(m_children);
 }
 
 bool ProtoNode::isValid() const
@@ -26,20 +51,14 @@ bool ProtoNode::isChild() const
     return node_ && node_->parent;
 }
 
-ProtoNode ProtoNode::parentNode()
+ProtoNode* ProtoNode::parentNode() const
 {
-    if (node_) {
-        return ProtoNode(node_->parent);
-    }
-    return ProtoNode(NULL);
+    return parent_;
 }
 
 QString ProtoNode::labelText() const
 {
-    if (!node_) {
-        return QString();
-    }
-    field_info *fi = PNODE_FINFO(node_);
+    field_info *fi = fieldInfo();
     if (!fi) {
         return QString();
     }
@@ -50,8 +69,8 @@ QString ProtoNode::labelText() const
         label = fi->rep->representation;
     }
     else { /* no, make a generic label */
-        gchar label_str[ITEM_LABEL_LENGTH];
-        proto_item_fill_label(fi, label_str);
+        char label_str[ITEM_LABEL_LENGTH];
+        proto_item_fill_label(fi, label_str, NULL);
         label = label_str;
     }
 
@@ -71,37 +90,16 @@ int ProtoNode::childrenCount() const
 {
     if (!node_) return 0;
 
-    int row_count = 0;
-    ChildIterator kids = children();
-    while (kids.element().isValid())
-    {
-        row_count++;
-        kids.next();
-    }
-
-    return row_count;
+    return (int)m_children.count();
 }
 
-int ProtoNode::row()
+int ProtoNode::row() const
 {
     if (!isChild()) {
         return -1;
     }
 
-    int cur_row = 0;
-    ProtoNode::ChildIterator kids = parentNode().children();
-    while (kids.element().isValid())
-    {
-        if (kids.element().protoNode() == node_) {
-            break;
-        }
-        cur_row++;
-        kids.next();
-    }
-    if (! kids.element().isValid()) {
-        return -1;
-    }
-    return cur_row;
+    return (int)parent_->m_children.indexOf(const_cast<ProtoNode*>(this));
 }
 
 bool ProtoNode::isExpanded() const
@@ -117,8 +115,28 @@ proto_node * ProtoNode::protoNode() const
     return node_;
 }
 
+field_info *ProtoNode::fieldInfo() const
+{
+    return node_ ? PNODE_FINFO(node_) : nullptr;
+}
+
+int ProtoNode::hfId() const
+{
+    const field_info *fi = fieldInfo();
+    return (fi && fi->hfinfo) ? fi->hfinfo->id : -1;
+}
+
+ProtoNode* ProtoNode::child(int row) const
+{
+    if (row < 0 || row >= m_children.size())
+        return nullptr;
+    return m_children.at(row);
+}
+
 ProtoNode::ChildIterator ProtoNode::children() const
 {
+    /* XXX: Iterate over m_children instead?
+     * Somewhat faster as m_children already excludes any hidden items. */
     proto_node *child = node_->first_child;
     while (child && isHidden(child)) {
         child = child->next;
@@ -154,18 +172,5 @@ ProtoNode ProtoNode::ChildIterator::element()
 
 bool ProtoNode::isHidden(proto_node * node)
 {
-    return PROTO_ITEM_IS_HIDDEN(node) && !prefs.display_hidden_proto_items;
+    return proto_item_is_hidden(node) && !prefs.display_hidden_proto_items;
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

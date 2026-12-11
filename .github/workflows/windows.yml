@@ -5,68 +5,65 @@ on: [push]
 jobs:
   windows:
     name: Build & Test
-    runs-on: windows-latest
+    runs-on: windows-2022
     env:
-      ACTIONS_ALLOW_UNSECURE_COMMANDS: true    
+      PLATFORM: x64
+      WIRESHARK_BASE_DIR: C:\Development
+      CMAKE_PREFIX_PATH: D:\a\wireshark\Qt\6.8.3\msvc2022_64
+      WIRESHARK_VERSION_EXTRA: -GithubActionBuild
     steps:
       - name: Checkout
-        uses: actions/checkout@v2
-      - name: Choco install
-        run: cinst -y --force --no-progress asciidoctorj xsltproc docbook-bundle winflexbison3 cmake nsis
-      - name: Install strawberryperl
-        run: |
-          choco install strawberryperl
-          echo "##[add-path]C:\strawberry\c\bin;C:\strawberry\perl\site\bin;C:\strawberry\perl\bin"
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v2
-      - name: Add msbuild to PATH
-        uses: microsoft/setup-msbuild@v1.0.0
+        uses: actions/checkout@v6
         with:
-          vs-version: 16.4
+          persist-credentials: false
+      - name: Choco install
+        run: choco install -y --force --no-progress xsltproc nsis
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          arch: win64_msvc2022_64
+          version: 6.8.3
+      - name: Add msbuild to PATH
+        uses: microsoft/setup-msbuild@v3
+        with:
+          vs-version: 17.13
       - name: Set MSVC command prompt
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: TheMrMilchmann/setup-msvc-dev@v4
+        with:
+          arch: x64
       - name: Mkdir
         run: mkdir build
       - name: Cmake
-        run: cmake -A x64 ..
+        run: cmake -DCMAKE_SYSTEM_VERSION="10.0.20348.0" -G "Visual Studio 17 2022" -A x64 ..
         env:
           PLATFORM: x64
           WIRESHARK_BASE_DIR: C:/wireshark-libs
-          QT5_BASE_DIR: C:/Qt/5.12.3/msvc2017_64
         working-directory: build
       - name: Build
-# jjustman-2022-09-13 -  -DDISABLE_WERROR=ON   doesn't seem to work here, patched in CMakeLists.txt
         run: cmake --build . --config RelWithDebInfo
         working-directory: build
       - name: Build guides
-        run: cmake --build . --config RelWithDebInfo --target user_guide_chm
+        run: cmake --build . --config RelWithDebInfo --target user_guide_html
         working-directory: build
       - name: Build test-programs
         run: cmake --build . --config RelWithDebInfo --target test-programs
         working-directory: build
-      - name: Set up Python 3.8
-        uses: actions/setup-python@v1
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v6
         with:
-          python-version: 3.8
-# jjustman-2022-09-13 - disable tests
-#      - name: Install pytest
-#        run: pip install pytest pytest-xdist
-#      - name: Run tests
-#        env:
-#          PYTEST_ADDOPTS: --skip-missing-programs=rawshark
-#        run: pytest
-#        working-directory: build
+          python-version: 3.13
+      - name: Install pytest
+        run: pip install pytest pytest-xdist
+      - name: Run tests
+        run: pytest
+        working-directory: build
       - name: Build Windows pkg
         run: |
-          msbuild /m /p:Configuration=RelWithDebInfo nsis_package_prep.vcxproj
-          msbuild /m /p:Configuration=RelWithDebInfo nsis_package.vcxproj
+          msbuild /m /p:Configuration=RelWithDebInfo wireshark_nsis_prep.vcxproj
+          msbuild /m /p:Configuration=RelWithDebInfo wireshark_nsis.vcxproj
         working-directory: build
-      - name: Move Windows packages
-        run: |
-          mkdir exe
-          mv build/packaging/nsis/*exe exe/
       - name: Upload Windows packages
-        uses: actions/upload-artifact@v1
+        uses: actions/upload-artifact@v6
         with:
-          name: packages
-          path: exe
+          name: package
+          path: build/packaging/nsis/*exe

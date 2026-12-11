@@ -15,50 +15,50 @@
  */
 
 #include "config.h"
+#define WS_LOG_DOMAIN "beep"
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <epan/packet.h>
 #include <epan/prefs.h>
 #include <epan/conversation.h>
 #include <epan/expert.h>
+#include <epan/exceptions.h>
 #include <epan/proto_data.h>
-#if defined(DEBUG_BEEP_HASH)
-#include <wsutil/ws_printf.h> /* ws_debug_printf */
-#endif
 
 #define TCP_PORT_BEEP 10288 /* Don't think this is IANA registered */
 
 void proto_register_beep(void);
 void proto_reg_handoff_beep(void);
 
-static guint global_beep_tcp_port = TCP_PORT_BEEP;
-static int global_beep_strict_term = TRUE;
+static dissector_handle_t beep_handle;
 
-static int proto_beep = -1;
+static range_t *global_beep_tcp_ports;
+static bool global_beep_strict_term = true;
 
-static int hf_beep_req = -1;
-static int hf_beep_cmd = -1;
-static int hf_beep_req_chan = -1;
-/* static int hf_beep_rsp_chan = -1; */
-static int hf_beep_seq_chan = -1;
-/* static int hf_beep_rsp = -1; */
-static int hf_beep_more = -1;
-static int hf_beep_msgno = -1;
-static int hf_beep_ansno = -1;
-static int hf_beep_seqno = -1;
-static int hf_beep_size = -1;
-static int hf_beep_channel = -1;
-static int hf_beep_mime_header = -1;
-static int hf_beep_header = -1;
+static int proto_beep;
+
+static int hf_beep_req;
+static int hf_beep_cmd;
+static int hf_beep_req_chan;
+/* static int hf_beep_rsp_chan; */
+static int hf_beep_seq_chan;
+/* static int hf_beep_rsp; */
+static int hf_beep_more;
+static int hf_beep_msgno;
+static int hf_beep_ansno;
+static int hf_beep_seqno;
+static int hf_beep_size;
+static int hf_beep_channel;
+static int hf_beep_mime_header;
+static int hf_beep_header;
 #if 0
-static int hf_beep_status = -1;
+static int hf_beep_status;
 #endif
-static int hf_beep_ackno = -1;
-static int hf_beep_window = -1;
-static int hf_beep_payload = -1;
-static int hf_beep_payload_undissected = -1;
-static int hf_beep_crlf_terminator = -1;
+static int hf_beep_ackno;
+static int hf_beep_window;
+static int hf_beep_payload;
+static int hf_beep_payload_undissected;
+static int hf_beep_crlf_terminator;
 
 #if 0
 static const value_string beep_status_vals[] = {
@@ -97,15 +97,15 @@ static int *seq_chan_hfa[]   = { &hf_beep_channel, &hf_beep_seq_chan, NULL };
 static int *seq_ackno_hfa[]  = { &hf_beep_ackno, NULL };
 static int *seq_window_hfa[] = { &hf_beep_window, NULL };
 
-static int ett_beep = -1;
-static int ett_mime_header = -1;
-static int ett_header = -1;
-static int ett_trailer = -1;
+static int ett_beep;
+static int ett_mime_header;
+static int ett_header;
+static int ett_trailer;
 
-static expert_field ei_beep_more = EI_INIT;
-static expert_field ei_beep_cr_terminator = EI_INIT;
-static expert_field ei_beep_lf_terminator = EI_INIT;
-static expert_field ei_beep_invalid_terminator = EI_INIT;
+static expert_field ei_beep_more;
+static expert_field ei_beep_cr_terminator;
+static expert_field ei_beep_lf_terminator;
+static expert_field ei_beep_invalid_terminator;
 
 /* Get the state of the more flag ... */
 
@@ -134,11 +134,11 @@ struct beep_proto_data {
  */
 
 struct beep_request_key {
-  guint32 conversation;
+  uint32_t conversation;
 };
 
 struct beep_request_val {
-  guint16 processed;     /* Have we processed this conversation? */
+  uint16_t processed;     /* Have we processed this conversation? */
   int size;              /* Size of the message                  */
                          /* We need an indication in each dirn of
                           * whether on not a mime header is expected
@@ -146,19 +146,16 @@ struct beep_request_val {
   int c_mime_hdr, s_mime_hdr;
 };
 
-static wmem_map_t *beep_request_hash = NULL;
+static wmem_map_t *beep_request_hash;
 
 /* Hash Functions */
-static gint
-beep_equal(gconstpointer v, gconstpointer w)
+static int
+beep_equal(const void *v, const void *w)
 {
   const struct beep_request_key *v1 = (const struct beep_request_key *)v;
   const struct beep_request_key *v2 = (const struct beep_request_key *)w;
 
-#if defined(DEBUG_BEEP_HASH)
-  ws_debug_printf("Comparing %08X\n      and %08X\n",
-         v1->conversation, v2->conversation);
-#endif
+  ws_debug("Comparing %08X\n      and %08X\n", v1->conversation, v2->conversation);
 
   if (v1->conversation == v2->conversation)
     return 1;
@@ -167,17 +164,15 @@ beep_equal(gconstpointer v, gconstpointer w)
 
 }
 
-static guint
-beep_hash(gconstpointer v)
+static unsigned
+beep_hash(const void *v)
 {
   const struct beep_request_key *key = (const struct beep_request_key *)v;
-  guint val;
+  unsigned val;
 
   val = key->conversation;
 
-#if defined(DEBUG_BEEP_HASH)
-  ws_debug_printf("BEEP Hash calculated as %u\n", val);
-#endif
+  ws_debug("BEEP Hash calculated as %u\n", val);
 
   return val;
 
@@ -196,9 +191,9 @@ dissect_beep_more(tvbuff_t *tvb, packet_info *pinfo, int offset,
 {
   proto_item *hidden_item;
   int ret = 0;
-  guint8 more = tvb_get_guint8(tvb, offset);
+  uint8_t more = tvb_get_uint8(tvb, offset);
 
-  hidden_item = proto_tree_add_item(tree, hf_beep_more, tvb, offset, 1, ENC_ASCII|ENC_NA);
+  hidden_item = proto_tree_add_item(tree, hf_beep_more, tvb, offset, 1, ENC_ASCII);
   proto_item_set_hidden(hidden_item);
 
   switch(more) {
@@ -228,19 +223,9 @@ static void dissect_beep_status(tvbuff_t *tvb, int offset,
 }
 #endif
 
-static int num_len(tvbuff_t *tvb, int offset)
-{
-  unsigned int i = 0;
-
-  while (g_ascii_isdigit(tvb_get_guint8(tvb, offset + i))) i++;
-
-  return i;
-
-}
-
 /*
  * We check for a terminator. This can be CRLF, which will be recorded
- * as a terminator, or CR or LF by itself, which will be redorded as
+ * as a terminator, or CR or LF by itself, which will be recorded as
  * an incorrect terminator ... We build the tree at this point
  * However, we depend on the variable beep_strict_term
  */
@@ -256,29 +241,29 @@ check_term(tvbuff_t *tvb, packet_info *pinfo, int offset, proto_tree *tree)
    * dissection ... so-be-it!
    */
 
-  if ((tvb_get_guint8(tvb, offset) == 0x0d &&
-       tvb_get_guint8(tvb, offset + 1) == 0x0a)){ /* Correct terminator */
+  if ((tvb_get_uint8(tvb, offset) == 0x0d &&
+       tvb_get_uint8(tvb, offset + 1) == 0x0a)){ /* Correct terminator */
 
     proto_tree_add_item(tree, hf_beep_crlf_terminator, tvb, offset, 2, ENC_NA);
     return 2;
 
   }
 
-  if ((tvb_get_guint8(tvb, offset) == 0x0d) && !global_beep_strict_term) {
+  if ((tvb_get_uint8(tvb, offset) == 0x0d) && !global_beep_strict_term) {
 
     proto_tree_add_expert(tree, pinfo, &ei_beep_cr_terminator, tvb, offset, 1);
     return 1;
 
   }
 
-  if ((tvb_get_guint8(tvb, offset) == 0x0a) && !global_beep_strict_term) {
+  if ((tvb_get_uint8(tvb, offset) == 0x0a) && !global_beep_strict_term) {
 
     proto_tree_add_expert(tree, pinfo, &ei_beep_lf_terminator, tvb, offset, 1);
     return 1;
   }
 
   proto_tree_add_expert_format(tree, pinfo, &ei_beep_invalid_terminator, tvb,
-                                offset, 1, "Terminator: %s", tvb_format_text(tvb, offset, 2));
+                                offset, 1, "Terminator: %s", tvb_format_text(pinfo->pool, tvb, offset, 2));
   return -1;
 }
 
@@ -286,7 +271,7 @@ check_term(tvbuff_t *tvb, packet_info *pinfo, int offset, proto_tree *tree)
 static int header_len(tvbuff_t *tvb, int offset)
 {
   int i = 0;
-  guint8 sc;
+  uint8_t sc;
 
   /* FIXME: Have to make sure we stop looking at the end of the tvb ... */
 
@@ -296,8 +281,8 @@ static int header_len(tvbuff_t *tvb, int offset)
 
   while (1) {
 
-    if ((sc = tvb_get_guint8(tvb, offset + i)) == 0x0d
-        && tvb_get_guint8(tvb, offset + i + 1) == 0x0a)
+    if ((sc = tvb_get_uint8(tvb, offset + i)) == 0x0d
+        && tvb_get_uint8(tvb, offset + i + 1) == 0x0a)
       return i;   /* Done here ... */
 
     if (!global_beep_strict_term && (sc == 0x0d || sc == 0x0a))
@@ -321,7 +306,7 @@ dissect_beep_mime_header(tvbuff_t *tvb, packet_info *pinfo, int offset,
   if (tree) {
 
     /* FIXME: Should calculate the whole length of the mime headers */
-    ti = proto_tree_add_item(tree, hf_beep_mime_header, tvb, offset, mime_length, ENC_NA|ENC_ASCII);
+    ti = proto_tree_add_item(tree, hf_beep_mime_header, tvb, offset, mime_length, ENC_ASCII);
     mime_tree = proto_item_add_subtree(ti, ett_mime_header);
   }
 
@@ -341,7 +326,7 @@ dissect_beep_mime_header(tvbuff_t *tvb, packet_info *pinfo, int offset,
   else {  /* FIXME: Process the headers */
 
     if (tree) {
-      proto_tree_add_item(mime_tree, hf_beep_header, tvb, offset, mime_length, ENC_NA|ENC_ASCII);
+      proto_tree_add_item(mime_tree, hf_beep_header, tvb, offset, mime_length, ENC_ASCII);
     }
 
     if ((cc = check_term(tvb, pinfo, offset + mime_length, mime_tree)) <= 0) {
@@ -357,14 +342,18 @@ dissect_beep_mime_header(tvbuff_t *tvb, packet_info *pinfo, int offset,
 }
 
 static int
-dissect_beep_int(tvbuff_t *tvb, int offset,
-                    proto_tree *tree, int hf, int *val, int *hfa[])
+dissect_beep_int(tvbuff_t *tvb, packet_info *pinfo _U_, unsigned offset,
+                    proto_tree *tree, int hf, unsigned *val, int *hfa[])
 {
   proto_item  *hidden_item;
-  int ival, ind = 0;
-  unsigned int len = num_len(tvb, offset);
+  unsigned endoff, len, ind = 0;
+  uint32_t ival;
 
-  ival = (int)strtol(tvb_get_string_enc(wmem_packet_scope(), tvb, offset, len, ENC_ASCII), NULL, 10);
+  /* XXX - Should check for conversion errors and, for values except for
+   * seqno, values outside the range. */
+  /* XXX - Add a _remaining convenience function? */
+  tvb_get_string_uint(tvb, offset, tvb_reported_length_remaining(tvb, offset), ENC_STR_DEC, &ival, &endoff);
+  len = endoff - offset;
   proto_tree_add_uint(tree, hf, tvb, offset, len, ival);
 
   while (hfa[ind]) {
@@ -375,7 +364,9 @@ dissect_beep_int(tvbuff_t *tvb, int offset,
 
   }
 
-  *val = ival;  /* Return the value */
+  if (val) {
+    *val = ival;  /* Return the value */
+  }
 
   return len;
 
@@ -388,7 +379,7 @@ set_mime_hdr_flags(int more, struct beep_request_val *request_val,
 
   if (!request_val) return; /* Nothing to do ??? */
 
-  if (pinfo->destport == global_beep_tcp_port) { /* Going to the server ... client */
+  if (value_is_in_range(global_beep_tcp_ports, pinfo->destport)) { /* Going to the server ... client */
 
     if (request_val->c_mime_hdr) {
 
@@ -436,14 +427,15 @@ set_mime_hdr_flags(int more, struct beep_request_val *request_val,
  */
 
 static int
+// NOLINTNEXTLINE(misc-no-recursion)
 dissect_beep_tree(tvbuff_t *tvb, int offset, packet_info *pinfo,
                   proto_tree *tree, struct beep_request_val *request_val,
                   struct beep_proto_data *beep_frame_data)
 {
   proto_tree     *ti = NULL, *hdr = NULL;
   /*proto_item     *hidden_item;*/
-  int            st_offset, msgno, ansno, seqno, size, channel, ackno, window, cc,
-                 more;
+  int            st_offset, cc, more;
+  unsigned       size;
 
   const char * cmd_temp = NULL;
   int is_ANS = 0;
@@ -468,21 +460,21 @@ dissect_beep_tree(tvbuff_t *tvb, int offset, packet_info *pinfo,
       hdr = proto_tree_add_subtree(tree, tvb, offset, header_len(tvb, offset) + 2,
             ett_header, NULL, "Header");
 
-      ti = proto_tree_add_item(hdr, hf_beep_cmd, tvb, offset, 3, ENC_NA|ENC_ASCII);
+      ti = proto_tree_add_item(hdr, hf_beep_cmd, tvb, offset, 3, ENC_ASCII);
       /* Include space */
       proto_item_set_len(ti, 4);
 
-      proto_tree_add_boolean(hdr, hf_beep_req, tvb, offset, 3, TRUE);
+      proto_tree_add_boolean(hdr, hf_beep_req, tvb, offset, 3, true);
     }
 
     offset += 4;
 
     /* Get the channel */
-    offset += dissect_beep_int(tvb, offset, hdr, hf_beep_channel, &channel, req_chan_hfa);
+    offset += dissect_beep_int(tvb, pinfo, offset, hdr, hf_beep_channel, NULL, req_chan_hfa);
     offset += 1; /* Skip the space */
 
     /* Dissect the message number */
-    offset += dissect_beep_int(tvb, offset, hdr, hf_beep_msgno, &msgno, req_msgno_hfa);
+    offset += dissect_beep_int(tvb, pinfo, offset, hdr, hf_beep_msgno, NULL, req_msgno_hfa);
     offset += 1; /* skip the space */
 
     /* Insert the more elements ... */
@@ -493,10 +485,10 @@ dissect_beep_tree(tvbuff_t *tvb, int offset, packet_info *pinfo,
        */
       set_mime_hdr_flags(more, request_val, beep_frame_data, pinfo);
     }
-    else {  /* Protocol violation, so dissect rest as undisectable */
+    else {  /* Protocol violation, so dissect rest as undissectable */
       if (tree && (tvb_reported_length_remaining(tvb, offset) > 0)) {
         proto_tree_add_item(tree, hf_beep_payload_undissected, tvb, offset,
-                            tvb_reported_length_remaining(tvb, offset), ENC_NA|ENC_ASCII);
+                            tvb_reported_length_remaining(tvb, offset), ENC_ASCII);
       }
       return -1;
     }
@@ -504,22 +496,24 @@ dissect_beep_tree(tvbuff_t *tvb, int offset, packet_info *pinfo,
     offset += 2; /* Skip the flag and the space ... */
 
     /* now for the seqno */
-    offset += dissect_beep_int(tvb, offset, hdr, hf_beep_seqno, &seqno, req_seqno_hfa);
+    offset += dissect_beep_int(tvb, pinfo, offset, hdr, hf_beep_seqno, NULL, req_seqno_hfa);
     offset += 1; /* skip the space */
 
-    offset += dissect_beep_int(tvb, offset, hdr, hf_beep_size, &size, req_size_hfa);
-    if (request_val)   /* FIXME, is this the right order ... */
-      request_val -> size = size;  /* Stash this away */
-    else if (beep_frame_data) {
+    offset += dissect_beep_int(tvb, pinfo, offset, hdr, hf_beep_size, &size, req_size_hfa);
+    if (size > INT32_MAX) {
+      THROW(ReportedBoundsError);
+    }
+    if (request_val) {  /* FIXME, is this the right order ... */
+      request_val->size = size;  /* Stash this away */
+    } else if (beep_frame_data) {
       beep_frame_data->pl_size = size;
-      if (beep_frame_data->pl_size < 0) beep_frame_data->pl_size = 0; /* FIXME: OK? */
     }
     /* offset += 1; skip the space */
 
     if (is_ANS) { /* We need to put in the ansno */
         offset += 1; /* skip the space */
         /* Dissect the message number */
-        offset += dissect_beep_int(tvb, offset, hdr, hf_beep_ansno, &ansno, req_ansno_hfa);
+        offset += dissect_beep_int(tvb, pinfo, offset, hdr, hf_beep_ansno, NULL, req_ansno_hfa);
     }
 
     if ((cc = check_term(tvb, pinfo, offset, hdr)) <= 0) {
@@ -528,7 +522,7 @@ dissect_beep_tree(tvbuff_t *tvb, int offset, packet_info *pinfo,
 
       if (tree && (tvb_reported_length_remaining(tvb, offset) > 0)) {
         proto_tree_add_item(tree, hf_beep_payload_undissected, tvb, offset,
-                            tvb_reported_length_remaining(tvb, offset), ENC_NA|ENC_ASCII);
+                            tvb_reported_length_remaining(tvb, offset), ENC_ASCII);
       }
 
       return -1;
@@ -556,7 +550,7 @@ dissect_beep_tree(tvbuff_t *tvb, int offset, packet_info *pinfo,
        */
 
       if (tree) {
-        proto_tree_add_item(tree, hf_beep_payload, tvb, offset, pl_size, ENC_NA|ENC_ASCII);
+        proto_tree_add_item(tree, hf_beep_payload, tvb, offset, pl_size, ENC_ASCII);
       }
 
       offset += pl_size;
@@ -571,15 +565,12 @@ dissect_beep_tree(tvbuff_t *tvb, int offset, packet_info *pinfo,
       }
     }
 
-    /* If anything else left, dissect it ... */
-
-    if (tvb_reported_length_remaining(tvb, offset) > 0)
-      offset += dissect_beep_tree(tvb, offset, pinfo, tree, request_val, beep_frame_data);
-
+    /* Anything else left is dissected by the loop in dissect_beep() */
+    return offset - st_offset;
   } else if (tvb_strneql(tvb, offset, "SEQ ", 4) == 0) {
 
     if (tree) {
-      ti = proto_tree_add_item(hdr, hf_beep_cmd, tvb, offset, 3, ENC_NA|ENC_ASCII);
+      ti = proto_tree_add_item(hdr, hf_beep_cmd, tvb, offset, 3, ENC_ASCII);
       /* Include space */
       proto_item_set_len(ti, 4);
     }
@@ -590,19 +581,19 @@ dissect_beep_tree(tvbuff_t *tvb, int offset, packet_info *pinfo,
 
     offset += 1;
 
-    offset += dissect_beep_int(tvb, offset, tree, hf_beep_channel, &channel, seq_chan_hfa);
+    offset += dissect_beep_int(tvb, pinfo, offset, tree, hf_beep_channel, NULL, seq_chan_hfa);
 
     /* Check the space: FIXME */
 
     offset += 1;
 
-    offset += dissect_beep_int(tvb, offset, tree, hf_beep_ackno, &ackno, seq_ackno_hfa);
+    offset += dissect_beep_int(tvb, pinfo, offset, tree, hf_beep_ackno, NULL, seq_ackno_hfa);
 
     /* Check the space: FIXME */
 
     offset += 1;
 
-    offset += dissect_beep_int(tvb, offset, tree, hf_beep_window, &window, seq_window_hfa);
+    offset += dissect_beep_int(tvb, pinfo, offset, tree, hf_beep_window, NULL, seq_window_hfa);
 
     if ((cc = check_term(tvb, pinfo, offset, tree)) <= 0) {
 
@@ -610,7 +601,7 @@ dissect_beep_tree(tvbuff_t *tvb, int offset, packet_info *pinfo,
 
       if (tree && (tvb_reported_length_remaining(tvb, offset) > 0)) {
         proto_tree_add_item(tree, hf_beep_payload_undissected, tvb, offset,
-                            tvb_reported_length_remaining(tvb, offset), ENC_NA|ENC_ASCII);
+                            tvb_reported_length_remaining(tvb, offset), ENC_ASCII);
       }
 
       return -1;
@@ -624,10 +615,10 @@ dissect_beep_tree(tvbuff_t *tvb, int offset, packet_info *pinfo,
     proto_tree *tr = NULL;
 
     if (tree) {
-      tr = proto_tree_add_subtree(tree, tvb, offset, MIN(5, MAX(0, tvb_reported_length_remaining(tvb, offset))),
+      tr = proto_tree_add_subtree(tree, tvb, offset, MIN(5, tvb_reported_length_remaining(tvb, offset)),
                                     ett_trailer, NULL, "Trailer");
 
-      proto_tree_add_item(hdr, hf_beep_cmd, tvb, offset, 3, ENC_NA|ENC_ASCII);
+      proto_tree_add_item(hdr, hf_beep_cmd, tvb, offset, 3, ENC_ASCII);
     }
 
     offset += 3;
@@ -638,7 +629,7 @@ dissect_beep_tree(tvbuff_t *tvb, int offset, packet_info *pinfo,
 
       if (tree && (tvb_reported_length_remaining(tvb, offset) > 0)) {
         proto_tree_add_item(tree, hf_beep_payload_undissected, tvb, offset,
-                            tvb_reported_length_remaining(tvb, offset), ENC_NA|ENC_ASCII);
+                            tvb_reported_length_remaining(tvb, offset), ENC_ASCII);
       }
 
       return -1;
@@ -655,7 +646,7 @@ dissect_beep_tree(tvbuff_t *tvb, int offset, packet_info *pinfo,
 
     if (request_val) {
 
-      pl_size = MIN(request_val->size, tvb_reported_length_remaining(tvb, offset));
+      pl_size = MIN(request_val->size, (int)tvb_reported_length_remaining(tvb, offset));
 
       if (pl_size == 0) { /* The whole of the rest must be payload */
 
@@ -664,7 +655,7 @@ dissect_beep_tree(tvbuff_t *tvb, int offset, packet_info *pinfo,
       }
 
     } else if (beep_frame_data) {
-      pl_size = MIN(beep_frame_data->pl_size, tvb_reported_length_remaining(tvb, offset));
+      pl_size = MIN(beep_frame_data->pl_size, (int)tvb_reported_length_remaining(tvb, offset));
     } else { /* Just in case */
       pl_size = tvb_reported_length_remaining(tvb, offset);
     }
@@ -684,7 +675,7 @@ dissect_beep_tree(tvbuff_t *tvb, int offset, packet_info *pinfo,
     if (pl_size > 0) {
 
       if (tree) {
-        proto_tree_add_item(tree, hf_beep_payload, tvb, offset, pl_size, ENC_NA|ENC_ASCII);
+        proto_tree_add_item(tree, hf_beep_payload, tvb, offset, pl_size, ENC_ASCII);
       }
 
       offset += pl_size;            /* Advance past the payload */
@@ -697,10 +688,6 @@ dissect_beep_tree(tvbuff_t *tvb, int offset, packet_info *pinfo,
         beep_frame_data->pl_size -= pl_size;
         if (beep_frame_data->pl_size < 0) beep_frame_data->pl_size = 0;
       }
-    }
-
-    if (tvb_reported_length_remaining(tvb, offset) > 0) {
-      offset += dissect_beep_tree(tvb, offset, pinfo, tree, request_val, beep_frame_data);
     }
   }
 
@@ -760,9 +747,7 @@ dissect_beep(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
         new_request_key = wmem_new(wmem_file_scope(), struct beep_request_key);
         new_request_key->conversation = conversation->conv_index;
 
-        request_val = wmem_new(wmem_file_scope(), struct beep_request_val);
-        request_val->processed = 0;
-        request_val->size = 0;
+        request_val = wmem_new0(wmem_file_scope(), struct beep_request_val);
 
         wmem_map_insert(beep_request_hash, new_request_key, request_val);
 
@@ -776,7 +761,7 @@ dissect_beep(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
    * of the packet, so it won't throw an exception.
    */
   if (tvb_reported_length_remaining(tvb, offset) > 0)
-    col_add_str(pinfo->cinfo, COL_INFO, tvb_format_text(tvb, offset, tvb_reported_length_remaining(tvb, offset)));
+    col_add_str(pinfo->cinfo, COL_INFO, tvb_format_text(pinfo->pool, tvb, offset, tvb_reported_length_remaining(tvb, offset)));
 
   /* Here, we parse the message so we can retrieve the info we need, which
    * is that there is some payload left from a previous segment on the
@@ -808,19 +793,7 @@ dissect_beep(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
    * We also depend on the first frame in a group having a pl_size of 0.
    */
 
-  if (beep_frame_data != NULL && beep_frame_data->pl_left > 0) {
-
-    int pl_left = beep_frame_data->pl_left;
-
-    pl_left = MIN(pl_left, MAX(0, tvb_reported_length_remaining(tvb, offset)));
-
-    /* Add the payload bit, only if we have a tree */
-    if (tree && (pl_left > 0)) {
-      proto_tree_add_item(tree, hf_beep_payload, tvb, offset, pl_left, ENC_NA|ENC_ASCII);
-    }
-    offset += pl_left;
-  }
-  else if (request_val && request_val->size > 0) {
+  if (beep_frame_data == NULL && request_val && request_val->size > 0) {
 
     int pl_left = request_val->size;
 
@@ -840,6 +813,19 @@ dissect_beep(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
 
   }
 
+  if (beep_frame_data != NULL && beep_frame_data->pl_left > 0) {
+
+    int pl_left = beep_frame_data->pl_left;
+
+    pl_left = MIN(pl_left, MAX(0, (int)tvb_reported_length_remaining(tvb, offset)));
+
+    /* Add the payload bit, only if we have a tree */
+    if (tree) {
+      proto_tree_add_item(beep_tree, hf_beep_payload, tvb, offset, pl_left, ENC_ASCII);
+    }
+    offset += pl_left;
+  }
+
   /* Set up the per-frame data here if not already done so
    * This _must_ come after the checks above ...
    */
@@ -856,10 +842,14 @@ dissect_beep(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_
 
   }
 
-  if (tvb_reported_length_remaining(tvb, offset) > 0) {
+  /* Dissect the messages one after the other rather than recursing, a
+   * frame can hold any number of them */
+  while (tvb_reported_length_remaining(tvb, offset) > 0) {
+    int len = dissect_beep_tree(tvb, offset, pinfo, beep_tree, request_val, beep_frame_data);
 
-    /*offset += */dissect_beep_tree(tvb, offset, pinfo, beep_tree, request_val, beep_frame_data);
-
+    if (len <= 0)
+      break;
+    offset += len;
   }
 
   return tvb_captured_length(tvb);
@@ -869,7 +859,7 @@ static void
 apply_beep_prefs(void)
 {
   /* Beep uses the port preference to determine client/server */
-  global_beep_tcp_port = prefs_get_uint_value("beep", "tcp.port");
+  global_beep_tcp_ports = prefs_get_range_value("beep", "tcp.port");
 }
 
 /* Register all the bits needed with the filtering engine */
@@ -942,7 +932,7 @@ proto_register_beep(void)
     { &hf_beep_crlf_terminator,
       { "Terminator: CRLF", "beep.crlf_terminator", FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }},
   };
-  static gint *ett[] = {
+  static int *ett[] = {
     &ett_beep,
     &ett_mime_header,
     &ett_header,
@@ -979,16 +969,14 @@ proto_register_beep(void)
                                  "Specifies that BEEP requires CRLF as a "
                                  "terminator, and not just CR or LF",
                                  &global_beep_strict_term);
+
+  beep_handle = register_dissector("beep", dissect_beep, proto_beep);
 }
 
 /* The registration hand-off routine */
 void
 proto_reg_handoff_beep(void)
 {
-  dissector_handle_t beep_handle;
-
-  beep_handle = create_dissector_handle(dissect_beep, proto_beep);
-
   dissector_add_uint_with_preference("tcp.port", TCP_PORT_BEEP, beep_handle);
 
   apply_beep_prefs();

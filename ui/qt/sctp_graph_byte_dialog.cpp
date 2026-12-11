@@ -19,6 +19,8 @@
 
 #include <ui/qt/utils/qt_ui_utils.h>
 #include <ui/qt/widgets/qcustomplot.h>
+#include <ui/qt/utils/plot_theme.h>
+#include <ui/qt/utils/theme_manager.h>
 #include "sctp_graph_dialog.h"
 #include "sctp_assoc_analyse_dialog.h"
 
@@ -34,12 +36,13 @@ SCTPGraphByteDialog::SCTPGraphByteDialog(QWidget *parent, const sctp_assoc_info_
     selected_assoc_id = assoc->assoc_id;
 
     ui->setupUi(this);
+    PlotTheme::track(ui->sctpPlot);
     Qt::WindowFlags flags = Qt::Window | Qt::WindowSystemMenuHint
             | Qt::WindowMinimizeButtonHint
             | Qt::WindowMaximizeButtonHint
             | Qt::WindowCloseButtonHint;
     this->setWindowFlags(flags);
-    this->setWindowTitle(QString(tr("SCTP Data and Adv. Rec. Window over Time: %1 Port1 %2 Port2 %3"))
+    this->setWindowTitle(tr("SCTP Data and Adv. Rec. Window over Time: %1 Port1 %2 Port2 %3")
             .arg(gchar_free_to_qstring(cf_get_display_name(cap_file_))).arg(assoc->port1).arg(assoc->port2));
     if ((direction == 1 && assoc->n_array_tsn1 == 0) || (direction == 2 && assoc->n_array_tsn2 == 0)) {
         QMessageBox msgBox;
@@ -61,9 +64,9 @@ void SCTPGraphByteDialog::drawBytesGraph(const sctp_assoc_info_t *selected_assoc
 {
     GList *listTSN = Q_NULLPTR, *tlist = Q_NULLPTR;
     tsn_t *tsn = Q_NULLPTR;
-    guint8 type;
-    guint32 maxBytes;
-    guint64 sumBytes = 0;
+    uint8_t type;
+    uint32_t maxBytes;
+    uint64_t sumBytes = 0;
 
     if (direction == 1) {
         maxBytes = selected_assoc->n_data_bytes_ep1;
@@ -77,7 +80,7 @@ void SCTPGraphByteDialog::drawBytesGraph(const sctp_assoc_info_t *selected_assoc
     while (listTSN) {
         tsn = gxx_list_data(tsn_t*, listTSN);
         tlist = g_list_first(tsn->tsns);
-        guint16 length;
+        uint16_t length;
         while (tlist)
         {
             type = gxx_list_data(struct chunk_header *, tlist)->type;
@@ -107,9 +110,10 @@ void SCTPGraphByteDialog::drawBytesGraph(const sctp_assoc_info_t *selected_assoc
     // Add Bytes graph
     if (xb.size() > 0) {
         QCPGraph *gr = ui->sctpPlot->addGraph(ui->sctpPlot->xAxis, ui->sctpPlot->yAxis);
-        gr->setName(QString(tr("Bytes")));
-        myScatter.setPen(QPen(Qt::red));
-        myScatter.setBrush(Qt::red);
+        gr->setName(tr("Bytes"));
+        const QColor color = ThemeManager::instance()->graphColor(4);
+        myScatter.setPen(QPen(color));
+        myScatter.setBrush(color);
         ui->sctpPlot->graph(0)->setScatterStyle(myScatter);
         ui->sctpPlot->graph(0)->setLineStyle(QCPGraph::lsNone);
         ui->sctpPlot->graph(0)->setData(xb, yb);
@@ -133,7 +137,7 @@ void SCTPGraphByteDialog::drawGraph()
     ui->sctpPlot->clearGraphs();
     drawBytesGraph(selected_assoc);
     ui->sctpPlot->setInteractions(QCP::iRangeZoom | QCP::iRangeDrag | QCP::iSelectPlottables);
-    connect(ui->sctpPlot, SIGNAL(plottableClick(QCPAbstractPlottable*,QMouseEvent*)), this, SLOT(graphClicked(QCPAbstractPlottable*, QMouseEvent*)));
+    connect(ui->sctpPlot, &QCustomPlot::plottableClick, this, &SCTPGraphByteDialog::graphClicked);
     ui->sctpPlot->replot();
 }
 
@@ -152,7 +156,7 @@ void SCTPGraphByteDialog::on_pushButton_4_clicked()
     ui->sctpPlot->replot();
 }
 
-void SCTPGraphByteDialog::graphClicked(QCPAbstractPlottable* plottable, QMouseEvent* event)
+void SCTPGraphByteDialog::graphClicked(QCPAbstractPlottable* plottable, int, QMouseEvent* event)
 {
     if (plottable->name().contains(tr("Bytes"), Qt::CaseInsensitive)) {
         double bytes = ui->sctpPlot->yAxis->pixelToCoord(event->pos().y());
@@ -164,10 +168,10 @@ void SCTPGraphByteDialog::graphClicked(QCPAbstractPlottable* plottable, QMouseEv
             }
         }
         if (cap_file_ && frame_num > 0) {
-            cf_goto_frame(cap_file_, frame_num);
+            cf_goto_frame(cap_file_, frame_num, false);
         }
 
-        ui->hintLabel->setText(QString(tr("<small><i>Graph %1: Received bytes=%2 Time=%3 secs </i></small>"))
+        ui->hintLabel->setText(tr("<small><i>Graph %1: Received bytes=%2 Time=%3 secs </i></small>")
                                .arg(plottable->name())
                                .arg(yb.value(i))
                                .arg(xb.value(i)));
@@ -179,16 +183,3 @@ void SCTPGraphByteDialog::on_saveButton_clicked()
 {
     SCTPGraphDialog::save_graph(this, ui->sctpPlot);
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

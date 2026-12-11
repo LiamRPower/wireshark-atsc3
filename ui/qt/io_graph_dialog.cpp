@@ -7,40 +7,44 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
+#define WS_LOG_DOMAIN LOG_DOMAIN_QTUI
 #include "io_graph_dialog.h"
 #include <ui_io_graph_dialog.h>
 
 #include "file.h"
+#include "locale.h"
 
+#include <epan/uat-int.h>
 #include <epan/stat_tap_ui.h>
-#include "epan/stats_tree_priv.h"
-#include "epan/uat-int.h"
 
 #include <wsutil/utf8_entities.h>
+#include <wsutil/ws_assert.h>
+#include <app/application_flavor.h>
+#include <wsutil/report_message.h>
+#include <wsutil/nstime.h>
+#include <wsutil/to_str.h>
 
 #include <ui/qt/utils/qt_ui_utils.h>
-
 #include <ui/qt/utils/variant_pointer.h>
-
 #include <ui/qt/utils/color_utils.h>
+#include <ui/qt/utils/plot_theme.h>
+#include <ui/qt/utils/themes/themed_icon.h>
 #include <ui/qt/widgets/qcustomplot.h>
-#include "progress_frame.h"
-#include "wireshark_application.h"
-#include <wsutil/report_message.h>
-
-#include <ui/qt/utils/tango_colors.h> //provides some default colors
+#include <ui/qt/widgets/qcp_string_legend_item.h>
+#include <ui/qt/widgets/qcp_axis_ticker_si.h>
 #include <ui/qt/widgets/copy_from_profile_button.h>
-#include "ui/qt/widgets/wireshark_file_dialog.h"
+#include <ui/qt/utils/hide_overridden_rows.h>
+#include <ui/qt/widgets/include_parent_check_box.h>
+#include <ui/qt/utils/inherit_selection.h>
+#include <ui/qt/widgets/list_edit_buttons.h>
+#include <ui/qt/widgets/wireshark_file_dialog.h>
+#include <ui/qt/main_window.h>
 
-#include <QClipboard>
-#include <QFontMetrics>
-#include <QFrame>
-#include <QHBoxLayout>
-#include <QLineEdit>
-#include <QMessageBox>
+#include "progress_frame.h"
+#include "main_application.h"
+
 #include <QPushButton>
 #include <QRubberBand>
-#include <QSpacerItem>
 #include <QTimer>
 #include <QVariant>
 
@@ -51,19 +55,24 @@
 // - We retap and redraw more than we should.
 // - Smoothing doesn't seem to match GTK+
 // - Closing the color picker on macOS sends the dialog to the background.
-// - The color picker triggers https://bugreports.qt.io/browse/QTBUG-58699.
+// - X-axis time buckets are based on the file relative time, even in
+//   Time of Day / absolute time mode. (See io_graph_item.c/get_io_graph_index)
+//   Changing this would mean retapping when switching to ToD mode, though.
 
 // To do:
 // - Use scroll bars?
-// - Scroll during live captures
+//   https://www.qcustomplot.com/index.php/tutorials/specialcases/scrollbar
+// - Scroll during live captures (currently the graph auto rescales instead)
 // - Set ticks per pixel (e.g. pressing "2" sets 2 tpp).
 // - Explicitly handle missing values, e.g. via NAN.
 // - Add a "show missing" or "show zero" option to the UAT?
 //   It would add yet another graph configuration column.
-
-const qreal graph_line_width_ = 1.0;
-
-const int DEFAULT_MOVING_AVERAGE = 0;
+// - Increase max number of items (or make configurable)
+// - Dark Mode support, e.g.
+//   https://www.qcustomplot.com/index.php/demos/barchartdemo
+// - Multiple y-axes?
+//   https://www.qcustomplot.com/index.php/demos/multiaxisdemo
+//   https://www.qcustomplot.com/index.php/tutorials/specialcases/axistags
 
 // Don't accidentally zoom into a 1x1 rect if you happen to click on the graph
 // in zoom mode.
@@ -71,47 +80,7 @@ const int min_zoom_pixels_ = 20;
 
 const int stat_update_interval_ = 200; // ms
 
-// Saved graph settings
-typedef struct _io_graph_settings_t {
-    gboolean enabled;
-    char* name;
-    char* dfilter;
-    guint color;
-    guint32 style;
-    guint32 yaxis;
-    char* yfield;
-    guint32 sma_period;
-} io_graph_settings_t;
-
-static const value_string graph_style_vs[] = {
-    { IOGraph::psLine, "Line" },
-    { IOGraph::psImpulse, "Impulse" },
-    { IOGraph::psBar, "Bar" },
-    { IOGraph::psStackedBar, "Stacked Bar" },
-    { IOGraph::psDot, "Dot" },
-    { IOGraph::psSquare, "Square" },
-    { IOGraph::psDiamond, "Diamond" },
-    { IOGraph::psCross, "Cross" },
-    { IOGraph::psCircle, "Circle" },
-    { IOGraph::psPlus, "Plus" },
-    { 0, NULL }
-};
-
-static const value_string y_axis_vs[] = {
-    { IOG_ITEM_UNIT_PACKETS, "Packets" },
-    { IOG_ITEM_UNIT_BYTES, "Bytes" },
-    { IOG_ITEM_UNIT_BITS, "Bits" },
-    { IOG_ITEM_UNIT_CALC_SUM, "SUM(Y Field)" },
-    { IOG_ITEM_UNIT_CALC_FRAMES, "COUNT FRAMES(Y Field)" },
-    { IOG_ITEM_UNIT_CALC_FIELDS, "COUNT FIELDS(Y Field)" },
-    { IOG_ITEM_UNIT_CALC_MAX, "MAX(Y Field)" },
-    { IOG_ITEM_UNIT_CALC_MIN, "MIN(Y Field)" },
-    { IOG_ITEM_UNIT_CALC_AVERAGE, "AVG(Y Field)" },
-    { IOG_ITEM_UNIT_CALC_LOAD, "LOAD(Y Field)" },
-    { 0, NULL }
-};
-
-static const value_string moving_avg_vs[] = {
+const value_string moving_avg_vs[] = {
     { 0, "None" },
     { 10, "10 interval SMA" },
     { 20, "20 interval SMA" },
@@ -123,53 +92,29 @@ static const value_string moving_avg_vs[] = {
     { 0, NULL }
 };
 
-static io_graph_settings_t *iog_settings_ = NULL;
-static guint num_io_graphs_ = 0;
-static uat_t *iog_uat_ = NULL;
+static io_graph_settings_t *iog_settings_;
+static unsigned num_io_graphs_;
+static uat_t *iog_uat_;
+// The configuration file of the graphs
+static const char *const iog_uat_filename_ = "io_graphs";
+// XXX - Multiple UatModels with the same uat can crash if one is
+// edited, because the underlying uat_t* data changes but the
+// record_errors and dirty_records lists do not.
+static QPointer<UatModel> static_uat_model_;
+
+// y_axis_factor was added in 3.6. asAOT in 4.6/5.0 Provide backward compatibility.
+static const char *iog_uat_defaults_[] = {
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, "1", "false"
+};
+
+static char *decimal_point;
 
 extern "C" {
 
-//Allow the enable/disable field to be a checkbox, but for backwards compatibility,
-//the strings have to be "Enabled"/"Disabled", not "TRUE"/"FALSE"
-#define UAT_BOOL_ENABLE_CB_DEF(basename,field_name,rec_t) \
-static void basename ## _ ## field_name ## _set_cb(void* rec, const char* buf, guint len, const void* UNUSED_PARAMETER(u1), const void* UNUSED_PARAMETER(u2)) {\
-    char* tmp_str = g_strndup(buf,len); \
-    if ((g_strcmp0(tmp_str, "Enabled") == 0) || \
-        (g_strcmp0(tmp_str, "TRUE") == 0)) \
-        ((rec_t*)rec)->field_name = 1; \
-    else \
-        ((rec_t*)rec)->field_name = 0; \
-    g_free(tmp_str); } \
-static void basename ## _ ## field_name ## _tostr_cb(void* rec, char** out_ptr, unsigned* out_len, const void* UNUSED_PARAMETER(u1), const void* UNUSED_PARAMETER(u2)) {\
-    *out_ptr = g_strdup_printf("%s",((rec_t*)rec)->field_name ? "Enabled" : "Disabled"); \
-    *out_len = (unsigned)strlen(*out_ptr); }
-
-static gboolean uat_fld_chk_enable(void* u1 _U_, const char* strptr, guint len, const void* u2 _U_, const void* u3 _U_, char** err)
-{
-    char* str = g_strndup(strptr,len);
-
-    if ((g_strcmp0(str, "Enabled") == 0) ||
-        (g_strcmp0(str, "Disabled") == 0) ||
-        (g_strcmp0(str, "TRUE") == 0) ||    //just for UAT functionality
-        (g_strcmp0(str, "FALSE") == 0)) {
-        *err = NULL;
-        g_free(str);
-        return TRUE;
-    }
-
-    //User should never see this unless they are manually modifying UAT
-    *err = g_strdup_printf("invalid value: %s (must be Enabled or Disabled)", str);
-    g_free(str);
-    return FALSE;
-}
-
-#define UAT_FLD_BOOL_ENABLE(basename,field_name,title,desc) \
-{#field_name, title, PT_TXTMOD_BOOL,{uat_fld_chk_enable,basename ## _ ## field_name ## _set_cb,basename ## _ ## field_name ## _tostr_cb},{0,0,0},0,desc,FLDFILL}
-
 //"Custom" handler for sma_period enumeration for backwards compatibility
-static void io_graph_sma_period_set_cb(void* rec, const char* buf, guint len, const void* vs, const void* u2 _U_)
+void io_graph_sma_period_set_cb(void* rec, const char* buf, unsigned len, const void* vs, const void* u2 _U_)
 {
-    guint i;
+    unsigned i;
     char* str = g_strndup(buf,len);
     const char* cstr;
     ((io_graph_settings_t*)rec)->sma_period = 0;
@@ -181,7 +126,7 @@ static void io_graph_sma_period_set_cb(void* rec, const char* buf, guint len, co
             g_free(str);
             str = g_strdup("None");
         } else {
-            char *str2 = g_strdup_printf("%s interval SMA", str);
+            char *str2 = ws_strdup_printf("%s interval SMA", str);
             g_free(str);
             str = str2;
         }
@@ -189,7 +134,7 @@ static void io_graph_sma_period_set_cb(void* rec, const char* buf, guint len, co
 
     for (i=0; (cstr = ((const value_string*)vs)[i].strptr) ;i++) {
         if (g_str_equal(cstr,str)) {
-            ((io_graph_settings_t*)rec)->sma_period = (guint32)((const value_string*)vs)[i].value;
+            ((io_graph_settings_t*)rec)->sma_period = (uint32_t)((const value_string*)vs)[i].value;
             g_free(str);
             return;
         }
@@ -197,9 +142,9 @@ static void io_graph_sma_period_set_cb(void* rec, const char* buf, guint len, co
     g_free(str);
 }
 //Duplicated because macro covers both functions
-static void io_graph_sma_period_tostr_cb(void* rec, char** out_ptr, unsigned* out_len, const void* vs, const void* u2 _U_)
+void io_graph_sma_period_tostr_cb(void* rec, char** out_ptr, unsigned* out_len, const void* vs, const void* u2 _U_)
 {
-    guint i;
+    unsigned i;
     for (i=0;((const value_string*)vs)[i].strptr;i++) {
         if (((const value_string*)vs)[i].value == ((io_graph_settings_t*)rec)->sma_period) {
             *out_ptr = g_strdup(((const value_string*)vs)[i].strptr);
@@ -211,9 +156,9 @@ static void io_graph_sma_period_tostr_cb(void* rec, char** out_ptr, unsigned* ou
     *out_len = (unsigned)strlen("None");
 }
 
-static gboolean sma_period_chk_enum(void* u1 _U_, const char* strptr, guint len, const void* v, const void* u3 _U_, char** err) {
+bool sma_period_chk_enum(void* u1 _U_, const char* strptr, unsigned len, const void* v, const void* u3 _U_, char** err) {
     char *str = g_strndup(strptr,len);
-    guint i;
+    unsigned i;
     const value_string* vs = (const value_string *)v;
 
     //Original UAT had just raw numbers and not enumerated values with "interval SMA"
@@ -223,7 +168,7 @@ static gboolean sma_period_chk_enum(void* u1 _U_, const char* strptr, guint len,
             g_free(str);
             str = g_strdup("None");
         } else {
-            char *str2 = g_strdup_printf("%s interval SMA", str);
+            char *str2 = ws_strdup_printf("%s interval SMA", str);
             g_free(str);
             str = str2;
         }
@@ -233,45 +178,21 @@ static gboolean sma_period_chk_enum(void* u1 _U_, const char* strptr, guint len,
         if (g_strcmp0(vs[i].strptr,str) == 0) {
             *err = NULL;
             g_free(str);
-            return TRUE;
+            return true;
         }
     }
 
-    *err = g_strdup_printf("invalid value: %s",str);
+    *err = ws_strdup_printf("invalid value: %s",str);
     g_free(str);
-    return FALSE;
+    return false;
 }
-
-#define UAT_FLD_SMA_PERIOD(basename,field_name,title,enum,desc) \
-    {#field_name, title, PT_TXTMOD_ENUM,{sma_period_chk_enum,basename ## _ ## field_name ## _set_cb,basename ## _ ## field_name ## _tostr_cb},{&(enum),&(enum),&(enum)},&(enum),desc,FLDFILL}
-
-
-UAT_BOOL_ENABLE_CB_DEF(io_graph, enabled, io_graph_settings_t)
-UAT_CSTRING_CB_DEF(io_graph, name, io_graph_settings_t)
-UAT_DISPLAY_FILTER_CB_DEF(io_graph, dfilter, io_graph_settings_t)
-UAT_COLOR_CB_DEF(io_graph, color, io_graph_settings_t)
-UAT_VS_DEF(io_graph, style, io_graph_settings_t, guint32, 0, "Line")
-UAT_VS_DEF(io_graph, yaxis, io_graph_settings_t, guint32, 0, "Packets")
-UAT_PROTO_FIELD_CB_DEF(io_graph, yfield, io_graph_settings_t)
-
-static uat_field_t io_graph_fields[] = {
-    UAT_FLD_BOOL_ENABLE(io_graph, enabled, "Enabled", "Graph visibility"),
-    UAT_FLD_CSTRING(io_graph, name, "Graph Name", "The name of the graph"),
-    UAT_FLD_DISPLAY_FILTER(io_graph, dfilter, "Display Filter", "Graph packets matching this display filter"),
-    UAT_FLD_COLOR(io_graph, color, "Color", "Graph color (#RRGGBB)"),
-    UAT_FLD_VS(io_graph, style, "Style", graph_style_vs, "Graph style (Line, Bars, etc.)"),
-    UAT_FLD_VS(io_graph, yaxis, "Y Axis", y_axis_vs, "Y Axis units"),
-    UAT_FLD_PROTO_FIELD(io_graph, yfield, "Y Field", "Apply calculations to this field"),
-    UAT_FLD_SMA_PERIOD(io_graph, sma_period, "SMA Period", moving_avg_vs, "Simple moving average period"),
-
-    UAT_END_FIELDS
-};
 
 static void* io_graph_copy_cb(void* dst_ptr, const void* src_ptr, size_t) {
     io_graph_settings_t* dst = (io_graph_settings_t *)dst_ptr;
     const io_graph_settings_t* src = (const io_graph_settings_t *)src_ptr;
 
     dst->enabled = src->enabled;
+    dst->asAOT = src->asAOT;
     dst->name = g_strdup(src->name);
     dst->dfilter = g_strdup(src->dfilter);
     dst->color = src->color;
@@ -279,6 +200,7 @@ static void* io_graph_copy_cb(void* dst_ptr, const void* src_ptr, size_t) {
     dst->yaxis = src->yaxis;
     dst->yfield = g_strdup(src->yfield);
     dst->sma_period = src->sma_period;
+    dst->y_axis_factor = src->y_axis_factor;
 
     return dst;
 }
@@ -290,75 +212,131 @@ static void io_graph_free_cb(void* p) {
     g_free(iogs->yfield);
 }
 
+// If the uat changes outside the model, e.g. when changing profiles,
+// we need to tell the UatModel.
+static void io_graph_post_update_cb() {
+    if (static_uat_model_) {
+        static_uat_model_->reloadUat();
+    }
+}
+
 } // extern "C"
 
-IOGraphDialog::IOGraphDialog(QWidget &parent, CaptureFile &cf, QString displayFilter) :
-    WiresharkDialog(parent, cf),
+IOGraphDialog::IOGraphDialog(QWidget &parent, CaptureFile &cf, const char* type_unit_name) :
+    GraphDialog(parent, cf, colColor),
     ui(new Ui::IOGraphDialog),
-    uat_model_(nullptr),
     uat_delegate_(nullptr),
     base_graph_(nullptr),
     tracer_(nullptr),
-    start_time_(0.0),
+    start_time_(NSTIME_INIT_ZERO),
     mouse_drags_(true),
     rubber_band_(nullptr),
     stat_timer_(nullptr),
     need_replot_(false),
     need_retap_(false),
     auto_axes_(true),
+    type_unit_name_(type_unit_name),
     number_ticker_(new QCPAxisTicker),
     datetime_ticker_(new QCPAxisTickerDateTime)
 {
     ui->setupUi(this);
+    commit_editor_on_click(ui->buttonBox);
+
+    ListEditButtons::ToolTips tool_tips;
+    tool_tips.add = tr("Add a new graph.");
+    tool_tips.remove = tr("Remove the selected graphs.");
+    tool_tips.copy = tr("Duplicate the selected graphs.");
+    tool_tips.moveUp = tr("Move the selected graphs upwards.");
+    tool_tips.moveDown = tr("Move the selected graphs downwards.");
+    tool_tips.clear = tr("Clear all graphs.");
+    ui->editButtons->setToolTips(tool_tips);
+    connect(ui->editButtons, &ListEditButtons::newClicked, this, &IOGraphDialog::newClicked);
+    connect(ui->editButtons, &ListEditButtons::deleteClicked, this, &IOGraphDialog::deleteClicked);
+    connect(ui->editButtons, &ListEditButtons::copyClicked, this, &IOGraphDialog::copyClicked);
+    connect(ui->editButtons, &ListEditButtons::moveUpClicked, ui->graphUat, &RowMoveTreeView::moveSelectedRowsUp);
+    connect(ui->editButtons, &ListEditButtons::moveDownClicked, ui->graphUat, &RowMoveTreeView::moveSelectedRowsDown);
+    connect(ui->editButtons, &ListEditButtons::clearClicked, this, &IOGraphDialog::clearClicked);
+    ui->hintLabel->setSmallText();
     loadGeometry();
 
     setWindowSubtitle(tr("I/O Graphs"));
     setAttribute(Qt::WA_DeleteOnClose, true);
     QCustomPlot *iop = ui->ioPlot;
 
-    ui->newToolButton->setStockIcon("list-add");
-    ui->deleteToolButton->setStockIcon("list-remove");
-    ui->copyToolButton->setStockIcon("list-copy");
-    ui->clearToolButton->setStockIcon("list-clear");
-
-#ifdef Q_OS_MAC
-    ui->newToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-    ui->deleteToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-    ui->copyToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-    ui->clearToolButton->setAttribute(Qt::WA_MacSmallSize, true);
-#endif
-
     QPushButton *save_bt = ui->buttonBox->button(QDialogButtonBox::Save);
-    save_bt->setText(tr("Save As" UTF8_HORIZONTAL_ELLIPSIS));
+    save_bt->setText(tr("Save As…"));
 
     QPushButton *copy_bt = ui->buttonBox->addButton(tr("Copy"), QDialogButtonBox::ActionRole);
     connect (copy_bt, SIGNAL(clicked()), this, SLOT(copyAsCsvClicked()));
 
-    CopyFromProfileButton * copy_button = new CopyFromProfileButton(this, "io_graphs", tr("Copy graphs from another profile."));
-    ui->buttonBox->addButton(copy_button, QDialogButtonBox::ActionRole);
-    connect(copy_button, &CopyFromProfileButton::copyProfile, this, &IOGraphDialog::copyFromProfile);
+    copy_profile_bt_ = new CopyFromProfileButton(this, iog_uat_filename_, tr("Copy graphs from another profile."));
+    ui->buttonBox->addButton(copy_profile_bt_, QDialogButtonBox::ActionRole);
+    connect(copy_profile_bt_, &CopyFromProfileButton::copyProfile, this, &IOGraphDialog::copyFromProfile);
+
+    // Whether the parent profiles are included, next to the button clearing them
+    include_parent_check_box_ = IncludeParentCheckBox::addNextTo(this, ui->horizontalLayout, ui->editButtons, iog_uat_filename_);
+    if (iog_uat_)
+        include_parent_check_box_->syncIncludeParent(uat_get_include_parent(iog_uat_));
+    connect(include_parent_check_box_, &IncludeParentCheckBox::includeParentChanged, this, &IOGraphDialog::includeParentChanged);
+    // The dialog stays open when switching to another profile
+    connect(mainApp, &MainApplication::profileNameChanged, this, [this]() {
+        copy_profile_bt_->setFilename(iog_uat_filename_);
+        include_parent_check_box_->setFilename(iog_uat_filename_);
+    });
 
     QPushButton *close_bt = ui->buttonBox->button(QDialogButtonBox::Close);
     if (close_bt) {
         close_bt->setDefault(true);
     }
 
+    connect(ui->buttonBox, &QDialogButtonBox::clicked, this, &IOGraphDialog::buttonBoxClicked);
+
+    ui->automaticUpdateCheckBox->setChecked(prefs.gui_io_graph_automatic_update ? true : false);
+
+    ui->actionLegend->setChecked(prefs.gui_io_graph_enable_legend);
+    connect(ui->actionLegend, &QAction::triggered, this, &IOGraphDialog::actionLegendTriggered);
+    connect(ui->actionTimeOfDay, &QAction::triggered, this, &IOGraphDialog::actionTimeOfDayTriggered);
+    connect(ui->actionLogScale, &QAction::triggered, this, &IOGraphDialog::actionLogScaleTriggered);
+    connect(ui->actionMA, &QAction::triggered, this, &IOGraphDialog::actionMATriggered);
+
     stat_timer_ = new QTimer(this);
     connect(stat_timer_, SIGNAL(timeout()), this, SLOT(updateStatistics()));
     stat_timer_->start(stat_update_interval_);
 
     // Intervals (ms)
-    ui->intervalComboBox->addItem(tr("1 ms"),        1);
-    ui->intervalComboBox->addItem(tr("5 ms"),        5);
-    ui->intervalComboBox->addItem(tr("10 ms"),      10);
-    ui->intervalComboBox->addItem(tr("100 ms"),    100);
-    ui->intervalComboBox->addItem(tr("1 sec"),    1000);
-    ui->intervalComboBox->addItem(tr("10 sec"),  10000);
-    ui->intervalComboBox->addItem(tr("1 min"),   60000);
-    ui->intervalComboBox->addItem(tr("10 min"), 600000);
-    ui->intervalComboBox->setCurrentIndex(4);
+    // #6441 asks for arbitrary values. We could probably do that with
+    // a QSpinBox, e.g. using QAbstractSpinBox::AdaptiveDecimalStepType
+    // or similar (it only exists starting in Qt 5.12) and suffix(),
+    // or something fancier with valueFromText() and textFromValue() to
+    // convert to and from SI prefixes.
+    ui->intervalComboBox->addItem(tr("1 μs"),   SCALE / 1000000);
+    ui->intervalComboBox->addItem(tr("2 μs"),   SCALE / 500000);
+    ui->intervalComboBox->addItem(tr("5 μs"),   SCALE / 200000);
+    ui->intervalComboBox->addItem(tr("10 μs"),  SCALE / 100000);
+    ui->intervalComboBox->addItem(tr("20 μs"),  SCALE / 50000);
+    ui->intervalComboBox->addItem(tr("50 μs"),  SCALE / 20000);
+    ui->intervalComboBox->addItem(tr("100 μs"), SCALE / 10000);
+    ui->intervalComboBox->addItem(tr("200 μs"), SCALE / 5000);
+    ui->intervalComboBox->addItem(tr("500 μs"), SCALE / 2000);
+    ui->intervalComboBox->addItem(tr("1 ms"),   SCALE / 1000);
+    ui->intervalComboBox->addItem(tr("2 ms"),   SCALE / 500);
+    ui->intervalComboBox->addItem(tr("5 ms"),   SCALE / 200);
+    ui->intervalComboBox->addItem(tr("10 ms"),  SCALE / 100);
+    ui->intervalComboBox->addItem(tr("20 ms"),  SCALE / 50);
+    ui->intervalComboBox->addItem(tr("50 ms"),  SCALE / 20);
+    ui->intervalComboBox->addItem(tr("100 ms"), SCALE / 10);
+    ui->intervalComboBox->addItem(tr("200 ms"), SCALE / 5);
+    ui->intervalComboBox->addItem(tr("500 ms"), SCALE / 2);
+    ui->intervalComboBox->addItem(tr("1 sec"),  SCALE);
+    ui->intervalComboBox->addItem(tr("2 sec"),  SCALE * 2);
+    ui->intervalComboBox->addItem(tr("5 sec"),  SCALE * 5);
+    ui->intervalComboBox->addItem(tr("10 sec"), SCALE * 10);
+    ui->intervalComboBox->addItem(tr("1 min"),  SCALE * 60);
+    ui->intervalComboBox->addItem(tr("2 min"),  SCALE * 120);
+    ui->intervalComboBox->addItem(tr("5 min"),  SCALE * 300);
+    ui->intervalComboBox->addItem(tr("10 min"), SCALE * 600);
+    ui->intervalComboBox->setCurrentIndex(18);
 
-    ui->todCheckBox->setChecked(false);
     iop->xAxis->setTicker(number_ticker_);
 
     ui->dragRadioButton->setChecked(mouse_drags_);
@@ -379,43 +357,93 @@ IOGraphDialog::IOGraphDialog(QWidget &parent, CaptureFile &cf, QString displayFi
     ctx_menu_.addAction(ui->actionMoveLeft1);
     ctx_menu_.addAction(ui->actionMoveUp1);
     ctx_menu_.addAction(ui->actionMoveDown1);
+    ctx_menu_.addAction(ui->actionMoveRight100);
+    ctx_menu_.addAction(ui->actionMoveLeft100);
+    ctx_menu_.addAction(ui->actionMoveUp100);
+    ctx_menu_.addAction(ui->actionMoveDown100);
     ctx_menu_.addSeparator();
     ctx_menu_.addAction(ui->actionGoToPacket);
     ctx_menu_.addSeparator();
     ctx_menu_.addAction(ui->actionDragZoom);
     ctx_menu_.addAction(ui->actionToggleTimeOrigin);
+    ctx_menu_.addAction(ui->actionTimeOfDay);
+    ctx_menu_.addAction(ui->actionLogScale);
+    ctx_menu_.addAction(ui->actionMA);
     ctx_menu_.addAction(ui->actionCrosshairs);
-    set_action_shortcuts_visible_in_context_menu(ctx_menu_.actions());
+    ctx_menu_.addAction(ui->actionLegend);
+
+    iop->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(iop, &QCustomPlot::customContextMenuRequested, this, &IOGraphDialog::showContextMenu);
 
     iop->xAxis->setLabel(tr("Time (s)"));
 
     iop->setMouseTracking(true);
     iop->setEnabled(true);
 
-    QCPTextElement *title = new QCPTextElement(iop);
+    tracer_ = new QCPItemTracer(iop);
+}
+
+void IOGraphDialog::initialize(QWidget& parent, uat_field_t* io_graph_fields, QString displayFilter, io_graph_item_unit_t value_units, QString yfield, bool is_sibling_dialog, const QVector<QString> convFilters, const QVector<QString> convNames)
+{
+    QCustomPlot* iop = ui->ioPlot;
+
+    QCPTextElement* title = new QCPTextElement(iop);
     iop->plotLayout()->insertRow(0);
     iop->plotLayout()->addElement(0, 0, title);
-    title->setText(tr("Wireshark I/O Graphs: %1").arg(cap_file_.fileDisplayName()));
+    title->setText(tr("%1 I/O Graphs: %2").arg(application_flavor_name_proper())
+                                          .arg(cap_file_.fileDisplayName()));
 
-    tracer_ = new QCPItemTracer(iop);
-
-    loadProfileGraphs();
-    bool filterExists = false;
-    if (uat_model_->rowCount() > 0) {
-        for (int i = 0; i < uat_model_->rowCount(); i++) {
-            createIOGraph(i);
-            if (ioGraphs_.at(i)->filter().compare(displayFilter) == 0)
-                filterExists = true;
+    /* Depending on how the dialog was called (Main Window/Conversations),
+     * we will display from the Profile & Display Filter or from selected convs.
+     * This distinction is brought by is_sibling_dialog (True for dialogs).
+     */
+    loadProfileGraphs(io_graph_fields);
+    if (!is_sibling_dialog) {
+        bool filterExists = false;
+        if (uat_model_->rowCount() > 0) {
+            for (int i = 0; i < uat_model_->rowCount(); i++) {
+                createIOGraph(i);
+                IOGraph *iog = ioGraphs_.at(i);
+                if (iog->filter().compare(displayFilter) == 0 &&
+                    iog->valueUnitField().compare(yfield) == 0 &&
+                    iog->valueUnits() == value_units) {
+                    filterExists = true;
+                }
+            }
+        } else {
+            /* No existing graphs, insert default ones */
+            insertGraph(true);
+            insertGraph(true);
         }
-        if (! filterExists && displayFilter.length() > 0)
-            addGraph(true, tr("Filtered packets"), displayFilter, ColorUtils::graphColor(uat_model_->rowCount()),
-                IOGraph::psLine, IOG_ITEM_UNIT_PACKETS, QString(), DEFAULT_MOVING_AVERAGE);
-    } else {
-        addDefaultGraph(true, 0);
-        addDefaultGraph(true, 1);
-        if (displayFilter.length() > 0)
-            addGraph(true, tr("Filtered packets"), displayFilter, ColorUtils::graphColor(uat_model_->rowCount()),
-                IOGraph::psLine, IOG_ITEM_UNIT_PACKETS, QString(), DEFAULT_MOVING_AVERAGE);
+
+        if (! filterExists && (!displayFilter.isEmpty() || !yfield.isEmpty())) {
+            addGraph(true, false, displayFilter, value_units, yfield);
+        }
+    }
+    else {
+        /* If the display filter was propagated up to here (presence of a display filter in the main window and
+         * checkbox enabled on the conversation dialog), we are performing a 'graph disaggregation' : we are
+         * displaying both the filtered packets and (some/all of) their related selected conversations.
+         */
+        if (uat_model_->rowCount() > 0) {
+            for (int i = 0; i < uat_model_->rowCount(); i++) {
+                createIOGraph(i);
+            }
+        }
+        else {
+            /* No existing graphs, insert default ones */
+            insertGraph(true);
+            insertGraph(true);
+        }
+        /* Filtered packets */
+        if (!displayFilter.isEmpty() || !yfield.isEmpty()) {
+            addGraph(true, false, displayFilter, value_units, yfield);
+        }
+        /* selected conversations from a sibling dialog (typically conversations dialog) */
+        for (int i = 0; i < convFilters.size(); ++i) {
+            addGraph(true, false, convNames.value(i, convFilters.at(i)), convFilters.at(i),
+                IOGraph::psLine, IOG_ITEM_UNIT_PACKETS, QString(), DEFAULT_MOVING_AVERAGE, DEFAULT_Y_AXIS_FACTOR);
+        }
     }
 
     toggleTracerStyle(true);
@@ -423,19 +451,31 @@ IOGraphDialog::IOGraphDialog(QWidget &parent, CaptureFile &cf, QString displayFi
 
     iop->rescaleAxes();
 
-    ui->clearToolButton->setEnabled(uat_model_->rowCount() != 0);
+    updateInheritWidgets();
 
     ui->splitter->setStretchFactor(0, 95);
     ui->splitter->setStretchFactor(1, 5);
+    loadSplitterState(ui->splitter);
 
     //XXX - resize columns?
+    //ui->graphUat->header()->resizeSections(QHeaderView::ResizeToContents);
 
     ProgressFrame::addToButtonBox(ui->buttonBox, &parent);
 
     connect(iop, SIGNAL(mousePress(QMouseEvent*)), this, SLOT(graphClicked(QMouseEvent*)));
     connect(iop, SIGNAL(mouseMove(QMouseEvent*)), this, SLOT(mouseMoved(QMouseEvent*)));
     connect(iop, SIGNAL(mouseRelease(QMouseEvent*)), this, SLOT(mouseReleased(QMouseEvent*)));
-    disconnect(ui->buttonBox, SIGNAL(accepted()), this, SLOT(accept()));
+
+    connect(iop, &QCustomPlot::beforeReplot, this, &IOGraphDialog::updateLegend);
+
+    MainWindow *main_window = mainApp->mainWindow();
+    if (main_window != nullptr) {
+        connect(main_window, &MainWindow::framesSelected, this, &IOGraphDialog::selectedFrameChanged);
+    }
+
+    // Track the plot last: the title element added above is only themed
+    // once it exists.
+    PlotTheme::track(iop);
 }
 
 IOGraphDialog::~IOGraphDialog()
@@ -448,105 +488,192 @@ IOGraphDialog::~IOGraphDialog()
     ui = NULL;
 }
 
+void IOGraphDialog::updateInheritWidgets()
+{
+    if (uat_model_ == nullptr)
+        return;
+
+    QModelIndexList selectedRows = ui->graphUat->selectionModel() ?
+                ui->graphUat->selectionModel()->selectedRows() : QModelIndexList();
+    InheritSelection sel = inheritSelection(uat_model_.data(), selectedRows, ui->graphUat);
+
+    // Inherited entries can be copied into the own entries, but not changed
+    ui->editButtons->setSelection(sel);
+}
+
+void IOGraphDialog::includeParentChanged(bool include_parent)
+{
+    if (!uat_model_)
+        return;
+
+    // This dialog saves as it goes, so the selection is saved as well,
+    // also if reading the inherited records failed
+    QString error;
+    if (!uat_model_->setIncludeParent(include_parent, error)) {
+        report_failure("%s", qPrintable(error));
+    }
+    error.clear();
+    if (!include_parent_check_box_->saveIncludeParent(error)) {
+        report_failure("%s", qPrintable(error));
+    }
+    updateInheritWidgets();
+}
+
 void IOGraphDialog::copyFromProfile(QString filename)
 {
-    guint orig_data_len = iog_uat_->raw_data->len;
+    if (uat_model_ == nullptr)
+        return;
 
-    gchar *err = NULL;
-    if (uat_load(iog_uat_, filename.toUtf8().constData(), &err)) {
-        iog_uat_->changed = TRUE;
-        uat_model_->reloadUat();
-        for (guint i = orig_data_len; i < iog_uat_->raw_data->len; i++) {
-            createIOGraph(i);
-        }
+    char *err = NULL;
+    // uat_load appends rows to the current UAT, using filename.
+    // We should let the UatModel handle it, and have the UatModel
+    // call beginInsertRows() and endInsertRows(), so that we can
+    // just add the new rows instead of resetting the information.
+    if (uat_load(iog_uat_, filename.toUtf8().constData(), application_configuration_environment_prefix(), &err)) {
+        iog_uat_->changed = true;
+        uat_model_->markOwnChanged();
+        // uat_load calls the post update cb, which reloads the Uat.
+        //uat_model_->reloadUat();
     } else {
         report_failure("Error while loading %s: %s", iog_uat_->name, err);
         g_free(err);
+        // On failure, uat_load does not call the post update cb.
+        // Some errors are non-fatal (a record was added but failed
+        // validation.)
+        uat_model_->reloadUat();
     }
 }
 
-void IOGraphDialog::addGraph(bool checked, QString name, QString dfilter, QRgb color_idx, IOGraph::PlotStyles style, io_graph_item_unit_t value_units, QString yfield, int moving_average)
+QString IOGraphDialog::getFilteredName() const
 {
-    // should not fail, but you never know.
-    if (!uat_model_->insertRows(uat_model_->rowCount(), 1)) {
+    return tr("Filtered packets");
+}
+
+QString IOGraphDialog::getXAxisName() const
+{
+    return tr("All packets");
+}
+
+const char* IOGraphDialog::getYAxisName(io_graph_item_unit_t value_units) const
+{
+    return val_to_str_const(value_units, y_axis_packet_vs, "Packets");
+}
+
+QString IOGraphDialog::getYFieldName(io_graph_item_unit_t value_units, const QString& yfield) const
+{
+    return QString(val_to_str_const(value_units, y_axis_packet_vs, "Unknown")).replace("Y Field", yfield);
+}
+
+void IOGraphDialog::addGraph(bool checked, bool asAOT, QString name, QString dfilter, IOGraph::PlotStyles style, io_graph_item_unit_t value_units, QString yfield, int moving_average, double y_axis_factor)
+{
+    if (uat_model_ == nullptr)
+        return;
+
+    const QColor color = newGraphColor();
+    QVariantList newRowData;
+    newRowData.append(checked ? Qt::Checked : Qt::Unchecked);
+    newRowData.append(name);
+    newRowData.append(dfilter);
+    newRowData.append(color);
+    newRowData.append(val_to_str_const(style, io_graph_style_vs, "None"));
+    newRowData.append(getYAxisName(value_units));
+    newRowData.append(yfield);
+    newRowData.append(val_to_str_const((uint32_t) moving_average, moving_avg_vs, "None"));
+    newRowData.append(y_axis_factor);
+    newRowData.append(asAOT ? Qt::Checked : Qt::Unchecked);
+
+    QModelIndex newIndex = uat_model_->appendEntry(newRowData);
+    if ( !newIndex.isValid() )
+    {
         qDebug() << "Failed to add a new record";
         return;
     }
-    int currentRow = uat_model_->rowCount() - 1;
-    const QModelIndex &new_index = uat_model_->index(currentRow, 0);
+    ui->graphUat->setCurrentIndex(newIndex);
+}
 
-    //populate model with data
-    uat_model_->setData(uat_model_->index(currentRow, colEnabled), checked ? Qt::Checked : Qt::Unchecked, Qt::CheckStateRole);
-    uat_model_->setData(uat_model_->index(currentRow, colName), name);
-    uat_model_->setData(uat_model_->index(currentRow, colDFilter), dfilter);
-    uat_model_->setData(uat_model_->index(currentRow, colColor), QColor(color_idx), Qt::DecorationRole);
-    uat_model_->setData(uat_model_->index(currentRow, colStyle), val_to_str_const(style, graph_style_vs, "None"));
-    uat_model_->setData(uat_model_->index(currentRow, colYAxis), val_to_str_const(value_units, y_axis_vs, "Packets"));
-    uat_model_->setData(uat_model_->index(currentRow, colYField), yfield);
-    uat_model_->setData(uat_model_->index(currentRow, colSMAPeriod), val_to_str_const((guint32) moving_average, moving_avg_vs, "None"));
+void IOGraphDialog::addGraph(bool checked, bool asAOT, QString dfilter, io_graph_item_unit_t value_units, QString yfield)
+{
+    if (uat_model_ == nullptr)
+        return;
 
-    // due to an EditTrigger, this will also start editing.
-    ui->graphUat->setCurrentIndex(new_index);
-
-    createIOGraph(currentRow);
+    QString graph_name;
+    if (yfield.isEmpty()) {
+        if (!dfilter.isEmpty()) {
+            graph_name = getFilteredName();
+        } else {
+            graph_name = getXAxisName();
+        }
+    } else {
+        graph_name = getYFieldName(value_units, yfield);
+    }
+    addGraph(checked, asAOT, std::move(graph_name), dfilter,
+        IOGraph::psLine, value_units, yfield, DEFAULT_MOVING_AVERAGE, DEFAULT_Y_AXIS_FACTOR);
 }
 
 void IOGraphDialog::addGraph(bool copy_from_current)
 {
+    if (uat_model_ == nullptr)
+        return;
+
     const QModelIndex &current = ui->graphUat->currentIndex();
     if (copy_from_current && !current.isValid())
         return;
 
+    QModelIndex copyIdx;
+
     if (copy_from_current) {
-        // should not fail, but you never know.
-        if (!uat_model_->insertRows(uat_model_->rowCount(), 1)) {
+        copyIdx = uat_model_->copyRow(current);
+        if (!copyIdx.isValid())
+        {
             qDebug() << "Failed to add a new record";
             return;
         }
-        const QModelIndex &new_index = uat_model_->index(uat_model_->rowCount() - 1, 0);
-        uat_model_->copyRow(new_index.row(), current.row());
-        createIOGraph(new_index.row());
-
-        ui->graphUat->setCurrentIndex(new_index);
+        ui->graphUat->setCurrentIndex(copyIdx);
     } else {
-        addDefaultGraph(false);
-        const QModelIndex &new_index = uat_model_->index(uat_model_->rowCount() - 1, 0);
-        ui->graphUat->setCurrentIndex(new_index);
+        insertGraph(false);
+        // The new graph is the last own graph, before the inherited graphs
+        copyIdx = uat_model_->index(uat_model_->ownRowCount() - 1, 0);
     }
+
+    ui->graphUat->setCurrentIndex(copyIdx);
 }
 
 void IOGraphDialog::createIOGraph(int currentRow)
 {
-    // XXX - Should IOGraph have it's own list that has to sync with UAT?
-    ioGraphs_.append(new IOGraph(ui->ioPlot));
+    // XXX - Should IOGraph have its own list that has to sync with UAT?
+    ioGraphs_.insert(currentRow, new IOGraph(ui->ioPlot, type_unit_name_));
     IOGraph* iog = ioGraphs_[currentRow];
 
-    connect(this, SIGNAL(recalcGraphData(capture_file *, bool)), iog, SLOT(recalcGraphData(capture_file *, bool)));
-    connect(this, SIGNAL(reloadValueUnitFields()), iog, SLOT(reloadValueUnitField()));
-    connect(&cap_file_, SIGNAL(captureEvent(CaptureEvent)),
-            iog, SLOT(captureEvent(CaptureEvent)));
-    connect(iog, SIGNAL(requestRetap()), this, SLOT(scheduleRetap()));
-    connect(iog, SIGNAL(requestRecalc()), this, SLOT(scheduleRecalc()));
-    connect(iog, SIGNAL(requestReplot()), this, SLOT(scheduleReplot()));
+    connect(this, &IOGraphDialog::recalcGraphData, iog, &IOGraph::recalcGraphData);
+    connect(this, &IOGraphDialog::reloadValueUnitFields, iog, &IOGraph::reloadValueUnitField);
+    connect(&cap_file_, &CaptureFile::captureEvent, iog, &IOGraph::captureEvent);
+    connect(iog, &IOGraph::requestRetap, this, [=]() { scheduleRetap(); });
+    connect(iog, &IOGraph::requestRecalc, this, [=]() { scheduleRecalc(); });
+    connect(iog, &IOGraph::requestReplot, this, [=]() { scheduleReplot(); });
 
     syncGraphSettings(currentRow);
-    if (iog->visible()) {
-        scheduleRetap();
-    }
+    iog->setNeedRetap(true);
 }
 
-void IOGraphDialog::addDefaultGraph(bool enabled, int idx)
+void IOGraphDialog::insertGraph(bool enabled)
 {
-    switch (idx % 2) {
-    case 0:
-        addGraph(enabled, tr("All Packets"), QString(), ColorUtils::graphColor(idx),
-                 IOGraph::psLine, IOG_ITEM_UNIT_PACKETS, QString(), DEFAULT_MOVING_AVERAGE);
-        break;
-    default:
-        addGraph(enabled, tr("TCP Errors"), "tcp.analysis.flags", ColorUtils::graphColor(4), // 4 = red
-                 IOGraph::psBar, IOG_ITEM_UNIT_PACKETS, QString(), DEFAULT_MOVING_AVERAGE);
-        break;
-    }
+    if (uat_model_ == nullptr)
+        return;
+
+    QStringList graphNames = { tr("All Packets"), tr("TCP Errors") };
+    QStringList filters = { QString(), QStringLiteral("tcp.analysis.flags") };
+    QList plotStyles = { IOGraph::psLine, IOGraph::psBar };
+
+    const int idx = uat_model_->rowCount();
+
+    addGraph(enabled, false, graphNames[idx % graphNames.size()], filters[idx % filters.size()],
+             plotStyles[idx % plotStyles.size()], IOG_ITEM_UNIT_PACKETS, QString(),
+             DEFAULT_MOVING_AVERAGE, DEFAULT_Y_AXIS_FACTOR);
+}
+
+int IOGraphDialog::getYAxisValue(const QString& data)
+{
+    return (int) str_to_val(qUtf8Printable(data), y_axis_packet_vs, IOG_ITEM_UNIT_PACKETS);
 }
 
 // Sync the settings from UAT model to its IOGraph.
@@ -564,49 +691,54 @@ void IOGraphDialog::syncGraphSettings(int row)
 {
     IOGraph *iog = ioGraphs_.value(row, Q_NULLPTR);
 
-    if (!uat_model_->index(row, colEnabled).isValid() || !iog)
+    if (!uat_model_ || !uat_model_->index(row, colEnabled).isValid() || !iog)
         return;
 
     bool visible = graphIsEnabled(row);
-    bool retap = !iog->visible() && visible;
     QString data_str;
 
     iog->setName(uat_model_->data(uat_model_->index(row, colName)).toString());
     iog->setFilter(uat_model_->data(uat_model_->index(row, colDFilter)).toString());
 
+    bool asAOT = graphAsAOT(row);
+    iog->setAOT(asAOT);
+
     /* plot style depend on the value unit, so set it first. */
     data_str = uat_model_->data(uat_model_->index(row, colYAxis)).toString();
-    iog->setValueUnits((int) str_to_val(qUtf8Printable(data_str), y_axis_vs, IOG_ITEM_UNIT_PACKETS));
+    iog->setValueUnits(getYAxisValue(data_str));
     iog->setValueUnitField(uat_model_->data(uat_model_->index(row, colYField)).toString());
 
     iog->setColor(uat_model_->data(uat_model_->index(row, colColor), Qt::DecorationRole).value<QColor>().rgb());
     data_str = uat_model_->data(uat_model_->index(row, colStyle)).toString();
-    iog->setPlotStyle((int) str_to_val(qUtf8Printable(data_str), graph_style_vs, 0));
+    iog->setPlotStyle((IOGraph::PlotStyles) str_to_val(qUtf8Printable(data_str), io_graph_style_vs, 0));
 
     data_str = uat_model_->data(uat_model_->index(row, colSMAPeriod)).toString();
     iog->moving_avg_period_ = str_to_val(qUtf8Printable(data_str), moving_avg_vs, 0);
+
+    iog->setYAxisFactor(uat_model_->data(uat_model_->index(row, colYAxisFactor)).toDouble());
 
     iog->setInterval(ui->intervalComboBox->itemData(ui->intervalComboBox->currentIndex()).toInt());
 
     if (!iog->configError().isEmpty()) {
         hint_err_ = iog->configError();
         visible = false;
-        retap = false;
+    } else {
+        hint_err_.clear();
     }
 
     iog->setVisible(visible);
 
     getGraphInfo();
-    mouseMoved(NULL); // Update hint
-    updateLegend();
+    updateHint();
 
     if (visible) {
-        if (retap) {
-            scheduleRetap();
-        } else {
-            scheduleReplot();
-        }
+        scheduleReplot();
     }
+}
+
+qsizetype IOGraphDialog::graphCount() const
+{
+    return uat_model_ ? uat_model_->rowCount() : ioGraphs_.size();
 }
 
 void IOGraphDialog::updateWidgets()
@@ -618,9 +750,6 @@ void IOGraphDialog::scheduleReplot(bool now)
 {
     need_replot_ = true;
     if (now) updateStatistics();
-    // A plot finished, force an update of the legend now in case a time unit
-    // was involved (which might append "(ms)" to the label).
-    updateLegend();
 }
 
 void IOGraphDialog::scheduleRecalc(bool now)
@@ -640,9 +769,31 @@ void IOGraphDialog::reloadFields()
     emit reloadValueUnitFields();
 }
 
+void IOGraphDialog::captureFileClosing()
+{
+    // The other buttons will be disabled when the model is set to null.
+    ui->editButtons->newButton()->setEnabled(false);
+    ui->intervalComboBox->setEnabled(false);
+    copy_profile_bt_->setEnabled(false);
+    include_parent_check_box_->setEnabled(false);
+    if (uat_model_) {
+        applyChanges();
+        disconnect(uat_model_, nullptr, this, nullptr);
+    }
+    // It would be nice to keep the information in the UAT about the graphs
+    // visible in a read-only state after closing, but if the view is just
+    // disabled, updating the model from elsewhere (e.g., other dialogs)
+    // will still change it, so we'd need to copy the information into
+    // a new model.
+    setUatModel(nullptr);
+    ui->graphUat->setModel(nullptr);
+    ui->graphUat->setVisible(false);
+    WiresharkDialog::captureFileClosing();
+}
+
 void IOGraphDialog::keyPressEvent(QKeyEvent *event)
 {
-    int pan_pixels = event->modifiers() & Qt::ShiftModifier ? 1 : 10;
+    int pan_pixels = event->modifiers() & Qt::ShiftModifier ? 1 : event->modifiers() & Qt::AltModifier ? 100 : 10;
 
     switch(event->key()) {
     case Qt::Key_Minus:
@@ -711,19 +862,25 @@ void IOGraphDialog::keyPressEvent(QKeyEvent *event)
     QDialog::keyPressEvent(event);
 }
 
-void IOGraphDialog::reject()
+void IOGraphDialog::applyChanges()
 {
-    if (!uat_model_)
+    if (!static_uat_model_)
         return;
 
     // Changes to the I/O Graphs settings are always saved,
     // there is no possibility for "rejection".
     QString error;
-    if (uat_model_->applyChanges(error)) {
+    if (static_uat_model_->applyChanges(error)) {
         if (!error.isEmpty()) {
             report_failure("%s", qPrintable(error));
         }
     }
+}
+
+void IOGraphDialog::reject()
+{
+    if (uat_model_)
+        applyChanges();
 
     QDialog::reject();
 }
@@ -797,7 +954,6 @@ void IOGraphDialog::panAxes(int x_pixels, int y_pixels)
     }
 }
 
-
 void IOGraphDialog::toggleTracerStyle(bool force_default)
 {
     if (!tracer_->visible() && !force_default) return;
@@ -828,12 +984,12 @@ void IOGraphDialog::toggleTracerStyle(bool force_default)
 IOGraph *IOGraphDialog::currentActiveGraph() const
 {
     QModelIndex index = ui->graphUat->currentIndex();
-    if (index.isValid()) {
+    if (index.isValid() && graphIsEnabled(index.row())) {
         return ioGraphs_.value(index.row(), NULL);
     }
 
     //if no currently selected item, go with first item enabled
-    for (int row = 0; row < uat_model_->rowCount(); row++)
+    for (int row = 0; row < graphCount(); row++)
     {
         if (graphIsEnabled(row)) {
             return ioGraphs_.value(row, NULL);
@@ -845,8 +1001,27 @@ IOGraph *IOGraphDialog::currentActiveGraph() const
 
 bool IOGraphDialog::graphIsEnabled(int row) const
 {
-    Qt::CheckState state = static_cast<Qt::CheckState>(uat_model_->data(uat_model_->index(row, colEnabled), Qt::CheckStateRole).toInt());
-    return state == Qt::Checked;
+    if (uat_model_) {
+        // An inherited graph is always enabled, and shows a lock instead of the check box
+        if (uat_model_->isInherited(row))
+            return true;
+        Qt::CheckState state = static_cast<Qt::CheckState>(uat_model_->data(uat_model_->index(row, colEnabled), Qt::CheckStateRole).toInt());
+        return state == Qt::Checked;
+    } else {
+        IOGraph* iog = ioGraphs_.value(row, nullptr);
+        return (iog && iog->visible());
+    }
+}
+
+bool IOGraphDialog::graphAsAOT(int row) const
+{
+    if (uat_model_) {
+        Qt::CheckState state = static_cast<Qt::CheckState>(uat_model_->data(uat_model_->index(row, colAOT), Qt::CheckStateRole).toInt());
+        return state == Qt::Checked;
+    } else {
+        IOGraph* iog = ioGraphs_.value(row, nullptr);
+        return (iog && iog->getAOT());
+    }
 }
 
 // Scan through our graphs and gather information.
@@ -856,7 +1031,7 @@ void IOGraphDialog::getGraphInfo()
 {
     base_graph_ = NULL;
     QCPBars *prev_bars = NULL;
-    start_time_ = 0.0;
+    nstime_set_zero(&start_time_);
 
     tracer_->setGraph(NULL);
     IOGraph *selectedGraph = currentActiveGraph();
@@ -871,16 +1046,16 @@ void IOGraphDialog::getGraphInfo()
                 if (graph && (!base_graph_ || iog == selectedGraph)) {
                     base_graph_ = graph;
                 } else if (bars &&
-                           (uat_model_->data(uat_model_->index(row, colStyle), Qt::DisplayRole).toString().compare(graph_style_vs[IOGraph::psStackedBar].strptr) == 0) &&
+                           (uat_model_->data(uat_model_->index(row, colStyle), Qt::DisplayRole).toString().compare(io_graph_style_vs[IOGraph::psStackedBar].strptr) == 0) &&
                            iog->visible()) {
                     bars->moveBelow(NULL); // Remove from existing stack
                     bars->moveBelow(prev_bars);
                     prev_bars = bars;
                 }
                 if (iog->visible() && iog->maxInterval() >= 0) {
-                    double iog_start = iog->startOffset();
-                    if (start_time_ == 0.0 || iog_start < start_time_) {
-                        start_time_ = iog_start;
+                    nstime_t iog_start = iog->startTime();
+                    if (nstime_is_zero(&start_time_) || nstime_cmp(&iog_start, &start_time_) < 0) {
+                        nstime_copy(&start_time_, &iog_start);
                     }
                 }
 
@@ -893,63 +1068,173 @@ void IOGraphDialog::getGraphInfo()
     }
 }
 
+QString IOGraphDialog::getNoDataHint() const
+{
+    return tr("No packets in interval");
+}
+
+QString IOGraphDialog::getHintText(unsigned num_items) const
+{
+    return QStringLiteral("%1 %2")
+        .arg(!file_closed_ ? tr("Click to select packet") : tr("Packet"))
+        .arg(num_items);
+}
+
+void IOGraphDialog::updateHint()
+{
+    QCustomPlot *iop = ui->ioPlot;
+    QString hint;
+
+    // XXX: ElidedLabel doesn't support rich text / HTML, we
+    // used to bold this error
+    if (!hint_err_.isEmpty()) {
+        hint += QStringLiteral("%1 ").arg(hint_err_);
+    }
+    if (mouse_drags_) {
+        double ts = 0;
+        packet_num_ = 0;
+        int interval_packet = -1;
+
+        if (tracer_->graph()) {
+            ts = tracer_->position->key();
+            if (IOGraph *iog = currentActiveGraph()) {
+                interval_packet = iog->packetFromTime(ts - nstime_to_sec(&start_time_));
+            }
+        }
+
+        if (interval_packet < 0) {
+            hint += tr("Hover over the graph for details.");
+        } else {
+            QString msg = getNoDataHint();
+            QString val;
+            if (interval_packet > 0) {
+                packet_num_ = (uint32_t) interval_packet;
+                msg = getHintText(packet_num_);
+                val = QStringLiteral(" = %1").arg(tracer_->position->value(), 0, 'g', 4);
+            }
+            // XXX - If Time of Day is selected, should we use ISO 8601
+            // timestamps or something similar here instead of epoch time?
+            hint += tr("%1 (%2s%3).")
+                    .arg(msg)
+                    .arg(QString::number(ts, 'f', precision_))
+                    .arg(val);
+        }
+        iop->replot(QCustomPlot::rpQueuedReplot);
+    } else {
+        if (rubber_band_ && rubber_band_->isVisible()) {
+            QRectF zoom_ranges = getZoomRanges(rubber_band_->geometry());
+            if (zoom_ranges.width() > 0.0 && zoom_ranges.height() > 0.0) {
+                hint += tr("Release to zoom, x = %1 to %2, y = %3 to %4")
+                        .arg(zoom_ranges.x())
+                        .arg(zoom_ranges.x() + zoom_ranges.width())
+                        .arg(zoom_ranges.y())
+                        .arg(zoom_ranges.y() + zoom_ranges.height());
+            } else {
+                hint += tr("Unable to select range.");
+            }
+        } else {
+            hint += tr("Click to select a portion of the graph.");
+        }
+    }
+
+    ui->hintLabel->setText(hint);
+}
+
 void IOGraphDialog::updateLegend()
 {
     QCustomPlot *iop = ui->ioPlot;
+    QSet<format_size_units_e> format_units_set;
     QSet<QString> vu_label_set;
     QString intervalText = ui->intervalComboBox->itemText(ui->intervalComboBox->currentIndex());
+    QSet<bool> aot_set;
 
     iop->legend->setVisible(false);
     iop->yAxis->setLabel(QString());
 
     // Find unique labels
-    if (uat_model_ != NULL) {
-        for (int row = 0; row < uat_model_->rowCount(); row++) {
-            IOGraph *iog = ioGraphs_.value(row, Q_NULLPTR);
-            if (graphIsEnabled(row) && iog) {
-                QString label(iog->valueUnitLabel());
-                if (!iog->scaledValueUnit().isEmpty()) {
-                    label += " (" + iog->scaledValueUnit() + ")";
-                }
-                vu_label_set.insert(label);
+    for (int row = 0; row < graphCount(); row++) {
+        IOGraph *iog = ioGraphs_.value(row, Q_NULLPTR);
+        if (graphIsEnabled(row) && iog) {
+            QString label(iog->valueUnitLabel());
+            vu_label_set.insert(label);
+            format_units_set.insert(iog->formatUnits());
+
+            /* Track "as throughput" checkboxes values */
+            io_graph_item_unit_t vu = iog->valueUnits();
+            switch(vu) {
+                case IOG_ITEM_UNIT_PACKETS:
+                case IOG_ITEM_UNIT_BYTES:
+                case IOG_ITEM_UNIT_BITS:
+                    aot_set.insert(iog->getAOT());
+                    break;
+                default:
+                    break;
             }
         }
     }
 
     // Nothing.
     if (vu_label_set.size() < 1) {
+        iop->legend->layer()->replot();
         return;
+    }
+
+    format_size_units_e format_units = FORMAT_SIZE_UNIT_NONE;
+    if (format_units_set.size() == 1) {
+        format_units = format_units_set.values().constFirst();
+    }
+
+    QSharedPointer<QCPAxisTickerSi> si_ticker = qSharedPointerDynamicCast<QCPAxisTickerSi>(iop->yAxis->ticker());
+    if (format_units != FORMAT_SIZE_UNIT_NONE) {
+        if (si_ticker) {
+            si_ticker->setUnit(format_units);
+        } else {
+            iop->yAxis->setTicker(QSharedPointer<QCPAxisTickerSi>(new QCPAxisTickerSi(format_units, QString(), ui->actionLogScale->isChecked())));
+        }
+    } else {
+        if (si_ticker) {
+            if (ui->actionLogScale->isChecked()) {
+                iop->yAxis->setTicker(QSharedPointer<QCPAxisTickerLog>(new QCPAxisTickerLog));
+            } else {
+                iop->yAxis->setTicker(QSharedPointer<QCPAxisTicker>(new QCPAxisTicker));
+            }
+       }
     }
 
     // All the same. Use the Y Axis label.
-    if (vu_label_set.size() == 1) {
-        iop->yAxis->setLabel(vu_label_set.values()[0] + "/" + intervalText);
-        return;
+    if ((vu_label_set.size() == 1) && (aot_set.size() == 1)) {
+        if(aot_set.contains(1)) {
+            // "as throughput" was requested
+            iop->yAxis->setLabel(vu_label_set.values().constFirst() + "/s");
+        }
+        else {
+            iop->yAxis->setLabel(vu_label_set.values().constFirst() + "/" + intervalText);
+        }
     }
 
-    // Differing labels. Create a legend with a Title label at top.
+    // Create a legend with a Title label at top.
     // Legend Title thanks to: https://www.qcustomplot.com/index.php/support/forum/443
-    QCPTextElement* legendTitle = qobject_cast<QCPTextElement*>(iop->legend->elementAt(0));
-    if (legendTitle == NULL) {
-        legendTitle = new QCPTextElement(iop, QString(""));
-        iop->legend->insertRow(0);
-        iop->legend->addElement(0, 0, legendTitle);
-    }
-    legendTitle->setText(QString(intervalText + " Intervals "));
+    iop->legend->clearItems();
+    QCPStringLegendItem *legendTitle = new QCPStringLegendItem(iop->legend, tr("%1 Intervals ").arg(intervalText));
+    iop->legend->insertRow(0);
+    iop->legend->addElement(0, 0, legendTitle);
 
-    if (uat_model_ != NULL) {
-        for (int row = 0; row < uat_model_->rowCount(); row++) {
-            IOGraph *iog = ioGraphs_.value(row, Q_NULLPTR);
-            if (iog) {
-                if (graphIsEnabled(row)) {
-                    iog->addToLegend();
-                } else {
-                    iog->removeFromLegend();
-                }
+    for (int row = 0; row < graphCount(); row++) {
+        IOGraph *iog = ioGraphs_.value(row, Q_NULLPTR);
+        if (iog) {
+            if (graphIsEnabled(row)) {
+                iog->addToLegend();
             }
         }
     }
-    iop->legend->setVisible(true);
+
+    // Only show legend if the user requested it
+    if (prefs.gui_io_graph_enable_legend) {
+        iop->legend->setVisible(true);
+    }
+    else {
+        iop->legend->setVisible(false);
+    }
 }
 
 QRectF IOGraphDialog::getZoomRanges(QRect zoom_rect)
@@ -977,26 +1262,64 @@ QRectF IOGraphDialog::getZoomRanges(QRect zoom_rect)
     return zoom_ranges;
 }
 
+void IOGraphDialog::showContextMenu(const QPoint &pos)
+{
+    if (ui->ioPlot->legend->selectTest(pos, false) >= 0) {
+        // XXX - Should we check if the legend is visible before showing
+        // its context menu instead of the main context menu?
+        QMenu *menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->addAction(ui->actionLegend);
+        menu->addSeparator();
+        menu->addAction(tr("Move to top left"), this, &IOGraphDialog::moveLegend)->setData((Qt::AlignTop|Qt::AlignLeft).toInt());
+        menu->addAction(tr("Move to top center"), this, &IOGraphDialog::moveLegend)->setData((Qt::AlignTop|Qt::AlignHCenter).toInt());
+        menu->addAction(tr("Move to top right"), this, &IOGraphDialog::moveLegend)->setData((Qt::AlignTop|Qt::AlignRight).toInt());
+        menu->addAction(tr("Move to bottom left"), this, &IOGraphDialog::moveLegend)->setData((Qt::AlignBottom|Qt::AlignLeft).toInt());
+        menu->addAction(tr("Move to bottom center"), this, &IOGraphDialog::moveLegend)->setData((Qt::AlignBottom|Qt::AlignHCenter).toInt());
+        menu->addAction(tr("Move to bottom right"), this, &IOGraphDialog::moveLegend)->setData((Qt::AlignBottom|Qt::AlignRight).toInt());
+        menu->popup(ui->ioPlot->mapToGlobal(pos));
+    } else if (ui->ioPlot->xAxis->selectTest(pos, false, nullptr) >= 0) {
+        QMenu *menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        // XXX - actionToggleTimeOrigin doesn't actually work so don't add it
+        menu->addAction(ui->actionTimeOfDay);
+        menu->popup(ui->ioPlot->mapToGlobal(pos));
+    } else if (ui->ioPlot->yAxis->selectTest(pos, false, nullptr) >= 0) {
+        QMenu *menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->addAction(ui->actionLogScale);
+        menu->popup(ui->ioPlot->mapToGlobal(pos));
+    } else {
+        ctx_menu_.popup(ui->ioPlot->mapToGlobal(pos));
+    }
+}
+
 void IOGraphDialog::graphClicked(QMouseEvent *event)
 {
     QCustomPlot *iop = ui->ioPlot;
 
-    if (event->button() == Qt::RightButton) {
-        // XXX We should find some way to get ioPlot to handle a
-        // contextMenuEvent instead.
-        ctx_menu_.exec(event->globalPos());
-    } else  if (mouse_drags_) {
-        if (iop->axisRect()->rect().contains(event->pos())) {
-            iop->setCursor(QCursor(Qt::ClosedHandCursor));
+    switch (event->button()) {
+
+    case Qt::LeftButton:
+        if (mouse_drags_) {
+            if (iop->axisRect()->rect().contains(event->pos())) {
+                iop->setCursor(QCursor(Qt::ClosedHandCursor));
+            }
+            on_actionGoToPacket_triggered();
+        } else {
+            if (!rubber_band_) {
+                rubber_band_ = new QRubberBand(QRubberBand::Rectangle, iop);
+            }
+            rb_origin_ = event->pos();
+            rubber_band_->setGeometry(QRect(rb_origin_, QSize()));
+            rubber_band_->show();
         }
-        on_actionGoToPacket_triggered();
-    } else {
-        if (!rubber_band_) {
-            rubber_band_ = new QRubberBand(QRubberBand::Rectangle, iop);
+        break;
+
+    default:
+        if (mouse_drags_) {
+            iop->setCursor(QCursor(Qt::OpenHandCursor));
         }
-        rb_origin_ = event->pos();
-        rubber_band_->setGeometry(QRect(rb_origin_, QSize()));
-        rubber_band_->show();
     }
     iop->setFocus();
 }
@@ -1004,88 +1327,45 @@ void IOGraphDialog::graphClicked(QMouseEvent *event)
 void IOGraphDialog::mouseMoved(QMouseEvent *event)
 {
     QCustomPlot *iop = ui->ioPlot;
-    QString hint;
     Qt::CursorShape shape = Qt::ArrowCursor;
 
-    if (!hint_err_.isEmpty()) {
-        hint += QString("<b>%1</b> ").arg(hint_err_);
-    }
-    if (event) {
-        if (event->buttons().testFlag(Qt::LeftButton)) {
-            if (mouse_drags_) {
-                shape = Qt::ClosedHandCursor;
-            } else {
-                shape = Qt::CrossCursor;
-            }
-        } else if (iop->axisRect()->rect().contains(event->pos())) {
-            if (mouse_drags_) {
-                shape = Qt::OpenHandCursor;
-            } else {
-                shape = Qt::CrossCursor;
-            }
+    if (event->buttons().testFlag(Qt::LeftButton)) {
+        if (mouse_drags_) {
+            // XXX - We might not actually be dragging. QCustomPlot iRangeDrag
+            // controls dragging, and it stops dragging when a button other
+            // than LeftButton is released (even if LeftButton is held down.)
+            shape = Qt::ClosedHandCursor;
+        } else {
+            shape = Qt::CrossCursor;
         }
-        iop->setCursor(QCursor(shape));
+    } else if (iop->axisRect()->rect().contains(event->pos())) {
+        if (mouse_drags_) {
+            shape = Qt::OpenHandCursor;
+        } else {
+            shape = Qt::CrossCursor;
+        }
     }
+    iop->setCursor(QCursor(shape));
 
     if (mouse_drags_) {
-        double ts = 0;
-        packet_num_ = 0;
-        int interval_packet = -1;
-
-        if (event && tracer_->graph()) {
+        if (tracer_->graph()) {
             tracer_->setGraphKey(iop->xAxis->pixelToCoord(event->pos().x()));
-            ts = tracer_->position->key();
-            if (IOGraph *iog = currentActiveGraph()) {
-                interval_packet = iog->packetFromTime(ts);
-            }
         }
 
-        if (interval_packet < 0) {
-            hint += tr("Hover over the graph for details.");
-        } else {
-            QString msg = tr("No packets in interval");
-            QString val;
-            if (interval_packet > 0) {
-                packet_num_ = (guint32) interval_packet;
-                msg = QString("%1 %2")
-                        .arg(!file_closed_ ? tr("Click to select packet") : tr("Packet"))
-                        .arg(packet_num_);
-                val = " = " + QString::number(tracer_->position->value(), 'g', 4);
-            }
-            hint += tr("%1 (%2s%3).")
-                    .arg(msg)
-                    .arg(QString::number(ts, 'g', 4))
-                    .arg(val);
-        }
-        iop->replot();
     } else {
-        if (event && rubber_band_ && rubber_band_->isVisible()) {
+        if (rubber_band_ && rubber_band_->isVisible()) {
             rubber_band_->setGeometry(QRect(rb_origin_, event->pos()).normalized());
-            QRectF zoom_ranges = getZoomRanges(QRect(rb_origin_, event->pos()));
-            if (zoom_ranges.width() > 0.0 && zoom_ranges.height() > 0.0) {
-                hint += tr("Release to zoom, x = %1 to %2, y = %3 to %4")
-                        .arg(zoom_ranges.x())
-                        .arg(zoom_ranges.x() + zoom_ranges.width())
-                        .arg(zoom_ranges.y())
-                        .arg(zoom_ranges.y() + zoom_ranges.height());
-            } else {
-                hint += tr("Unable to select range.");
-            }
-        } else {
-            hint += tr("Click to select a portion of the graph.");
         }
     }
 
-    hint.prepend("<small><i>");
-    hint.append("</i></small>");
-    ui->hintLabel->setText(hint);
+    updateHint();
 }
 
 void IOGraphDialog::mouseReleased(QMouseEvent *event)
 {
     QCustomPlot *iop = ui->ioPlot;
     auto_axes_ = false;
-    if (rubber_band_) {
+    if (rubber_band_ && event->button() == Qt::LeftButton) {
         rubber_band_->hide();
         if (!mouse_drags_) {
             QRectF zoom_ranges = getZoomRanges(QRect(rb_origin_, event->pos()));
@@ -1098,55 +1378,102 @@ void IOGraphDialog::mouseReleased(QMouseEvent *event)
             }
         }
     } else if (iop->cursor().shape() == Qt::ClosedHandCursor) {
+        // QCustomPlot iRangeDrag controls dragging, and it stops dragging
+        // when a button other than LeftButton is released (even if
+        // LeftButton is still held down.)
         iop->setCursor(QCursor(Qt::OpenHandCursor));
+    }
+}
+
+void IOGraphDialog::moveLegend()
+{
+    if (QAction *contextAction = qobject_cast<QAction*>(sender())) {
+        if (contextAction->data().canConvert<Qt::Alignment::Int>()) {
+            ui->ioPlot->axisRect()->insetLayout()->setInsetAlignment(0, Qt::Alignment::fromInt(contextAction->data().value<Qt::Alignment::Int>()));
+            ui->ioPlot->replot();
+        }
     }
 }
 
 void IOGraphDialog::resetAxes()
 {
     QCustomPlot *iop = ui->ioPlot;
-    QCPRange x_range = iop->xAxis->scaleType() == QCPAxis::stLogarithmic ?
-                iop->xAxis->range().sanitizedForLogScale() : iop->xAxis->range();
-
     double pixel_pad = 10.0; // per side
 
     iop->rescaleAxes(true);
 
+    QCPRange x_range = iop->xAxis->scaleType() == QCPAxis::stLogarithmic ?
+                iop->xAxis->range().sanitizedForLogScale() : iop->xAxis->range();
     double axis_pixels = iop->xAxis->axisRect()->width();
     iop->xAxis->scaleRange((axis_pixels + (pixel_pad * 2)) / axis_pixels, x_range.center());
 
+    QCPRange y_range = iop->yAxis->scaleType() == QCPAxis::stLogarithmic ?
+                iop->yAxis->range().sanitizedForLogScale() : iop->yAxis->range();
     axis_pixels = iop->yAxis->axisRect()->height();
-    iop->yAxis->scaleRange((axis_pixels + (pixel_pad * 2)) / axis_pixels, iop->yAxis->range().center());
+    iop->yAxis->scaleRange((axis_pixels + (pixel_pad * 2)) / axis_pixels, y_range.center());
 
     auto_axes_ = true;
     iop->replot();
+}
+
+void IOGraphDialog::selectedFrameChanged(QList<int> frames)
+{
+    if (frames.count() == 1 && cap_file_.isValid() && !file_closed_ && tracer_->graph() && cap_file_.packetInfo() != nullptr) {
+        packet_info *pinfo = cap_file_.packetInfo();
+        if (pinfo->num != packet_num_) {
+            // This prevents being triggered by the IOG's own GoToPacketAction,
+            // although that is mostly harmless.
+            int interval = ui->intervalComboBox->itemData(ui->intervalComboBox->currentIndex()).toInt();
+
+            /*
+             * setGraphKey (with Interpolation false, as it is by default)
+             * finds the nearest point to the key. Our buckets are derived
+             * from rounding down (XXX - which is appropriate for relative
+             * time but less so when absolute time of day is selected.)
+             * We could call get_io_graph_index() and then multiply to get
+             * the exact ts for the bucket, but it's fewer math operations
+             * operations simply to subtract half the interval.
+             * XXX - Getting the exact value would be superior if we wished
+             * to avoid doing anything in the case that the tracer is
+             * already pointing at the correct bucket. (Is the hint always
+             * correct in that case?)
+             */
+#if 0
+            int64_t idx = get_io_graph_index(pinfo, interval);
+            double ts = (double)idx * interval / SCALE_F + nstime_to_sec(&start_time);
+#endif
+            double key = nstime_to_sec(&pinfo->rel_ts) - (interval / (2 * SCALE_F)) + nstime_to_sec(&start_time_);
+            tracer_->setGraphKey(key);
+            ui->ioPlot->replot();
+            updateHint();
+        }
+    }
 }
 
 void IOGraphDialog::updateStatistics()
 {
     if (!isVisible()) return;
 
-    if (need_retap_ && !file_closed_) {
+    /* XXX - If we're currently retapping, what we really want to do is
+     * abort the current tap and start over. process_specified_records()
+     * in file.c doesn't let us do that, because it doesn't know whether
+     * it's holding cf->read_lock for something that could be restarted
+     * (like tapping or dissection) or something that needs to run to
+     * completion (saving, printing.)
+     *
+     * So we wait and see if we're no longer tapping the next check.
+     */
+    if (need_retap_ && !file_closed_ && !retapDepth() && prefs.gui_io_graph_automatic_update) {
         need_retap_ = false;
-        cap_file_.retapPackets();
+        QTimer::singleShot(0, &cap_file_, &CaptureFile::retapPackets);
         // The user might have closed the window while tapping, which means
         // we might no longer exist.
     } else {
-        if (need_recalc_ && !file_closed_) {
+        if (need_recalc_ && !file_closed_ && prefs.gui_io_graph_automatic_update) {
             need_recalc_ = false;
             need_replot_ = true;
-            int enabled_graphs = 0;
 
-            if (uat_model_ != NULL) {
-                for (int row = 0; row < uat_model_->rowCount(); row++) {
-                    if (graphIsEnabled(row)) {
-                        ++enabled_graphs;
-                    }
-                }
-            }
-            // With multiple visible graphs, disable Y scaling to avoid
-            // multiple, distinct units.
-            emit recalcGraphData(cap_file_.capFile(), enabled_graphs == 1);
+            emit recalcGraphData(cap_file_.capFile());
             if (!tracer_->graph()) {
                 if (base_graph_ && base_graph_->data()->size() > 0) {
                     tracer_->setGraph(base_graph_);
@@ -1166,14 +1493,13 @@ void IOGraphDialog::updateStatistics()
     }
 }
 
-void IOGraphDialog::loadProfileGraphs()
+void IOGraphDialog::loadProfileGraphs(uat_field_t* io_graph_fields)
 {
     if (iog_uat_ == NULL) {
-
         iog_uat_ = uat_new("I/O Graphs",
                            sizeof(io_graph_settings_t),
-                           "io_graphs",
-                           TRUE,
+                           iog_uat_filename_,
+                           true,
                            &iog_settings_,
                            &num_io_graphs_,
                            0, /* doesn't affect anything that requires a GUI update */
@@ -1181,26 +1507,64 @@ void IOGraphDialog::loadProfileGraphs()
                            io_graph_copy_cb,
                            NULL,
                            io_graph_free_cb,
-                           NULL,
+                           io_graph_post_update_cb,
                            NULL,
                            io_graph_fields);
 
+        uat_set_default_values(iog_uat_, iog_uat_defaults_);
+
+        // A graph from a parent profile is identified by its name, and is
+        // not inherited if disabled there
+        const unsigned key_fields[] = { colName };
+        uat_set_key_fields(iog_uat_, key_fields, 1);
+        uat_set_enabled_field(iog_uat_, colEnabled);
+
         char* err = NULL;
-        if (!uat_load(iog_uat_, NULL, &err)) {
-            report_failure("Error while loading %s: %s.  Default graph values will be used", iog_uat_->name, err);
-            g_free(err);
-            uat_clear(iog_uat_);
+        if (!uat_load(iog_uat_, NULL, application_configuration_environment_prefix(), &err)) {
+            // Some errors are non-fatals (records were added but failed
+            // validation.) Since field names sometimes change between
+            // verseions, don't erase all the existing graphs.
+            if (iog_uat_->raw_data->len) {
+                report_failure("Error while loading %s: %s.", iog_uat_->name, err);
+                g_free(err);
+            } else {
+                report_failure("Error while loading %s: %s.  Default graph values will be used", iog_uat_->name, err);
+                g_free(err);
+                uat_clear(iog_uat_);
+            }
         }
+
+        static_uat_model_ = new UatModel(mainApp, iog_uat_);
+        connect(mainApp, &MainApplication::profileChanging, IOGraphDialog::applyChanges);
     }
 
-    uat_model_ = new UatModel(NULL, iog_uat_);
-    uat_delegate_ = new UatDelegate;
+    setUatModel(static_uat_model_);
+
+    uat_delegate_ = new UatDelegate(ui->graphUat);
     ui->graphUat->setModel(uat_model_);
     ui->graphUat->setItemDelegate(uat_delegate_);
 
-    connect(uat_model_, SIGNAL(dataChanged(QModelIndex,QModelIndex)),
-            this, SLOT(modelDataChanged(QModelIndex)));
-    connect(uat_model_, SIGNAL(modelReset()), this, SLOT(modelRowsReset()));
+    // Not used graphs can be hidden, which is not stored
+    connect(addHideNotUsedCheckBox(this, ui->horizontalLayout, include_parent_check_box_, ui->graphUat, uat_model_.data(), colEnabled),
+            &QCheckBox::toggled, this, &IOGraphDialog::updateInheritWidgets);
+
+    ui->graphUat->setHeader(new ResizeHeaderView(Qt::Horizontal, ui->graphUat));
+
+    // asAOT was added most recently, so it's in the last section (9).
+    // This moves its visual location to the index immediately after Enabled
+    // without sacrificing backwards compatibility. The user can move them
+    // freely to override this. (We could parse through io_graph_packet_fields
+    // to get the indices programmatically if necessary.)
+    ui->graphUat->header()->moveSection(colAOT, 1);
+
+    connect(uat_model_, &UatModel::dataChanged, this, &IOGraphDialog::modelDataChanged);
+    connect(uat_model_, &UatModel::modelReset, this, &IOGraphDialog::modelRowsReset);
+    connect(uat_model_, &UatModel::rowsInserted, this, &IOGraphDialog::modelRowsInserted);
+    connect(uat_model_, &UatModel::rowsRemoved, this, &IOGraphDialog::modelRowsRemoved);
+    connect(uat_model_, &UatModel::rowsMoved, this, &IOGraphDialog::modelRowsMoved);
+    connect(uat_model_, &UatModel::rowsMoved, this, &IOGraphDialog::updateInheritWidgets);
+
+    connect(ui->graphUat->selectionModel(), &QItemSelectionModel::selectionChanged, this, &IOGraphDialog::graphUatSelectionChanged);
 }
 
 // Slots
@@ -1210,6 +1574,22 @@ void IOGraphDialog::on_intervalComboBox_currentIndexChanged(int)
     int interval = ui->intervalComboBox->itemData(ui->intervalComboBox->currentIndex()).toInt();
     bool need_retap = false;
 
+    precision_ = ceil(log10(SCALE_F / interval));
+    if (precision_ < 0) {
+        precision_ = 0;
+    }
+
+    // XXX - This is the default QCP date time format, but adding fractional
+    // seconds when our interval is small. Should we make it something else,
+    // like ISO 8601 (but still with a line break between time and date)?
+    // Note this is local time, with no time zone offset displayed. Should
+    // it be in UTC? (call setDateTimeSpec())
+    if (precision_) {
+        datetime_ticker_->setDateTimeFormat("hh:mm:ss.z\ndd.MM.yy");
+    } else {
+        datetime_ticker_->setDateTimeFormat("hh:mm:ss\ndd.MM.yy");
+    }
+
     if (uat_model_ != NULL) {
         for (int row = 0; row < uat_model_->rowCount(); row++) {
             IOGraph *iog = ioGraphs_.value(row, NULL);
@@ -1217,6 +1597,8 @@ void IOGraphDialog::on_intervalComboBox_currentIndexChanged(int)
                 iog->setInterval(interval);
                 if (iog->visible()) {
                     need_retap = true;
+                } else {
+                    iog->setNeedRetap(true);
                 }
             }
         }
@@ -1225,60 +1607,106 @@ void IOGraphDialog::on_intervalComboBox_currentIndexChanged(int)
     if (need_retap) {
         scheduleRetap(true);
     }
-
-    updateLegend();
-}
-
-void IOGraphDialog::on_todCheckBox_toggled(bool checked)
-{
-    double orig_start = start_time_;
-    bool orig_auto = auto_axes_;
-
-    if (checked) {
-        ui->ioPlot->xAxis->setTicker(datetime_ticker_);
-    } else {
-        ui->ioPlot->xAxis->setTicker(number_ticker_);
-    }
-    auto_axes_ = false;
-    scheduleRecalc(true);
-    auto_axes_ = orig_auto;
-    getGraphInfo();
-    ui->ioPlot->xAxis->moveRange(start_time_ - orig_start);
-    mouseMoved(NULL); // Update hint
 }
 
 void IOGraphDialog::modelRowsReset()
 {
-    ui->deleteToolButton->setEnabled(false);
-    ui->copyToolButton->setEnabled(false);
-    ui->clearToolButton->setEnabled(uat_model_->rowCount() != 0);
+    // The model is shared with other I/O Graph dialogs, which may change whether it inherits
+    if (include_parent_check_box_ && uat_model_)
+        include_parent_check_box_->syncIncludeParent(uat_model_->includesParent());
+
+    foreach(IOGraph* iog, ioGraphs_) {
+        delete iog;
+    }
+    ioGraphs_.clear();
+
+    for (int i = 0; i < uat_model_->rowCount(); i++) {
+        createIOGraph(i);
+    }
+    updateInheritWidgets();
+}
+
+void IOGraphDialog::modelRowsInserted(const QModelIndex &, int first, int last)
+{
+    // first to last is inclusive
+    for (int i = first; i <= last; i++) {
+        createIOGraph(i);
+    }
+}
+
+void IOGraphDialog::modelRowsRemoved(const QModelIndex &, int first, int last)
+{
+    // first to last is inclusive
+    for (int i = last; i >= first; i--) {
+        IOGraph *iog = ioGraphs_.takeAt(i);
+        delete iog;
+    }
+}
+
+void IOGraphDialog::modelRowsMoved(const QModelIndex &source, int sourceStart, int sourceEnd, const QModelIndex &dest, int destinationRow)
+{
+    // The source and destination parent are always the same for UatModel.
+    ws_assert(source == dest);
+    // Either destinationRow < sourceStart, or destinationRow > sourceEnd.
+    // When moving rows down the same parent, the rows are placed _before_
+    // destinationRow, otherwise it's the row to which items are moved.
+    moveListRows(ioGraphs_, sourceStart, sourceEnd, destinationRow);
+
+    // setting a QCPLayerable to its current layer moves it to the end
+    // as though it were the last added. Do that for all the plottables
+    // starting with the first one that changed, so that the graphs appear
+    // as though they were added in the current order.
+    // (moveToLayer() is the same thing but with a parameter to prepend
+    // instead, which would be faster if we're in the top half of the
+    // list, except that's a protected function. There's no function
+    // to swap layerables in a layer.)
+    IOGraph *iog;
+    for (int row = qMin(sourceStart, destinationRow); row < uat_model_->rowCount(); row++) {
+        iog = ioGraphs_.at(row);
+        if (iog->graph()) {
+            iog->graph()->setLayer(iog->graph()->layer());
+        } else if (iog->bars()) {
+            iog->bars()->setLayer(iog->bars()->layer());
+        }
+    }
+    ui->ioPlot->replot();
+}
+
+void IOGraphDialog::graphUatSelectionChanged(const QItemSelection&, const QItemSelection&)
+{
+    updateInheritWidgets();
 }
 
 void IOGraphDialog::on_graphUat_currentItemChanged(const QModelIndex &current, const QModelIndex&)
 {
+    updateInheritWidgets();
     if (current.isValid()) {
-        ui->deleteToolButton->setEnabled(true);
-        ui->copyToolButton->setEnabled(true);
-        ui->clearToolButton->setEnabled(true);
-    } else {
-        ui->deleteToolButton->setEnabled(false);
-        ui->copyToolButton->setEnabled(false);
-        ui->clearToolButton->setEnabled(false);
+        if (graphIsEnabled(current.row())) {
+            // Try to set the tracer to the new current graph.
+            // If it's not enabled, don't try to switch from the
+            // old graph to the one in the first row.
+            getGraphInfo();
+        }
     }
 }
 
-void IOGraphDialog::modelDataChanged(const QModelIndex &index)
+void IOGraphDialog::modelDataChanged(const QModelIndex &topLeft, const QModelIndex &bottomRight, const QVector<int> &)
 {
     bool recalc = false;
 
-    switch (index.column())
-    {
-    case colYAxis:
-    case colSMAPeriod:
-        recalc = true;
+    for (int col = topLeft.column(); col <= bottomRight.column(); col++) {
+        switch (col)
+        {
+        case colYAxis:
+        case colSMAPeriod:
+        case colYAxisFactor:
+            recalc = true;
+        }
     }
 
-    syncGraphSettings(index.row());
+    for (int row = topLeft.row(); row <= bottomRight.row(); row++) {
+        syncGraphSettings(row);
+    }
 
     if (recalc) {
         scheduleRecalc(true);
@@ -1287,50 +1715,61 @@ void IOGraphDialog::modelDataChanged(const QModelIndex &index)
     }
 }
 
-void IOGraphDialog::on_resetButton_clicked()
-{
-    resetAxes();
-}
-
-void IOGraphDialog::on_newToolButton_clicked()
+void IOGraphDialog::newClicked()
 {
     addGraph();
 }
 
-void IOGraphDialog::on_deleteToolButton_clicked()
+void IOGraphDialog::deleteClicked()
 {
-    const QModelIndex &current = ui->graphUat->currentIndex();
-    if (uat_model_ && current.isValid()) {
-        delete ioGraphs_[current.row()];
-        ioGraphs_.remove(current.row());
+    if (uat_model_ == nullptr) {
+        return;
+    }
 
-        if (!uat_model_->removeRows(current.row(), 1)) {
-            qDebug() << "Failed to remove row";
+    for (int row : rowsLastFirst(ui->graphUat->selectionModel()->selectedRows())) {
+        if (!uat_model_->removeRows(row, 1)) {
+            qDebug() << "Failed to remove row" << row;
         }
     }
 
     // We should probably be smarter about this.
     hint_err_.clear();
-    mouseMoved(NULL);
+    updateHint();
 }
 
-void IOGraphDialog::on_copyToolButton_clicked()
+void IOGraphDialog::copyClicked()
 {
-    addGraph(true);
+    if (uat_model_ == nullptr) {
+        return;
+    }
+
+    QModelIndexList selectedRows = ui->graphUat->selectionModel()->selectedRows();
+    if (selectedRows.size() > 0) {
+        std::sort(selectedRows.begin(), selectedRows.end());
+        // A copy goes before the inherited rows, which moves them down
+        const QList<QPersistentModelIndex> rows(selectedRows.begin(), selectedRows.end());
+
+        QModelIndex copyIdx;
+
+        for (const QPersistentModelIndex &idx : rows) {
+            copyIdx = uat_model_->copyRow(idx);
+            if (!copyIdx.isValid())
+            {
+                qDebug() << "Failed to copy row" << idx.row();
+            }
+        }
+        ui->graphUat->setCurrentIndex(copyIdx);
+    }
 }
 
-void IOGraphDialog::on_clearToolButton_clicked()
+void IOGraphDialog::clearClicked()
 {
     if (uat_model_) {
-        foreach(IOGraph* iog, ioGraphs_) {
-            delete iog;
-        }
-        ioGraphs_.clear();
-        uat_model_->clearAll();
+        removeVisibleOwnRows(ui->graphUat, uat_model_.data());
     }
 
     hint_err_.clear();
-    mouseMoved(NULL);
+    updateHint();
 }
 
 void IOGraphDialog::on_dragRadioButton_toggled(bool checked)
@@ -1345,20 +1784,24 @@ void IOGraphDialog::on_dragRadioButton_toggled(bool checked)
 void IOGraphDialog::on_zoomRadioButton_toggled(bool checked)
 {
     if (checked) mouse_drags_ = false;
-    ui->ioPlot->setInteractions(0);
+    ui->ioPlot->setInteractions(QCP::Interactions());
 }
 
-void IOGraphDialog::on_logCheckBox_toggled(bool checked)
+void IOGraphDialog::on_automaticUpdateCheckBox_toggled(bool checked)
 {
-    QCustomPlot *iop = ui->ioPlot;
+    prefs.gui_io_graph_automatic_update = checked ? true : false;
 
-    iop->yAxis->setScaleType(checked ? QCPAxis::stLogarithmic : QCPAxis::stLinear);
-    iop->replot();
+    prefs_main_write();
+
+    if(prefs.gui_io_graph_automatic_update)
+    {
+        updateStatistics();
+    }
 }
 
 void IOGraphDialog::on_actionReset_triggered()
 {
-    on_resetButton_clicked();
+    resetAxes();
 }
 
 void IOGraphDialog::on_actionZoomIn_triggered()
@@ -1431,6 +1874,26 @@ void IOGraphDialog::on_actionMoveDown1_triggered()
     panAxes(0, -1);
 }
 
+void IOGraphDialog::on_actionMoveUp100_triggered()
+{
+    panAxes(0, 100);
+}
+
+void IOGraphDialog::on_actionMoveLeft100_triggered()
+{
+    panAxes(-100, 0);
+}
+
+void IOGraphDialog::on_actionMoveRight100_triggered()
+{
+    panAxes(100, 0);
+}
+
+void IOGraphDialog::on_actionMoveDown100_triggered()
+{
+    panAxes(0, -100);
+}
+
 void IOGraphDialog::on_actionGoToPacket_triggered()
 {
     if (tracer_->visible() && !file_closed_ && packet_num_ > 0) {
@@ -1454,37 +1917,39 @@ void IOGraphDialog::on_actionToggleTimeOrigin_triggered()
 
 void IOGraphDialog::on_actionCrosshairs_triggered()
 {
-
+    toggleTracerStyle();
 }
 
 void IOGraphDialog::on_buttonBox_helpRequested()
 {
-    wsApp->helpTopicAction(HELP_STATS_IO_GRAPH_DIALOG);
+    mainApp->helpTopicAction(HELP_STATS_IO_GRAPH_DIALOG);
 }
 
-// XXX - Copied from tcp_stream_dialog. This should be common code.
+// XXX - We have similar code in tcp_stream_dialog and packet_diagram. Should this be a common routine?
 void IOGraphDialog::on_buttonBox_accepted()
 {
-    QString file_name, extension;
-    QDir path(wsApp->lastOpenDir());
+    QString file_name;
+    QDir path(mainApp->openDialogInitialDir());
     QString pdf_filter = tr("Portable Document Format (*.pdf)");
     QString png_filter = tr("Portable Network Graphics (*.png)");
     QString bmp_filter = tr("Windows Bitmap (*.bmp)");
     // Gaze upon my beautiful graph with lossy artifacts!
     QString jpeg_filter = tr("JPEG File Interchange Format (*.jpeg *.jpg)");
     QString csv_filter = tr("Comma Separated Values (*.csv)");
-    QString filter = QString("%1;;%2;;%3;;%4;;%5")
-            .arg(pdf_filter)
-            .arg(png_filter)
-            .arg(bmp_filter)
-            .arg(jpeg_filter)
-            .arg(csv_filter);
+    QString filter = QStringLiteral("%1;;%2;;%3;;%4;;%5").arg(
+        pdf_filter,
+        png_filter,
+        bmp_filter,
+        jpeg_filter,
+        csv_filter
+    );
+    QString extension = png_filter;
 
     QString save_file = path.canonicalPath();
     if (!file_closed_) {
-        save_file += QString("/%1").arg(cap_file_.fileBaseName());
+        save_file += QStringLiteral("/%1").arg(cap_file_.fileBaseName());
     }
-    file_name = WiresharkFileDialog::getSaveFileName(this, wsApp->windowTitleString(tr("Save Graph As" UTF8_HORIZONTAL_ELLIPSIS)),
+    file_name = WiresharkFileDialog::getSaveFileName(this, mainApp->windowTitleString(tr("Save Graph As…")),
                                              save_file, filter, &extension);
 
     if (file_name.length() > 0) {
@@ -1502,10 +1967,83 @@ void IOGraphDialog::on_buttonBox_accepted()
         }
         // else error dialog?
         if (save_ok) {
-            path = QDir(file_name);
-            wsApp->setLastOpenDir(path.canonicalPath().toUtf8().constData());
+            mainApp->setLastOpenDirFromFilename(file_name);
         }
     }
+}
+
+void IOGraphDialog::buttonBoxClicked(QAbstractButton *button)
+{
+    switch (ui->buttonBox->buttonRole(button)) {
+    case QDialogButtonBox::ResetRole:
+        resetAxes();
+        break;
+    default:
+        break;
+    }
+}
+
+void IOGraphDialog::actionLegendTriggered(bool checked)
+{
+    prefs.gui_io_graph_enable_legend = checked ? true : false;
+
+    prefs_main_write();
+
+    ui->ioPlot->legend->layer()->replot();
+}
+
+void IOGraphDialog::actionLogScaleTriggered(bool checked)
+{
+    QCustomPlot *iop = ui->ioPlot;
+    QSharedPointer<QCPAxisTickerSi> si_ticker = qSharedPointerDynamicCast<QCPAxisTickerSi>(iop->yAxis->ticker());
+    if (si_ticker != nullptr) {
+        si_ticker->setLog(checked);
+    }
+
+    if (checked) {
+        iop->yAxis->setScaleType(QCPAxis::stLogarithmic);
+        if (si_ticker == nullptr) {
+            iop->yAxis->setTicker(QSharedPointer<QCPAxisTickerLog>(new QCPAxisTickerLog));
+        }
+    } else {
+        iop->yAxis->setScaleType(QCPAxis::stLinear);
+        if (si_ticker == nullptr) {
+            iop->yAxis->setTicker(QSharedPointer<QCPAxisTicker>(new QCPAxisTicker));
+        }
+    }
+    iop->replot();
+}
+
+void IOGraphDialog::actionMATriggered(bool checked)
+{
+    QCustomPlot *iop = ui->ioPlot;
+
+    // downward propagation to every graph
+    foreach(IOGraph* iog, ioGraphs_) {
+        iog->setMA(checked);
+    }
+
+    iop->replot();
+}
+
+void IOGraphDialog::actionTimeOfDayTriggered(bool checked)
+{
+    nstime_t orig_start;
+    nstime_copy(&orig_start, &start_time_);
+    bool orig_auto = auto_axes_;
+
+    if (checked) {
+        ui->ioPlot->xAxis->setTicker(datetime_ticker_);
+    } else {
+        ui->ioPlot->xAxis->setTicker(number_ticker_);
+    }
+    auto_axes_ = false;
+    scheduleRecalc(true);
+    auto_axes_ = orig_auto;
+    getGraphInfo();
+    nstime_delta(&orig_start, &start_time_, &orig_start);
+    ui->ioPlot->xAxis->moveRange(nstime_to_sec(&orig_start));
+    updateHint();
 }
 
 void IOGraphDialog::makeCsv(QTextStream &stream) const
@@ -1516,25 +2054,47 @@ void IOGraphDialog::makeCsv(QTextStream &stream) const
     int max_interval = 0;
 
     stream << "\"Interval start\"";
-    if (uat_model_ != NULL) {
-        for (int row = 0; row < uat_model_->rowCount(); row++) {
-            if (graphIsEnabled(row) && ioGraphs_[row] != NULL) {
-                activeGraphs.append(ioGraphs_[row]);
-                if (max_interval < ioGraphs_[row]->maxInterval()) {
-                    max_interval = ioGraphs_[row]->maxInterval();
-                }
-                QString name = ioGraphs_[row]->name().toUtf8();
-                name = QString("\"%1\"").arg(name.replace("\"", "\"\""));  // RFC 4180
-                stream << "," << name;
+    for (int row = 0; row < graphCount(); row++) {
+        if (graphIsEnabled(row) && ioGraphs_[row] != NULL) {
+            activeGraphs.append(ioGraphs_[row]);
+            if (max_interval < ioGraphs_[row]->maxInterval()) {
+                max_interval = ioGraphs_[row]->maxInterval();
             }
+            QString name = ioGraphs_[row]->name().toUtf8();
+            name = QStringLiteral("\"%1\"").arg(name.replace("\"", "\"\""));  // RFC 4180
+            stream << "," << name;
         }
     }
 
-    stream << endl;
+    stream << '\n';
 
     for (int interval = 0; interval <= max_interval; interval++) {
-        double interval_start = (double)interval * ((double)ui_interval / 1000.0);
-        stream << interval_start;
+        int64_t interval_start = (int64_t)interval * ui_interval;
+        if (qSharedPointerDynamicCast<QCPAxisTickerDateTime>(ui->ioPlot->xAxis->ticker()) != nullptr) {
+            nstime_t interval_time = NSTIME_INIT_SECS_USECS((time_t)(interval_start / SCALE), (int)(interval_start % SCALE));
+
+            nstime_add(&interval_time, &start_time_);
+
+            static char time_string_buf[39];
+
+            if (decimal_point == nullptr) {
+                decimal_point = g_strdup(localeconv()->decimal_point);
+            }
+            // Should we convert to UTC for output, even if the graph axis has
+            // local time?
+            // The question of what precision to use is somewhat tricky.
+            // The buckets are aligned to the relative time start, not to
+            // absolute time, so the timestamp precision should be used instead
+            // of the bucket precision. We can save the precision of the
+            // start time timestamp for each graph, but we don't necessarily
+            // have a guarantee that all timestamps in the file have the same
+            // precision. Possibly nstime_t should store precision, cf. #15579
+            format_nstime_as_iso8601(time_string_buf, sizeof time_string_buf, &interval_time, decimal_point, true, 9); // precision_);
+
+            stream << time_string_buf;
+        } else {
+            stream << (double)interval_start / SCALE_F;
+        }
         foreach (IOGraph *iog, activeGraphs) {
             double value = 0.0;
             if (interval <= iog->maxInterval()) {
@@ -1542,7 +2102,7 @@ void IOGraphDialog::makeCsv(QTextStream &stream) const
             }
             stream << "," << value;
         }
-        stream << endl;
+        stream << '\n';
     }
 }
 
@@ -1551,664 +2111,27 @@ void IOGraphDialog::copyAsCsvClicked()
     QString csv;
     QTextStream stream(&csv, QIODevice::Text);
     makeCsv(stream);
-    wsApp->clipboard()->setText(stream.readAll());
+    mainApp->clipboard()->setText(stream.readAll());
 }
 
 bool IOGraphDialog::saveCsv(const QString &file_name) const
 {
     QFile save_file(file_name);
-    save_file.open(QFile::WriteOnly);
+    if (!save_file.open(QFile::WriteOnly | QFile::Text)) {
+        return false;
+    }
     QTextStream out(&save_file);
     makeCsv(out);
 
     return true;
 }
 
-// IOGraph
-
-IOGraph::IOGraph(QCustomPlot *parent) :
-    parent_(parent),
-    visible_(false),
-    graph_(NULL),
-    bars_(NULL),
-    val_units_(IOG_ITEM_UNIT_FIRST),
-    hf_index_(-1),
-    cur_idx_(-1)
-{
-    Q_ASSERT(parent_ != NULL);
-    graph_ = parent_->addGraph(parent_->xAxis, parent_->yAxis);
-    Q_ASSERT(graph_ != NULL);
-
-    GString *error_string;
-    error_string = register_tap_listener("frame",
-                          this,
-                          "",
-                          TL_REQUIRES_PROTO_TREE,
-                          tapReset,
-                          tapPacket,
-                          tapDraw,
-                          NULL);
-    if (error_string) {
-//        QMessageBox::critical(this, tr("%1 failed to register tap listener").arg(name_),
-//                             error_string->str);
-//        config_err_ = error_string->str;
-        g_string_free(error_string, TRUE);
-    }
-}
-
-IOGraph::~IOGraph() {
-    remove_tap_listener(this);
-    if (graph_) {
-        parent_->removeGraph(graph_);
-    }
-    if (bars_) {
-        parent_->removePlottable(bars_);
-    }
-}
-
-// Construct a full filter string from the display filter and value unit / Y axis.
-// Check for errors and sets config_err_ if any are found.
-void IOGraph::setFilter(const QString &filter)
-{
-    GString *error_string;
-    QString full_filter(filter.trimmed());
-
-    config_err_.clear();
-
-    // Make sure we have a good display filter
-    if (!full_filter.isEmpty()) {
-        dfilter_t *dfilter;
-        bool status;
-        gchar *err_msg;
-        status = dfilter_compile(full_filter.toUtf8().constData(), &dfilter, &err_msg);
-        dfilter_free(dfilter);
-        if (!status) {
-            config_err_ = QString::fromUtf8(err_msg);
-            g_free(err_msg);
-            filter_ = full_filter;
-            return;
-        }
-    }
-
-    // Check our value unit + field combo.
-    error_string = check_field_unit(vu_field_.toUtf8().constData(), NULL, val_units_);
-    if (error_string) {
-        config_err_ = error_string->str;
-        g_string_free(error_string, TRUE);
-        return;
-    }
-
-    // Make sure vu_field_ survives edt tree pruning by adding it to our filter
-    // expression.
-    if (val_units_ >= IOG_ITEM_UNIT_CALC_SUM && !vu_field_.isEmpty() && hf_index_ >= 0) {
-        if (full_filter.isEmpty()) {
-            full_filter = vu_field_;
-        } else {
-            full_filter += QString(" && (%1)").arg(vu_field_);
-        }
-    }
-
-    error_string = set_tap_dfilter(this, full_filter.toUtf8().constData());
-    if (error_string) {
-        config_err_ = error_string->str;
-        g_string_free(error_string, TRUE);
-        return;
-    } else {
-        if (filter_.compare(filter) && visible_) {
-            emit requestRetap();
-        }
-        filter_ = filter;
-    }
-}
-
-void IOGraph::applyCurrentColor()
-{
-    if (graph_) {
-        graph_->setPen(QPen(color_, graph_line_width_));
-    } else if (bars_) {
-        bars_->setPen(QPen(QBrush(ColorUtils::graphColor(0)), graph_line_width_)); // ...or omit it altogether?
-        bars_->setBrush(color_);
-    }
-}
-
-void IOGraph::setVisible(bool visible)
-{
-    bool old_visibility = visible_;
-    visible_ = visible;
-    if (graph_) {
-        graph_->setVisible(visible_);
-    }
-    if (bars_) {
-        bars_->setVisible(visible_);
-    }
-    if (old_visibility != visible_) {
-        emit requestReplot();
-    }
-}
-
-void IOGraph::setName(const QString &name)
-{
-    name_ = name;
-    if (graph_) {
-        graph_->setName(name_);
-    }
-    if (bars_) {
-        bars_->setName(name_);
-    }
-}
-
-QRgb IOGraph::color()
-{
-    return color_.color().rgb();
-}
-
-void IOGraph::setColor(const QRgb color)
-{
-    color_ = QBrush(color);
-    applyCurrentColor();
-}
-
-void IOGraph::setPlotStyle(int style)
-{
-    // Switch plottable if needed
-    switch (style) {
-    case psBar:
-    case psStackedBar:
-        if (graph_) {
-            bars_ = new QCPBars(parent_->xAxis, parent_->yAxis);
-            parent_->removeGraph(graph_);
-            graph_ = NULL;
-        }
-        break;
-    default:
-        if (bars_) {
-            graph_ = parent_->addGraph(parent_->xAxis, parent_->yAxis);
-            parent_->removePlottable(bars_);
-            bars_ = NULL;
-        }
-        break;
-    }
-    setValueUnits(val_units_);
-
-    if (graph_) {
-        graph_->setLineStyle(QCPGraph::lsNone);
-        graph_->setScatterStyle(QCPScatterStyle::ssNone);
-    }
-    switch (style) {
-    case psLine:
-        if (graph_) {
-            graph_->setLineStyle(QCPGraph::lsLine);
-        }
-        break;
-    case psImpulse:
-        if (graph_) {
-            graph_->setLineStyle(QCPGraph::lsImpulse);
-        }
-        break;
-    case psDot:
-        if (graph_) {
-            graph_->setScatterStyle(QCPScatterStyle::ssDisc);
-        }
-        break;
-    case psSquare:
-        if (graph_) {
-            graph_->setScatterStyle(QCPScatterStyle::ssSquare);
-        }
-        break;
-    case psDiamond:
-        if (graph_) {
-            graph_->setScatterStyle(QCPScatterStyle::ssDiamond);
-        }
-        break;
-    case psCross:
-        if (graph_) {
-            graph_->setScatterStyle(QCPScatterStyle::ssCross);
-        }
-        break;
-    case psPlus:
-        if (graph_) {
-            graph_->setScatterStyle(QCPScatterStyle::ssPlus);
-        }
-        break;
-    case psCircle:
-        if (graph_) {
-            graph_->setScatterStyle(QCPScatterStyle::ssCircle);
-        }
-        break;
-
-    case psBar:
-    case IOGraph::psStackedBar:
-        // Stacking set in scanGraphs
-        bars_->moveBelow(NULL);
-        break;
-    }
-
-    setName(name_);
-    applyCurrentColor();
-}
-
-const QString IOGraph::valueUnitLabel()
-{
-    return val_to_str_const(val_units_, y_axis_vs, "Unknown");
-}
-
-void IOGraph::setValueUnits(int val_units)
-{
-    if (val_units >= IOG_ITEM_UNIT_FIRST && val_units <= IOG_ITEM_UNIT_LAST) {
-        int old_val_units = val_units_;
-        val_units_ = (io_graph_item_unit_t)val_units;
-
-        if (old_val_units != val_units) {
-            setFilter(filter_); // Check config & prime vu field
-            if (val_units < IOG_ITEM_UNIT_CALC_SUM) {
-                emit requestRecalc();
-            }
-        }
-    }
-}
-
-void IOGraph::setValueUnitField(const QString &vu_field)
-{
-    int old_hf_index = hf_index_;
-
-    vu_field_ = vu_field.trimmed();
-    hf_index_ = -1;
-
-    header_field_info *hfi = proto_registrar_get_byname(vu_field_.toUtf8().constData());
-    if (hfi) {
-        hf_index_ = hfi->id;
-    }
-
-    if (old_hf_index != hf_index_) {
-        setFilter(filter_); // Check config & prime vu field
-    }
-}
-
-bool IOGraph::addToLegend()
-{
-    if (graph_) {
-        return graph_->addToLegend();
-    }
-    if (bars_) {
-        return bars_->addToLegend();
-    }
-    return false;
-}
-
-bool IOGraph::removeFromLegend()
-{
-    if (graph_) {
-        return graph_->removeFromLegend();
-    }
-    if (bars_) {
-        return bars_->removeFromLegend();
-    }
-    return false;
-}
-
-double IOGraph::startOffset()
-{
-    if (graph_ && qSharedPointerDynamicCast<QCPAxisTickerDateTime>(graph_->keyAxis()->ticker()) && graph_->data()->size() > 0) {
-        return graph_->data()->at(0)->key;
-    }
-    if (bars_ && qSharedPointerDynamicCast<QCPAxisTickerDateTime>(bars_->keyAxis()->ticker()) && bars_->data()->size() > 0) {
-        return bars_->data()->at(0)->key;
-    }
-    return 0.0;
-}
-
-int IOGraph::packetFromTime(double ts)
-{
-    int idx = ts * 1000 / interval_;
-    if (idx >= 0 && idx < (int) cur_idx_) {
-        switch (val_units_) {
-        case IOG_ITEM_UNIT_CALC_MAX:
-        case IOG_ITEM_UNIT_CALC_MIN:
-            return items_[idx].extreme_frame_in_invl;
-        default:
-            return items_[idx].last_frame_in_invl;
-        }
-    }
-    return -1;
-}
-
-void IOGraph::clearAllData()
-{
-    cur_idx_ = -1;
-    reset_io_graph_items(items_, max_io_items_);
-    if (graph_) {
-        graph_->data()->clear();
-    }
-    if (bars_) {
-        bars_->data()->clear();
-    }
-    start_time_ = 0.0;
-}
-
-void IOGraph::recalcGraphData(capture_file *cap_file, bool enable_scaling)
-{
-    /* Moving average variables */
-    unsigned int mavg_in_average_count = 0, mavg_left = 0, mavg_right = 0;
-    unsigned int mavg_to_remove = 0, mavg_to_add = 0;
-    double mavg_cumulated = 0;
-    QCPAxis *x_axis = nullptr;
-
-    if (graph_) {
-        graph_->data()->clear();
-        x_axis = graph_->keyAxis();
-    }
-    if (bars_) {
-        bars_->data()->clear();
-        x_axis = bars_->keyAxis();
-    }
-
-    if (moving_avg_period_ > 0 && cur_idx_ >= 0) {
-        /* "Warm-up phase" - calculate average on some data not displayed;
-         * just to make sure average on leftmost and rightmost displayed
-         * values is as reliable as possible
-         */
-        guint64 warmup_interval = 0;
-
-//        for (; warmup_interval < first_interval; warmup_interval += interval_) {
-//            mavg_cumulated += get_it_value(io, i, (int)warmup_interval/interval_);
-//            mavg_in_average_count++;
-//            mavg_left++;
-//        }
-        mavg_cumulated += getItemValue((int)warmup_interval/interval_, cap_file);
-        mavg_in_average_count++;
-        for (warmup_interval = interval_;
-            ((warmup_interval < (0 + (moving_avg_period_ / 2) * (guint64)interval_)) &&
-             (warmup_interval <= (cur_idx_ * (guint64)interval_)));
-             warmup_interval += interval_) {
-
-            mavg_cumulated += getItemValue((int)warmup_interval / interval_, cap_file);
-            mavg_in_average_count++;
-            mavg_right++;
-        }
-        mavg_to_add = (unsigned int)warmup_interval;
-    }
-
-    for (int i = 0; i <= cur_idx_; i++) {
-        double ts = (double) i * interval_ / 1000;
-        if (x_axis && qSharedPointerDynamicCast<QCPAxisTickerDateTime>(x_axis->ticker())) {
-            ts += start_time_;
-        }
-        double val = getItemValue(i, cap_file);
-
-        if (moving_avg_period_ > 0) {
-            if (i != 0) {
-                mavg_left++;
-                if (mavg_left > moving_avg_period_ / 2) {
-                    mavg_left--;
-                    mavg_in_average_count--;
-                    mavg_cumulated -= getItemValue((int)mavg_to_remove / interval_, cap_file);
-                    mavg_to_remove += interval_;
-                }
-                if (mavg_to_add <= (unsigned int) cur_idx_ * interval_) {
-                    mavg_in_average_count++;
-                    mavg_cumulated += getItemValue((int)mavg_to_add / interval_, cap_file);
-                    mavg_to_add += interval_;
-                } else {
-                    mavg_right--;
-                }
-            }
-            if (mavg_in_average_count > 0) {
-                val = mavg_cumulated / mavg_in_average_count;
-            }
-        }
-
-        if (hasItemToShow(i, val))
-        {
-            if (graph_) {
-                graph_->addData(ts, val);
-            }
-            if (bars_) {
-                bars_->addData(ts, val);
-            }
-        }
-//        qDebug() << "=rgd i" << i << ts << val;
-    }
-
-    // attempt to rescale time values to specific units
-    if (enable_scaling) {
-        calculateScaledValueUnit();
-    } else {
-        scaled_value_unit_.clear();
-    }
-
-    emit requestReplot();
-}
-
-void IOGraph::calculateScaledValueUnit()
-{
-    // Reset unit and recalculate if needed.
-    scaled_value_unit_.clear();
-
-    // If there is no field, scaling is not possible.
-    if (hf_index_ < 0) {
-        return;
-    }
-
-    switch (val_units_) {
-    case IOG_ITEM_UNIT_CALC_SUM:
-    case IOG_ITEM_UNIT_CALC_MAX:
-    case IOG_ITEM_UNIT_CALC_MIN:
-    case IOG_ITEM_UNIT_CALC_AVERAGE:
-        // Unit is not yet known, continue detecting it.
-        break;
-    default:
-        // Unit is Packets, Bytes, Bits, etc.
-        return;
-    }
-
-    if (proto_registrar_get_ftype(hf_index_) == FT_RELATIVE_TIME) {
-        // find maximum absolute value and scale accordingly
-        double maxValue = 0;
-        if (graph_) {
-            maxValue = maxValueFromGraphData(*graph_->data());
-        } else if (bars_) {
-            maxValue = maxValueFromGraphData(*bars_->data());
-        }
-        // If the maximum value is zero, then either we have no data or
-        // everything is zero, do not scale the unit in this case.
-        if (maxValue == 0) {
-            return;
-        }
-
-        // XXX GTK+ always uses "ms" for log scale, should we do that too?
-        int value_multiplier;
-        if (maxValue >= 1.0) {
-            scaled_value_unit_ = "s";
-            value_multiplier = 1;
-        } else if (maxValue >= 0.001) {
-            scaled_value_unit_ = "ms";
-            value_multiplier = 1000;
-        } else {
-            scaled_value_unit_ = "us";
-            value_multiplier = 1000000;
-        }
-
-        if (graph_) {
-            scaleGraphData(*graph_->data(), value_multiplier);
-        } else if (bars_) {
-            scaleGraphData(*bars_->data(), value_multiplier);
-        }
-    }
-}
-
-template<class DataMap>
-double IOGraph::maxValueFromGraphData(const DataMap &map)
-{
-    double maxValue = 0;
-    typename DataMap::const_iterator it = map.constBegin();
-    while (it != map.constEnd()) {
-        maxValue = MAX(fabs((*it).value), maxValue);
-        ++it;
-    }
-    return maxValue;
-}
-
-template<class DataMap>
-void IOGraph::scaleGraphData(DataMap &map, int scalar)
-{
-    if (scalar != 1) {
-        typename DataMap::iterator it = map.begin();
-        while (it != map.end()) {
-            (*it).value *= scalar;
-            ++it;
-        }
-    }
-}
-
-void IOGraph::captureEvent(CaptureEvent e)
-{
-    if ((e.captureContext() == CaptureEvent::File) &&
-            (e.eventType() == CaptureEvent::Closing))
-    {
-         remove_tap_listener(this);
-    }
-}
-
-void IOGraph::reloadValueUnitField()
-{
-    if (vu_field_.length() > 0) {
-        setValueUnitField(vu_field_);
-    }
-}
-
-// Check if a packet is available at the given interval (idx).
-bool IOGraph::hasItemToShow(int idx, double value) const
-{
-    g_assert(idx < max_io_items_);
-
-    bool result = false;
-
-    const io_graph_item_t *item = &items_[idx];
-
-    switch (val_units_) {
-    case IOG_ITEM_UNIT_PACKETS:
-    case IOG_ITEM_UNIT_BYTES:
-    case IOG_ITEM_UNIT_BITS:
-    case IOG_ITEM_UNIT_CALC_FRAMES:
-    case IOG_ITEM_UNIT_CALC_FIELDS:
-        if(value == 0.0 && (graph_ && graph_->scatterStyle().shape() != QCPScatterStyle::ssNone)) {
-            result = false;
-        }
-        else {
-            result = true;
-        }
-        break;
-
-    case IOG_ITEM_UNIT_CALC_SUM:
-    case IOG_ITEM_UNIT_CALC_MAX:
-    case IOG_ITEM_UNIT_CALC_MIN:
-    case IOG_ITEM_UNIT_CALC_AVERAGE:
-    case IOG_ITEM_UNIT_CALC_LOAD:
-        if (item->fields) {
-            result = true;
-        }
-        break;
-
-    default:
-        result = true;
-        break;
-    }
-
-    return result;
-}
-
-void IOGraph::setInterval(int interval)
-{
-    interval_ = interval;
-}
-
-// Get the value at the given interval (idx) for the current value unit.
-double IOGraph::getItemValue(int idx, const capture_file *cap_file) const
-{
-    g_assert(idx < max_io_items_);
-
-    return get_io_graph_item(items_, val_units_, idx, hf_index_, cap_file, interval_, cur_idx_);
-}
-
-// "tap_reset" callback for register_tap_listener
-void IOGraph::tapReset(void *iog_ptr)
-{
-    IOGraph *iog = static_cast<IOGraph *>(iog_ptr);
-    if (!iog) return;
-
-//    qDebug() << "=tapReset" << iog->name_;
-    iog->clearAllData();
-}
-
-// "tap_packet" callback for register_tap_listener
-tap_packet_status IOGraph::tapPacket(void *iog_ptr, packet_info *pinfo, epan_dissect_t *edt, const void *)
-{
-    IOGraph *iog = static_cast<IOGraph *>(iog_ptr);
-    if (!pinfo || !iog) {
-        return TAP_PACKET_DONT_REDRAW;
-    }
-
-    int idx = get_io_graph_index(pinfo, iog->interval_);
-    bool recalc = false;
-
-    /* some sanity checks */
-    if ((idx < 0) || (idx >= max_io_items_)) {
-        iog->cur_idx_ = max_io_items_ - 1;
-        return TAP_PACKET_DONT_REDRAW;
-    }
-
-    /* update num_items */
-    if (idx > iog->cur_idx_) {
-        iog->cur_idx_ = (guint32) idx;
-        recalc = true;
-    }
-
-    /* set start time */
-    if (iog->start_time_ == 0.0) {
-        nstime_t start_nstime;
-        nstime_set_zero(&start_nstime);
-        nstime_delta(&start_nstime, &pinfo->abs_ts, &pinfo->rel_ts);
-        iog->start_time_ = nstime_to_sec(&start_nstime);
-    }
-
-    epan_dissect_t *adv_edt = NULL;
-    /* For ADVANCED mode we need to keep track of some more stuff than just frame and byte counts */
-    if (iog->val_units_ >= IOG_ITEM_UNIT_CALC_SUM) {
-        adv_edt = edt;
-    }
-
-    if (!update_io_graph_item(iog->items_, idx, pinfo, adv_edt, iog->hf_index_, iog->val_units_, iog->interval_)) {
-        return TAP_PACKET_DONT_REDRAW;
-    }
-
-//    qDebug() << "=tapPacket" << iog->name_ << idx << iog->hf_index_ << iog->val_units_ << iog->num_items_;
-
-    if (recalc) {
-        emit iog->requestRecalc();
-    }
-    return TAP_PACKET_REDRAW;
-}
-
-// "tap_draw" callback for register_tap_listener
-void IOGraph::tapDraw(void *iog_ptr)
-{
-    IOGraph *iog = static_cast<IOGraph *>(iog_ptr);
-    if (!iog) return;
-    emit iog->requestRecalc();
-
-    if (iog->graph_) {
-//        qDebug() << "=tapDraw g" << iog->name_ << iog->graph_->data()->keys().size();
-    }
-    if (iog->bars_) {
-//        qDebug() << "=tapDraw b" << iog->name_ << iog->bars_->data()->keys().size();
-    }
-}
-
 // Stat command + args
 
-static void
+static bool
 io_graph_init(const char *, void*) {
-    wsApp->emitStatCommandSignal("IOGraph", NULL, NULL);
+    mainApp->emitStatCommandSignal("IOGraph", NULL, NULL);
+    return true;
 }
 
 static stat_tap_ui io_stat_ui = {
@@ -2221,22 +2144,13 @@ static stat_tap_ui io_stat_ui = {
 };
 
 extern "C" {
+
+void register_tap_listener_qt_iostat(void);
+
 void
 register_tap_listener_qt_iostat(void)
 {
     register_stat_tap_ui(&io_stat_ui, NULL);
 }
-}
 
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */
+}

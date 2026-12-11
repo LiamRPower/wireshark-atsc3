@@ -12,9 +12,12 @@
 #include <ui/qt/models/enabled_protocols_model.h>
 #include <epan/packet.h>
 #include <epan/disabled_protos.h>
+#include <app/application_flavor.h>
 
 #include <ui/qt/utils/variant_pointer.h>
-#include "wireshark_application.h"
+#include "main_application.h"
+
+#include <QRegularExpression>
 
 class ProtocolTreeItem : public EnabledProtocolItem
 {
@@ -29,9 +32,9 @@ public:
     virtual ~ProtocolTreeItem() {}
 
 protected:
-    virtual void applyValuePrivate(gboolean value)
+    virtual void applyValuePrivate(bool value) override
     {
-        if (! proto_can_toggle_protocol(proto_get_id(proto_)) || proto_is_pino(proto_)) {
+        if (! proto_can_toggle_protocol(proto_get_id(proto_))) {
             return;
         }
         proto_set_decoding(proto_get_id(proto_), value);
@@ -54,7 +57,7 @@ public:
     virtual ~HeuristicTreeItem() {}
 
 protected:
-    virtual void applyValuePrivate(gboolean value)
+    virtual void applyValuePrivate(bool value) override
     {
         heuristic_table_->enabled = value;
     }
@@ -189,7 +192,7 @@ QModelIndex EnabledProtocolsModel::index(int row, int column, const QModelIndex&
 Qt::ItemFlags EnabledProtocolsModel::flags(const QModelIndex &index) const
 {
     if (!index.isValid())
-        return 0;
+        return Qt::ItemFlags();
 
     Qt::ItemFlags flags = QAbstractItemModel::flags(index);
     switch(index.column())
@@ -237,7 +240,6 @@ QVariant EnabledProtocolsModel::data(const QModelIndex &index, int role) const
         break;
     case DATA_PROTOCOL_TYPE:
         return QVariant::fromValue(item->type());
-        break;
     default:
     break;
     }
@@ -263,17 +265,12 @@ bool EnabledProtocolsModel::setData(const QModelIndex &index, const QVariant &va
     if (item == NULL)
         return false;
 
-    item->setEnabled(value == Qt::Checked ? true : false);
-
-    QVector<int> roles;
-    roles << role;
-
-    emit dataChanged(index, index, roles);
+    item->setEnabled(value.toInt() == Qt::Checked ? true : false);
 
     return true;
 }
 
-static void addHeuristicItem(gpointer data, gpointer user_data)
+static void addHeuristicItem(void *data, void *user_data)
 {
     heur_dtbl_entry_t* heur = (heur_dtbl_entry_t*)data;
     ProtocolTreeItem* protocol_item = (ProtocolTreeItem*)user_data;
@@ -287,7 +284,7 @@ void EnabledProtocolsModel::populate()
     void *cookie;
     protocol_t *protocol;
 
-    emit beginResetModel();
+    beginResetModel();
 
     // Iterate over all the protocols
     for (int i = proto_get_first_protocol(&cookie); i != -1; i = proto_get_next_protocol(&cookie))
@@ -295,14 +292,16 @@ void EnabledProtocolsModel::populate()
         if (proto_can_toggle_protocol(i))
         {
             protocol = find_protocol_by_id(i);
-            ProtocolTreeItem* protocol_row = new ProtocolTreeItem(protocol, root_);
-            root_->prependChild(protocol_row);
+            if (!proto_is_pino(protocol)) {
+                ProtocolTreeItem* protocol_row = new ProtocolTreeItem(protocol, root_);
+                root_->prependChild(protocol_row);
 
-            proto_heuristic_dissector_foreach(protocol, addHeuristicItem, protocol_row);
+                proto_heuristic_dissector_foreach(protocol, addHeuristicItem, protocol_row);
+            }
         }
     }
 
-    emit endResetModel();
+    endResetModel();
 }
 
 void EnabledProtocolsModel::applyChanges(bool writeChanges)
@@ -335,9 +334,9 @@ void EnabledProtocolsModel::disableProtocol(struct _protocol *protocol)
 void EnabledProtocolsModel::saveChanges(bool writeChanges)
 {
     if (writeChanges) {
-        save_enabled_and_disabled_lists();
+        save_enabled_and_disabled_lists(application_configuration_environment_prefix());
     }
-    wsApp->emitAppSignal(WiresharkApplication::PacketDissectionChanged);
+    mainApp->emitAppSignal(MainApplication::PacketDissectionChanged);
 }
 
 
@@ -417,26 +416,29 @@ bool EnabledProtocolsProxyModel::filterAcceptsSelf(int sourceRow, const QModelIn
     if (! item)
         return false;
 
-    QRegExp regex(filter_, Qt::CaseInsensitive);
+    QRegularExpression regex(filter_, QRegularExpression::CaseInsensitiveOption);
+    if (! regex.isValid())
+        return false;
 
-    if ((type_ != EnabledProtocolsProxyModel::EnabledItems && type_ != EnabledProtocolsProxyModel::DisabledItems) &&
-        (protocolType_ == EnabledProtocolItem::Any || protocolType_ == item->type()) )
+    if (protocolType_ == EnabledProtocolItem::Any || protocolType_ == item->type())
     {
+        EnabledProtocolsProxyModel::SearchTypes enabledMask{EnabledItems, DisabledItems};
+        if ((type_ & enabledMask) && ((type_ & enabledMask) != enabledMask)) {
+            if (bool(type_ & EnabledItems) != item->enabled())
+                return false;
+        }
+
         if (! filter_.isEmpty())
         {
-            if (item->name().contains(regex) && type_ != OnlyDescription)
+            if (item->name().contains(regex) && !type_.testFlag(OnlyDescription))
                 return true;
 
-            if (item->description().contains(regex) && type_ != OnlyProtocol)
+            if (item->description().contains(regex) && !type_.testFlag(OnlyProtocol))
                 return true;
         }
         else
             return true;
     }
-    else if (type_ == EnabledProtocolsProxyModel::EnabledItems && item->enabled())
-        return true;
-    else if (type_ == EnabledProtocolsProxyModel::DisabledItems && ! item->enabled())
-        return true;
 
     return false;
 }
@@ -465,24 +467,33 @@ bool EnabledProtocolsProxyModel::filterAcceptsChild(int sourceRow, const QModelI
     return false;
 }
 
-void EnabledProtocolsProxyModel::setFilter(const QString& filter, EnabledProtocolsProxyModel::SearchType type,
+void EnabledProtocolsProxyModel::setFilter(const QString& filter, EnabledProtocolsProxyModel::SearchTypes type,
     EnabledProtocolItem::EnableProtocolType protocolType)
 {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    beginFilterChange();
+#endif
     filter_ = filter;
     type_ = type;
     protocolType_ = protocolType;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
     invalidateFilter();
+#endif
 }
 
+// NOLINTNEXTLINE(misc-no-recursion)
 void EnabledProtocolsProxyModel::setItemsEnable(EnabledProtocolsProxyModel::EnableType enableType, QModelIndex parent)
 {
     if (! sourceModel())
         return;
 
     if (! parent.isValid())
-        emit beginResetModel();
+        beginResetModel();
 
-    for (int row = 0; row < rowCount(parent); row++)
+    int rowcount = rowCount(parent);
+    for (int row = 0; row < rowcount; row++)
     {
         QModelIndex idx = index(row, EnabledProtocolsModel::colProtocol, parent);
 
@@ -504,23 +515,11 @@ void EnabledProtocolsProxyModel::setItemsEnable(EnabledProtocolsProxyModel::Enab
             }
         }
 
+        // We recurse here, but the tree is only two levels deep
         setItemsEnable(enableType, idx);
     }
 
 
     if (! parent.isValid())
-        emit endResetModel();
+        endResetModel();
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

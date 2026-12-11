@@ -1,11 +1,8 @@
 /* Do not modify this file. Changes will be overwritten.                      */
 /* Generated automatically by the ASN.1 to Wireshark dissector compiler       */
 /* packet-cmp.c                                                               */
-/* asn2wrs.py -b -p cmp -c ./cmp.cnf -s ./packet-cmp-template -D . -O ../.. CMP.asn */
+/* asn2wrs.py -b -q -L -p cmp -c ./cmp.cnf -s ./packet-cmp-template -D . -O ../.. CMP.asn */
 
-/* Input file: packet-cmp-template.c */
-
-#line 1 "./asn1/cmp/packet-cmp-template.c"
 /* packet-cmp.c
  *
  * Routines for RFC2510 Certificate Management Protocol packet dissection
@@ -26,267 +23,300 @@
 
 #include <epan/oids.h>
 #include <epan/asn1.h>
+#include <epan/proto_data.h>
+#include <wsutil/array.h>
 #include "packet-ber.h"
 #include "packet-cmp.h"
+#include "packet-cms.h"
 #include "packet-crmf.h"
 #include "packet-pkix1explicit.h"
 #include "packet-pkix1implicit.h"
-#include "packet-pkcs10.h"
+#include "packet-x509ce.h"
 #include "packet-tcp.h"
 #include "packet-http.h"
 #include <epan/prefs.h>
-
-#define PNAME  "Certificate Management Protocol"
-#define PSNAME "CMP"
-#define PFNAME "cmp"
-
 #define TCP_PORT_CMP 829
 
+void proto_reg_handoff_cmp(void);
 void proto_register_cmp(void);
 
-/* desegmentation of CMP over TCP */
-static gboolean cmp_desegment = TRUE;
+static dissector_handle_t cmp_http_handle;
+static dissector_handle_t cmp_tcp_style_http_handle;
+static dissector_handle_t cmp_tcp_handle;
 
-static guint cmp_alternate_http_port = 0;
-static guint cmp_alternate_tcp_style_http_port = 0;
+/* desegmentation of CMP over TCP */
+static bool cmp_desegment = true;
+
+static unsigned cmp_alternate_http_port;
+static unsigned cmp_alternate_tcp_style_http_port;
 
 /* Initialize the protocol and registered fields */
-static int proto_cmp = -1;
-static int hf_cmp_type_oid = -1;
-static int hf_cmp_tcptrans_len = -1;
-static int hf_cmp_tcptrans_type = -1;
-static int hf_cmp_tcptrans_poll_ref = -1;
-static int hf_cmp_tcptrans_next_poll_ref = -1;
-static int hf_cmp_tcptrans_ttcb = -1;
-static int hf_cmp_tcptrans10_version = -1;
-static int hf_cmp_tcptrans10_flags = -1;
-
-/*--- Included file: packet-cmp-hf.c ---*/
-#line 1 "./asn1/cmp/packet-cmp-hf.c"
-static int hf_cmp_PBMParameter_PDU = -1;          /* PBMParameter */
-static int hf_cmp_DHBMParameter_PDU = -1;         /* DHBMParameter */
-static int hf_cmp_CAProtEncCertValue_PDU = -1;    /* CAProtEncCertValue */
-static int hf_cmp_SignKeyPairTypesValue_PDU = -1;  /* SignKeyPairTypesValue */
-static int hf_cmp_EncKeyPairTypesValue_PDU = -1;  /* EncKeyPairTypesValue */
-static int hf_cmp_PreferredSymmAlgValue_PDU = -1;  /* PreferredSymmAlgValue */
-static int hf_cmp_CAKeyUpdateInfoValue_PDU = -1;  /* CAKeyUpdateInfoValue */
-static int hf_cmp_CurrentCRLValue_PDU = -1;       /* CurrentCRLValue */
-static int hf_cmp_UnsupportedOIDsValue_PDU = -1;  /* UnsupportedOIDsValue */
-static int hf_cmp_KeyPairParamReqValue_PDU = -1;  /* KeyPairParamReqValue */
-static int hf_cmp_KeyPairParamRepValue_PDU = -1;  /* KeyPairParamRepValue */
-static int hf_cmp_RevPassphraseValue_PDU = -1;    /* RevPassphraseValue */
-static int hf_cmp_ImplicitConfirmValue_PDU = -1;  /* ImplicitConfirmValue */
-static int hf_cmp_ConfirmWaitTimeValue_PDU = -1;  /* ConfirmWaitTimeValue */
-static int hf_cmp_OrigPKIMessageValue_PDU = -1;   /* OrigPKIMessageValue */
-static int hf_cmp_SuppLangTagsValue_PDU = -1;     /* SuppLangTagsValue */
-static int hf_cmp_x509v3PKCert = -1;              /* Certificate */
-static int hf_cmp_header = -1;                    /* PKIHeader */
-static int hf_cmp_body = -1;                      /* PKIBody */
-static int hf_cmp_protection = -1;                /* PKIProtection */
-static int hf_cmp_extraCerts = -1;                /* SEQUENCE_SIZE_1_MAX_OF_CMPCertificate */
-static int hf_cmp_extraCerts_item = -1;           /* CMPCertificate */
-static int hf_cmp_PKIMessages_item = -1;          /* PKIMessage */
-static int hf_cmp_pvno = -1;                      /* T_pvno */
-static int hf_cmp_sender = -1;                    /* GeneralName */
-static int hf_cmp_recipient = -1;                 /* GeneralName */
-static int hf_cmp_messageTime = -1;               /* GeneralizedTime */
-static int hf_cmp_protectionAlg = -1;             /* AlgorithmIdentifier */
-static int hf_cmp_senderKID = -1;                 /* KeyIdentifier */
-static int hf_cmp_recipKID = -1;                  /* KeyIdentifier */
-static int hf_cmp_transactionID = -1;             /* OCTET_STRING */
-static int hf_cmp_senderNonce = -1;               /* OCTET_STRING */
-static int hf_cmp_recipNonce = -1;                /* OCTET_STRING */
-static int hf_cmp_freeText = -1;                  /* PKIFreeText */
-static int hf_cmp_generalInfo = -1;               /* SEQUENCE_SIZE_1_MAX_OF_InfoTypeAndValue */
-static int hf_cmp_generalInfo_item = -1;          /* InfoTypeAndValue */
-static int hf_cmp_PKIFreeText_item = -1;          /* UTF8String */
-static int hf_cmp_ir = -1;                        /* CertReqMessages */
-static int hf_cmp_ip = -1;                        /* CertRepMessage */
-static int hf_cmp_cr = -1;                        /* CertReqMessages */
-static int hf_cmp_cp = -1;                        /* CertRepMessage */
-static int hf_cmp_p10cr = -1;                     /* CertificationRequest */
-static int hf_cmp_popdecc = -1;                   /* POPODecKeyChallContent */
-static int hf_cmp_popdecr = -1;                   /* POPODecKeyRespContent */
-static int hf_cmp_kur = -1;                       /* CertReqMessages */
-static int hf_cmp_kup = -1;                       /* CertRepMessage */
-static int hf_cmp_krr = -1;                       /* CertReqMessages */
-static int hf_cmp_krp = -1;                       /* KeyRecRepContent */
-static int hf_cmp_rr = -1;                        /* RevReqContent */
-static int hf_cmp_rp = -1;                        /* RevRepContent */
-static int hf_cmp_ccr = -1;                       /* CertReqMessages */
-static int hf_cmp_ccp = -1;                       /* CertRepMessage */
-static int hf_cmp_ckuann = -1;                    /* CAKeyUpdAnnContent */
-static int hf_cmp_cann = -1;                      /* CertAnnContent */
-static int hf_cmp_rann = -1;                      /* RevAnnContent */
-static int hf_cmp_crlann = -1;                    /* CRLAnnContent */
-static int hf_cmp_pkiconf = -1;                   /* PKIConfirmContent */
-static int hf_cmp_nested = -1;                    /* NestedMessageContent */
-static int hf_cmp_genm = -1;                      /* GenMsgContent */
-static int hf_cmp_genp = -1;                      /* GenRepContent */
-static int hf_cmp_error = -1;                     /* ErrorMsgContent */
-static int hf_cmp_certConf = -1;                  /* CertConfirmContent */
-static int hf_cmp_pollReq = -1;                   /* PollReqContent */
-static int hf_cmp_pollRep = -1;                   /* PollRepContent */
-static int hf_cmp_salt = -1;                      /* OCTET_STRING */
-static int hf_cmp_owf = -1;                       /* AlgorithmIdentifier */
-static int hf_cmp_iterationCount = -1;            /* INTEGER */
-static int hf_cmp_mac = -1;                       /* AlgorithmIdentifier */
-static int hf_cmp_pkistatus = -1;                 /* PKIStatus */
-static int hf_cmp_statusString = -1;              /* PKIFreeText */
-static int hf_cmp_failInfo = -1;                  /* PKIFailureInfo */
-static int hf_cmp_hashAlg = -1;                   /* AlgorithmIdentifier */
-static int hf_cmp_certId = -1;                    /* CertId */
-static int hf_cmp_hashVal = -1;                   /* BIT_STRING */
-static int hf_cmp_POPODecKeyChallContent_item = -1;  /* Challenge */
-static int hf_cmp_witness = -1;                   /* OCTET_STRING */
-static int hf_cmp_challenge = -1;                 /* OCTET_STRING */
-static int hf_cmp_POPODecKeyRespContent_item = -1;  /* INTEGER */
-static int hf_cmp_caPubs = -1;                    /* SEQUENCE_SIZE_1_MAX_OF_CMPCertificate */
-static int hf_cmp_caPubs_item = -1;               /* CMPCertificate */
-static int hf_cmp_response = -1;                  /* SEQUENCE_OF_CertResponse */
-static int hf_cmp_response_item = -1;             /* CertResponse */
-static int hf_cmp_certReqId = -1;                 /* INTEGER */
-static int hf_cmp_pkistatusinf = -1;              /* PKIStatusInfo */
-static int hf_cmp_certifiedKeyPair = -1;          /* CertifiedKeyPair */
-static int hf_cmp_rspInfo = -1;                   /* OCTET_STRING */
-static int hf_cmp_certOrEncCert = -1;             /* CertOrEncCert */
-static int hf_cmp_privateKey = -1;                /* EncryptedValue */
-static int hf_cmp_publicationInfo = -1;           /* PKIPublicationInfo */
-static int hf_cmp_certificate = -1;               /* CMPCertificate */
-static int hf_cmp_encryptedCert = -1;             /* EncryptedValue */
-static int hf_cmp_newSigCert = -1;                /* CMPCertificate */
-static int hf_cmp_caCerts = -1;                   /* SEQUENCE_SIZE_1_MAX_OF_CMPCertificate */
-static int hf_cmp_caCerts_item = -1;              /* CMPCertificate */
-static int hf_cmp_keyPairHist = -1;               /* SEQUENCE_SIZE_1_MAX_OF_CertifiedKeyPair */
-static int hf_cmp_keyPairHist_item = -1;          /* CertifiedKeyPair */
-static int hf_cmp_RevReqContent_item = -1;        /* RevDetails */
-static int hf_cmp_certDetails = -1;               /* CertTemplate */
-static int hf_cmp_crlEntryDetails = -1;           /* Extensions */
-static int hf_cmp_rvrpcnt_status = -1;            /* SEQUENCE_SIZE_1_MAX_OF_PKIStatusInfo */
-static int hf_cmp_rvrpcnt_status_item = -1;       /* PKIStatusInfo */
-static int hf_cmp_revCerts = -1;                  /* SEQUENCE_SIZE_1_MAX_OF_CertId */
-static int hf_cmp_revCerts_item = -1;             /* CertId */
-static int hf_cmp_crls = -1;                      /* SEQUENCE_SIZE_1_MAX_OF_CertificateList */
-static int hf_cmp_crls_item = -1;                 /* CertificateList */
-static int hf_cmp_oldWithNew = -1;                /* CMPCertificate */
-static int hf_cmp_newWithOld = -1;                /* CMPCertificate */
-static int hf_cmp_newWithNew = -1;                /* CMPCertificate */
-static int hf_cmp_willBeRevokedAt = -1;           /* GeneralizedTime */
-static int hf_cmp_badSinceDate = -1;              /* GeneralizedTime */
-static int hf_cmp_crlDetails = -1;                /* Extensions */
-static int hf_cmp_CRLAnnContent_item = -1;        /* CertificateList */
-static int hf_cmp_CertConfirmContent_item = -1;   /* CertStatus */
-static int hf_cmp_certHash = -1;                  /* OCTET_STRING */
-static int hf_cmp_statusInfo = -1;                /* PKIStatusInfo */
-static int hf_cmp_infoType = -1;                  /* T_infoType */
-static int hf_cmp_infoValue = -1;                 /* T_infoValue */
-static int hf_cmp_SignKeyPairTypesValue_item = -1;  /* AlgorithmIdentifier */
-static int hf_cmp_EncKeyPairTypesValue_item = -1;  /* AlgorithmIdentifier */
-static int hf_cmp_UnsupportedOIDsValue_item = -1;  /* OBJECT_IDENTIFIER */
-static int hf_cmp_SuppLangTagsValue_item = -1;    /* UTF8String */
-static int hf_cmp_GenMsgContent_item = -1;        /* InfoTypeAndValue */
-static int hf_cmp_GenRepContent_item = -1;        /* InfoTypeAndValue */
-static int hf_cmp_pKIStatusInfo = -1;             /* PKIStatusInfo */
-static int hf_cmp_errorCode = -1;                 /* INTEGER */
-static int hf_cmp_errorDetails = -1;              /* PKIFreeText */
-static int hf_cmp_PollReqContent_item = -1;       /* PollReqContent_item */
-static int hf_cmp_PollRepContent_item = -1;       /* PollRepContent_item */
-static int hf_cmp_checkAfter = -1;                /* INTEGER */
-static int hf_cmp_reason = -1;                    /* PKIFreeText */
+static int proto_cmp;
+static int hf_cmp_type_oid;
+static int hf_cmp_tcptrans_len;
+static int hf_cmp_tcptrans_type;
+static int hf_cmp_tcptrans_poll_ref;
+static int hf_cmp_tcptrans_next_poll_ref;
+static int hf_cmp_tcptrans_ttcb;
+static int hf_cmp_tcptrans10_version;
+static int hf_cmp_tcptrans10_flags;
+static int hf_cmp_PBMParameter_PDU;               /* PBMParameter */
+static int hf_cmp_DHBMParameter_PDU;              /* DHBMParameter */
+static int hf_cmp_AltCertTemplate_PDU;            /* AltCertTemplate */
+static int hf_cmp_AlgIdCtrl_PDU;                  /* AlgIdCtrl */
+static int hf_cmp_RsaKeyLenCtrl_PDU;              /* RsaKeyLenCtrl */
+static int hf_cmp_CAProtEncCertValue_PDU;         /* CAProtEncCertValue */
+static int hf_cmp_SignKeyPairTypesValue_PDU;      /* SignKeyPairTypesValue */
+static int hf_cmp_EncKeyPairTypesValue_PDU;       /* EncKeyPairTypesValue */
+static int hf_cmp_PreferredSymmAlgValue_PDU;      /* PreferredSymmAlgValue */
+static int hf_cmp_CAKeyUpdateInfoValue_PDU;       /* CAKeyUpdateInfoValue */
+static int hf_cmp_CurrentCRLValue_PDU;            /* CurrentCRLValue */
+static int hf_cmp_UnsupportedOIDsValue_PDU;       /* UnsupportedOIDsValue */
+static int hf_cmp_KeyPairParamReqValue_PDU;       /* KeyPairParamReqValue */
+static int hf_cmp_KeyPairParamRepValue_PDU;       /* KeyPairParamRepValue */
+static int hf_cmp_RevPassphraseValue_PDU;         /* RevPassphraseValue */
+static int hf_cmp_ImplicitConfirmValue_PDU;       /* ImplicitConfirmValue */
+static int hf_cmp_ConfirmWaitTimeValue_PDU;       /* ConfirmWaitTimeValue */
+static int hf_cmp_OrigPKIMessageValue_PDU;        /* OrigPKIMessageValue */
+static int hf_cmp_SuppLangTagsValue_PDU;          /* SuppLangTagsValue */
+static int hf_cmp_CaCertsValue_PDU;               /* CaCertsValue */
+static int hf_cmp_RootCaKeyUpdateValue_PDU;       /* RootCaKeyUpdateValue */
+static int hf_cmp_CertReqTemplateValue_PDU;       /* CertReqTemplateValue */
+static int hf_cmp_RootCaCertValue_PDU;            /* RootCaCertValue */
+static int hf_cmp_CertProfileValue_PDU;           /* CertProfileValue */
+static int hf_cmp_CRLStatusListValue_PDU;         /* CRLStatusListValue */
+static int hf_cmp_CRLsValue_PDU;                  /* CRLsValue */
+static int hf_cmp_x509v3PKCert;                   /* Certificate */
+static int hf_cmp_header;                         /* PKIHeader */
+static int hf_cmp_body;                           /* PKIBody */
+static int hf_cmp_protection;                     /* PKIProtection */
+static int hf_cmp_extraCerts;                     /* SEQUENCE_SIZE_1_MAX_OF_CMPCertificate */
+static int hf_cmp_extraCerts_item;                /* CMPCertificate */
+static int hf_cmp_PKIMessages_item;               /* PKIMessage */
+static int hf_cmp_pvno;                           /* T_pvno */
+static int hf_cmp_sender;                         /* GeneralName */
+static int hf_cmp_recipient;                      /* GeneralName */
+static int hf_cmp_messageTime;                    /* GeneralizedTime */
+static int hf_cmp_protectionAlg;                  /* AlgorithmIdentifier */
+static int hf_cmp_senderKID;                      /* KeyIdentifier */
+static int hf_cmp_recipKID;                       /* KeyIdentifier */
+static int hf_cmp_transactionID;                  /* OCTET_STRING */
+static int hf_cmp_senderNonce;                    /* OCTET_STRING */
+static int hf_cmp_recipNonce;                     /* OCTET_STRING */
+static int hf_cmp_freeText;                       /* PKIFreeText */
+static int hf_cmp_generalInfo;                    /* SEQUENCE_SIZE_1_MAX_OF_InfoTypeAndValue */
+static int hf_cmp_generalInfo_item;               /* InfoTypeAndValue */
+static int hf_cmp_PKIFreeText_item;               /* UTF8String */
+static int hf_cmp_ir;                             /* CertReqMessages */
+static int hf_cmp_ip;                             /* CertRepMessage */
+static int hf_cmp_cr;                             /* CertReqMessages */
+static int hf_cmp_cp;                             /* CertRepMessage */
+static int hf_cmp_p10cr;                          /* CertificationRequest */
+static int hf_cmp_popdecc;                        /* POPODecKeyChallContent */
+static int hf_cmp_popdecr;                        /* POPODecKeyRespContent */
+static int hf_cmp_kur;                            /* CertReqMessages */
+static int hf_cmp_kup;                            /* CertRepMessage */
+static int hf_cmp_krr;                            /* CertReqMessages */
+static int hf_cmp_krp;                            /* KeyRecRepContent */
+static int hf_cmp_rr;                             /* RevReqContent */
+static int hf_cmp_rp;                             /* RevRepContent */
+static int hf_cmp_ccr;                            /* CertReqMessages */
+static int hf_cmp_ccp;                            /* CertRepMessage */
+static int hf_cmp_ckuann;                         /* CAKeyUpdAnnContent */
+static int hf_cmp_cann;                           /* CertAnnContent */
+static int hf_cmp_rann;                           /* RevAnnContent */
+static int hf_cmp_crlann;                         /* CRLAnnContent */
+static int hf_cmp_pkiconf;                        /* PKIConfirmContent */
+static int hf_cmp_nested;                         /* NestedMessageContent */
+static int hf_cmp_genm;                           /* GenMsgContent */
+static int hf_cmp_genp;                           /* GenRepContent */
+static int hf_cmp_error;                          /* ErrorMsgContent */
+static int hf_cmp_certConf;                       /* CertConfirmContent */
+static int hf_cmp_pollReq;                        /* PollReqContent */
+static int hf_cmp_pollRep;                        /* PollRepContent */
+static int hf_cmp_salt;                           /* OCTET_STRING */
+static int hf_cmp_owf;                            /* AlgorithmIdentifier */
+static int hf_cmp_iterationCount;                 /* INTEGER */
+static int hf_cmp_mac;                            /* AlgorithmIdentifier */
+static int hf_cmp_pkistatus;                      /* PKIStatus */
+static int hf_cmp_statusString;                   /* PKIFreeText */
+static int hf_cmp_failInfo;                       /* PKIFailureInfo */
+static int hf_cmp_hashAlg;                        /* AlgorithmIdentifier */
+static int hf_cmp_certId;                         /* CertId */
+static int hf_cmp_hashVal;                        /* BIT_STRING */
+static int hf_cmp_POPODecKeyChallContent_item;    /* Challenge */
+static int hf_cmp_witness;                        /* OCTET_STRING */
+static int hf_cmp_challenge;                      /* OCTET_STRING */
+static int hf_cmp_int;                            /* INTEGER */
+static int hf_cmp_POPODecKeyRespContent_item;     /* INTEGER */
+static int hf_cmp_caPubs;                         /* SEQUENCE_SIZE_1_MAX_OF_CMPCertificate */
+static int hf_cmp_caPubs_item;                    /* CMPCertificate */
+static int hf_cmp_response;                       /* SEQUENCE_OF_CertResponse */
+static int hf_cmp_response_item;                  /* CertResponse */
+static int hf_cmp_certificationRequestInfo;       /* T_certificationRequestInfo */
+static int hf_cmp_version;                        /* INTEGER */
+static int hf_cmp_subject;                        /* Name */
+static int hf_cmp_subjectPublicKeyInfo;           /* T_subjectPublicKeyInfo */
+static int hf_cmp_algorithm;                      /* AlgorithmIdentifier */
+static int hf_cmp_subjectPublicKey;               /* BIT_STRING */
+static int hf_cmp_attributes;                     /* SET_OF_Attribute */
+static int hf_cmp_attributes_item;                /* Attribute */
+static int hf_cmp_signatureAlgorithm;             /* AlgorithmIdentifier */
+static int hf_cmp_signature;                      /* BIT_STRING */
+static int hf_cmp_certReqId;                      /* INTEGER */
+static int hf_cmp_pkistatusinf;                   /* PKIStatusInfo */
+static int hf_cmp_certifiedKeyPair;               /* CertifiedKeyPair */
+static int hf_cmp_rspInfo;                        /* OCTET_STRING */
+static int hf_cmp_certOrEncCert;                  /* CertOrEncCert */
+static int hf_cmp_privateKey;                     /* EncryptedKey */
+static int hf_cmp_publicationInfo;                /* PKIPublicationInfo */
+static int hf_cmp_certificate;                    /* CMPCertificate */
+static int hf_cmp_encryptedCert;                  /* EncryptedKey */
+static int hf_cmp_newSigCert;                     /* CMPCertificate */
+static int hf_cmp_caCerts;                        /* SEQUENCE_SIZE_1_MAX_OF_CMPCertificate */
+static int hf_cmp_caCerts_item;                   /* CMPCertificate */
+static int hf_cmp_keyPairHist;                    /* SEQUENCE_SIZE_1_MAX_OF_CertifiedKeyPair */
+static int hf_cmp_keyPairHist_item;               /* CertifiedKeyPair */
+static int hf_cmp_RevReqContent_item;             /* RevDetails */
+static int hf_cmp_certDetails;                    /* CertTemplate */
+static int hf_cmp_crlEntryDetails;                /* Extensions */
+static int hf_cmp_rvrpcnt_status;                 /* SEQUENCE_SIZE_1_MAX_OF_PKIStatusInfo */
+static int hf_cmp_rvrpcnt_status_item;            /* PKIStatusInfo */
+static int hf_cmp_revCerts;                       /* SEQUENCE_SIZE_1_MAX_OF_CertId */
+static int hf_cmp_revCerts_item;                  /* CertId */
+static int hf_cmp_crls;                           /* SEQUENCE_SIZE_1_MAX_OF_CertificateList */
+static int hf_cmp_crls_item;                      /* CertificateList */
+static int hf_cmp_oldWithNew;                     /* CMPCertificate */
+static int hf_cmp_newWithOld;                     /* CMPCertificate */
+static int hf_cmp_newWithNew;                     /* CMPCertificate */
+static int hf_cmp_pkistatus_01;                   /* PKIStatus */
+static int hf_cmp_willBeRevokedAt;                /* GeneralizedTime */
+static int hf_cmp_badSinceDate;                   /* GeneralizedTime */
+static int hf_cmp_crlDetails;                     /* Extensions */
+static int hf_cmp_CRLAnnContent_item;             /* CertificateList */
+static int hf_cmp_CertConfirmContent_item;        /* CertStatus */
+static int hf_cmp_certHash;                       /* OCTET_STRING */
+static int hf_cmp_statusInfo;                     /* PKIStatusInfo */
+static int hf_cmp_certTemplate;                   /* CertTemplate */
+static int hf_cmp_keySpec;                        /* Controls */
+static int hf_cmp_dpn;                            /* DistributionPointName */
+static int hf_cmp_issuer;                         /* GeneralNames */
+static int hf_cmp_source;                         /* CRLSource */
+static int hf_cmp_thisUpdate;                     /* Time */
+static int hf_cmp_infoType;                       /* T_infoType */
+static int hf_cmp_infoValue;                      /* T_infoValue */
+static int hf_cmp_SignKeyPairTypesValue_item;     /* AlgorithmIdentifier */
+static int hf_cmp_EncKeyPairTypesValue_item;      /* AlgorithmIdentifier */
+static int hf_cmp_UnsupportedOIDsValue_item;      /* OBJECT_IDENTIFIER */
+static int hf_cmp_SuppLangTagsValue_item;         /* UTF8String */
+static int hf_cmp_CaCertsValue_item;              /* CMPCertificate */
+static int hf_cmp_CertProfileValue_item;          /* UTF8String */
+static int hf_cmp_CRLStatusListValue_item;        /* CRLStatus */
+static int hf_cmp_CRLsValue_item;                 /* CertificateList */
+static int hf_cmp_GenMsgContent_item;             /* InfoTypeAndValue */
+static int hf_cmp_GenRepContent_item;             /* InfoTypeAndValue */
+static int hf_cmp_pKIStatusInfo;                  /* PKIStatusInfo */
+static int hf_cmp_errorCode;                      /* INTEGER */
+static int hf_cmp_errorDetails;                   /* PKIFreeText */
+static int hf_cmp_PollReqContent_item;            /* PollReqContent_item */
+static int hf_cmp_PollRepContent_item;            /* PollRepContent_item */
+static int hf_cmp_checkAfter;                     /* INTEGER */
+static int hf_cmp_reason;                         /* PKIFreeText */
 /* named bits */
-static int hf_cmp_PKIFailureInfo_badAlg = -1;
-static int hf_cmp_PKIFailureInfo_badMessageCheck = -1;
-static int hf_cmp_PKIFailureInfo_badRequest = -1;
-static int hf_cmp_PKIFailureInfo_badTime = -1;
-static int hf_cmp_PKIFailureInfo_badCertId = -1;
-static int hf_cmp_PKIFailureInfo_badDataFormat = -1;
-static int hf_cmp_PKIFailureInfo_wrongAuthority = -1;
-static int hf_cmp_PKIFailureInfo_incorrectData = -1;
-static int hf_cmp_PKIFailureInfo_missingTimeStamp = -1;
-static int hf_cmp_PKIFailureInfo_badPOP = -1;
-static int hf_cmp_PKIFailureInfo_certRevoked = -1;
-static int hf_cmp_PKIFailureInfo_certConfirmed = -1;
-static int hf_cmp_PKIFailureInfo_wrongIntegrity = -1;
-static int hf_cmp_PKIFailureInfo_badRecipientNonce = -1;
-static int hf_cmp_PKIFailureInfo_timeNotAvailable = -1;
-static int hf_cmp_PKIFailureInfo_unacceptedPolicy = -1;
-static int hf_cmp_PKIFailureInfo_unacceptedExtension = -1;
-static int hf_cmp_PKIFailureInfo_addInfoNotAvailable = -1;
-static int hf_cmp_PKIFailureInfo_badSenderNonce = -1;
-static int hf_cmp_PKIFailureInfo_badCertTemplate = -1;
-static int hf_cmp_PKIFailureInfo_signerNotTrusted = -1;
-static int hf_cmp_PKIFailureInfo_transactionIdInUse = -1;
-static int hf_cmp_PKIFailureInfo_unsupportedVersion = -1;
-static int hf_cmp_PKIFailureInfo_notAuthorized = -1;
-static int hf_cmp_PKIFailureInfo_systemUnavail = -1;
-static int hf_cmp_PKIFailureInfo_systemFailure = -1;
-static int hf_cmp_PKIFailureInfo_duplicateCertReq = -1;
-
-/*--- End of included file: packet-cmp-hf.c ---*/
-#line 56 "./asn1/cmp/packet-cmp-template.c"
+static int hf_cmp_PKIFailureInfo_badAlg;
+static int hf_cmp_PKIFailureInfo_badMessageCheck;
+static int hf_cmp_PKIFailureInfo_badRequest;
+static int hf_cmp_PKIFailureInfo_badTime;
+static int hf_cmp_PKIFailureInfo_badCertId;
+static int hf_cmp_PKIFailureInfo_badDataFormat;
+static int hf_cmp_PKIFailureInfo_wrongAuthority;
+static int hf_cmp_PKIFailureInfo_incorrectData;
+static int hf_cmp_PKIFailureInfo_missingTimeStamp;
+static int hf_cmp_PKIFailureInfo_badPOP;
+static int hf_cmp_PKIFailureInfo_certRevoked;
+static int hf_cmp_PKIFailureInfo_certConfirmed;
+static int hf_cmp_PKIFailureInfo_wrongIntegrity;
+static int hf_cmp_PKIFailureInfo_badRecipientNonce;
+static int hf_cmp_PKIFailureInfo_timeNotAvailable;
+static int hf_cmp_PKIFailureInfo_unacceptedPolicy;
+static int hf_cmp_PKIFailureInfo_unacceptedExtension;
+static int hf_cmp_PKIFailureInfo_addInfoNotAvailable;
+static int hf_cmp_PKIFailureInfo_badSenderNonce;
+static int hf_cmp_PKIFailureInfo_badCertTemplate;
+static int hf_cmp_PKIFailureInfo_signerNotTrusted;
+static int hf_cmp_PKIFailureInfo_transactionIdInUse;
+static int hf_cmp_PKIFailureInfo_unsupportedVersion;
+static int hf_cmp_PKIFailureInfo_notAuthorized;
+static int hf_cmp_PKIFailureInfo_systemUnavail;
+static int hf_cmp_PKIFailureInfo_systemFailure;
+static int hf_cmp_PKIFailureInfo_duplicateCertReq;
 
 /* Initialize the subtree pointers */
-static gint ett_cmp = -1;
-
-/*--- Included file: packet-cmp-ett.c ---*/
-#line 1 "./asn1/cmp/packet-cmp-ett.c"
-static gint ett_cmp_CMPCertificate = -1;
-static gint ett_cmp_PKIMessage = -1;
-static gint ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CMPCertificate = -1;
-static gint ett_cmp_PKIMessages = -1;
-static gint ett_cmp_PKIHeader = -1;
-static gint ett_cmp_SEQUENCE_SIZE_1_MAX_OF_InfoTypeAndValue = -1;
-static gint ett_cmp_PKIFreeText = -1;
-static gint ett_cmp_PKIBody = -1;
-static gint ett_cmp_ProtectedPart = -1;
-static gint ett_cmp_PBMParameter = -1;
-static gint ett_cmp_DHBMParameter = -1;
-static gint ett_cmp_PKIFailureInfo = -1;
-static gint ett_cmp_PKIStatusInfo = -1;
-static gint ett_cmp_OOBCertHash = -1;
-static gint ett_cmp_POPODecKeyChallContent = -1;
-static gint ett_cmp_Challenge = -1;
-static gint ett_cmp_POPODecKeyRespContent = -1;
-static gint ett_cmp_CertRepMessage = -1;
-static gint ett_cmp_SEQUENCE_OF_CertResponse = -1;
-static gint ett_cmp_CertResponse = -1;
-static gint ett_cmp_CertifiedKeyPair = -1;
-static gint ett_cmp_CertOrEncCert = -1;
-static gint ett_cmp_KeyRecRepContent = -1;
-static gint ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CertifiedKeyPair = -1;
-static gint ett_cmp_RevReqContent = -1;
-static gint ett_cmp_RevDetails = -1;
-static gint ett_cmp_RevRepContent = -1;
-static gint ett_cmp_SEQUENCE_SIZE_1_MAX_OF_PKIStatusInfo = -1;
-static gint ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CertId = -1;
-static gint ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CertificateList = -1;
-static gint ett_cmp_CAKeyUpdAnnContent = -1;
-static gint ett_cmp_RevAnnContent = -1;
-static gint ett_cmp_CRLAnnContent = -1;
-static gint ett_cmp_CertConfirmContent = -1;
-static gint ett_cmp_CertStatus = -1;
-static gint ett_cmp_InfoTypeAndValue = -1;
-static gint ett_cmp_SignKeyPairTypesValue = -1;
-static gint ett_cmp_EncKeyPairTypesValue = -1;
-static gint ett_cmp_UnsupportedOIDsValue = -1;
-static gint ett_cmp_SuppLangTagsValue = -1;
-static gint ett_cmp_GenMsgContent = -1;
-static gint ett_cmp_GenRepContent = -1;
-static gint ett_cmp_ErrorMsgContent = -1;
-static gint ett_cmp_PollReqContent = -1;
-static gint ett_cmp_PollReqContent_item = -1;
-static gint ett_cmp_PollRepContent = -1;
-static gint ett_cmp_PollRepContent_item = -1;
-
-/*--- End of included file: packet-cmp-ett.c ---*/
-#line 60 "./asn1/cmp/packet-cmp-template.c"
-
-/*--- Included file: packet-cmp-fn.c ---*/
-#line 1 "./asn1/cmp/packet-cmp-fn.c"
+static int ett_cmp;
+static int ett_cmp_CMPCertificate;
+static int ett_cmp_PKIMessage;
+static int ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CMPCertificate;
+static int ett_cmp_PKIMessages;
+static int ett_cmp_PKIHeader;
+static int ett_cmp_SEQUENCE_SIZE_1_MAX_OF_InfoTypeAndValue;
+static int ett_cmp_PKIFreeText;
+static int ett_cmp_PKIBody;
+static int ett_cmp_ProtectedPart;
+static int ett_cmp_PBMParameter;
+static int ett_cmp_DHBMParameter;
+static int ett_cmp_PKIFailureInfo;
+static int ett_cmp_PKIStatusInfo;
+static int ett_cmp_OOBCertHash;
+static int ett_cmp_POPODecKeyChallContent;
+static int ett_cmp_Challenge;
+static int ett_cmp_Rand;
+static int ett_cmp_POPODecKeyRespContent;
+static int ett_cmp_CertRepMessage;
+static int ett_cmp_SEQUENCE_OF_CertResponse;
+static int ett_cmp_CertificationRequest;
+static int ett_cmp_T_certificationRequestInfo;
+static int ett_cmp_T_subjectPublicKeyInfo;
+static int ett_cmp_SET_OF_Attribute;
+static int ett_cmp_CertResponse;
+static int ett_cmp_CertifiedKeyPair;
+static int ett_cmp_CertOrEncCert;
+static int ett_cmp_KeyRecRepContent;
+static int ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CertifiedKeyPair;
+static int ett_cmp_RevReqContent;
+static int ett_cmp_RevDetails;
+static int ett_cmp_RevRepContent;
+static int ett_cmp_SEQUENCE_SIZE_1_MAX_OF_PKIStatusInfo;
+static int ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CertId;
+static int ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CertificateList;
+static int ett_cmp_CAKeyUpdAnnContent;
+static int ett_cmp_RevAnnContent;
+static int ett_cmp_CRLAnnContent;
+static int ett_cmp_CertConfirmContent;
+static int ett_cmp_CertStatus;
+static int ett_cmp_CertReqTemplateContent;
+static int ett_cmp_RootCaKeyUpdateContent;
+static int ett_cmp_CRLSource;
+static int ett_cmp_CRLStatus;
+static int ett_cmp_InfoTypeAndValue;
+static int ett_cmp_SignKeyPairTypesValue;
+static int ett_cmp_EncKeyPairTypesValue;
+static int ett_cmp_UnsupportedOIDsValue;
+static int ett_cmp_SuppLangTagsValue;
+static int ett_cmp_CaCertsValue;
+static int ett_cmp_CertProfileValue;
+static int ett_cmp_CRLStatusListValue;
+static int ett_cmp_CRLsValue;
+static int ett_cmp_GenMsgContent;
+static int ett_cmp_GenRepContent;
+static int ett_cmp_ErrorMsgContent;
+static int ett_cmp_PollReqContent;
+static int ett_cmp_PollReqContent_item;
+static int ett_cmp_PollRepContent;
+static int ett_cmp_PollRepContent_item;
 /*--- Cyclic dependencies ---*/
 
 /* PKIMessage -> PKIBody -> NestedMessageContent -> PKIMessages -> PKIMessage */
-/*int dissect_cmp_PKIMessage(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_);*/
+/*unsigned dissect_cmp_PKIMessage(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_);*/
 
 
 
@@ -300,8 +330,8 @@ static const ber_choice_t CMPCertificate_choice[] = {
   { 0, NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_CMPCertificate(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_CMPCertificate(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_choice(actx, tree, tvb, offset,
                                  CMPCertificate_choice, hf_index, ett_cmp_CMPCertificate,
                                  NULL);
@@ -313,12 +343,13 @@ dissect_cmp_CMPCertificate(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int off
 static const value_string cmp_T_pvno_vals[] = {
   {   1, "cmp1999" },
   {   2, "cmp2000" },
+  {   3, "cmp2021" },
   { 0, NULL }
 };
 
 
-static int
-dissect_cmp_T_pvno(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_T_pvno(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                                 NULL);
 
@@ -327,8 +358,8 @@ dissect_cmp_T_pvno(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_,
 
 
 
-static int
-dissect_cmp_GeneralizedTime(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_GeneralizedTime(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_GeneralizedTime(implicit_tag, actx, tree, tvb, offset, hf_index);
 
   return offset;
@@ -336,8 +367,8 @@ dissect_cmp_GeneralizedTime(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int of
 
 
 
-static int
-dissect_cmp_OCTET_STRING(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_OCTET_STRING(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_octet_string(implicit_tag, actx, tree, tvb, offset, hf_index,
                                        NULL);
 
@@ -346,8 +377,8 @@ dissect_cmp_OCTET_STRING(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offse
 
 
 
-static int
-dissect_cmp_UTF8String(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_UTF8String(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_restricted_string(implicit_tag, BER_UNI_TAG_UTF8String,
                                             actx, tree, tvb, offset, hf_index,
                                             NULL);
@@ -360,18 +391,18 @@ static const ber_sequence_t PKIFreeText_sequence_of[1] = {
   { &hf_cmp_PKIFreeText_item, BER_CLASS_UNI, BER_UNI_TAG_UTF8String, BER_FLAGS_NOOWNTAG, dissect_cmp_UTF8String },
 };
 
-static int
-dissect_cmp_PKIFreeText(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
-                                      PKIFreeText_sequence_of, hf_index, ett_cmp_PKIFreeText);
+static unsigned
+dissect_cmp_PKIFreeText(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_sequence_of(implicit_tag, actx, tree, tvb, offset,
+                                                  1, NO_BOUND, PKIFreeText_sequence_of, hf_index, ett_cmp_PKIFreeText);
 
   return offset;
 }
 
 
 
-static int
-dissect_cmp_T_infoType(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_T_infoType(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_object_identifier_str(implicit_tag, actx, tree, tvb, offset, hf_cmp_type_oid, &actx->external.direct_reference);
 
   return offset;
@@ -379,11 +410,9 @@ dissect_cmp_T_infoType(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset 
 
 
 
-static int
-dissect_cmp_T_infoValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 52 "./asn1/cmp/cmp.cnf"
+static unsigned
+dissect_cmp_T_infoValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset=call_ber_oid_callback(actx->external.direct_reference, tvb, offset, actx->pinfo, tree, NULL);
-
 
 
   return offset;
@@ -396,8 +425,8 @@ static const ber_sequence_t InfoTypeAndValue_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_InfoTypeAndValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_InfoTypeAndValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    InfoTypeAndValue_sequence, hf_index, ett_cmp_InfoTypeAndValue);
 
@@ -409,10 +438,10 @@ static const ber_sequence_t SEQUENCE_SIZE_1_MAX_OF_InfoTypeAndValue_sequence_of[
   { &hf_cmp_generalInfo_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cmp_InfoTypeAndValue },
 };
 
-static int
-dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_InfoTypeAndValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
-                                      SEQUENCE_SIZE_1_MAX_OF_InfoTypeAndValue_sequence_of, hf_index, ett_cmp_SEQUENCE_SIZE_1_MAX_OF_InfoTypeAndValue);
+static unsigned
+dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_InfoTypeAndValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_sequence_of(implicit_tag, actx, tree, tvb, offset,
+                                                  1, NO_BOUND, SEQUENCE_SIZE_1_MAX_OF_InfoTypeAndValue_sequence_of, hf_index, ett_cmp_SEQUENCE_SIZE_1_MAX_OF_InfoTypeAndValue);
 
   return offset;
 }
@@ -420,8 +449,8 @@ dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_InfoTypeAndValue(gboolean implicit_tag _U_, t
 
 static const ber_sequence_t PKIHeader_sequence[] = {
   { &hf_cmp_pvno            , BER_CLASS_UNI, BER_UNI_TAG_INTEGER, BER_FLAGS_NOOWNTAG, dissect_cmp_T_pvno },
-  { &hf_cmp_sender          , BER_CLASS_CON, -1/*choice*/, BER_FLAGS_NOOWNTAG, dissect_pkix1implicit_GeneralName },
-  { &hf_cmp_recipient       , BER_CLASS_CON, -1/*choice*/, BER_FLAGS_NOOWNTAG, dissect_pkix1implicit_GeneralName },
+  { &hf_cmp_sender          , BER_CLASS_ANY/*choice*/, -1/*choice*/, BER_FLAGS_NOOWNTAG, dissect_x509ce_GeneralName },
+  { &hf_cmp_recipient       , BER_CLASS_ANY/*choice*/, -1/*choice*/, BER_FLAGS_NOOWNTAG, dissect_x509ce_GeneralName },
   { &hf_cmp_messageTime     , BER_CLASS_CON, 0, BER_FLAGS_OPTIONAL, dissect_cmp_GeneralizedTime },
   { &hf_cmp_protectionAlg   , BER_CLASS_CON, 1, BER_FLAGS_OPTIONAL, dissect_pkix1explicit_AlgorithmIdentifier },
   { &hf_cmp_senderKID       , BER_CLASS_CON, 2, BER_FLAGS_OPTIONAL, dissect_pkix1implicit_KeyIdentifier },
@@ -434,8 +463,8 @@ static const ber_sequence_t PKIHeader_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_PKIHeader(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_PKIHeader(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    PKIHeader_sequence, hf_index, ett_cmp_PKIHeader);
 
@@ -447,18 +476,18 @@ static const ber_sequence_t SEQUENCE_SIZE_1_MAX_OF_CMPCertificate_sequence_of[1]
   { &hf_cmp_extraCerts_item , BER_CLASS_ANY/*choice*/, -1/*choice*/, BER_FLAGS_NOOWNTAG|BER_FLAGS_NOTCHKTAG, dissect_cmp_CMPCertificate },
 };
 
-static int
-dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_CMPCertificate(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
-                                      SEQUENCE_SIZE_1_MAX_OF_CMPCertificate_sequence_of, hf_index, ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CMPCertificate);
+static unsigned
+dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_CMPCertificate(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_sequence_of(implicit_tag, actx, tree, tvb, offset,
+                                                  1, NO_BOUND, SEQUENCE_SIZE_1_MAX_OF_CMPCertificate_sequence_of, hf_index, ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CMPCertificate);
 
   return offset;
 }
 
 
 
-static int
-dissect_cmp_INTEGER(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_INTEGER(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                                 NULL);
 
@@ -478,24 +507,22 @@ static const value_string cmp_PKIStatus_vals[] = {
 };
 
 
-static int
-dissect_cmp_PKIStatus(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 68 "./asn1/cmp/cmp.cnf"
-  guint32 value;
+static unsigned
+dissect_cmp_PKIStatus(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  uint32_t value;
 
     offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                                 &value);
 
 
-  col_append_fstr(actx->pinfo->cinfo, COL_INFO, " Status=%s", val_to_str(value, cmp_PKIStatus_vals, "unknown"));
-
+  col_append_fstr(actx->pinfo->cinfo, COL_INFO, " Status=%s", val_to_str_const(value, cmp_PKIStatus_vals, "unknown"));
 
 
   return offset;
 }
 
 
-static const int * PKIFailureInfo_bits[] = {
+static int * const PKIFailureInfo_bits[] = {
   &hf_cmp_PKIFailureInfo_badAlg,
   &hf_cmp_PKIFailureInfo_badMessageCheck,
   &hf_cmp_PKIFailureInfo_badRequest,
@@ -526,8 +553,8 @@ static const int * PKIFailureInfo_bits[] = {
   NULL
 };
 
-static int
-dissect_cmp_PKIFailureInfo(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_PKIFailureInfo(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_bitstring(implicit_tag, actx, tree, tvb, offset,
                                     PKIFailureInfo_bits, 27, hf_index, ett_cmp_PKIFailureInfo,
                                     NULL);
@@ -543,8 +570,8 @@ static const ber_sequence_t PKIStatusInfo_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_PKIStatusInfo(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_PKIStatusInfo(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    PKIStatusInfo_sequence, hf_index, ett_cmp_PKIStatusInfo);
 
@@ -560,12 +587,12 @@ static const value_string cmp_CertOrEncCert_vals[] = {
 
 static const ber_choice_t CertOrEncCert_choice[] = {
   {   0, &hf_cmp_certificate     , BER_CLASS_CON, 0, 0, dissect_cmp_CMPCertificate },
-  {   1, &hf_cmp_encryptedCert   , BER_CLASS_CON, 1, 0, dissect_crmf_EncryptedValue },
+  {   1, &hf_cmp_encryptedCert   , BER_CLASS_CON, 1, 0, dissect_crmf_EncryptedKey },
   { 0, NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_CertOrEncCert(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_CertOrEncCert(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_choice(actx, tree, tvb, offset,
                                  CertOrEncCert_choice, hf_index, ett_cmp_CertOrEncCert,
                                  NULL);
@@ -576,13 +603,13 @@ dissect_cmp_CertOrEncCert(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offs
 
 static const ber_sequence_t CertifiedKeyPair_sequence[] = {
   { &hf_cmp_certOrEncCert   , BER_CLASS_ANY/*choice*/, -1/*choice*/, BER_FLAGS_NOOWNTAG|BER_FLAGS_NOTCHKTAG, dissect_cmp_CertOrEncCert },
-  { &hf_cmp_privateKey      , BER_CLASS_CON, 0, BER_FLAGS_OPTIONAL, dissect_crmf_EncryptedValue },
+  { &hf_cmp_privateKey      , BER_CLASS_CON, 0, BER_FLAGS_OPTIONAL, dissect_crmf_EncryptedKey },
   { &hf_cmp_publicationInfo , BER_CLASS_CON, 1, BER_FLAGS_OPTIONAL, dissect_crmf_PKIPublicationInfo },
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_CertifiedKeyPair(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_CertifiedKeyPair(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    CertifiedKeyPair_sequence, hf_index, ett_cmp_CertifiedKeyPair);
 
@@ -598,8 +625,8 @@ static const ber_sequence_t CertResponse_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_CertResponse(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_CertResponse(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    CertResponse_sequence, hf_index, ett_cmp_CertResponse);
 
@@ -611,8 +638,8 @@ static const ber_sequence_t SEQUENCE_OF_CertResponse_sequence_of[1] = {
   { &hf_cmp_response_item   , BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cmp_CertResponse },
 };
 
-static int
-dissect_cmp_SEQUENCE_OF_CertResponse(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_SEQUENCE_OF_CertResponse(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
                                       SEQUENCE_OF_CertResponse_sequence_of, hf_index, ett_cmp_SEQUENCE_OF_CertResponse);
 
@@ -626,10 +653,82 @@ static const ber_sequence_t CertRepMessage_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_CertRepMessage(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_CertRepMessage(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    CertRepMessage_sequence, hf_index, ett_cmp_CertRepMessage);
+
+  return offset;
+}
+
+
+
+static unsigned
+dissect_cmp_BIT_STRING(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_bitstring(implicit_tag, actx, tree, tvb, offset,
+                                    NULL, 0, hf_index, -1,
+                                    NULL);
+
+  return offset;
+}
+
+
+static const ber_sequence_t T_subjectPublicKeyInfo_sequence[] = {
+  { &hf_cmp_algorithm       , BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_pkix1explicit_AlgorithmIdentifier },
+  { &hf_cmp_subjectPublicKey, BER_CLASS_UNI, BER_UNI_TAG_BITSTRING, BER_FLAGS_NOOWNTAG, dissect_cmp_BIT_STRING },
+  { NULL, 0, 0, 0, NULL }
+};
+
+static unsigned
+dissect_cmp_T_subjectPublicKeyInfo(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
+                                   T_subjectPublicKeyInfo_sequence, hf_index, ett_cmp_T_subjectPublicKeyInfo);
+
+  return offset;
+}
+
+
+static const ber_sequence_t SET_OF_Attribute_set_of[1] = {
+  { &hf_cmp_attributes_item , BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cms_Attribute },
+};
+
+static unsigned
+dissect_cmp_SET_OF_Attribute(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_set_of(implicit_tag, actx, tree, tvb, offset,
+                                 SET_OF_Attribute_set_of, hf_index, ett_cmp_SET_OF_Attribute);
+
+  return offset;
+}
+
+
+static const ber_sequence_t T_certificationRequestInfo_sequence[] = {
+  { &hf_cmp_version         , BER_CLASS_UNI, BER_UNI_TAG_INTEGER, BER_FLAGS_NOOWNTAG, dissect_cmp_INTEGER },
+  { &hf_cmp_subject         , BER_CLASS_ANY, -1, BER_FLAGS_NOOWNTAG, dissect_pkix1explicit_Name },
+  { &hf_cmp_subjectPublicKeyInfo, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cmp_T_subjectPublicKeyInfo },
+  { &hf_cmp_attributes      , BER_CLASS_CON, 0, BER_FLAGS_IMPLTAG, dissect_cmp_SET_OF_Attribute },
+  { NULL, 0, 0, 0, NULL }
+};
+
+static unsigned
+dissect_cmp_T_certificationRequestInfo(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
+                                   T_certificationRequestInfo_sequence, hf_index, ett_cmp_T_certificationRequestInfo);
+
+  return offset;
+}
+
+
+static const ber_sequence_t CertificationRequest_sequence[] = {
+  { &hf_cmp_certificationRequestInfo, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cmp_T_certificationRequestInfo },
+  { &hf_cmp_signatureAlgorithm, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_pkix1explicit_AlgorithmIdentifier },
+  { &hf_cmp_signature       , BER_CLASS_UNI, BER_UNI_TAG_BITSTRING, BER_FLAGS_NOOWNTAG, dissect_cmp_BIT_STRING },
+  { NULL, 0, 0, 0, NULL }
+};
+
+static unsigned
+dissect_cmp_CertificationRequest(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
+                                   CertificationRequest_sequence, hf_index, ett_cmp_CertificationRequest);
 
   return offset;
 }
@@ -642,8 +741,8 @@ static const ber_sequence_t Challenge_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_Challenge(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_Challenge(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    Challenge_sequence, hf_index, ett_cmp_Challenge);
 
@@ -655,8 +754,8 @@ static const ber_sequence_t POPODecKeyChallContent_sequence_of[1] = {
   { &hf_cmp_POPODecKeyChallContent_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cmp_Challenge },
 };
 
-static int
-dissect_cmp_POPODecKeyChallContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_POPODecKeyChallContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
                                       POPODecKeyChallContent_sequence_of, hf_index, ett_cmp_POPODecKeyChallContent);
 
@@ -668,8 +767,8 @@ static const ber_sequence_t POPODecKeyRespContent_sequence_of[1] = {
   { &hf_cmp_POPODecKeyRespContent_item, BER_CLASS_UNI, BER_UNI_TAG_INTEGER, BER_FLAGS_NOOWNTAG, dissect_cmp_INTEGER },
 };
 
-static int
-dissect_cmp_POPODecKeyRespContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_POPODecKeyRespContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
                                       POPODecKeyRespContent_sequence_of, hf_index, ett_cmp_POPODecKeyRespContent);
 
@@ -681,10 +780,10 @@ static const ber_sequence_t SEQUENCE_SIZE_1_MAX_OF_CertifiedKeyPair_sequence_of[
   { &hf_cmp_keyPairHist_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cmp_CertifiedKeyPair },
 };
 
-static int
-dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_CertifiedKeyPair(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
-                                      SEQUENCE_SIZE_1_MAX_OF_CertifiedKeyPair_sequence_of, hf_index, ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CertifiedKeyPair);
+static unsigned
+dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_CertifiedKeyPair(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_sequence_of(implicit_tag, actx, tree, tvb, offset,
+                                                  1, NO_BOUND, SEQUENCE_SIZE_1_MAX_OF_CertifiedKeyPair_sequence_of, hf_index, ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CertifiedKeyPair);
 
   return offset;
 }
@@ -698,8 +797,8 @@ static const ber_sequence_t KeyRecRepContent_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_KeyRecRepContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_KeyRecRepContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    KeyRecRepContent_sequence, hf_index, ett_cmp_KeyRecRepContent);
 
@@ -713,8 +812,8 @@ static const ber_sequence_t RevDetails_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_RevDetails(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_RevDetails(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    RevDetails_sequence, hf_index, ett_cmp_RevDetails);
 
@@ -726,8 +825,8 @@ static const ber_sequence_t RevReqContent_sequence_of[1] = {
   { &hf_cmp_RevReqContent_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cmp_RevDetails },
 };
 
-static int
-dissect_cmp_RevReqContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_RevReqContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
                                       RevReqContent_sequence_of, hf_index, ett_cmp_RevReqContent);
 
@@ -739,10 +838,10 @@ static const ber_sequence_t SEQUENCE_SIZE_1_MAX_OF_PKIStatusInfo_sequence_of[1] 
   { &hf_cmp_rvrpcnt_status_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cmp_PKIStatusInfo },
 };
 
-static int
-dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_PKIStatusInfo(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
-                                      SEQUENCE_SIZE_1_MAX_OF_PKIStatusInfo_sequence_of, hf_index, ett_cmp_SEQUENCE_SIZE_1_MAX_OF_PKIStatusInfo);
+static unsigned
+dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_PKIStatusInfo(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_sequence_of(implicit_tag, actx, tree, tvb, offset,
+                                                  1, NO_BOUND, SEQUENCE_SIZE_1_MAX_OF_PKIStatusInfo_sequence_of, hf_index, ett_cmp_SEQUENCE_SIZE_1_MAX_OF_PKIStatusInfo);
 
   return offset;
 }
@@ -752,10 +851,10 @@ static const ber_sequence_t SEQUENCE_SIZE_1_MAX_OF_CertId_sequence_of[1] = {
   { &hf_cmp_revCerts_item   , BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_crmf_CertId },
 };
 
-static int
-dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_CertId(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
-                                      SEQUENCE_SIZE_1_MAX_OF_CertId_sequence_of, hf_index, ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CertId);
+static unsigned
+dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_CertId(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_sequence_of(implicit_tag, actx, tree, tvb, offset,
+                                                  1, NO_BOUND, SEQUENCE_SIZE_1_MAX_OF_CertId_sequence_of, hf_index, ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CertId);
 
   return offset;
 }
@@ -765,10 +864,10 @@ static const ber_sequence_t SEQUENCE_SIZE_1_MAX_OF_CertificateList_sequence_of[1
   { &hf_cmp_crls_item       , BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_pkix1explicit_CertificateList },
 };
 
-static int
-dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_CertificateList(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
-                                      SEQUENCE_SIZE_1_MAX_OF_CertificateList_sequence_of, hf_index, ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CertificateList);
+static unsigned
+dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_CertificateList(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_sequence_of(implicit_tag, actx, tree, tvb, offset,
+                                                  1, NO_BOUND, SEQUENCE_SIZE_1_MAX_OF_CertificateList_sequence_of, hf_index, ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CertificateList);
 
   return offset;
 }
@@ -777,12 +876,12 @@ dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_CertificateList(gboolean implicit_tag _U_, tv
 static const ber_sequence_t RevRepContent_sequence[] = {
   { &hf_cmp_rvrpcnt_status  , BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_PKIStatusInfo },
   { &hf_cmp_revCerts        , BER_CLASS_CON, 0, BER_FLAGS_OPTIONAL, dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_CertId },
-  { &hf_cmp_crls            , BER_CLASS_CON, 1, 0, dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_CertificateList },
+  { &hf_cmp_crls            , BER_CLASS_CON, 1, BER_FLAGS_OPTIONAL, dissect_cmp_SEQUENCE_SIZE_1_MAX_OF_CertificateList },
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_RevRepContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_RevRepContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    RevRepContent_sequence, hf_index, ett_cmp_RevRepContent);
 
@@ -797,8 +896,8 @@ static const ber_sequence_t CAKeyUpdAnnContent_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_CAKeyUpdAnnContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_CAKeyUpdAnnContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    CAKeyUpdAnnContent_sequence, hf_index, ett_cmp_CAKeyUpdAnnContent);
 
@@ -807,8 +906,8 @@ dissect_cmp_CAKeyUpdAnnContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int
 
 
 
-static int
-dissect_cmp_CertAnnContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_CertAnnContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_cmp_CMPCertificate(implicit_tag, tvb, offset, actx, tree, hf_index);
 
   return offset;
@@ -816,7 +915,7 @@ dissect_cmp_CertAnnContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int off
 
 
 static const ber_sequence_t RevAnnContent_sequence[] = {
-  { &hf_cmp_pkistatus       , BER_CLASS_UNI, BER_UNI_TAG_INTEGER, BER_FLAGS_NOOWNTAG, dissect_cmp_PKIStatus },
+  { &hf_cmp_pkistatus_01    , BER_CLASS_UNI, BER_UNI_TAG_INTEGER, BER_FLAGS_NOOWNTAG, dissect_cmp_PKIStatus },
   { &hf_cmp_certId          , BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_crmf_CertId },
   { &hf_cmp_willBeRevokedAt , BER_CLASS_UNI, BER_UNI_TAG_GeneralizedTime, BER_FLAGS_NOOWNTAG, dissect_cmp_GeneralizedTime },
   { &hf_cmp_badSinceDate    , BER_CLASS_UNI, BER_UNI_TAG_GeneralizedTime, BER_FLAGS_NOOWNTAG, dissect_cmp_GeneralizedTime },
@@ -824,8 +923,8 @@ static const ber_sequence_t RevAnnContent_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_RevAnnContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_RevAnnContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    RevAnnContent_sequence, hf_index, ett_cmp_RevAnnContent);
 
@@ -837,8 +936,8 @@ static const ber_sequence_t CRLAnnContent_sequence_of[1] = {
   { &hf_cmp_CRLAnnContent_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_pkix1explicit_CertificateList },
 };
 
-static int
-dissect_cmp_CRLAnnContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_CRLAnnContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
                                       CRLAnnContent_sequence_of, hf_index, ett_cmp_CRLAnnContent);
 
@@ -847,8 +946,8 @@ dissect_cmp_CRLAnnContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offs
 
 
 
-static int
-dissect_cmp_PKIConfirmContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_PKIConfirmContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_null(implicit_tag, actx, tree, tvb, offset, hf_index);
 
   return offset;
@@ -859,18 +958,18 @@ static const ber_sequence_t PKIMessages_sequence_of[1] = {
   { &hf_cmp_PKIMessages_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cmp_PKIMessage },
 };
 
-static int
-dissect_cmp_PKIMessages(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
-                                      PKIMessages_sequence_of, hf_index, ett_cmp_PKIMessages);
+static unsigned
+dissect_cmp_PKIMessages(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_sequence_of(implicit_tag, actx, tree, tvb, offset,
+                                                  1, NO_BOUND, PKIMessages_sequence_of, hf_index, ett_cmp_PKIMessages);
 
   return offset;
 }
 
 
 
-static int
-dissect_cmp_NestedMessageContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_NestedMessageContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_cmp_PKIMessages(implicit_tag, tvb, offset, actx, tree, hf_index);
 
   return offset;
@@ -881,8 +980,8 @@ static const ber_sequence_t GenMsgContent_sequence_of[1] = {
   { &hf_cmp_GenMsgContent_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cmp_InfoTypeAndValue },
 };
 
-static int
-dissect_cmp_GenMsgContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_GenMsgContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
                                       GenMsgContent_sequence_of, hf_index, ett_cmp_GenMsgContent);
 
@@ -894,8 +993,8 @@ static const ber_sequence_t GenRepContent_sequence_of[1] = {
   { &hf_cmp_GenRepContent_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cmp_InfoTypeAndValue },
 };
 
-static int
-dissect_cmp_GenRepContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_GenRepContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
                                       GenRepContent_sequence_of, hf_index, ett_cmp_GenRepContent);
 
@@ -910,8 +1009,8 @@ static const ber_sequence_t ErrorMsgContent_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_ErrorMsgContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_ErrorMsgContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    ErrorMsgContent_sequence, hf_index, ett_cmp_ErrorMsgContent);
 
@@ -923,11 +1022,12 @@ static const ber_sequence_t CertStatus_sequence[] = {
   { &hf_cmp_certHash        , BER_CLASS_UNI, BER_UNI_TAG_OCTETSTRING, BER_FLAGS_NOOWNTAG, dissect_cmp_OCTET_STRING },
   { &hf_cmp_certReqId       , BER_CLASS_UNI, BER_UNI_TAG_INTEGER, BER_FLAGS_NOOWNTAG, dissect_cmp_INTEGER },
   { &hf_cmp_statusInfo      , BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_OPTIONAL|BER_FLAGS_NOOWNTAG, dissect_cmp_PKIStatusInfo },
+  { &hf_cmp_hashAlg         , BER_CLASS_CON, 0, BER_FLAGS_OPTIONAL, dissect_pkix1explicit_AlgorithmIdentifier },
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_CertStatus(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_CertStatus(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    CertStatus_sequence, hf_index, ett_cmp_CertStatus);
 
@@ -939,8 +1039,8 @@ static const ber_sequence_t CertConfirmContent_sequence_of[1] = {
   { &hf_cmp_CertConfirmContent_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cmp_CertStatus },
 };
 
-static int
-dissect_cmp_CertConfirmContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_CertConfirmContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
                                       CertConfirmContent_sequence_of, hf_index, ett_cmp_CertConfirmContent);
 
@@ -953,8 +1053,8 @@ static const ber_sequence_t PollReqContent_item_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_PollReqContent_item(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_PollReqContent_item(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    PollReqContent_item_sequence, hf_index, ett_cmp_PollReqContent_item);
 
@@ -966,8 +1066,8 @@ static const ber_sequence_t PollReqContent_sequence_of[1] = {
   { &hf_cmp_PollReqContent_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cmp_PollReqContent_item },
 };
 
-static int
-dissect_cmp_PollReqContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_PollReqContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
                                       PollReqContent_sequence_of, hf_index, ett_cmp_PollReqContent);
 
@@ -982,8 +1082,8 @@ static const ber_sequence_t PollRepContent_item_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_PollRepContent_item(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_PollRepContent_item(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    PollRepContent_item_sequence, hf_index, ett_cmp_PollRepContent_item);
 
@@ -995,8 +1095,8 @@ static const ber_sequence_t PollRepContent_sequence_of[1] = {
   { &hf_cmp_PollRepContent_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cmp_PollRepContent_item },
 };
 
-static int
-dissect_cmp_PollRepContent(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_PollRepContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
                                       PollRepContent_sequence_of, hf_index, ett_cmp_PollRepContent);
 
@@ -1040,7 +1140,7 @@ static const ber_choice_t PKIBody_choice[] = {
   {   1, &hf_cmp_ip              , BER_CLASS_CON, 1, 0, dissect_cmp_CertRepMessage },
   {   2, &hf_cmp_cr              , BER_CLASS_CON, 2, 0, dissect_crmf_CertReqMessages },
   {   3, &hf_cmp_cp              , BER_CLASS_CON, 3, 0, dissect_cmp_CertRepMessage },
-  {   4, &hf_cmp_p10cr           , BER_CLASS_CON, 4, 0, dissect_pkcs10_CertificationRequest },
+  {   4, &hf_cmp_p10cr           , BER_CLASS_CON, 4, 0, dissect_cmp_CertificationRequest },
   {   5, &hf_cmp_popdecc         , BER_CLASS_CON, 5, 0, dissect_cmp_POPODecKeyChallContent },
   {   6, &hf_cmp_popdecr         , BER_CLASS_CON, 6, 0, dissect_cmp_POPODecKeyRespContent },
   {   7, &hf_cmp_kur             , BER_CLASS_CON, 7, 0, dissect_crmf_CertReqMessages },
@@ -1066,18 +1166,16 @@ static const ber_choice_t PKIBody_choice[] = {
   { 0, NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_PKIBody(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-#line 58 "./asn1/cmp/cmp.cnf"
-  gint branch_taken;
+static unsigned
+dissect_cmp_PKIBody(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  int branch_taken;
 
     offset = dissect_ber_choice(actx, tree, tvb, offset,
                                  PKIBody_choice, hf_index, ett_cmp_PKIBody,
                                  &branch_taken);
 
 
-  col_append_fstr(actx->pinfo->cinfo, COL_INFO, " Body=%s", val_to_str(branch_taken, cmp_PKIBody_vals, "unknown"));
-
+  col_append_fstr(actx->pinfo->cinfo, COL_INFO, " Body=%s", val_to_str_const(branch_taken, cmp_PKIBody_vals, "unknown"));
 
 
   return offset;
@@ -1085,8 +1183,8 @@ dissect_cmp_PKIBody(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_
 
 
 
-static int
-dissect_cmp_PKIProtection(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_PKIProtection(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_bitstring(implicit_tag, actx, tree, tvb, offset,
                                     NULL, 0, hf_index, -1,
                                     NULL);
@@ -1103,11 +1201,14 @@ static const ber_sequence_t PKIMessage_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-int
-dissect_cmp_PKIMessage(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+unsigned
+dissect_cmp_PKIMessage(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  // PKIMessage -> PKIBody -> NestedMessageContent -> PKIMessages -> PKIMessage
+  increment_dissection_depth_by_n(actx->pinfo, 4);
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    PKIMessage_sequence, hf_index, ett_cmp_PKIMessage);
 
+  decrement_dissection_depth_by_n(actx->pinfo, 4);
   return offset;
 }
 
@@ -1118,8 +1219,8 @@ static const ber_sequence_t ProtectedPart_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-int
-dissect_cmp_ProtectedPart(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+unsigned
+dissect_cmp_ProtectedPart(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    ProtectedPart_sequence, hf_index, ett_cmp_ProtectedPart);
 
@@ -1135,8 +1236,8 @@ static const ber_sequence_t PBMParameter_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_PBMParameter(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_PBMParameter(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    PBMParameter_sequence, hf_index, ett_cmp_PBMParameter);
 
@@ -1150,8 +1251,8 @@ static const ber_sequence_t DHBMParameter_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_cmp_DHBMParameter(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_DHBMParameter(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    DHBMParameter_sequence, hf_index, ett_cmp_DHBMParameter);
 
@@ -1160,20 +1261,9 @@ dissect_cmp_DHBMParameter(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offs
 
 
 
-int
-dissect_cmp_OOBCert(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+unsigned
+dissect_cmp_OOBCert(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_cmp_CMPCertificate(implicit_tag, tvb, offset, actx, tree, hf_index);
-
-  return offset;
-}
-
-
-
-static int
-dissect_cmp_BIT_STRING(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_ber_bitstring(implicit_tag, actx, tree, tvb, offset,
-                                    NULL, 0, hf_index, -1,
-                                    NULL);
 
   return offset;
 }
@@ -1186,8 +1276,8 @@ static const ber_sequence_t OOBCertHash_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-int
-dissect_cmp_OOBCertHash(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+unsigned
+dissect_cmp_OOBCertHash(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    OOBCertHash_sequence, hf_index, ett_cmp_OOBCertHash);
 
@@ -1196,8 +1286,105 @@ dissect_cmp_OOBCertHash(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset
 
 
 
-static int
-dissect_cmp_CAProtEncCertValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static const ber_sequence_t CertReqTemplateContent_sequence[] = {
+  { &hf_cmp_certTemplate    , BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_crmf_CertTemplate },
+  { &hf_cmp_keySpec         , BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_OPTIONAL|BER_FLAGS_NOOWNTAG, dissect_crmf_Controls },
+  { NULL, 0, 0, 0, NULL }
+};
+
+static unsigned
+dissect_cmp_CertReqTemplateContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
+                                   CertReqTemplateContent_sequence, hf_index, ett_cmp_CertReqTemplateContent);
+
+  return offset;
+}
+
+
+
+static unsigned
+dissect_cmp_AltCertTemplate(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_crmf_AttributeTypeAndValue(implicit_tag, tvb, offset, actx, tree, hf_index);
+
+  return offset;
+}
+
+
+
+static unsigned
+dissect_cmp_AlgIdCtrl(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_pkix1explicit_AlgorithmIdentifier(implicit_tag, tvb, offset, actx, tree, hf_index);
+
+  return offset;
+}
+
+
+
+static unsigned
+dissect_cmp_RsaKeyLenCtrl(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_integer64(implicit_tag, actx, tree, tvb, offset,
+                                                            1U, NO_BOUND, hf_index, NULL);
+
+  return offset;
+}
+
+
+static const ber_sequence_t RootCaKeyUpdateContent_sequence[] = {
+  { &hf_cmp_newWithNew      , BER_CLASS_ANY/*choice*/, -1/*choice*/, BER_FLAGS_NOOWNTAG|BER_FLAGS_NOTCHKTAG, dissect_cmp_CMPCertificate },
+  { &hf_cmp_newWithOld      , BER_CLASS_CON, 0, BER_FLAGS_OPTIONAL|BER_FLAGS_NOTCHKTAG, dissect_cmp_CMPCertificate },
+  { &hf_cmp_oldWithNew      , BER_CLASS_CON, 1, BER_FLAGS_OPTIONAL|BER_FLAGS_NOTCHKTAG, dissect_cmp_CMPCertificate },
+  { NULL, 0, 0, 0, NULL }
+};
+
+static unsigned
+dissect_cmp_RootCaKeyUpdateContent(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
+                                   RootCaKeyUpdateContent_sequence, hf_index, ett_cmp_RootCaKeyUpdateContent);
+
+  return offset;
+}
+
+
+static const value_string cmp_CRLSource_vals[] = {
+  {   0, "dpn" },
+  {   1, "issuer" },
+  { 0, NULL }
+};
+
+static const ber_choice_t CRLSource_choice[] = {
+  {   0, &hf_cmp_dpn             , BER_CLASS_CON, 0, 0, dissect_x509ce_DistributionPointName },
+  {   1, &hf_cmp_issuer          , BER_CLASS_CON, 1, 0, dissect_x509ce_GeneralNames },
+  { 0, NULL, 0, 0, 0, NULL }
+};
+
+static unsigned
+dissect_cmp_CRLSource(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_choice(actx, tree, tvb, offset,
+                                 CRLSource_choice, hf_index, ett_cmp_CRLSource,
+                                 NULL);
+
+  return offset;
+}
+
+
+static const ber_sequence_t CRLStatus_sequence[] = {
+  { &hf_cmp_source          , BER_CLASS_ANY/*choice*/, -1/*choice*/, BER_FLAGS_NOOWNTAG|BER_FLAGS_NOTCHKTAG, dissect_cmp_CRLSource },
+  { &hf_cmp_thisUpdate      , BER_CLASS_ANY/*choice*/, -1/*choice*/, BER_FLAGS_OPTIONAL|BER_FLAGS_NOOWNTAG, dissect_pkix1explicit_Time },
+  { NULL, 0, 0, 0, NULL }
+};
+
+static unsigned
+dissect_cmp_CRLStatus(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
+                                   CRLStatus_sequence, hf_index, ett_cmp_CRLStatus);
+
+  return offset;
+}
+
+
+
+static unsigned
+dissect_cmp_CAProtEncCertValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_cmp_CMPCertificate(implicit_tag, tvb, offset, actx, tree, hf_index);
 
   return offset;
@@ -1208,10 +1395,10 @@ static const ber_sequence_t SignKeyPairTypesValue_sequence_of[1] = {
   { &hf_cmp_SignKeyPairTypesValue_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_pkix1explicit_AlgorithmIdentifier },
 };
 
-static int
-dissect_cmp_SignKeyPairTypesValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
-                                      SignKeyPairTypesValue_sequence_of, hf_index, ett_cmp_SignKeyPairTypesValue);
+static unsigned
+dissect_cmp_SignKeyPairTypesValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_sequence_of(implicit_tag, actx, tree, tvb, offset,
+                                                  1, NO_BOUND, SignKeyPairTypesValue_sequence_of, hf_index, ett_cmp_SignKeyPairTypesValue);
 
   return offset;
 }
@@ -1221,18 +1408,18 @@ static const ber_sequence_t EncKeyPairTypesValue_sequence_of[1] = {
   { &hf_cmp_EncKeyPairTypesValue_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_pkix1explicit_AlgorithmIdentifier },
 };
 
-static int
-dissect_cmp_EncKeyPairTypesValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
-                                      EncKeyPairTypesValue_sequence_of, hf_index, ett_cmp_EncKeyPairTypesValue);
+static unsigned
+dissect_cmp_EncKeyPairTypesValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_sequence_of(implicit_tag, actx, tree, tvb, offset,
+                                                  1, NO_BOUND, EncKeyPairTypesValue_sequence_of, hf_index, ett_cmp_EncKeyPairTypesValue);
 
   return offset;
 }
 
 
 
-static int
-dissect_cmp_PreferredSymmAlgValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_PreferredSymmAlgValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_pkix1explicit_AlgorithmIdentifier(implicit_tag, tvb, offset, actx, tree, hf_index);
 
   return offset;
@@ -1240,8 +1427,8 @@ dissect_cmp_PreferredSymmAlgValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, 
 
 
 
-static int
-dissect_cmp_CAKeyUpdateInfoValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_CAKeyUpdateInfoValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_cmp_CAKeyUpdAnnContent(implicit_tag, tvb, offset, actx, tree, hf_index);
 
   return offset;
@@ -1249,8 +1436,8 @@ dissect_cmp_CAKeyUpdateInfoValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, i
 
 
 
-static int
-dissect_cmp_CurrentCRLValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_CurrentCRLValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_pkix1explicit_CertificateList(implicit_tag, tvb, offset, actx, tree, hf_index);
 
   return offset;
@@ -1258,8 +1445,8 @@ dissect_cmp_CurrentCRLValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int of
 
 
 
-static int
-dissect_cmp_OBJECT_IDENTIFIER(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_OBJECT_IDENTIFIER(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_object_identifier(implicit_tag, actx, tree, tvb, offset, hf_index, NULL);
 
   return offset;
@@ -1270,18 +1457,18 @@ static const ber_sequence_t UnsupportedOIDsValue_sequence_of[1] = {
   { &hf_cmp_UnsupportedOIDsValue_item, BER_CLASS_UNI, BER_UNI_TAG_OID, BER_FLAGS_NOOWNTAG, dissect_cmp_OBJECT_IDENTIFIER },
 };
 
-static int
-dissect_cmp_UnsupportedOIDsValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
-                                      UnsupportedOIDsValue_sequence_of, hf_index, ett_cmp_UnsupportedOIDsValue);
+static unsigned
+dissect_cmp_UnsupportedOIDsValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_sequence_of(implicit_tag, actx, tree, tvb, offset,
+                                                  1, NO_BOUND, UnsupportedOIDsValue_sequence_of, hf_index, ett_cmp_UnsupportedOIDsValue);
 
   return offset;
 }
 
 
 
-static int
-dissect_cmp_KeyPairParamReqValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_KeyPairParamReqValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_object_identifier(implicit_tag, actx, tree, tvb, offset, hf_index, NULL);
 
   return offset;
@@ -1289,8 +1476,8 @@ dissect_cmp_KeyPairParamReqValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, i
 
 
 
-static int
-dissect_cmp_KeyPairParamRepValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_KeyPairParamRepValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_pkix1explicit_AlgorithmIdentifier(implicit_tag, tvb, offset, actx, tree, hf_index);
 
   return offset;
@@ -1298,17 +1485,17 @@ dissect_cmp_KeyPairParamRepValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, i
 
 
 
-static int
-dissect_cmp_RevPassphraseValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
-  offset = dissect_crmf_EncryptedValue(implicit_tag, tvb, offset, actx, tree, hf_index);
+static unsigned
+dissect_cmp_RevPassphraseValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_crmf_EncryptedKey(implicit_tag, tvb, offset, actx, tree, hf_index);
 
   return offset;
 }
 
 
 
-static int
-dissect_cmp_ImplicitConfirmValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_ImplicitConfirmValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_null(implicit_tag, actx, tree, tvb, offset, hf_index);
 
   return offset;
@@ -1316,8 +1503,8 @@ dissect_cmp_ImplicitConfirmValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, i
 
 
 
-static int
-dissect_cmp_ConfirmWaitTimeValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_ConfirmWaitTimeValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_GeneralizedTime(implicit_tag, actx, tree, tvb, offset, hf_index);
 
   return offset;
@@ -1325,8 +1512,8 @@ dissect_cmp_ConfirmWaitTimeValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, i
 
 
 
-static int
-dissect_cmp_OrigPKIMessageValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_OrigPKIMessageValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_cmp_PKIMessages(implicit_tag, tvb, offset, actx, tree, hf_index);
 
   return offset;
@@ -1337,140 +1524,287 @@ static const ber_sequence_t SuppLangTagsValue_sequence_of[1] = {
   { &hf_cmp_SuppLangTagsValue_item, BER_CLASS_UNI, BER_UNI_TAG_UTF8String, BER_FLAGS_NOOWNTAG, dissect_cmp_UTF8String },
 };
 
-static int
-dissect_cmp_SuppLangTagsValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_cmp_SuppLangTagsValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
                                       SuppLangTagsValue_sequence_of, hf_index, ett_cmp_SuppLangTagsValue);
 
   return offset;
 }
 
+
+static const ber_sequence_t CaCertsValue_sequence_of[1] = {
+  { &hf_cmp_CaCertsValue_item, BER_CLASS_ANY/*choice*/, -1/*choice*/, BER_FLAGS_NOOWNTAG|BER_FLAGS_NOTCHKTAG, dissect_cmp_CMPCertificate },
+};
+
+static unsigned
+dissect_cmp_CaCertsValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_sequence_of(implicit_tag, actx, tree, tvb, offset,
+                                                  1, NO_BOUND, CaCertsValue_sequence_of, hf_index, ett_cmp_CaCertsValue);
+
+  return offset;
+}
+
+
+
+static unsigned
+dissect_cmp_RootCaKeyUpdateValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_cmp_RootCaKeyUpdateContent(implicit_tag, tvb, offset, actx, tree, hf_index);
+
+  return offset;
+}
+
+
+
+static unsigned
+dissect_cmp_CertReqTemplateValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_cmp_CertReqTemplateContent(implicit_tag, tvb, offset, actx, tree, hf_index);
+
+  return offset;
+}
+
+
+
+static unsigned
+dissect_cmp_RootCaCertValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_cmp_CMPCertificate(implicit_tag, tvb, offset, actx, tree, hf_index);
+
+  return offset;
+}
+
+
+static const ber_sequence_t CertProfileValue_sequence_of[1] = {
+  { &hf_cmp_CertProfileValue_item, BER_CLASS_UNI, BER_UNI_TAG_UTF8String, BER_FLAGS_NOOWNTAG, dissect_cmp_UTF8String },
+};
+
+static unsigned
+dissect_cmp_CertProfileValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_sequence_of(implicit_tag, actx, tree, tvb, offset,
+                                                  1, NO_BOUND, CertProfileValue_sequence_of, hf_index, ett_cmp_CertProfileValue);
+
+  return offset;
+}
+
+
+static const ber_sequence_t CRLStatusListValue_sequence_of[1] = {
+  { &hf_cmp_CRLStatusListValue_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_cmp_CRLStatus },
+};
+
+static unsigned
+dissect_cmp_CRLStatusListValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_sequence_of(implicit_tag, actx, tree, tvb, offset,
+                                                  1, NO_BOUND, CRLStatusListValue_sequence_of, hf_index, ett_cmp_CRLStatusListValue);
+
+  return offset;
+}
+
+
+static const ber_sequence_t CRLsValue_sequence_of[1] = {
+  { &hf_cmp_CRLsValue_item  , BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_pkix1explicit_CertificateList },
+};
+
+static unsigned
+dissect_cmp_CRLsValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+  offset = dissect_ber_constrained_sequence_of(implicit_tag, actx, tree, tvb, offset,
+                                                  1, NO_BOUND, CRLsValue_sequence_of, hf_index, ett_cmp_CRLsValue);
+
+  return offset;
+}
+
+
 /*--- PDUs ---*/
 
 static int dissect_PBMParameter_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cmp_PBMParameter(FALSE, tvb, offset, &asn1_ctx, tree, hf_cmp_PBMParameter_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_PBMParameter(false, tvb, offset, &asn1_ctx, tree, hf_cmp_PBMParameter_PDU);
   return offset;
 }
 static int dissect_DHBMParameter_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cmp_DHBMParameter(FALSE, tvb, offset, &asn1_ctx, tree, hf_cmp_DHBMParameter_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_DHBMParameter(false, tvb, offset, &asn1_ctx, tree, hf_cmp_DHBMParameter_PDU);
+  return offset;
+}
+static int dissect_AltCertTemplate_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
+  unsigned offset = 0;
+  asn1_ctx_t asn1_ctx;
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_AltCertTemplate(false, tvb, offset, &asn1_ctx, tree, hf_cmp_AltCertTemplate_PDU);
+  return offset;
+}
+static int dissect_AlgIdCtrl_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
+  unsigned offset = 0;
+  asn1_ctx_t asn1_ctx;
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_AlgIdCtrl(false, tvb, offset, &asn1_ctx, tree, hf_cmp_AlgIdCtrl_PDU);
+  return offset;
+}
+static int dissect_RsaKeyLenCtrl_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
+  unsigned offset = 0;
+  asn1_ctx_t asn1_ctx;
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_RsaKeyLenCtrl(false, tvb, offset, &asn1_ctx, tree, hf_cmp_RsaKeyLenCtrl_PDU);
   return offset;
 }
 static int dissect_CAProtEncCertValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cmp_CAProtEncCertValue(FALSE, tvb, offset, &asn1_ctx, tree, hf_cmp_CAProtEncCertValue_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_CAProtEncCertValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_CAProtEncCertValue_PDU);
   return offset;
 }
 static int dissect_SignKeyPairTypesValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cmp_SignKeyPairTypesValue(FALSE, tvb, offset, &asn1_ctx, tree, hf_cmp_SignKeyPairTypesValue_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_SignKeyPairTypesValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_SignKeyPairTypesValue_PDU);
   return offset;
 }
 static int dissect_EncKeyPairTypesValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cmp_EncKeyPairTypesValue(FALSE, tvb, offset, &asn1_ctx, tree, hf_cmp_EncKeyPairTypesValue_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_EncKeyPairTypesValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_EncKeyPairTypesValue_PDU);
   return offset;
 }
 static int dissect_PreferredSymmAlgValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cmp_PreferredSymmAlgValue(FALSE, tvb, offset, &asn1_ctx, tree, hf_cmp_PreferredSymmAlgValue_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_PreferredSymmAlgValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_PreferredSymmAlgValue_PDU);
   return offset;
 }
 static int dissect_CAKeyUpdateInfoValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cmp_CAKeyUpdateInfoValue(FALSE, tvb, offset, &asn1_ctx, tree, hf_cmp_CAKeyUpdateInfoValue_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_CAKeyUpdateInfoValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_CAKeyUpdateInfoValue_PDU);
   return offset;
 }
 static int dissect_CurrentCRLValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cmp_CurrentCRLValue(FALSE, tvb, offset, &asn1_ctx, tree, hf_cmp_CurrentCRLValue_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_CurrentCRLValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_CurrentCRLValue_PDU);
   return offset;
 }
 static int dissect_UnsupportedOIDsValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cmp_UnsupportedOIDsValue(FALSE, tvb, offset, &asn1_ctx, tree, hf_cmp_UnsupportedOIDsValue_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_UnsupportedOIDsValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_UnsupportedOIDsValue_PDU);
   return offset;
 }
 static int dissect_KeyPairParamReqValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cmp_KeyPairParamReqValue(FALSE, tvb, offset, &asn1_ctx, tree, hf_cmp_KeyPairParamReqValue_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_KeyPairParamReqValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_KeyPairParamReqValue_PDU);
   return offset;
 }
 static int dissect_KeyPairParamRepValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cmp_KeyPairParamRepValue(FALSE, tvb, offset, &asn1_ctx, tree, hf_cmp_KeyPairParamRepValue_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_KeyPairParamRepValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_KeyPairParamRepValue_PDU);
   return offset;
 }
 static int dissect_RevPassphraseValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cmp_RevPassphraseValue(FALSE, tvb, offset, &asn1_ctx, tree, hf_cmp_RevPassphraseValue_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_RevPassphraseValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_RevPassphraseValue_PDU);
   return offset;
 }
 static int dissect_ImplicitConfirmValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cmp_ImplicitConfirmValue(FALSE, tvb, offset, &asn1_ctx, tree, hf_cmp_ImplicitConfirmValue_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_ImplicitConfirmValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_ImplicitConfirmValue_PDU);
   return offset;
 }
 static int dissect_ConfirmWaitTimeValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cmp_ConfirmWaitTimeValue(FALSE, tvb, offset, &asn1_ctx, tree, hf_cmp_ConfirmWaitTimeValue_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_ConfirmWaitTimeValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_ConfirmWaitTimeValue_PDU);
   return offset;
 }
 static int dissect_OrigPKIMessageValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cmp_OrigPKIMessageValue(FALSE, tvb, offset, &asn1_ctx, tree, hf_cmp_OrigPKIMessageValue_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_OrigPKIMessageValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_OrigPKIMessageValue_PDU);
   return offset;
 }
 static int dissect_SuppLangTagsValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_cmp_SuppLangTagsValue(FALSE, tvb, offset, &asn1_ctx, tree, hf_cmp_SuppLangTagsValue_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_SuppLangTagsValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_SuppLangTagsValue_PDU);
+  return offset;
+}
+static int dissect_CaCertsValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
+  unsigned offset = 0;
+  asn1_ctx_t asn1_ctx;
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_CaCertsValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_CaCertsValue_PDU);
+  return offset;
+}
+static int dissect_RootCaKeyUpdateValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
+  unsigned offset = 0;
+  asn1_ctx_t asn1_ctx;
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_RootCaKeyUpdateValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_RootCaKeyUpdateValue_PDU);
+  return offset;
+}
+static int dissect_CertReqTemplateValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
+  unsigned offset = 0;
+  asn1_ctx_t asn1_ctx;
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_CertReqTemplateValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_CertReqTemplateValue_PDU);
+  return offset;
+}
+static int dissect_RootCaCertValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
+  unsigned offset = 0;
+  asn1_ctx_t asn1_ctx;
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_RootCaCertValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_RootCaCertValue_PDU);
+  return offset;
+}
+static int dissect_CertProfileValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
+  unsigned offset = 0;
+  asn1_ctx_t asn1_ctx;
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_CertProfileValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_CertProfileValue_PDU);
+  return offset;
+}
+static int dissect_CRLStatusListValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
+  unsigned offset = 0;
+  asn1_ctx_t asn1_ctx;
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_CRLStatusListValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_CRLStatusListValue_PDU);
+  return offset;
+}
+static int dissect_CRLsValue_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
+  unsigned offset = 0;
+  asn1_ctx_t asn1_ctx;
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_cmp_CRLsValue(false, tvb, offset, &asn1_ctx, tree, hf_cmp_CRLsValue_PDU);
   return offset;
 }
 
-
-/*--- End of included file: packet-cmp-fn.c ---*/
-#line 61 "./asn1/cmp/packet-cmp-template.c"
 
 static int
 dissect_cmp_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
 {
 	asn1_ctx_t asn1_ctx;
-	asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
+	asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
 
-	return dissect_cmp_PKIMessage(FALSE, tvb, 0, &asn1_ctx, tree, -1);
+	return dissect_cmp_PKIMessage(false, tvb, 0, &asn1_ctx, tree, -1);
 }
 
 #define CMP_TYPE_PKIMSG		0
@@ -1495,8 +1829,8 @@ static const value_string cmp_pdu_types[] = {
 static int dissect_cmp_tcp_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void *data _U_)
 {
 	tvbuff_t   *next_tvb;
-	guint32    pdu_len;
-	guint8     pdu_type;
+	uint32_t   pdu_len;
+	uint8_t    pdu_type;
 	proto_item *item=NULL;
 	proto_item *ti=NULL;
 	proto_tree *tree=NULL;
@@ -1512,7 +1846,7 @@ static int dissect_cmp_tcp_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *pa
 	}
 
 	pdu_len=tvb_get_ntohl(tvb, 0);
-	pdu_type=tvb_get_guint8(tvb, 4);
+	pdu_type=tvb_get_uint8(tvb, 4);
 
 	if (pdu_type < 10) {
 		/* RFC2510 TCP transport */
@@ -1524,7 +1858,7 @@ static int dissect_cmp_tcp_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *pa
 	} else {
 		/* post RFC2510 TCP transport - the former "type" field is now "version" */
 		tcptrans_tree = proto_tree_add_subtree(tree, tvb, offset, 7, ett_cmp, NULL, "TCP transport");
-		pdu_type=tvb_get_guint8(tvb, 6);
+		pdu_type=tvb_get_uint8(tvb, 6);
 		proto_tree_add_item(tcptrans_tree, hf_cmp_tcptrans_len, tvb, offset, 4, ENC_BIG_ENDIAN);
 		offset += 4;
 		proto_tree_add_item(tcptrans_tree, hf_cmp_tcptrans10_version, tvb, offset++, 1, ENC_BIG_ENDIAN);
@@ -1532,11 +1866,11 @@ static int dissect_cmp_tcp_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *pa
 		proto_tree_add_item(tcptrans_tree, hf_cmp_tcptrans_type, tvb, offset++, 1, ENC_BIG_ENDIAN);
 	}
 
-	col_add_str (pinfo->cinfo, COL_INFO, val_to_str (pdu_type, cmp_pdu_types, "0x%x"));
+	col_add_str (pinfo->cinfo, COL_INFO, val_to_str(pinfo->pool, pdu_type, cmp_pdu_types, "0x%x"));
 
 	switch(pdu_type){
 		case CMP_TYPE_PKIMSG:
-			next_tvb = tvb_new_subset_length_caplen(tvb, offset, tvb_reported_length_remaining(tvb, offset), pdu_len);
+			next_tvb = tvb_new_subset_length(tvb, offset, pdu_len);
 			dissect_cmp_pdu(next_tvb, pinfo, tree, NULL);
 			offset += tvb_reported_length_remaining(tvb, offset);
 			break;
@@ -1560,12 +1894,12 @@ static int dissect_cmp_tcp_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *pa
 			proto_tree_add_item(tcptrans_tree, hf_cmp_tcptrans_ttcb, tvb, offset, 4, ENC_TIME_SECS|ENC_BIG_ENDIAN);
 			offset += 4;
 
-			next_tvb = tvb_new_subset_length_caplen(tvb, offset, tvb_reported_length_remaining(tvb, offset), pdu_len);
+			next_tvb = tvb_new_subset_length(tvb, offset, pdu_len);
 			dissect_cmp_pdu(next_tvb, pinfo, tree, NULL);
 			offset += tvb_reported_length_remaining(tvb, offset);
 			break;
 		case CMP_TYPE_FINALMSGREP:
-			next_tvb = tvb_new_subset_length_caplen(tvb, offset, tvb_reported_length_remaining(tvb, offset), pdu_len);
+			next_tvb = tvb_new_subset_length(tvb, offset, pdu_len);
 			dissect_cmp_pdu(next_tvb, pinfo, tree, NULL);
 			offset += tvb_reported_length_remaining(tvb, offset);
 			break;
@@ -1577,10 +1911,10 @@ static int dissect_cmp_tcp_pdu(tvbuff_t *tvb, packet_info *pinfo, proto_tree *pa
 	return offset;
 }
 
-static guint get_cmp_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb,
+static unsigned get_cmp_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb,
                              int offset, void *data _U_)
 {
-	guint32 plen;
+	uint32_t plen;
 
 	/*
 	 * Get the length of the CMP-over-TCP packet.
@@ -1595,8 +1929,8 @@ static guint get_cmp_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb,
 static int
 dissect_cmp_tcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void *data)
 {
-	guint32 pdu_len;
-	guint8 pdu_type;
+	uint32_t pdu_len;
+	uint8_t pdu_type;
 	int offset=4; /* RFC2510 TCP transport header length */
 
 	/* only attempt to dissect it as CMP over TCP if we have
@@ -1607,11 +1941,11 @@ dissect_cmp_tcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree, void
 	}
 
 	pdu_len=tvb_get_ntohl(tvb, 0);
-	pdu_type=tvb_get_guint8(tvb, 4);
+	pdu_type=tvb_get_uint8(tvb, 4);
 
 	if(pdu_type == 10) {
 		/* post RFC2510 TCP transport */
-		pdu_type = tvb_get_guint8(tvb, 7);
+		pdu_type = tvb_get_uint8(tvb, 7);
 		offset = 7; /* post RFC2510 TCP transport header length */
 		/* arbitrary limit: assume a CMP over TCP pdu is never >10000 bytes
 		 * in size.
@@ -1704,9 +2038,6 @@ void proto_register_cmp(void) {
 			{ "Flags", "cmp.tcptrans10.flags",
 				FT_UINT8, BASE_DEC, NULL, 0,
 				"TCP transport flags", HFILL }},
-
-/*--- Included file: packet-cmp-hfarr.c ---*/
-#line 1 "./asn1/cmp/packet-cmp-hfarr.c"
     { &hf_cmp_PBMParameter_PDU,
       { "PBMParameter", "cmp.PBMParameter_element",
         FT_NONE, BASE_NONE, NULL, 0,
@@ -1714,6 +2045,18 @@ void proto_register_cmp(void) {
     { &hf_cmp_DHBMParameter_PDU,
       { "DHBMParameter", "cmp.DHBMParameter_element",
         FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_cmp_AltCertTemplate_PDU,
+      { "AltCertTemplate", "cmp.AltCertTemplate_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_cmp_AlgIdCtrl_PDU,
+      { "AlgIdCtrl", "cmp.AlgIdCtrl_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_cmp_RsaKeyLenCtrl_PDU,
+      { "RsaKeyLenCtrl", "cmp.RsaKeyLenCtrl",
+        FT_UINT64, BASE_DEC, NULL, 0,
         NULL, HFILL }},
     { &hf_cmp_CAProtEncCertValue_PDU,
       { "CAProtEncCertValue", "cmp.CAProtEncCertValue",
@@ -1752,8 +2095,8 @@ void proto_register_cmp(void) {
         FT_NONE, BASE_NONE, NULL, 0,
         NULL, HFILL }},
     { &hf_cmp_RevPassphraseValue_PDU,
-      { "RevPassphraseValue", "cmp.RevPassphraseValue_element",
-        FT_NONE, BASE_NONE, NULL, 0,
+      { "RevPassphraseValue", "cmp.RevPassphraseValue",
+        FT_UINT32, BASE_DEC, VALS(crmf_EncryptedKey_vals), 0,
         NULL, HFILL }},
     { &hf_cmp_ImplicitConfirmValue_PDU,
       { "ImplicitConfirmValue", "cmp.ImplicitConfirmValue_element",
@@ -1761,7 +2104,7 @@ void proto_register_cmp(void) {
         NULL, HFILL }},
     { &hf_cmp_ConfirmWaitTimeValue_PDU,
       { "ConfirmWaitTimeValue", "cmp.ConfirmWaitTimeValue",
-        FT_STRING, BASE_NONE, NULL, 0,
+        FT_ABSOLUTE_TIME, ABSOLUTE_TIME_LOCAL, NULL, 0,
         NULL, HFILL }},
     { &hf_cmp_OrigPKIMessageValue_PDU,
       { "OrigPKIMessageValue", "cmp.OrigPKIMessageValue",
@@ -1769,6 +2112,34 @@ void proto_register_cmp(void) {
         NULL, HFILL }},
     { &hf_cmp_SuppLangTagsValue_PDU,
       { "SuppLangTagsValue", "cmp.SuppLangTagsValue",
+        FT_UINT32, BASE_DEC, NULL, 0,
+        NULL, HFILL }},
+    { &hf_cmp_CaCertsValue_PDU,
+      { "CaCertsValue", "cmp.CaCertsValue",
+        FT_UINT32, BASE_DEC, NULL, 0,
+        NULL, HFILL }},
+    { &hf_cmp_RootCaKeyUpdateValue_PDU,
+      { "RootCaKeyUpdateValue", "cmp.RootCaKeyUpdateValue_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_cmp_CertReqTemplateValue_PDU,
+      { "CertReqTemplateValue", "cmp.CertReqTemplateValue_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_cmp_RootCaCertValue_PDU,
+      { "RootCaCertValue", "cmp.RootCaCertValue",
+        FT_UINT32, BASE_DEC, VALS(cmp_CMPCertificate_vals), 0,
+        NULL, HFILL }},
+    { &hf_cmp_CertProfileValue_PDU,
+      { "CertProfileValue", "cmp.CertProfileValue",
+        FT_UINT32, BASE_DEC, NULL, 0,
+        NULL, HFILL }},
+    { &hf_cmp_CRLStatusListValue_PDU,
+      { "CRLStatusListValue", "cmp.CRLStatusListValue",
+        FT_UINT32, BASE_DEC, NULL, 0,
+        NULL, HFILL }},
+    { &hf_cmp_CRLsValue_PDU,
+      { "CRLsValue", "cmp.CRLsValue",
         FT_UINT32, BASE_DEC, NULL, 0,
         NULL, HFILL }},
     { &hf_cmp_x509v3PKCert,
@@ -1805,15 +2176,15 @@ void proto_register_cmp(void) {
         NULL, HFILL }},
     { &hf_cmp_sender,
       { "sender", "cmp.sender",
-        FT_UINT32, BASE_DEC, NULL, 0,
+        FT_UINT32, BASE_DEC, VALS(x509ce_GeneralName_vals), 0,
         "GeneralName", HFILL }},
     { &hf_cmp_recipient,
       { "recipient", "cmp.recipient",
-        FT_UINT32, BASE_DEC, NULL, 0,
+        FT_UINT32, BASE_DEC, VALS(x509ce_GeneralName_vals), 0,
         "GeneralName", HFILL }},
     { &hf_cmp_messageTime,
       { "messageTime", "cmp.messageTime",
-        FT_STRING, BASE_NONE, NULL, 0,
+        FT_ABSOLUTE_TIME, ABSOLUTE_TIME_LOCAL, NULL, 0,
         "GeneralizedTime", HFILL }},
     { &hf_cmp_protectionAlg,
       { "protectionAlg", "cmp.protectionAlg_element",
@@ -1980,7 +2351,7 @@ void proto_register_cmp(void) {
         FT_NONE, BASE_NONE, NULL, 0,
         "AlgorithmIdentifier", HFILL }},
     { &hf_cmp_pkistatus,
-      { "status", "cmp.status",
+      { "status", "cmp.pkistatus",
         FT_INT32, BASE_DEC, VALS(cmp_PKIStatus_vals), 0,
         "PKIStatus", HFILL }},
     { &hf_cmp_statusString,
@@ -2015,6 +2386,10 @@ void proto_register_cmp(void) {
       { "challenge", "cmp.challenge",
         FT_BYTES, BASE_NONE, NULL, 0,
         "OCTET_STRING", HFILL }},
+    { &hf_cmp_int,
+      { "int", "cmp.int",
+        FT_INT32, BASE_DEC, NULL, 0,
+        "INTEGER", HFILL }},
     { &hf_cmp_POPODecKeyRespContent_item,
       { "POPODecKeyRespContent item", "cmp.POPODecKeyRespContent_item",
         FT_INT32, BASE_DEC, NULL, 0,
@@ -2035,12 +2410,52 @@ void proto_register_cmp(void) {
       { "CertResponse", "cmp.CertResponse_element",
         FT_NONE, BASE_NONE, NULL, 0,
         NULL, HFILL }},
+    { &hf_cmp_certificationRequestInfo,
+      { "certificationRequestInfo", "cmp.certificationRequestInfo_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_cmp_version,
+      { "version", "cmp.version",
+        FT_INT32, BASE_DEC, NULL, 0,
+        "INTEGER", HFILL }},
+    { &hf_cmp_subject,
+      { "subject", "cmp.subject",
+        FT_UINT32, BASE_DEC, NULL, 0,
+        "Name", HFILL }},
+    { &hf_cmp_subjectPublicKeyInfo,
+      { "subjectPublicKeyInfo", "cmp.subjectPublicKeyInfo_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_cmp_algorithm,
+      { "algorithm", "cmp.algorithm_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        "AlgorithmIdentifier", HFILL }},
+    { &hf_cmp_subjectPublicKey,
+      { "subjectPublicKey", "cmp.subjectPublicKey",
+        FT_BYTES, BASE_NONE, NULL, 0,
+        "BIT_STRING", HFILL }},
+    { &hf_cmp_attributes,
+      { "attributes", "cmp.attributes",
+        FT_UINT32, BASE_DEC, NULL, 0,
+        "SET_OF_Attribute", HFILL }},
+    { &hf_cmp_attributes_item,
+      { "Attribute", "cmp.Attribute_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_cmp_signatureAlgorithm,
+      { "signatureAlgorithm", "cmp.signatureAlgorithm_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        "AlgorithmIdentifier", HFILL }},
+    { &hf_cmp_signature,
+      { "signature", "cmp.signature",
+        FT_BYTES, BASE_NONE, NULL, 0,
+        "BIT_STRING", HFILL }},
     { &hf_cmp_certReqId,
       { "certReqId", "cmp.certReqId",
         FT_INT32, BASE_DEC, NULL, 0,
         "INTEGER", HFILL }},
     { &hf_cmp_pkistatusinf,
-      { "status", "cmp.status_element",
+      { "status", "cmp.pkistatusinf_element",
         FT_NONE, BASE_NONE, NULL, 0,
         "PKIStatusInfo", HFILL }},
     { &hf_cmp_certifiedKeyPair,
@@ -2056,9 +2471,9 @@ void proto_register_cmp(void) {
         FT_UINT32, BASE_DEC, VALS(cmp_CertOrEncCert_vals), 0,
         NULL, HFILL }},
     { &hf_cmp_privateKey,
-      { "privateKey", "cmp.privateKey_element",
-        FT_NONE, BASE_NONE, NULL, 0,
-        "EncryptedValue", HFILL }},
+      { "privateKey", "cmp.privateKey",
+        FT_UINT32, BASE_DEC, VALS(crmf_EncryptedKey_vals), 0,
+        "EncryptedKey", HFILL }},
     { &hf_cmp_publicationInfo,
       { "publicationInfo", "cmp.publicationInfo_element",
         FT_NONE, BASE_NONE, NULL, 0,
@@ -2068,9 +2483,9 @@ void proto_register_cmp(void) {
         FT_UINT32, BASE_DEC, VALS(cmp_CMPCertificate_vals), 0,
         "CMPCertificate", HFILL }},
     { &hf_cmp_encryptedCert,
-      { "encryptedCert", "cmp.encryptedCert_element",
-        FT_NONE, BASE_NONE, NULL, 0,
-        "EncryptedValue", HFILL }},
+      { "encryptedCert", "cmp.encryptedCert",
+        FT_UINT32, BASE_DEC, VALS(crmf_EncryptedKey_vals), 0,
+        "EncryptedKey", HFILL }},
     { &hf_cmp_newSigCert,
       { "newSigCert", "cmp.newSigCert",
         FT_UINT32, BASE_DEC, VALS(cmp_CMPCertificate_vals), 0,
@@ -2104,7 +2519,7 @@ void proto_register_cmp(void) {
         FT_UINT32, BASE_DEC, NULL, 0,
         "Extensions", HFILL }},
     { &hf_cmp_rvrpcnt_status,
-      { "status", "cmp.status",
+      { "status", "cmp.rvrpcnt_status",
         FT_UINT32, BASE_DEC, NULL, 0,
         "SEQUENCE_SIZE_1_MAX_OF_PKIStatusInfo", HFILL }},
     { &hf_cmp_rvrpcnt_status_item,
@@ -2139,13 +2554,17 @@ void proto_register_cmp(void) {
       { "newWithNew", "cmp.newWithNew",
         FT_UINT32, BASE_DEC, VALS(cmp_CMPCertificate_vals), 0,
         "CMPCertificate", HFILL }},
+    { &hf_cmp_pkistatus_01,
+      { "status", "cmp.pkistatus",
+        FT_INT32, BASE_DEC, VALS(cmp_PKIStatus_vals), 0,
+        "PKIStatus", HFILL }},
     { &hf_cmp_willBeRevokedAt,
       { "willBeRevokedAt", "cmp.willBeRevokedAt",
-        FT_STRING, BASE_NONE, NULL, 0,
+        FT_ABSOLUTE_TIME, ABSOLUTE_TIME_LOCAL, NULL, 0,
         "GeneralizedTime", HFILL }},
     { &hf_cmp_badSinceDate,
       { "badSinceDate", "cmp.badSinceDate",
-        FT_STRING, BASE_NONE, NULL, 0,
+        FT_ABSOLUTE_TIME, ABSOLUTE_TIME_LOCAL, NULL, 0,
         "GeneralizedTime", HFILL }},
     { &hf_cmp_crlDetails,
       { "crlDetails", "cmp.crlDetails",
@@ -2167,6 +2586,30 @@ void proto_register_cmp(void) {
       { "statusInfo", "cmp.statusInfo_element",
         FT_NONE, BASE_NONE, NULL, 0,
         "PKIStatusInfo", HFILL }},
+    { &hf_cmp_certTemplate,
+      { "certTemplate", "cmp.certTemplate_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_cmp_keySpec,
+      { "keySpec", "cmp.keySpec",
+        FT_UINT32, BASE_DEC, NULL, 0,
+        "Controls", HFILL }},
+    { &hf_cmp_dpn,
+      { "dpn", "cmp.dpn",
+        FT_UINT32, BASE_DEC, VALS(x509ce_DistributionPointName_vals), 0,
+        "DistributionPointName", HFILL }},
+    { &hf_cmp_issuer,
+      { "issuer", "cmp.issuer",
+        FT_UINT32, BASE_DEC, NULL, 0,
+        "GeneralNames", HFILL }},
+    { &hf_cmp_source,
+      { "source", "cmp.source",
+        FT_UINT32, BASE_DEC, VALS(cmp_CRLSource_vals), 0,
+        "CRLSource", HFILL }},
+    { &hf_cmp_thisUpdate,
+      { "thisUpdate", "cmp.thisUpdate",
+        FT_UINT32, BASE_DEC, VALS(pkix1explicit_Time_vals), 0,
+        "Time", HFILL }},
     { &hf_cmp_infoType,
       { "infoType", "cmp.infoType",
         FT_OID, BASE_NONE, NULL, 0,
@@ -2191,6 +2634,22 @@ void proto_register_cmp(void) {
       { "SuppLangTagsValue item", "cmp.SuppLangTagsValue_item",
         FT_STRING, BASE_NONE, NULL, 0,
         "UTF8String", HFILL }},
+    { &hf_cmp_CaCertsValue_item,
+      { "CMPCertificate", "cmp.CMPCertificate",
+        FT_UINT32, BASE_DEC, VALS(cmp_CMPCertificate_vals), 0,
+        NULL, HFILL }},
+    { &hf_cmp_CertProfileValue_item,
+      { "CertProfileValue item", "cmp.CertProfileValue_item",
+        FT_STRING, BASE_NONE, NULL, 0,
+        "UTF8String", HFILL }},
+    { &hf_cmp_CRLStatusListValue_item,
+      { "CRLStatus", "cmp.CRLStatus_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
+    { &hf_cmp_CRLsValue_item,
+      { "CertificateList", "cmp.CertificateList_element",
+        FT_NONE, BASE_NONE, NULL, 0,
+        NULL, HFILL }},
     { &hf_cmp_GenMsgContent_item,
       { "InfoTypeAndValue", "cmp.InfoTypeAndValue_element",
         FT_NONE, BASE_NONE, NULL, 0,
@@ -2335,17 +2794,11 @@ void proto_register_cmp(void) {
       { "duplicateCertReq", "cmp.PKIFailureInfo.duplicateCertReq",
         FT_BOOLEAN, 8, NULL, 0x20,
         NULL, HFILL }},
-
-/*--- End of included file: packet-cmp-hfarr.c ---*/
-#line 303 "./asn1/cmp/packet-cmp-template.c"
 	};
 
 	/* List of subtrees */
-	static gint *ett[] = {
+	static int *ett[] = {
 		&ett_cmp,
-
-/*--- Included file: packet-cmp-ettarr.c ---*/
-#line 1 "./asn1/cmp/packet-cmp-ettarr.c"
     &ett_cmp_CMPCertificate,
     &ett_cmp_PKIMessage,
     &ett_cmp_SEQUENCE_SIZE_1_MAX_OF_CMPCertificate,
@@ -2362,9 +2815,14 @@ void proto_register_cmp(void) {
     &ett_cmp_OOBCertHash,
     &ett_cmp_POPODecKeyChallContent,
     &ett_cmp_Challenge,
+    &ett_cmp_Rand,
     &ett_cmp_POPODecKeyRespContent,
     &ett_cmp_CertRepMessage,
     &ett_cmp_SEQUENCE_OF_CertResponse,
+    &ett_cmp_CertificationRequest,
+    &ett_cmp_T_certificationRequestInfo,
+    &ett_cmp_T_subjectPublicKeyInfo,
+    &ett_cmp_SET_OF_Attribute,
     &ett_cmp_CertResponse,
     &ett_cmp_CertifiedKeyPair,
     &ett_cmp_CertOrEncCert,
@@ -2381,11 +2839,19 @@ void proto_register_cmp(void) {
     &ett_cmp_CRLAnnContent,
     &ett_cmp_CertConfirmContent,
     &ett_cmp_CertStatus,
+    &ett_cmp_CertReqTemplateContent,
+    &ett_cmp_RootCaKeyUpdateContent,
+    &ett_cmp_CRLSource,
+    &ett_cmp_CRLStatus,
     &ett_cmp_InfoTypeAndValue,
     &ett_cmp_SignKeyPairTypesValue,
     &ett_cmp_EncKeyPairTypesValue,
     &ett_cmp_UnsupportedOIDsValue,
     &ett_cmp_SuppLangTagsValue,
+    &ett_cmp_CaCertsValue,
+    &ett_cmp_CertProfileValue,
+    &ett_cmp_CRLStatusListValue,
+    &ett_cmp_CRLsValue,
     &ett_cmp_GenMsgContent,
     &ett_cmp_GenRepContent,
     &ett_cmp_ErrorMsgContent,
@@ -2393,19 +2859,17 @@ void proto_register_cmp(void) {
     &ett_cmp_PollReqContent_item,
     &ett_cmp_PollRepContent,
     &ett_cmp_PollRepContent_item,
-
-/*--- End of included file: packet-cmp-ettarr.c ---*/
-#line 309 "./asn1/cmp/packet-cmp-template.c"
 	};
 	module_t *cmp_module;
 
 	/* Register protocol */
-	proto_cmp = proto_register_protocol(PNAME, PSNAME, PFNAME);
+	proto_cmp = proto_register_protocol("Certificate Management Protocol", "CMP", "cmp");
 
 	/* Register fields and subtrees */
 	proto_register_field_array(proto_cmp, hf, array_length(hf));
 	proto_register_subtree_array(ett, array_length(ett));
 
+	/* Register preferences */
 	cmp_module = prefs_register_protocol(proto_cmp, proto_reg_handoff_cmp);
 	prefs_register_bool_preference(cmp_module, "desegment",
 			"Reassemble CMP-over-TCP messages spanning multiple TCP segments",
@@ -2427,29 +2891,32 @@ void proto_register_cmp(void) {
 			10,
 			&cmp_alternate_tcp_style_http_port);
 
+	/* Register dissectors */
+        /* XXX - Since RFC 6712 the plain HTTP transfer method is exclusively
+         * preferred now, so possibly it should have the plain "cmp" short
+         * name, but leave it.
+         * https://datatracker.ietf.org/doc/html/rfc6712#section-1
+         */
+	cmp_http_handle = register_dissector_with_description("cmp.http", "CMP", dissect_cmp_http, proto_cmp);
+	cmp_tcp_style_http_handle = register_dissector_with_description("cmp.tcp_pdu", "CMP TCP-Messaging PDU", dissect_cmp_tcp_pdu, proto_cmp);
+	cmp_tcp_handle = register_dissector_with_description("cmp", "CMP TCP-Messaging", dissect_cmp_tcp, proto_cmp);
 	register_ber_syntax_dissector("PKIMessage", proto_cmp, dissect_cmp_pdu);
 }
 
 
 /*--- proto_reg_handoff_cmp -------------------------------------------*/
 void proto_reg_handoff_cmp(void) {
-	static gboolean inited = FALSE;
-	static dissector_handle_t cmp_http_handle;
-	static dissector_handle_t cmp_tcp_style_http_handle;
-	static dissector_handle_t cmp_tcp_handle;
-	static guint cmp_alternate_http_port_prev = 0;
-	static guint cmp_alternate_tcp_style_http_port_prev = 0;
+	static bool inited = false;
+	static unsigned cmp_alternate_http_port_prev = 0;
+	static unsigned cmp_alternate_tcp_style_http_port_prev = 0;
 
 	if (!inited) {
-		cmp_http_handle = create_dissector_handle(dissect_cmp_http, proto_cmp);
 		dissector_add_string("media_type", "application/pkixcmp", cmp_http_handle);
 		dissector_add_string("media_type", "application/x-pkixcmp", cmp_http_handle);
 
-		cmp_tcp_style_http_handle = create_dissector_handle(dissect_cmp_tcp_pdu, proto_cmp);
 		dissector_add_string("media_type", "application/pkixcmp-poll", cmp_tcp_style_http_handle);
 		dissector_add_string("media_type", "application/x-pkixcmp-poll", cmp_tcp_style_http_handle);
 
-		cmp_tcp_handle = create_dissector_handle(dissect_cmp_tcp, proto_cmp);
 		dissector_add_uint_with_preference("tcp.port", TCP_PORT_CMP, cmp_tcp_handle);
 
 		oid_add_from_string("Cryptlib-presence-check","1.3.6.1.4.1.3029.3.1.1");
@@ -2460,9 +2927,6 @@ void proto_reg_handoff_cmp(void) {
 		oid_add_from_string("HMAC TIGER","1.3.6.1.5.5.8.1.3");
 		oid_add_from_string("HMAC RIPEMD-160","1.3.6.1.5.5.8.1.4");
 
-
-/*--- Included file: packet-cmp-dis-tab.c ---*/
-#line 1 "./asn1/cmp/packet-cmp-dis-tab.c"
   register_ber_oid_dissector("1.2.840.113533.7.66.13", dissect_PBMParameter_PDU, proto_cmp, "id-PasswordBasedMac");
   register_ber_oid_dissector("1.2.640.113533.7.66.30", dissect_DHBMParameter_PDU, proto_cmp, "id-DHBasedMac");
   register_ber_oid_dissector("1.3.6.1.5.5.7.4.1", dissect_CAProtEncCertValue_PDU, proto_cmp, "id-it-caProtEncCert");
@@ -2479,11 +2943,18 @@ void proto_reg_handoff_cmp(void) {
   register_ber_oid_dissector("1.3.6.1.5.5.7.4.14", dissect_ConfirmWaitTimeValue_PDU, proto_cmp, "id-it-confirmWaitTime");
   register_ber_oid_dissector("1.3.6.1.5.5.7.4.15", dissect_OrigPKIMessageValue_PDU, proto_cmp, "id-it-origPKIMessage");
   register_ber_oid_dissector("1.3.6.1.5.5.7.4.16", dissect_SuppLangTagsValue_PDU, proto_cmp, "id-it-suppLangTags");
+  register_ber_oid_dissector("1.3.6.1.5.5.7.4.17", dissect_CaCertsValue_PDU, proto_cmp, "id-it-caCerts");
+  register_ber_oid_dissector("1.3.6.1.5.5.7.4.18", dissect_RootCaKeyUpdateValue_PDU, proto_cmp, "id-it-rootCaKeyUpdate");
+  register_ber_oid_dissector("1.3.6.1.5.5.7.4.19", dissect_CertReqTemplateValue_PDU, proto_cmp, "id-it-certReqTemplate");
+  register_ber_oid_dissector("1.3.6.1.5.5.7.4.20", dissect_RootCaCertValue_PDU, proto_cmp, "id-it-rootCaCert");
+  register_ber_oid_dissector("1.3.6.1.5.5.7.4.21", dissect_CertProfileValue_PDU, proto_cmp, "id-it-certProfile");
+  register_ber_oid_dissector("1.3.6.1.5.5.7.4.22", dissect_CRLStatusListValue_PDU, proto_cmp, "id-it-crlStatusList");
+  register_ber_oid_dissector("1.3.6.1.5.5.7.4.23", dissect_CRLsValue_PDU, proto_cmp, "id-it-crls");
+  register_ber_oid_dissector("1.3.6.1.5.5.7.5.1.7", dissect_AltCertTemplate_PDU, proto_cmp, "id-regCtrl-altCertTemplate");
+  register_ber_oid_dissector("1.3.6.1.5.5.7.5.1.11", dissect_AlgIdCtrl_PDU, proto_cmp, "id-regCtrl-algId");
+  register_ber_oid_dissector("1.3.6.1.5.5.7.5.1.12", dissect_RsaKeyLenCtrl_PDU, proto_cmp, "id-regCtrl-rsaKeyLen");
 
-
-/*--- End of included file: packet-cmp-dis-tab.c ---*/
-#line 374 "./asn1/cmp/packet-cmp-template.c"
-		inited = TRUE;
+		inited = true;
 	}
 
 	/* change alternate HTTP port if changed in the preferences */

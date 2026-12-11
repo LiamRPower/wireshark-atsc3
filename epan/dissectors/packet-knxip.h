@@ -11,19 +11,7 @@
 #ifndef PACKET_KNXIP_H
 #define PACKET_KNXIP_H
 
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-#include <glib.h>
 #include <epan/expert.h>
-#include <epan/packet.h>
-#include <epan/proto.h>
-#include <epan/ipproto.h>
-#include <epan/prefs.h>
-#include <epan/tvbuff.h>
-
 #include "packet-knxip_decrypt.h"
 
 #define KIP_ERROR     &ei_knxip_error
@@ -32,13 +20,13 @@
 extern expert_field ei_knxip_error;
 extern expert_field ei_knxip_warning;
 
-extern guint8 knxip_host_protocol;
-extern guint8 knxip_error;
+extern uint8_t knxip_host_protocol;
+extern uint8_t knxip_error;
 
 #define MAX_KNX_DECRYPTION_KEYS  10
 
-extern guint8 knx_decryption_keys[ MAX_KNX_DECRYPTION_KEYS ][ KNX_KEY_LENGTH ];
-extern guint8 knx_decryption_key_count;
+extern uint8_t knx_decryption_keys[ MAX_KNX_DECRYPTION_KEYS ][ KNX_KEY_LENGTH ];
+extern uint8_t knx_decryption_key_count;
 
 #endif
 

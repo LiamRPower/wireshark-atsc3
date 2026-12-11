@@ -1,4 +1,4 @@
-/* file_util.h
+/** @file
  * File utility definitions
  *
  * Wireshark - Network traffic analyzer
@@ -11,30 +11,32 @@
 #ifndef __FILE_UTIL_H__
 #define __FILE_UTIL_H__
 
-#include "config.h"
+#include <stdbool.h>
 
 #include "ws_symbol_export.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
-#include <glib.h>
-
 #ifdef _WIN32
 #include <io.h>		/* for _read(), _write(), etc. */
-#include <gmodule.h>
+#include <glib/gstdio.h>	/* for g_open(), g_fopen(), etc. */
+
+/* Incomplete type declaration from <gmodule.h>. Include that header to call
+ * g_module_*() functions on the return value of load_wpcap_module(). */
+typedef struct _GModule GModule;
 #endif
 
-#ifdef HAVE_FCNTL_H
 #include <fcntl.h>	/* for open() */
-#endif
 
 #ifdef HAVE_UNISTD_H
 #include <unistd.h>	/* for read(), write(), close(), etc. */
 #endif
 
 #include <sys/stat.h>	/* for stat() and struct stat */
+
+#include <stdio.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /* We set a larger IO Buffer size for the capture files */
 #define IO_BUF_SIZE (64 * 1024)
@@ -58,8 +60,6 @@ extern "C" {
 #define S_ISDIR(mode)   (((mode) & S_IFMT) == S_IFDIR)
 #endif
 
-#include <stdio.h>
-
 #ifdef _WIN32
 
 /*
@@ -72,39 +72,50 @@ extern "C" {
  *  UTF-8 to UTF-16 as we use NT Unicode (Win9x - now unsupported - used
  *  locale-based encoding here).  Microsoft's UN*X-style wrappers don't
  *  do that - they expect locale-based encodings - so we need our own
- *  wrappers.  (We don't use the wrappers from GLib as that would, at
- *  least for the wrappers that return file descriptors or take them
- *  as arguments, require that we use the version of the C runtime with
- *  which the GLib binaries were built, and we can't guarantee to do that.)
+ *  wrappers. We enforce code page 65001 (UTF-8) as the active code page
+ *  via an application manifest in our executables now, but someone could
+ *  build a different application without a manifest and link against these
+ *  libraries. (If we don't think that's a real problem, we could just map
+ *  to the UCRT wrappers directly instead of the GLib wrappers.)
  *
- *  Note also that ws_stdio_rename() uses MoveFileEx() with
+ *  File descriptors and FILE pointers belong to the C runtime that
+ *  created them, so callers of the wrappers that return or take them
+ *  must use the same C runtime as GLib. Our builds use the same
+ *  one for libwsutil and GLib (the UCRT, or the debug UCRT in Debug
+ *  builds), and we already pass file descriptors to GLib, e.g. with
+ *  g_io_channel_win32_new_fd(). With CMake, a plugin that uses the
+ *  imported targets and the default MSVC_RUNTIME_LIBRARY gets the
+ *  matching C runtime; one built with the static C runtime (/MT) or
+ *  against MINGW64's msvcrt.dll doesn't.
+ *
+ *  We have our own ws_stdio_stat64() instead of g_stat(), which can't
+ *  return the size of a file of 2 GB or more: with MSVC on 64-bit
+ *  Windows, GStatBuf is struct stat, which has a 32-bit st_size.
+ *
+ *  Note also that g_rename() uses MoveFileEx() with
  *  MOVEFILE_REPLACE_EXISTING, so that it acts like UN*X rename(),
  *  removing the target if necessary.
  */
 
-WS_DLL_PUBLIC int ws_stdio_open (const gchar *filename, int flags, int mode);
-WS_DLL_PUBLIC int ws_stdio_rename (const gchar *oldfilename, const gchar *newfilename);
-WS_DLL_PUBLIC int ws_stdio_mkdir (const gchar *filename, int mode);
-WS_DLL_PUBLIC int ws_stdio_stat64 (const gchar *filename, ws_statb64 *buf);
-WS_DLL_PUBLIC int ws_stdio_unlink (const gchar *filename);
-WS_DLL_PUBLIC int ws_stdio_remove (const gchar *filename);
+WS_DLL_PUBLIC int ws_stdio_stat64 (const char *filename, ws_statb64 *buf);
 
-WS_DLL_PUBLIC FILE * ws_stdio_fopen (const gchar *filename, const gchar *mode);
-WS_DLL_PUBLIC FILE * ws_stdio_freopen (const gchar *filename, const gchar *mode, FILE *stream);
-
-#define ws_open		ws_stdio_open
-#define ws_rename	ws_stdio_rename
-#define ws_mkdir	ws_stdio_mkdir
+#define ws_open		g_open
+#define ws_rename	g_rename
+#define ws_mkdir	g_mkdir
 #define ws_stat64	ws_stdio_stat64
-#define ws_unlink	ws_stdio_unlink
-#define ws_remove	ws_stdio_remove
-#define ws_fopen	ws_stdio_fopen
-#define ws_freopen	ws_stdio_freopen
+#define ws_unlink	g_unlink
+#define ws_remove	g_remove
+#define ws_fopen	g_fopen
+#define ws_freopen	g_freopen
 
 /*
  * These routines don't take pathnames, so they don't require
  * pathname-converting wrappers on Windows.
  */
+
+typedef unsigned int ws_file_size_t;
+typedef signed int ws_file_ssize_t;
+
 #define ws_read    _read
 #define ws_write   _write
 #define ws_close   _close
@@ -130,10 +141,10 @@ WS_DLL_PUBLIC FILE * ws_stdio_freopen (const gchar *filename, const gchar *mode,
 /** Try to remove the current directory from the DLL search path.
  * SetDllDirectory is tried, then SetCurrentDirectory(program_dir)
  *
- * @return TRUE if we were able to call SetDllDirectory, FALSE otherwise.
+ * @return true if we were able to call SetDllDirectory, false otherwise.
  */
 WS_DLL_PUBLIC
-gboolean ws_init_dll_search_path();
+bool ws_init_dll_search_path(void);
 
 /** Load a DLL using LoadLibrary.
  * Only the system and program directories are searched.
@@ -143,27 +154,29 @@ gboolean ws_init_dll_search_path();
  */
 
 WS_DLL_PUBLIC
-void *ws_load_library(const gchar *library_name);
+void *ws_load_library(const char *library_name);
 
-/** Load a DLL using g_module_open.
+/** Load wpcap.dll using g_module_open.
  * Only the system and program directories are searched.
  *
- * @param module_name The name of the DLL.
- * @param flags Flags to be passed to g_module_open.
  * @return A handle to the DLL if found, NULL on failure.
  */
 WS_DLL_PUBLIC
-GModule *ws_module_open(gchar *module_name, GModuleFlags flags);
+GModule *load_wpcap_module(void);
 
 /** Create or open a "Wireshark is running" mutex.
  * Create or open a mutex which signals that Wireshark or its associated
  * executables is running. Used by the installer to test for a running application.
  */
-WS_DLL_PUBLIC void create_app_running_mutex();
+WS_DLL_PUBLIC void create_app_running_mutex(void);
 
 /** Close our "Wireshark is running" mutex.
  */
-WS_DLL_PUBLIC void close_app_running_mutex();
+WS_DLL_PUBLIC void close_app_running_mutex(void);
+
+/** Close a file descriptor if it is not open
+ */
+WS_DLL_PUBLIC int ws_close_if_possible(int fd);
 
 #else	/* _WIN32 */
 
@@ -182,6 +195,9 @@ WS_DLL_PUBLIC void close_app_running_mutex();
 #define ws_fopen		fopen
 #define ws_freopen		freopen
 
+typedef size_t ws_file_size_t;
+typedef ssize_t ws_file_ssize_t;
+
 #define ws_read    read
 #define ws_write   write
 #ifdef __cplusplus
@@ -192,6 +208,9 @@ WS_DLL_PUBLIC void close_app_running_mutex();
 #else
 #define ws_close   close
 #endif
+
+#define ws_close_if_possible ws_close
+
 #define ws_dup     dup
 #ifdef HAVE_FSEEKO
 #define ws_fseek64 fseeko	/* AC_SYS_LARGEFILE should make off_t 64-bit */
@@ -225,6 +244,13 @@ WS_DLL_PUBLIC void close_app_running_mutex();
 
 /* XXX - remove include "sys/stat.h" from files that include this header */
 /* XXX - update docs (e.g. README.developer) */
+
+/* Error codes from file handling routines */
+#define FILE_ERR_CANT_OPEN        -1
+#define FILE_ERR_CANT_COMPRESS    -2
+#define FILE_ERR_SHORT_WRITE      -3
+#define FILE_ERR_CANT_CLOSE       -4
+#define FILE_ERR_INTERNAL         -5
 
 #ifdef __cplusplus
 }

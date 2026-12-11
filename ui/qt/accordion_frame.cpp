@@ -8,11 +8,13 @@
  */
 
 #include "config.h"
-#include <glib.h>
 
 #include "accordion_frame.h"
 
 #include "ui/util.h"
+#include <ui/qt/utils/font_manager.h>
+#include <ui/qt/utils/zoom_scaling.h>
+#include <ui/qt/utils/theme_manager.h>
 
 #include <QLayout>
 #include <QPropertyAnimation>
@@ -21,24 +23,39 @@ const int duration_ = 150;
 
 AccordionFrame::AccordionFrame(QWidget *parent) :
     QFrame(parent),
-    frame_height_(0)
+    frame_height_(0),
+    design_max_height_(-1)
 {
-    QString subframe_style(
-//                ".QFrame {"
-//                "  background: palette(window);"
-//                "  padding-top: 0.1em;"
-//                "  padding-bottom: 0.1em;"
-//                "  border-bottom: 1px solid palette(shadow);"
-//                "}"
-                "QLineEdit#goToLineEdit {"
-                "  max-width: 5em;"
-                "}"
-                );
-    setStyleSheet(subframe_style);
+    updateStyleSheet();
+    connect(ThemeManager::instance(), &ThemeManager::themeChanged,
+            this, &AccordionFrame::updateStyleSheet);
+
     animation_ = new QPropertyAnimation(this, "maximumHeight", this);
     animation_->setDuration(duration_);
     animation_->setEasingCurve(QEasingCurve::InOutQuad);
-    connect(animation_, SIGNAL(finished()), this, SLOT(animationFinished()));
+    connect(animation_, &QPropertyAnimation::finished, this, &AccordionFrame::animationFinished);
+    connect(FontManager::instance(), &FontManager::zoomChanged,
+            this, &AccordionFrame::applyZoomedMaxHeight);
+}
+
+int AccordionFrame::zoomedMaxHeight()
+{
+    // Subclasses set their .ui size limits after this class's constructor,
+    // and the animations below overwrite maximumHeight, so the design cap is
+    // read once, before the first animation or zoom step writes it.
+    if (design_max_height_ < 0) {
+        design_max_height_ = maximumHeight();
+    }
+    return ZoomScaling::scaledSizeLimit(design_max_height_);
+}
+
+void AccordionFrame::applyZoomedMaxHeight()
+{
+    // animationFinished() applies the cap when a running animation ends.
+    if (animation_->state() == QAbstractAnimation::Running) {
+        return;
+    }
+    setMaximumHeight(zoomedMaxHeight());
 }
 
 void AccordionFrame::animatedShow()
@@ -47,6 +64,10 @@ void AccordionFrame::animatedShow()
         show();
         return;
     }
+
+    // A previous animation can leave maximumHeight at an old measured
+    // height, which is too small after a zoom in. Measure under the cap.
+    setMaximumHeight(zoomedMaxHeight());
 
     if (!display_is_remote()) {
         QWidget *parent = parentWidget();
@@ -78,7 +99,7 @@ void AccordionFrame::animatedHide()
     }
 
     if (!display_is_remote()) {
-        animation_->setStartValue(frame_height_);
+        animation_->setStartValue(height());
         animation_->setEndValue(0);
         animation_->start();
     } else {
@@ -90,19 +111,13 @@ void AccordionFrame::animationFinished()
 {
     if (animation_->currentValue().toInt() < 1) {
         hide();
-        setMaximumHeight(frame_height_);
     }
+    // After a show the measured height must not stay the cap, or the frame
+    // cannot grow with later font or zoom changes.
+    setMaximumHeight(zoomedMaxHeight());
 }
 
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */
+void AccordionFrame::updateStyleSheet()
+{
+    setStyleSheet(ThemeManager::styleSheet(QStringLiteral("widgets/accordion-frame")));
+}

@@ -1,4 +1,4 @@
-/* main_window.h
+/** @file
  *
  * Wireshark - Network traffic analyzer
  * By Gerald Combs <gerald@wireshark.org>
@@ -10,704 +10,521 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
-/** @defgroup main_window_group Main window
- * The main window has the following submodules:
-   @dot
-  digraph main_dependencies {
-      node [shape=record, fontname=Helvetica, fontsize=10];
-      main [ label="main window" URL="\ref main.h"];
-      menu [ label="menubar" URL="\ref menus.h"];
-      toolbar [ label="toolbar" URL="\ref main_toolbar.h"];
-      packet_list [ label="packet list pane" URL="\ref packet_list.h"];
-      proto_draw [ label="packet details & bytes panes" URL="\ref main_proto_draw.h"];
-      recent [ label="recent user settings" URL="\ref recent.h"];
-      main -> menu [ arrowhead="open", style="solid" ];
-      main -> toolbar [ arrowhead="open", style="solid" ];
-      main -> packet_list [ arrowhead="open", style="solid" ];
-      main -> proto_draw [ arrowhead="open", style="solid" ];
-      main -> recent [ arrowhead="open", style="solid" ];
-  }
-  @enddot
- */
-
-/** @file
- *  The main window
- *  @ingroup main_window_group
- *  @ingroup windows_group
- */
-
-#include <stdio.h>
-
-#include <config.h>
-
-#include <glib.h>
-
-#include "file.h"
-
-#include "ui/ws_ui_util.h"
-#include "ui/iface_toolbar.h"
-
 #include <epan/prefs.h>
-#include <epan/plugin_if.h>
-#include <epan/timestamp.h>
+#include <epan/stat_groups.h>
+#include <epan/frame_data.h>
 
-#ifdef HAVE_LIBPCAP
-#include "capture_opts.h"
-#endif
-#include <capchild/capture_session.h>
+// frame_data also available with this include in the original wireshark_main_window code
+//#include "follow_stream_dialog.h"
 
-#include <QMainWindow>
-#include <QPointer>
-#include <QSplitter>
-
-#ifdef _WIN32
-# include <QTimer>
-#else
-# include <QSocketNotifier>
-#endif
 
 #include "capture_file.h"
-#include "capture_file_dialog.h"
-#include "print_dialog.h"
-#include "capture_file_properties_dialog.h"
-#include <ui/qt/utils/field_information.h>
-#include <ui/qt/widgets/display_filter_combo.h>
 #include "filter_action.h"
-#include "follow_stream_dialog.h"
-#include <ui/qt/models/pref_models.h>
+#include "io_graph_action.h"
 
-class AccordionFrame;
-class ByteViewTab;
-class CaptureOptionsDialog;
-class PrintDialog;
-class FileSetDialog;
-class FilterDialog;
-class FunnelStatistics;
-class WelcomePage;
-class PacketCommentDialog;
-class PacketList;
-class ProtoTree;
-#if defined(HAVE_LIBNL) && defined(HAVE_NL80211)
-class WirelessFrame;
-#endif
-class FilterExpressionToolBar;
-class WiresharkApplication;
+#include <QMainWindow>
+#include <QSplitter>
 
 class QAction;
-class QActionGroup;
+class QMenu;
+class QSplitter;
+class QStackedWidget;
 
-namespace Ui {
-    class MainWindow;
-}
+class DataSourceTab;
+class DisplayFilterEntry;
+class FieldInformation;
+class FunnelAction;
+class InterfaceListManager;
+class MainStatusBar;
+class PacketDiagram;
+class PacketList;
+class PacketListPane;
+class ProfileSwitcher;
+class ProtoTree;
+class WelcomePage;
 
-Q_DECLARE_METATYPE(ts_type)
-Q_DECLARE_METATYPE(ts_precision)
+typedef struct _capture_file capture_file;
 
+/**
+ * @brief The main window of the application.
+ */
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
-
 public:
-    explicit MainWindow(QWidget *parent = 0);
+    /**
+     * @brief Constructs a new MainWindow.
+     * @param parent The parent widget, defaults to nullptr.
+     */
+    explicit MainWindow(QWidget *parent = nullptr);
+
+    /**
+     * @brief Destroys the MainWindow.
+     */
     ~MainWindow();
-    void setPipeInputHandler(gint source, gpointer user_data, ws_process_id *child_process, pipe_input_cb_t input_cb);
 
-    QString getFilter();
-#ifdef HAVE_LIBPCAP
-    capture_session *captureSession() { return &cap_session_; }
-    info_data_t *captureInfoData() { return &info_data_; }
-#endif
+    /**
+     * @brief Sets the title of the main window.
+     * @param title The title string to set, defaults to an empty string.
+     */
+    void setMainWindowTitle(QString title = QString());
 
-    virtual QMenu *createPopupMenu();
+    /**
+     * @brief Checks if there is a current selection.
+     * @return True if there is a selection, false otherwise.
+     */
+    bool hasSelection();
 
+    /**
+     * @brief Checks if the current selection is unique.
+     * @return True if the selection is unique, false otherwise.
+     */
+    bool hasUniqueSelection();
+
+    /**
+     * @brief Retrieves the selected rows.
+     * @param useFrameNum True to return frame numbers, false for row indices.
+     * @return A list of selected row numbers or frame numbers.
+     */
+    QList<int> selectedRows(bool useFrameNum = false);
+
+    /**
+     * @brief Retrieves the selected packets, including any selected in
+     * the pinned-row strip that are filtered out of the packet list.
+     * @return The selected packets, or the current one if none is selected.
+     */
+    QList<frame_data *> selectedFrames();
+
+    /**
+     * @brief Inserts a column into the view.
+     * @param name The name of the column.
+     * @param abbrev The abbreviation of the column.
+     * @param pos The position to insert at, defaults to -1 (append).
+     */
+    void insertColumn(QString name, QString abbrev, int pos = -1);
+
+    /**
+     * @brief Navigates to a specific frame number.
+     * @param packet_num The packet number to jump to.
+     */
     void gotoFrame(int packet_num);
+
+
+    /**
+     * @brief Retrieves the current display filter.
+     * @return The filter string.
+     */
+    QString getFilter();
+
+    /**
+     * @brief Retrieves the main status bar.
+     * @return Pointer to the MainStatusBar.
+     */
+    MainStatusBar *statusBar();
+
+    /**
+     * @brief Returns a pointer to the current capture file object.
+     * @return Pointer to the internal CaptureFile instance.
+     */
     CaptureFile *captureFile() { return &capture_file_; }
 
-    void removeAdditionalToolbar(QString toolbarName);
+    /**
+     * @brief Returns the local interface enumeration/statistics coordinator.
+     *
+     * The manager owns the live InterfaceStatistics; reach it via
+     * interfaceListManager()->statistics().
+     * @return Pointer to the InterfaceListManager owned by this window.
+     */
+    InterfaceListManager *interfaceListManager() const;
 
-    void addInterfaceToolbar(const iface_toolbar *toolbar_entry);
-    void removeInterfaceToolbar(const gchar *menu_title);
+    // Used for managing custom packet menus
 
-    QString getMwFileName();
-    void setMwFileName(QString fileName);
+    /**
+     * @brief Appends a custom packet menu action.
+     * @param funnel_action Pointer to the funnel action to append.
+     */
+    void appendPacketMenu(FunnelAction *funnel_action);
 
-    void insertColumn(QString name, QString abbrev, gint pos = -1);
+    /**
+     * @brief Retrieves the list of custom packet menu actions.
+     * @return A list of QAction pointers representing the packet menus.
+     */
+    QList<QAction*> getPacketMenuActions();
 
-    bool hasSelection();
-    QList<int> selectedRows(bool useFrameNum = false);
-    frame_data * frameDataForRow(int row) const;
+    /**
+     * @brief Clears the recently added custom packet menus.
+     */
+    void clearAddedPacketMenus();
+
+    /**
+     * @brief Adds packet menus to the given context menu.
+     * @param ctx_menu The context menu to add to.
+     * @param finfo_array Array of field information.
+     * @return True if menus were successfully added, false otherwise.
+     */
+    bool addPacketMenus(QMenu * ctx_menu, GPtrArray *finfo_array);
+
+    /** @brief Maximum number of graphs opened by showIOGraphDialogForFilters() callers. */
+    static constexpr int maxIOGraphFilters = 10;
+
+public slots:
+    /**
+     * @brief Sets the display filter and performs an action.
+     * @param filter The filter string.
+     * @param action The filter action to perform.
+     * @param filterType The type of the filter action.
+     */
+    void setDisplayFilter(QString filter, FilterAction::Action action, FilterAction::ActionType filterType);
+
+    /**
+     * @brief Sets and applies a new display filter to the open capture file.
+     * @param new_filter New filter expression; empty string shows all packets.
+     * @param force      @c true to reapply even if the filter is unchanged.
+     *
+     * @note The force parameter is currently ignored.
+     */
+    void filterPackets(QString new_filter = QString(), bool force = true);
+
+    /**
+     * @brief Shows the preferences dialog for a specific module.
+     * @param module_name The name of the module.
+     */
+    virtual void showPreferencesDialog(QString module_name) = 0;
+
+    /**
+     * @brief Shows the IO graph dialog.
+     * @param value_units The unit for the IO graph.
+     * @param yfield The field to display on the y-axis.
+     */
+    virtual void showIOGraphDialog(io_graph_item_unit_t value_units, QString yfield) = 0;
+
+    /**
+     * @brief Shows a plot dialog.
+     * @param y_field The field to display on the y-axis.
+     * @param filtered True if the plot should be filtered.
+     */
+    virtual void showPlotDialog(const QString& y_field, bool filtered) = 0;
+
+    /**
+     * @brief Opens an I/O Graph dialog with one graph per filter.
+     * @param displayFilter Display filter of the first graph; empty for none.
+     * @param filters       Display filters, one extra graph each (at most maxIOGraphFilters).
+     * @param names         Legend names for @p filters; the filter text where missing.
+     */
+    virtual void showIOGraphDialogForFilters(const QString &displayFilter,
+                                             const QVector<QString> &filters,
+                                             const QVector<QString> &names = QVector<QString>()) = 0;
+
+    /**
+     * @brief Opens the Distribution statistics dialog.
+     * @param fields Comma-separated field list to prefill; empty for none.
+     */
+    void showDistributionDialog(const QString &fields = QString());
+
+    /**
+     * @brief Opens the Distribution statistics dialog for a stat command.
+     * @param arg Comma-separated field list, may be empty.
+     */
+    void statCommandDistribution(const char *arg, void *);
+
+    /**
+     * @brief Recalculates and lays out the panes.
+     */
+    void layoutPanes();
+
+    /**
+     * @brief Applies the most recent pane geometry settings.
+     */
+    void applyRecentPaneGeometry();
+
+    /**
+     * @brief Updates the UI to reflect unsaved changes.
+     */
+    void updateForUnsavedChanges();
+
+    /**
+     * @brief Cycles the focus through the available panes.
+     * @param reverse True to cycle in reverse order.
+     */
+    void cyclePane(bool reverse = false);
 
 protected:
-    virtual bool eventFilter(QObject *obj, QEvent *event);
-    virtual bool event(QEvent *event);
-    virtual void keyPressEvent(QKeyEvent *event);
-    virtual void closeEvent(QCloseEvent *event);
-    virtual void dragEnterEvent(QDragEnterEvent *event);
-    virtual void dropEvent(QDropEvent *event);
-    virtual void changeEvent(QEvent* event);
-
-private:
-    // XXX Move to FilterUtils
-    enum MatchSelected {
-        MatchSelectedReplace,
-        MatchSelectedAnd,
-        MatchSelectedOr,
-        MatchSelectedNot,
-        MatchSelectedAndNot,
-        MatchSelectedOrNot
-    };
-
+    /**
+     * @brief Enumeration for determining what to copy when items are selected.
+     */
     enum CopySelected {
+        /** @brief Copy all visible items. */
         CopyAllVisibleItems,
+        /** @brief Copy all visible items within the selected tree. */
         CopyAllVisibleSelectedTreeItems,
+        /** @brief Copy the selected description. */
         CopySelectedDescription,
+        /** @brief Copy the selected field name. */
         CopySelectedFieldName,
+        /** @brief Copy the selected value. */
         CopySelectedValue,
+        /** @brief Copy the list formatted as text. */
         CopyListAsText,
+        /** @brief Copy the list formatted as CSV. */
         CopyListAsCSV,
-        CopyListAsYAML
+        /** @brief Copy the list formatted as YAML. */
+        CopyListAsYAML,
+        /** @brief Copy the list formatted as HTML. */
+        CopyListAsHTML,
     };
 
+    /**
+     * @brief Context under which a capture file is being closed.
+     */
     enum FileCloseContext {
+        /** @brief Default closing context. */
         Default,
+        /** @brief Closing because the application is quitting. */
         Quit,
+        /** @brief Closing because the application is restarting. */
         Restart,
-        Reload
+        /** @brief Closing to reload the file. */
+        Reload,
+        /** @brief Closing as part of an update. */
+        Update,
+        /** @brief Closing to export the file. */
+        Export
     };
 
-    Ui::MainWindow *main_ui_;
-    QSplitter master_split_;
-    QSplitter extra_split_;
-    QVector<unsigned> cur_layout_;
-    WelcomePage *welcome_page_;
-    DisplayFilterCombo *df_combo_box_;
+    /**
+     * @brief Displays the welcome screen.
+     */
+    void showWelcome();
+
+    /**
+     * @brief Displays the main capture view.
+     */
+    void showCapture();
+
+    /**
+     * @brief Sets the title bar text for when a capture is in progress.
+     */
+    void setTitlebarForCaptureInProgress();
+
+    /**
+     * @brief Sets the window icon to indicate if a capture is in progress.
+     * @param capture_in_progress True if a capture is active.
+     */
+    void setIconForCaptureInProgress(bool capture_in_progress);
+
+    /**
+     * @brief Sets up the menus for the active capture file.
+     * @param force_disable True to force menus to be disabled.
+     */
+    virtual void setMenusForCaptureFile(bool force_disable = false) = 0;
+
+    /** The active capture file. */
     CaptureFile capture_file_;
-    QFont mono_font_;
-#if defined(HAVE_LIBNL) && defined(HAVE_NL80211)
-    WirelessFrame *wireless_frame_;
-#endif
-    // XXX - packet_list_ and proto_tree_ should
-    // probably be full-on values instead of pointers.
-    PacketList *packet_list_;
-    ProtoTree *proto_tree_;
-    ByteViewTab * byte_view_tab_;
-    QWidget *previous_focus_;
-    FileSetDialog *file_set_dialog_;
+
+    /** List of register stat groups for the menu. */
+    QList<register_stat_group_t> menu_groups_;
+
+    /**
+     * @brief Retrieves the widget corresponding to a layout pane content type.
+     * @param type The layout pane content type.
+     * @return Pointer to the layout widget.
+     */
+    QWidget* getLayoutWidget(layout_pane_content_e type);
+
+    /** Main stacked widget for central views. */
+    QStackedWidget *main_stack_;
+
+    /** Pointer to the welcome page widget. */
+    WelcomePage *welcome_page_;
+
+    /** Master splitter for the main layout. */
+    QSplitter master_split_;
+
+    /** Extra splitter for additional pane layout. */
+    QSplitter extra_split_;
+
+    /** An empty pane widget used as a placeholder. */
     QWidget empty_pane_;
-    QActionGroup *show_hide_actions_;
-    QActionGroup *time_display_actions_;
-    QActionGroup *time_precision_actions_;
-    FunnelStatistics *funnel_statistics_;
-    QList<QPair<QAction *, bool> > freeze_actions_;
-    QPointer<QWidget> freeze_focus_;
-    QMap<QAction *, ts_type> td_actions;
-    QMap<QAction *, ts_precision> tp_actions;
-    bool was_maximized_;
 
-    /* the following values are maintained so that the capture file name and status
-    is available when there is no cf structure available */
-    QString mwFileName_;
+    /** Vector storing the current layout configuration. */
+    QVector<unsigned> cur_layout_;
 
-    bool capture_stopping_;
-    bool capture_filter_valid_;
-#ifdef HAVE_LIBPCAP
-    capture_session cap_session_;
-    CaptureOptionsDialog *capture_options_dialog_;
-    info_data_t info_data_;
-#endif
-    FilterDialog *display_filter_dlg_;
-    FilterDialog *capture_filter_dlg_;
+    /** Pointer to the packet list widget. */
+    PacketList *packet_list_;
 
-    // Pipe input
-    gint                pipe_source_;
-    gpointer            pipe_user_data_;
-    ws_process_id      *pipe_child_process_;
-    pipe_input_cb_t     pipe_input_cb_;
-#ifdef _WIN32
-    QTimer *pipe_timer_;
-#else
-    QSocketNotifier *pipe_notifier_;
-#endif
+    /** Pointer to the pane that contains the packet list widget along
+     * with its pinned-rows strip. This is the widget actually inserted
+     * into the splitter hierarchy by getLayoutWidget()/layoutPanes(); it
+     * owns and constructs packet_list_ itself, so every other reference
+     * to packet_list_ elsewhere keeps operating on the real PacketList,
+     * only its container in the splitter changes. */
+    PacketListPane *packet_list_pane_;
 
-#if defined(Q_OS_MAC)
+    /** Pointer to the protocol tree widget. */
+    ProtoTree *proto_tree_;
+
+    /** Pointer to the data source tab widget. */
+    DataSourceTab *data_source_tab_;
+
+    /** Pointer to the packet diagram widget. */
+    PacketDiagram *packet_diagram_;
+
+    /** Pointer to the display filter combo box. */
+    DisplayFilterEntry *df_combo_box_;
+
+    /** Pointer to the main status bar. */
+    MainStatusBar *main_status_bar_;
+
+    /** Pointer to the profile switcher widget. */
+    ProfileSwitcher *profile_switcher_;
+
+    /** Coordinator for local interface enumeration; owns the live statistics. */
+    InterfaceListManager *interface_list_manager_;
+
+    /** Flag indicating if the capturing title is used. */
+    bool use_capturing_title_;
+
+    /** Map of display name to iconv encoding name. */
+    QMap<QString, const char *> text_codec_map_;
+
+    // Recent captures menu support - set by subclasses
+
+    /** Menu containing recently opened capture files. */
+    QMenu *recent_captures_menu_;
+
+    /** Action representing no recent files available. */
+    QAction *no_recent_files_action_;
+#if defined(Q_OS_MACOS)
+    /** The dock menu specific to macOS. */
     QMenu *dock_menu_;
 #endif
 
-#ifdef HAVE_SOFTWARE_UPDATE
-    QAction *update_action_;
-#endif
+    /**
+     * @brief Populate the recent captures menu.
+     * Calls openRecentCaptureFile() for each menu item action.
+     */
+    void populateRecentCapturesMenu();
 
-    QPoint dragStartPosition;
+    /**
+     * @brief Handle retranslation of UI elements in MainWindow.
+     *
+     * This function is called when the application language changes and usually
+     * handles elements like menu items and labels that need to be updated to reflect
+     * the new language.
+     */
+    void retranslateUiElements();
 
-    QWidget* getLayoutWidget(layout_pane_content_e type);
+    /**
+     * @brief Open a capture file from the recent files menu.
+     * @param filename Path to the file to open.
+     */
+    virtual void openRecentCaptureFile(const QString &filename) = 0;
 
-    void freeze();
-    void thaw();
+    /**
+     * @brief Tries to safely close the current capture file.
+     * @param before_what Description of the operation occurring after the close.
+     * @param context Context of the file closure.
+     * @return True if the file closed successfully, false if the user canceled.
+     */
+    virtual bool tryClosingCaptureFile(QString before_what, FileCloseContext context = Default) = 0;
 
-    void mergeCaptureFile();
-    void importCaptureFile();
-    bool saveCaptureFile(capture_file *cf, bool dont_reopen);
-    bool saveAsCaptureFile(capture_file *cf, bool must_support_comments = false, bool dont_reopen = false);
-    void exportSelectedPackets();
-    void exportDissections(export_type_e export_type);
+protected slots:
+    /**
+     * @brief Adds translation actions for the display filter to a menu.
+     * @param copy_menu The menu to add the actions to.
+     */
+    void addDisplayFilterTranslationActions(QMenu *copy_menu);
 
-#ifdef Q_OS_WIN
-    void fileAddExtension(QString &file_name, int file_type, wtap_compression_type compression_type);
-#endif // Q_OS_WIN
-    bool testCaptureFileClose(QString before_what, FileCloseContext context = Default);
-    void captureStop();
+    /**
+     * @brief Updates the available translation actions based on filter text.
+     * @param df_text The current display filter text.
+     */
+    void updateDisplayFilterTranslationActions(const QString &df_text);
 
-    void initMainToolbarIcons();
-    void initShowHideMainWidgets();
-    void initTimeDisplayFormatMenu();
-    void initTimePrecisionFormatMenu();
-    void initFreezeActions();
+    /**
+     * @brief Updates the main title bar text.
+     */
+    void updateTitlebar();
 
-    void setTitlebarForCaptureInProgress();
-    void setMenusForCaptureFile(bool force_disable = false);
-    void setMenusForCaptureInProgress(bool capture_in_progress = false);
-    void setMenusForCaptureStopping();
-    void setForCapturedPackets(bool have_captured_packets);
-    void setMenusForFileSet(bool enable_list_files);
-    void setWindowIcon(const QIcon &icon);
+    /**
+     * @brief Applies a new display filter to the open capture file.
+     * @param new_filter New filter expression; empty string shows all packets.
+     * @param force      @c true to reapply even if the filter is unchanged.
+     */
+    virtual void applyFilter(QString new_filter, bool force) = 0;
+
+private:
+    /**
+     * @brief Replaces variables within the window title string.
+     * @param title The title containing variables.
+     * @return The formatted title string.
+     */
     QString replaceWindowTitleVariables(QString title);
 
-    void externalMenuHelper(ext_menu_t * menu, QMenu  * subMenu, gint depth);
-
-    void setForCaptureInProgress(bool capture_in_progress = false, bool handle_toolbars = false, GArray *ifaces = NULL);
-    QMenu* findOrAddMenu(QMenu *parent_menu, QString& menu_text);
-
-    void captureFileReadStarted(const QString &action);
-
-    void addMenuActions(QList<QAction *> &actions, int menu_group);
-    void removeMenuActions(QList<QAction *> &actions, int menu_group);
-    void goToConversationFrame(bool go_next);
-    void colorizeWithFilter(QByteArray filter, int color_number = -1);
-
-signals:
-    void setCaptureFile(capture_file *cf);
-    void setDissectedCaptureFile(capture_file *cf);
-    void displayFilterSuccess(bool success);
-    void closePacketDialogs();
-    void reloadFields();
-    void packetInfoChanged(struct _packet_info *pinfo);
-    void fieldFilterChanged(const QByteArray field_filter);
-    void filterAction(QString filter, FilterAction::Action action, FilterAction::ActionType type);
-
-    void fieldSelected(FieldInformation *);
-    void fieldHighlight(FieldInformation *);
-
-    void framesSelected(QList<int>);
-
-    void captureActive(int);
-
-public slots:
-    // in main_window_slots.cpp
     /**
-     * Open a capture file.
-     * @param cf_path Path to the file.
-     * @param display_filter Display filter to apply. May be empty.
-     * @param type File type.
-     * @param is_tempfile TRUE/FALSE.
-     * @return True on success, false on failure.
+     * @brief Finds and populates available text codecs.
      */
-    // XXX We might want to return a cf_read_status_t or a CaptureFile.
-    bool openCaptureFile(QString cf_path, QString display_filter, unsigned int type, gboolean is_tempfile = FALSE);
-    bool openCaptureFile(QString cf_path = QString(), QString display_filter = QString()) { return openCaptureFile(cf_path, display_filter, WTAP_TYPE_AUTO); }
-    void filterPackets(QString new_filter = QString(), bool force = false);
-    void setDisplayFilter(QString filter, FilterAction::Action action, FilterAction::ActionType filterType);
-    void updateForUnsavedChanges();
-    void layoutPanes();
-    void applyRecentPaneGeometry();
-    void layoutToolbars();
-    void updatePreferenceActions();
-    void updateRecentActions();
+    void findTextCodecs();
 
-    void showWelcome();
-    void showCapture();
+    /** Actions for translating display filters. */
+    QVector<QAction *> df_translate_actions_;
 
-    void setTitlebarForCaptureFile();
-    void setWSWindowTitle(QString title = QString());
+    /** The translator identifier. */
+    static const char *translator_;
 
-#ifdef HAVE_LIBPCAP
-    void captureCapturePrepared(capture_session *);
-    void captureCaptureUpdateStarted(capture_session *);
-    void captureCaptureUpdateFinished(capture_session *);
-    void captureCaptureFixedFinished(capture_session *cap_session);
-    void captureCaptureFailed(capture_session *);
-#endif
-
-    void captureFileOpened();
-    void captureFileReadFinished();
-    void captureFileClosing();
-    void captureFileClosed();
-
-    void launchRLCGraph(bool channelKnown, guint16 ueid, guint8 rlcMode,
-                        guint16 channelType, guint16 channelId, guint8 direction);
-
-    void on_actionViewFullScreen_triggered(bool checked);
+    /** The translated filter string. */
+    static const char *translated_filter_;
 
 private slots:
-
-    void captureEventHandler(CaptureEvent ev);
-
-    // Manually connected slots (no "on_<object>_<signal>").
-
-    void initViewColorizeMenu();
-    void initConversationMenus();
-    static gboolean addExportObjectsMenuItem(const void *key, void *value, void *userdata);
-    void initExportObjectsMenus();
-
-    // in main_window_slots.cpp
     /**
-     * @brief startCapture
-     * Start capturing from the selected interfaces using the capture filter
-     * shown in the main welcome screen.
+     * @brief Copies the translated display filter to the clipboard.
      */
-    void startCapture();
-    void pipeTimeout();
-    void pipeActivated(int source);
-    void pipeNotifierDestroyed();
-    void stopCapture();
+    void copyDisplayFilterTranslation(void);
 
-    void loadWindowGeometry();
-    void saveWindowGeometry();
-    void mainStackChanged(int);
-    void updateRecentCaptures();
-    void recentActionTriggered();
-    void setMenusForSelectedPacket();
-    void setMenusForSelectedTreeRow(FieldInformation *fi = NULL);
-    void interfaceSelectionChanged();
-    void captureFilterSyntaxChanged(bool valid);
-    void redissectPackets();
-    void checkDisplayFilter();
-    void fieldsChanged();
-    void reloadLuaPlugins();
-    void showAccordionFrame(AccordionFrame *show_frame, bool toggle = false);
-    void showColumnEditor(int column);
-    void showPreferenceEditor(); // module_t *, pref *
-    void addStatsPluginsToMenu();
-    void addDynamicMenus();
-    void reloadDynamicMenus();
-    void addPluginIFStructures();
-    QMenu * searchSubMenu(QString objectName);
-    void activatePluginIFToolbar(bool);
-
-    void startInterfaceCapture(bool valid, const QString capture_filter);
-
-    void applyGlobalCommandLineOptions();
-    void setFeaturesEnabled(bool enabled = true);
-
-    void on_actionDisplayFilterExpression_triggered();
-    void on_actionNewDisplayFilterExpression_triggered();
-    void onFilterSelected(QString, bool);
-    void onFilterPreferences();
-    void onFilterEdit(int uatIndex);
-
-    // Handle FilterAction signals
-    void queuedFilterAction(QString filter, FilterAction::Action action, FilterAction::ActionType type);
-
-    /** Pass stat cmd arguments to a slot.
-     * @param menu_path slot Partial slot name, e.g. "StatisticsIOGraph".
-     * @param arg "-z" argument, e.g. "io,stat".
-     * @param userdata Optional user data.
+signals:
+    /**
+     * @brief Signal emitted to set a new capture file.
+     * @param cf Pointer to the capture file.
      */
-    void openStatCommandDialog(const QString &menu_path, const char *arg, void *userdata);
+    void setCaptureFile(capture_file *cf);
 
-    /** Pass tap parameter arguments to a slot.
-     * @param cfg_str slot Partial slot name, e.g. "StatisticsAFPSrt".
-     * @param arg "-z" argument, e.g. "afp,srt".
-     * @param userdata Optional user data.
+    /**
+     * @brief Signal emitted when a capture becomes active.
+     * @param active Indicator of capture activity.
      */
-    void openTapParameterDialog(const QString cfg_str, const QString arg, void *userdata);
-    void openTapParameterDialog();
+    void captureActive(int active);
 
-#if defined(HAVE_SOFTWARE_UPDATE) && defined(Q_OS_WIN)
-    void softwareUpdateRequested();
-#endif
+    /**
+     * @brief Signal emitted when a field is selected.
+     * @param finfo Pointer to the field information.
+     */
+    void fieldSelected(FieldInformation *finfo);
 
-    // Automatically connected slots ("on_<object>_<signal>").
-    //
-    // The slots below follow the naming conventaion described in
-    // https://doc.qt.io/archives/qt-4.8/qmetaobject.html#connectSlotsByName
-    // and are automatically connected at initialization time via
-    // main_ui_->setupUi, which in turn calls connectSlotsByName.
-    //
-    // If you're manually connecting a signal to a slot, don't prefix its name
-    // with "on_". Otherwise you'll get runtime warnings.
+    /**
+     * @brief Signal emitted when a field is highlighted.
+     * @param finfo Pointer to the highlighted field information.
+     */
+    void fieldHighlight(FieldInformation *finfo);
 
-    // We might want move these to main_window_actions.cpp similar to
-    // gtk/main_menubar.c
+    /**
+     * @brief Signal emitted when frames are selected.
+     * @param frames List of selected frame numbers.
+     */
+    void framesSelected(QList<int> frames);
 
-    void on_actionFileOpen_triggered();
-    void on_actionFileMerge_triggered();
-    void on_actionFileImportFromHexDump_triggered();
-    void on_actionFileClose_triggered();
-    void on_actionFileSave_triggered();
-    void on_actionFileSaveAs_triggered();
-    void on_actionFileSetListFiles_triggered();
-    void on_actionFileSetNextFile_triggered();
-    void on_actionFileSetPreviousFile_triggered();
-    void on_actionFileExportPackets_triggered();
-    void on_actionFileExportAsPlainText_triggered();
-    // We're dropping PostScript exports
-    void on_actionFileExportAsCSV_triggered();
-    void on_actionFileExportAsCArrays_triggered();
-    void on_actionFileExportAsPSML_triggered();
-    void on_actionFileExportAsPDML_triggered();
-    void on_actionFileExportAsJSON_triggered();
-    void on_actionFileExportPacketBytes_triggered();
-    void on_actionFilePrint_triggered();
+    /**
+     * @brief Signal emitted to perform a filter action.
+     * @param filter The filter string.
+     * @param action The filter action.
+     * @param type The filter action type.
+     */
+    void filterAction(QString filter, FilterAction::Action action, FilterAction::ActionType type);
 
-    void on_actionFileExportPDU_triggered();
-    void on_actionFileExportTLSSessionKeys_triggered();
-
-    void actionEditCopyTriggered(MainWindow::CopySelected selection_type);
-    void on_actionCopyAllVisibleItems_triggered();
-    void on_actionCopyAllVisibleSelectedTreeItems_triggered();
-    void on_actionCopyListAsText_triggered();
-    void on_actionCopyListAsCSV_triggered();
-    void on_actionCopyListAsYAML_triggered();
-    void on_actionEditCopyDescription_triggered();
-    void on_actionEditCopyFieldName_triggered();
-    void on_actionEditCopyValue_triggered();
-    void on_actionEditCopyAsFilter_triggered();
-    void on_actionEditFindPacket_triggered();
-    void on_actionEditFindNext_triggered();
-    void on_actionEditFindPrevious_triggered();
-    void on_actionEditMarkPacket_triggered();
-    void on_actionEditMarkAllDisplayed_triggered();
-    void on_actionEditUnmarkAllDisplayed_triggered();
-    void on_actionEditNextMark_triggered();
-    void on_actionEditPreviousMark_triggered();
-    void on_actionEditIgnorePacket_triggered();
-    void on_actionEditIgnoreAllDisplayed_triggered();
-    void on_actionEditUnignoreAllDisplayed_triggered();
-    void on_actionEditSetTimeReference_triggered();
-    void on_actionEditUnsetAllTimeReferences_triggered();
-    void on_actionEditNextTimeReference_triggered();
-    void on_actionEditPreviousTimeReference_triggered();
-    void on_actionEditTimeShift_triggered();
-    void editTimeShiftFinished(int);
-    void on_actionEditPacketComment_triggered();
-    void editPacketCommentFinished(PacketCommentDialog* pc_dialog, int result);
-    void on_actionDeleteAllPacketComments_triggered();
-    void deleteAllPacketCommentsFinished(int result);
-    void on_actionEditConfigurationProfiles_triggered();
-    void showPreferencesDialog(QString module_name);
-    void on_actionEditPreferences_triggered();
-
-    void showHideMainWidgets(QAction *action);
-    void setTimestampFormat(QAction *action);
-    void setTimestampPrecision(QAction *action);
-    void on_actionViewTimeDisplaySecondsWithHoursAndMinutes_triggered(bool checked);
-    void on_actionViewEditResolvedName_triggered();
-    void setNameResolution();
-    void on_actionViewNameResolutionPhysical_triggered();
-    void on_actionViewNameResolutionNetwork_triggered();
-    void on_actionViewNameResolutionTransport_triggered();
-    // XXX We're not porting the concurrency action from GTK+ on purpose.
-    void zoomText();
-    void on_actionViewZoomIn_triggered();
-    void on_actionViewZoomOut_triggered();
-    void on_actionViewNormalSize_triggered();
-    void on_actionViewColorizePacketList_triggered(bool checked);
-    void on_actionViewColoringRules_triggered();
-    void colorizeConversation(bool create_rule = false);
-    void colorizeActionTriggered();
-    void on_actionViewColorizeResetColorization_triggered();
-    void on_actionViewColorizeNewColoringRule_triggered();
-    void on_actionViewResetLayout_triggered();
-    void on_actionViewResizeColumns_triggered();
-
-    void on_actionViewInternalsConversationHashTables_triggered();
-    void on_actionViewInternalsDissectorTables_triggered();
-    void on_actionViewInternalsSupportedProtocols_triggered();
-
-    void openPacketDialog(bool from_reference = false);
-    void on_actionViewShowPacketInNewWindow_triggered();
-    void on_actionContextShowLinkedPacketInNewWindow_triggered();
-    void on_actionViewReload_triggered();
-    void on_actionViewReload_as_File_Format_or_Capture_triggered();
-
-    void on_actionGoGoToPacket_triggered();
-    void on_actionGoGoToLinkedPacket_triggered();
-    void on_actionGoNextConversationPacket_triggered();
-    void on_actionGoPreviousConversationPacket_triggered();
-    void on_actionGoAutoScroll_toggled(bool checked);
-    void resetPreviousFocus();
-
-    void on_actionCaptureOptions_triggered();
-#ifdef HAVE_LIBPCAP
-    void on_actionCaptureRefreshInterfaces_triggered();
-#endif
-    void on_actionCaptureCaptureFilters_triggered();
-
-    void on_actionAnalyzeDisplayFilters_triggered();
-    void on_actionAnalyzeDisplayFilterMacros_triggered();
-    void matchFieldFilter(FilterAction::Action action, FilterAction::ActionType filter_type);
-    void on_actionAnalyzeCreateAColumn_triggered();
-
-    void filterMenuAboutToShow();
-
-    void applyConversationFilter();
-    void applyExportObject();
-
-    void on_actionAnalyzeEnabledProtocols_triggered();
-    void on_actionAnalyzeDecodeAs_triggered();
-    void on_actionAnalyzeReloadLuaPlugins_triggered();
-
-    void openFollowStreamDialog(follow_type_t type, guint stream_num, guint sub_stream_num, bool use_stream_index = true);
-    void openFollowStreamDialogForType(follow_type_t type);
-    void on_actionAnalyzeFollowTCPStream_triggered();
-    void on_actionAnalyzeFollowUDPStream_triggered();
-    void on_actionAnalyzeFollowTLSStream_triggered();
-    void on_actionAnalyzeFollowHTTPStream_triggered();
-    void on_actionAnalyzeFollowHTTP2Stream_triggered();
-    void on_actionAnalyzeFollowQUICStream_triggered();
-
-    void statCommandExpertInfo(const char *, void *);
-    void on_actionAnalyzeExpertInfo_triggered();
-
-    void on_actionHelpContents_triggered();
-    void on_actionHelpMPWireshark_triggered();
-    void on_actionHelpMPWireshark_Filter_triggered();
-    void on_actionHelpMPCapinfos_triggered();
-    void on_actionHelpMPDumpcap_triggered();
-    void on_actionHelpMPEditcap_triggered();
-    void on_actionHelpMPMergecap_triggered();
-    void on_actionHelpMPRawShark_triggered();
-    void on_actionHelpMPReordercap_triggered();
-    void on_actionHelpMPText2cap_triggered();
-    void on_actionHelpMPTShark_triggered();
-    void on_actionHelpWebsite_triggered();
-    void on_actionHelpFAQ_triggered();
-    void on_actionHelpAsk_triggered();
-    void on_actionHelpDownloads_triggered();
-    void on_actionHelpWiki_triggered();
-    void on_actionHelpSampleCaptures_triggered();
-    void on_actionHelpAbout_triggered();
-
-#ifdef HAVE_SOFTWARE_UPDATE
-    void checkForUpdates();
-#endif
-
-    void on_goToCancel_clicked();
-    void on_goToGo_clicked();
-    void on_goToLineEdit_returnPressed();
-    void on_actionCaptureStart_triggered();
-    void on_actionCaptureStop_triggered();
-    void on_actionCaptureRestart_triggered();
-
-    void on_actionStatisticsCaptureFileProperties_triggered();
-    void on_actionStatisticsResolvedAddresses_triggered();
-    void on_actionStatisticsProtocolHierarchy_triggered();
-    void on_actionStatisticsFlowGraph_triggered();
-    void openTcpStreamDialog(int graph_type);
-    void on_actionStatisticsTcpStreamStevens_triggered();
-    void on_actionStatisticsTcpStreamTcptrace_triggered();
-    void on_actionStatisticsTcpStreamThroughput_triggered();
-    void on_actionStatisticsTcpStreamRoundTripTime_triggered();
-    void on_actionStatisticsTcpStreamWindowScaling_triggered();
-    void openSCTPAllAssocsDialog();
-    void on_actionSCTPShowAllAssociations_triggered();
-    void on_actionSCTPAnalyseThisAssociation_triggered();
-    void on_actionSCTPFilterThisAssociation_triggered();
-    void statCommandMulticastStatistics(const char *arg, void *);
-    void on_actionStatisticsUdpMulticastStreams_triggered();
-
-    void statCommandWlanStatistics(const char *arg, void *);
-    void on_actionWirelessWlanStatistics_triggered();
-
-    void openStatisticsTreeDialog(const gchar *abbr);
-    void on_actionStatistics29WestTopics_Advertisements_by_Topic_triggered();
-    void on_actionStatistics29WestTopics_Advertisements_by_Source_triggered();
-    void on_actionStatistics29WestTopics_Advertisements_by_Transport_triggered();
-    void on_actionStatistics29WestTopics_Queries_by_Topic_triggered();
-    void on_actionStatistics29WestTopics_Queries_by_Receiver_triggered();
-    void on_actionStatistics29WestTopics_Wildcard_Queries_by_Pattern_triggered();
-    void on_actionStatistics29WestTopics_Wildcard_Queries_by_Receiver_triggered();
-    void on_actionStatistics29WestQueues_Advertisements_by_Queue_triggered();
-    void on_actionStatistics29WestQueues_Advertisements_by_Source_triggered();
-    void on_actionStatistics29WestQueues_Queries_by_Queue_triggered();
-    void on_actionStatistics29WestQueues_Queries_by_Receiver_triggered();
-    void on_actionStatistics29WestUIM_Streams_triggered();
-    void on_actionStatistics29WestLBTRM_triggered();
-    void on_actionStatistics29WestLBTRU_triggered();
-    void on_actionStatisticsANCP_triggered();
-    void on_actionStatisticsBACappInstanceId_triggered();
-    void on_actionStatisticsBACappIP_triggered();
-    void on_actionStatisticsBACappObjectId_triggered();
-    void on_actionStatisticsBACappService_triggered();
-    void on_actionStatisticsCollectd_triggered();
-    void statCommandConversations(const char *arg = NULL, void *userdata = NULL);
-    void on_actionStatisticsConversations_triggered();
-    void statCommandEndpoints(const char *arg = NULL, void *userdata = NULL);
-    void on_actionStatisticsEndpoints_triggered();
-    void on_actionStatisticsHART_IP_triggered();
-    void on_actionStatisticsHTTPPacketCounter_triggered();
-    void on_actionStatisticsHTTPRequests_triggered();
-    void on_actionStatisticsHTTPLoadDistribution_triggered();
-    void on_actionStatisticsHTTPRequestSequences_triggered();
-    void on_actionStatisticsPacketLengths_triggered();
-    void statCommandIOGraph(const char *, void *);
-    void on_actionStatisticsIOGraph_triggered();
-    void on_actionStatisticsSametime_triggered();
-    void on_actionStatisticsDNS_triggered();
-    void actionStatisticsPlugin_triggered();
-    void on_actionStatisticsHpfeeds_triggered();
-    void on_actionStatisticsHTTP2_triggered();
-
-    void openVoipCallsDialog(bool all_flows = false);
-    void on_actionTelephonyVoipCalls_triggered();
-    void on_actionTelephonyGsmMapSummary_triggered();
-    void statCommandLteMacStatistics(const char *arg, void *);
-    void on_actionTelephonyLteRlcStatistics_triggered();
-    void statCommandLteRlcStatistics(const char *arg, void *);
-    void on_actionTelephonyLteMacStatistics_triggered();
-    void on_actionTelephonyLteRlcGraph_triggered();
-    void on_actionTelephonyIax2StreamAnalysis_triggered();
-    void on_actionTelephonyISUPMessages_triggered();
-    void on_actionTelephonyMtp3Summary_triggered();
-    void on_actionTelephonyOsmuxPacketCounter_triggered();
-    void on_actionTelephonyRTPStreams_triggered();
-    void on_actionTelephonyRTPStreamAnalysis_triggered();
-    void on_actionTelephonyRTSPPacketCounter_triggered();
-    void on_actionTelephonySMPPOperations_triggered();
-    void on_actionTelephonyUCPMessages_triggered();
-    void on_actionTelephonySipFlows_triggered();
-
-    void on_actionBluetoothATT_Server_Attributes_triggered();
-    void on_actionBluetoothDevices_triggered();
-    void on_actionBluetoothHCI_Summary_triggered();
-
-    void on_actionToolsFirewallAclRules_triggered();
-    void on_actionToolsCredentials_triggered();
-
-    void externalMenuItem_triggered();
-
-    void on_actionAnalyzeShowPacketBytes_triggered();
-
-    void on_actionContextWikiProtocolPage_triggered();
-    void on_actionContextFilterFieldReference_triggered();
-
-    void extcap_options_finished(int result);
-    void showExtcapOptionsDialog(QString & device_name);
-
-    friend WiresharkApplication;
+    /**
+     * @brief Signal emitted when a display filter is successfully applied.
+     * @param success True if the display filter was valid and applied.
+     */
+    void displayFilterSuccess(bool success);
 };
 
 #endif // MAINWINDOW_H
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

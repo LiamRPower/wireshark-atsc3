@@ -1,5 +1,7 @@
 /* sctp_assoc_analyse_dialog.cpp
  *
+ * Copyright 2021 Thomas Dreibholz <dreibh [AT] iem.uni-due.de>
+ *
  * Wireshark - Network traffic analyzer
  * By Gerald Combs <gerald@wireshark.org>
  * Copyright 1998 Gerald Combs
@@ -34,7 +36,7 @@ SCTPAssocAnalyseDialog::SCTPAssocAnalyseDialog(QWidget *parent, const sctp_assoc
             | Qt::WindowCloseButtonHint;
     this->setWindowFlags(flags);
 
-    this->setWindowTitle(QString(tr("SCTP Analyse Association: %1 Port1 %2 Port2 %3"))
+    this->setWindowTitle(tr("SCTP Analyse Association: %1 Port1 %2 Port2 %3")
             .arg(gchar_free_to_qstring(cf_get_display_name(cap_file_))).arg(assoc->port1).arg(assoc->port2));
     fillTabs(assoc);
 }
@@ -52,7 +54,7 @@ const sctp_assoc_info_t* SCTPAssocAnalyseDialog::findAssocForPacket(capture_file
     bool           frame_found = false;
 
     fdata = cf->current_frame;
-    if (sctp_stat_get_info()->is_registered == FALSE) {
+    if (sctp_stat_get_info()->is_registered == false) {
         register_tap_listener_sctp_stat();
         /*  (redissect all packets) */
         cf_retap_packets(cf);
@@ -63,11 +65,11 @@ const sctp_assoc_info_t* SCTPAssocAnalyseDialog::findAssocForPacket(capture_file
         assoc = gxx_list_data(const sctp_assoc_info_t*, list);
 
         framelist = g_list_first(assoc->frame_numbers);
-        guint32 fn;
+        uint32_t fn;
         while (framelist) {
             fn = GPOINTER_TO_UINT(framelist->data);
             if (fn == fdata->num) {
-                frame_found = TRUE;
+                frame_found = true;
                 break;
             }
             framelist = gxx_list_next(framelist);
@@ -87,7 +89,7 @@ const sctp_assoc_info_t* SCTPAssocAnalyseDialog::findAssocForPacket(capture_file
     return Q_NULLPTR;
 }
 
-const _sctp_assoc_info* SCTPAssocAnalyseDialog::findAssoc(QWidget *parent, guint16 assoc_id)
+const _sctp_assoc_info* SCTPAssocAnalyseDialog::findAssoc(QWidget *parent, uint16_t assoc_id)
 {
     const sctp_assoc_info_t* result = get_sctp_assoc_info(assoc_id);
     if (result) return result;
@@ -104,19 +106,19 @@ void SCTPAssocAnalyseDialog::fillTabs(const sctp_assoc_info_t* selected_assoc)
     /* Statistics Tab */
 
     ui->checksumLabel->setText(selected_assoc->checksum_type);
-    ui->data12Label->setText(QString("%1").arg(selected_assoc->n_data_chunks_ep1));
-    ui->bytes12Label->setText(QString("%1").arg(selected_assoc->n_data_bytes_ep1));
-    ui->data21Label->setText(QString("%1").arg(selected_assoc->n_data_chunks_ep2));
-    ui->bytes21Label->setText(QString("%1").arg(selected_assoc->n_data_bytes_ep2));
+    ui->data12Label->setText(QStringLiteral("%1").arg(selected_assoc->n_data_chunks_ep1));
+    ui->bytes12Label->setText(QStringLiteral("%1").arg(selected_assoc->n_data_bytes_ep1));
+    ui->data21Label->setText(QStringLiteral("%1").arg(selected_assoc->n_data_chunks_ep2));
+    ui->bytes21Label->setText(QStringLiteral("%1").arg(selected_assoc->n_data_bytes_ep2));
 
     /* Tab Endpoint 1 */
 
     if (selected_assoc->init)
-            ui->labelEP1->setText(QString(tr("Complete list of IP-Addresses as provided in the INIT-Chunk")));
+            ui->labelEP1->setText(tr("Complete list of IP addresses from INIT Chunk:"));
         else if ((selected_assoc->initack) && (selected_assoc->initack_dir == 1))
-            ui->labelEP1->setText(QString(tr("Complete list of IP-Addresses as provided in the INITACK-Chunk")));
+            ui->labelEP1->setText(tr("Complete list of IP addresses from INIT_ACK Chunk:"));
         else
-            ui->labelEP1->setText(QString(tr("List of used IP-Addresses")));
+            ui->labelEP1->setText(tr("List of Used IP Addresses"));
 
     if (selected_assoc->addr1 != Q_NULLPTR) {
         GList *list;
@@ -137,26 +139,26 @@ void SCTPAssocAnalyseDialog::fillTabs(const sctp_assoc_info_t* selected_assoc)
         return;
     }
 
-    ui->label_221->setText(QString("%1").arg(selected_assoc->port1));
-    ui->label_222->setText(QString("0x%1").arg(selected_assoc->verification_tag1, 0, 16));
+    ui->label_221->setText(QStringLiteral("%1").arg(selected_assoc->port1));
+    ui->label_222->setText(QStringLiteral("0x%1").arg(selected_assoc->verification_tag1, 0, 16));
 
     if ((selected_assoc->init) ||
         ((selected_assoc->initack) && (selected_assoc->initack_dir == 1))) {
-        ui->label_213->setText(QString(tr("Requested Number of Inbound Streams:")));
-        ui->label_223->setText(QString("%1").arg(selected_assoc->instream1));
-        ui->label_214->setText(QString(tr("Minimum Number of Inbound Streams:")));
-        ui->label_224->setText(QString("%1").arg(((selected_assoc->instream1 > selected_assoc->outstream2) ?
+        ui->label_213->setText(tr("Requested Number of Inbound Streams:"));
+        ui->label_223->setText(QStringLiteral("%1").arg(selected_assoc->instream1));
+        ui->label_214->setText(tr("Minimum Number of Inbound Streams:"));
+        ui->label_224->setText(QStringLiteral("%1").arg(((selected_assoc->instream1 > selected_assoc->outstream2) ?
                                                selected_assoc->outstream2 : selected_assoc->instream1)));
-        ui->label_215->setText(QString(tr("Provided Number of Outbound Streams:")));
-        ui->label_225->setText(QString("%1").arg(selected_assoc->outstream1));
-        ui->label_216->setText(QString(tr("Minimum Number of Outbound Streams:")));
-        ui->label_226->setText(QString("%1").arg(((selected_assoc->outstream1 > selected_assoc->instream2) ?
+        ui->label_215->setText(tr("Provided Number of Outbound Streams:"));
+        ui->label_225->setText(QStringLiteral("%1").arg(selected_assoc->outstream1));
+        ui->label_216->setText(tr("Minimum Number of Outbound Streams:"));
+        ui->label_226->setText(QStringLiteral("%1").arg(((selected_assoc->outstream1 > selected_assoc->instream2) ?
                                                       selected_assoc->instream2 : selected_assoc->outstream1)));
     } else {
-        ui->label_213->setText(QString(tr("Used Number of Inbound Streams:")));
-        ui->label_223->setText(QString("%1").arg(selected_assoc->instream1));
-        ui->label_214->setText(QString(tr("Used Number of Outbound Streams:")));
-        ui->label_224->setText(QString("%1").arg(selected_assoc->outstream1));
+        ui->label_213->setText(tr("Used Number of Inbound Streams:"));
+        ui->label_223->setText(QStringLiteral("%1").arg(selected_assoc->instream1));
+        ui->label_214->setText(tr("Used Number of Outbound Streams:"));
+        ui->label_224->setText(QStringLiteral("%1").arg(selected_assoc->outstream1));
         ui->label_215->setText(QString(""));
         ui->label_225->setText(QString(""));
         ui->label_216->setText(QString(""));
@@ -166,9 +168,9 @@ void SCTPAssocAnalyseDialog::fillTabs(const sctp_assoc_info_t* selected_assoc)
     /* Tab Endpoint 2 */
 
     if ((selected_assoc->initack) && (selected_assoc->initack_dir == 2))
-        ui->labelEP2->setText(QString(tr("Complete list of IP-Addresses as provided in the INITACK-Chunk")));
+        ui->labelEP2->setText(tr("Complete list of IP addresses from INIT_ACK Chunk:"));
     else
-        ui->labelEP2->setText(QString(tr("List of used IP-Addresses")));
+        ui->labelEP2->setText(tr("List of Used IP Addresses"));
 
     if (selected_assoc->addr2 != Q_NULLPTR) {
         GList *list;
@@ -189,25 +191,25 @@ void SCTPAssocAnalyseDialog::fillTabs(const sctp_assoc_info_t* selected_assoc)
         return;
     }
 
-    ui->label_321->setText(QString("%1").arg(selected_assoc->port2));
-    ui->label_322->setText(QString("0x%1").arg(selected_assoc->verification_tag2, 0, 16));
+    ui->label_321->setText(QStringLiteral("%1").arg(selected_assoc->port2));
+    ui->label_322->setText(QStringLiteral("0x%1").arg(selected_assoc->verification_tag2, 0, 16));
 
     if (selected_assoc->initack) {
-        ui->label_313->setText(QString(tr("Requested Number of Inbound Streams:")));
-        ui->label_323->setText(QString("%1").arg(selected_assoc->instream2));
-        ui->label_314->setText(QString(tr("Minimum Number of Inbound Streams:")));
-        ui->label_324->setText(QString("%1").arg(((selected_assoc->instream2 > selected_assoc->outstream1) ?
+        ui->label_313->setText(tr("Requested Number of Inbound Streams:"));
+        ui->label_323->setText(QStringLiteral("%1").arg(selected_assoc->instream2));
+        ui->label_314->setText(tr("Minimum Number of Inbound Streams:"));
+        ui->label_324->setText(QStringLiteral("%1").arg(((selected_assoc->instream2 > selected_assoc->outstream1) ?
                                                selected_assoc->outstream1 : selected_assoc->instream2)));
-        ui->label_315->setText(QString(tr("Provided Number of Outbound Streams:")));
-        ui->label_325->setText(QString("%1").arg(selected_assoc->outstream2));
-        ui->label_316->setText(QString(tr("Minimum Number of Outbound Streams:")));
-        ui->label_326->setText(QString("%1").arg(((selected_assoc->outstream2 > selected_assoc->instream1) ?
+        ui->label_315->setText(tr("Provided Number of Outbound Streams:"));
+        ui->label_325->setText(QStringLiteral("%1").arg(selected_assoc->outstream2));
+        ui->label_316->setText(tr("Minimum Number of Outbound Streams:"));
+        ui->label_326->setText(QStringLiteral("%1").arg(((selected_assoc->outstream2 > selected_assoc->instream1) ?
                                                       selected_assoc->instream1 : selected_assoc->outstream2)));
     } else {
-        ui->label_313->setText(QString(tr("Used Number of Inbound Streams:")));
-        ui->label_323->setText(QString("%1").arg(selected_assoc->instream2));
-        ui->label_314->setText(QString(tr("Used Number of Outbound Streams:")));
-        ui->label_324->setText(QString("%1").arg(selected_assoc->outstream2));
+        ui->label_313->setText(tr("Used Number of Inbound Streams:"));
+        ui->label_323->setText(QStringLiteral("%1").arg(selected_assoc->instream2));
+        ui->label_314->setText(tr("Used Number of Outbound Streams:"));
+        ui->label_324->setText(QStringLiteral("%1").arg(selected_assoc->outstream2));
         ui->label_315->setText(QString(""));
         ui->label_325->setText(QString(""));
         ui->label_316->setText(QString(""));
@@ -235,8 +237,6 @@ void SCTPAssocAnalyseDialog::openGraphDialog(int direction)
 void SCTPAssocAnalyseDialog::on_GraphTSN_2_clicked()
 {
     openGraphDialog(2);
-
-
 }
 
 void SCTPAssocAnalyseDialog::on_GraphTSN_1_clicked()
@@ -263,7 +263,7 @@ void SCTPAssocAnalyseDialog::on_chunkStatisticsButton_clicked()
 
 void SCTPAssocAnalyseDialog::on_setFilterButton_clicked()
 {
-    QString newFilter = QString("sctp.assoc_index==%1").arg(selected_assoc_id);
+    QString newFilter = QStringLiteral("sctp.assoc_index==%1").arg(selected_assoc_id);
     emit filterPackets(newFilter, false);
 }
 
@@ -320,16 +320,3 @@ void SCTPAssocAnalyseDialog::on_GraphArwnd_2_clicked()
 {
     openGraphArwndDialog(2);
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

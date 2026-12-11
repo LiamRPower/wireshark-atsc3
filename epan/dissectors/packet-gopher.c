@@ -25,19 +25,19 @@ void proto_register_gopher(void);
 void proto_reg_handoff_gopher(void);
 
 /* Initialize the protocol and registered fields */
-static int proto_gopher = -1;
-static int hf_gopher_request = -1;
-static int hf_gopher_dir_item = -1;
-static int hf_gopher_di_type = -1;
-static int hf_gopher_di_name = -1;
-static int hf_gopher_di_selector = -1;
-static int hf_gopher_di_host = -1;
-static int hf_gopher_di_port = -1;
-static int hf_gopher_unknown = -1;
+static int proto_gopher;
+static int hf_gopher_request;
+static int hf_gopher_dir_item;
+static int hf_gopher_di_type;
+static int hf_gopher_di_name;
+static int hf_gopher_di_selector;
+static int hf_gopher_di_host;
+static int hf_gopher_di_port;
+static int hf_gopher_unknown;
 
 /* Initialize the subtree pointers */
-static gint ett_gopher = -1;
-static gint ett_dir_item = -1;
+static int ett_gopher;
+static int ett_dir_item;
 
 static dissector_handle_t gopher_handle;
 
@@ -65,10 +65,10 @@ static const value_string item_types[] = {
 
 #define TCP_DEFAULT_RANGE "70"
 
-static range_t *gopher_tcp_range = NULL;
+static range_t *gopher_tcp_range;
 
-/* Returns TRUE if the packet is from a client */
-static gboolean
+/* Returns true if the packet is from a client */
+static bool
 is_client(packet_info *pinfo) {
     return value_is_in_range(gopher_tcp_range, pinfo->destport);
 }
@@ -76,36 +76,42 @@ is_client(packet_info *pinfo) {
 /* Name + Tab + Selector + Tab + Host + Tab + Port */
 #define MAX_DIR_LINE_LEN (70 + 1 + 255 + 1 + 255 + 1 + 5)
 #define MIN_DIR_LINE_LEN (0 + 1 + 0 + 1 + 1 + 1 + 1)
-static gboolean
-find_dir_tokens(tvbuff_t *tvb, gint name_start, gint *sel_start, gint *host_start, gint *port_start, gint *line_len, gint *next_offset) {
-    gint remain;
+static bool
+find_dir_tokens(tvbuff_t *tvb, unsigned name_start, unsigned *sel_start, unsigned *host_start, unsigned *port_start, unsigned *line_len, unsigned *next_offset) {
+    unsigned remain;
 
     if (tvb_captured_length_remaining(tvb, name_start) < MIN_DIR_LINE_LEN)
-        return FALSE;
+        return false;
 
     if (! (sel_start && host_start && port_start && line_len && next_offset) )
-        return FALSE;
+        return false;
 
-    *line_len = tvb_find_line_end(tvb, name_start, MAX_DIR_LINE_LEN, next_offset, FALSE);
+    tvb_find_line_end_length(tvb, name_start, MAX_DIR_LINE_LEN, line_len, next_offset);
     if (*line_len < MIN_DIR_LINE_LEN)
-        return FALSE;
+        return false;
 
     remain = *line_len;
-    *sel_start = tvb_find_guint8(tvb, name_start, remain, '\t') + 1;
+    if (!tvb_find_uint8_length(tvb, name_start, remain, '\t', sel_start))
+        return false;
+    *sel_start = *sel_start + 1;
     if (*sel_start < name_start + 1)
-        return FALSE;
+        return false;
 
     remain -= *sel_start - name_start;
-    *host_start = tvb_find_guint8(tvb, *sel_start, remain, '\t') + 1;
+    if (!tvb_find_uint8_length(tvb, *sel_start, remain, '\t', host_start))
+        return false;
+    *host_start = *host_start + 1;
     if (*host_start < *sel_start + 1)
-        return FALSE;
+        return false;
 
     remain -= *host_start - *sel_start;
-    *port_start = tvb_find_guint8(tvb, *host_start, remain, '\t') + 1;
+    if (!tvb_find_uint8_length(tvb, *host_start, remain, '\t', port_start))
+        return false;
+    *port_start = *port_start + 1;
     if (*port_start < *host_start + 1)
-        return FALSE;
+        return false;
 
-    return TRUE;
+    return true;
 }
 
 /* Dissect the packets */
@@ -114,27 +120,27 @@ static int
 dissect_gopher(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_) {
     proto_item *ti;
     proto_tree *gopher_tree, *dir_tree = NULL;
-    gboolean client = is_client(pinfo);
-    gint line_len;
-    const gchar *request = "[Invalid request]";
-    gboolean is_dir = FALSE;
-    gint offset = 0, next_offset;
-    gint sel_start, host_start, port_start;
-    gchar *name;
+    bool client = is_client(pinfo);
+    unsigned line_len;
+    const char *request = "[Invalid request]";
+    bool is_dir = false;
+    unsigned offset = 0, next_offset;
+    unsigned sel_start, host_start, port_start;
+    char *name;
 
     /* Fill in our protocol and info columns */
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "Gopher");
 
     if (client) {
-        line_len = tvb_find_line_end(tvb, 0, -1, NULL, FALSE);
+        tvb_find_line_end_remaining(tvb, 0, &line_len, NULL);
         if (line_len == 0) {
             request = "[Directory list]";
-        } else if (line_len > 0) {
-            request = tvb_get_string_enc(wmem_packet_scope(), tvb, 0, line_len, ENC_ASCII);
+        } else {
+            request = (char*)tvb_get_string_enc(pinfo->pool, tvb, 0, line_len, ENC_ASCII);
         }
         col_add_fstr(pinfo->cinfo, COL_INFO, "Request: %s", request);
     } else {
-        col_add_fstr(pinfo->cinfo, COL_INFO, "Response");
+        col_set_str(pinfo->cinfo, COL_INFO, "Response");
     }
 
     if (tree) {
@@ -155,26 +161,26 @@ dissect_gopher(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _
                     col_append_str(pinfo->cinfo, COL_INFO, ": [Directory list]");
                 }
 
-                name = tvb_get_string_enc(wmem_packet_scope(), tvb, offset + 1, sel_start - offset - 2, ENC_ASCII);
+                name = (char*)tvb_get_string_enc(pinfo->pool, tvb, offset + 1, sel_start - offset - 2, ENC_ASCII);
                 ti = proto_tree_add_string(gopher_tree, hf_gopher_dir_item, tvb,
                                 offset, line_len + 1, name);
                 dir_tree = proto_item_add_subtree(ti, ett_dir_item);
-                proto_tree_add_item(dir_tree, hf_gopher_di_type, tvb, offset, 1, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(dir_tree, hf_gopher_di_type, tvb, offset, 1, ENC_ASCII);
                 proto_tree_add_item(dir_tree, hf_gopher_di_name, tvb, offset + 1,
-                                    sel_start - offset - 2, ENC_ASCII|ENC_NA);
+                                    sel_start - offset - 2, ENC_ASCII);
                 proto_tree_add_item(dir_tree, hf_gopher_di_selector, tvb, sel_start,
-                                    host_start - sel_start - 1, ENC_ASCII|ENC_NA);
+                                    host_start - sel_start - 1, ENC_ASCII);
                 proto_tree_add_item(dir_tree, hf_gopher_di_host, tvb, host_start,
-                                    port_start - host_start - 1, ENC_ASCII|ENC_NA);
+                                    port_start - host_start - 1, ENC_ASCII);
                 proto_tree_add_item(dir_tree, hf_gopher_di_port, tvb, port_start,
-                                    line_len - (port_start - offset - 1), ENC_ASCII|ENC_NA);
-                is_dir = TRUE;
+                                    line_len - (port_start - offset - 1), ENC_ASCII);
+                is_dir = true;
                 offset = next_offset;
             }
 
             if (!is_dir) {
                 proto_item_append_text(ti, "[Unknown]");
-                proto_tree_add_item(gopher_tree, hf_gopher_unknown, tvb, 0, -1, ENC_ASCII|ENC_NA);
+                proto_tree_add_item(gopher_tree, hf_gopher_unknown, tvb, 0, -1, ENC_ASCII);
             }
         }
 
@@ -242,13 +248,16 @@ proto_register_gopher(void)
     };
 
     /* Setup protocol subtree array */
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_gopher,
         &ett_dir_item
     };
 
     /* Register the protocol name and description */
     proto_gopher = proto_register_protocol("Gopher", "Gopher", "gopher");
+
+    /* Register the dissector handle */
+    gopher_handle = register_dissector("gopher", dissect_gopher, proto_gopher);
 
     /* Required function calls to register the header fields and subtrees used */
     proto_register_field_array(proto_gopher, hf, array_length(hf));
@@ -264,7 +273,6 @@ proto_register_gopher(void)
 void
 proto_reg_handoff_gopher(void)
 {
-    gopher_handle = create_dissector_handle(dissect_gopher, proto_gopher);
     dissector_add_uint_range_with_preference("tcp.port", TCP_DEFAULT_RANGE, gopher_handle);
     gopher_prefs_apply();
 }

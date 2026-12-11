@@ -4,6 +4,7 @@
  * Copyright 2008, Jens Steinhauser <jens.steinhauser@omicron.at>
  * Copyright 2019, Dwayne Rich <dwayne_rich@selinc.com>
  * Copyright 2020, Dmitriy Eliseev <eliseev_d@ntcees.ru>
+ * Copyright 2024, Ivan Ugryumov <ugrumov.i@yandex.ru>
  *
  * Wireshark - Network traffic analyzer
  * By Gerald Combs <gerald@wireshark.org>
@@ -15,19 +16,18 @@
 #include "config.h"
 
 #include <math.h>
-#include <stdio.h>
 
 #include <epan/packet.h>
 #include <epan/crc16-tvb.h>
 #include <epan/expert.h>
 #include <epan/proto_data.h>
+#include <epan/tfs.h>
+#include <epan/unit_strings.h>
+
+#include <wsutil/array.h>
 #include "packet-tcp.h"
 
 #include <wsutil/utf8_entities.h>
-
-#define PROTOCOL_NAME	    "IEEE C37.118 Synchrophasor Protocol"
-#define PROTOCOL_SHORT_NAME "SYNCHROPHASOR"
-#define PROTOCOL_ABBREV	    "synphasor"
 
 /* forward references */
 void proto_register_synphasor(void);
@@ -35,7 +35,7 @@ void proto_reg_handoff_synphasor(void);
 
 /* global variables */
 
-static int proto_synphasor	 = -1;
+static int proto_synphasor;
 
 /* user preferences */
 #define SYNPHASOR_TCP_PORT  4712 /* Not IANA registered */
@@ -48,132 +48,134 @@ static int proto_synphasor	 = -1;
 #define G_PMU_ID_LEN 16
 
 /* the ett... variables hold the state (open/close) of the treeview in the GUI */
-static gint ett_synphasor			= -1; /* root element for this protocol */
-  /* used in the common header */
-  static gint ett_frtype			= -1;
-  static gint ett_timequal			= -1;
-  /* used for config frames */
-  static gint ett_conf				= -1;
-    static gint ett_conf_station		= -1;
-      static gint ett_conf_format		= -1;
-      static gint ett_conf_phnam		= -1;
-      static gint ett_conf_annam		= -1;
-      static gint ett_conf_dgnam		= -1;
-      static gint ett_conf_phconv		= -1;
-      static gint ett_conf_phlist		= -1;
-      static gint ett_conf_phflags		= -1;
-      static gint ett_conf_phmod_flags		= -1;
-      static gint ett_conf_ph_user_flags	= -1;
-      static gint ett_conf_anconv		= -1;
-      static gint ett_conf_anlist		= -1;
-      static gint ett_conf_dgmask		= -1;
-      static gint ett_conf_chnam		= -1;
-      static gint ett_conf_wgs84		= -1;
-  /* used for data frames */
-  static gint ett_data				= -1;
-    static gint ett_data_block			= -1;
-      static gint ett_data_stat			= -1;
-      static gint ett_data_phasors		= -1;
-      static gint ett_data_analog		= -1;
-      static gint ett_data_digital		= -1;
-  /* used for command frames */
-  static gint ett_command			= -1;
-  static gint ett_status_word_mask		= -1;
+static int ett_synphasor; /* root element for this protocol */
+/* used in the common header */
+static int ett_frtype;
+static int ett_timequal;
+/* used for config frames */
+static int ett_conf;
+static int ett_conf_station;
+static int ett_conf_format;
+static int ett_conf_phnam;
+static int ett_conf_annam;
+static int ett_conf_dgnam;
+static int ett_conf_phconv;
+static int ett_conf_phlist;
+static int ett_conf_phflags;
+static int ett_conf_phmod_flags;
+static int ett_conf_ph_user_flags;
+static int ett_conf_anconv;
+static int ett_conf_anlist;
+static int ett_conf_dgmask;
+static int ett_conf_chnam;
+static int ett_conf_wgs84;
+/* used for data frames */
+static int ett_data;
+static int ett_data_block;
+static int ett_data_stat;
+static int ett_data_phasors;
+static int ett_data_analog;
+static int ett_data_digital;
+/* used for command frames */
+static int ett_command;
+static int ett_status_word_mask;
 
 /* handles to the header fields hf[] in proto_register_synphasor() */
-static int hf_sync			= -1;
-static int hf_sync_frtype		= -1;
-static int hf_sync_version		= -1;
-static int hf_station_name_len		= -1;
-static int hf_station_name		= -1;
-static int hf_idcode_stream_source	= -1;
-static int hf_idcode_data_source	= -1;
-static int hf_g_pmu_id			= -1;
-static int hf_frsize			= -1;
-static int hf_soc			= -1;
-static int hf_timeqal_lsdir		= -1;
-static int hf_timeqal_lsocc		= -1;
-static int hf_timeqal_lspend		= -1;
-static int hf_timeqal_timequalindic	= -1;
-static int hf_fracsec			= -1;
-static int hf_cont_idx			= -1;
-static int hf_conf_timebase		= -1;
-static int hf_conf_numpmu		= -1;
-static int hf_conf_formatb3		= -1;
-static int hf_conf_formatb2		= -1;
-static int hf_conf_formatb1		= -1;
-static int hf_conf_formatb0		= -1;
-static int hf_conf_chnam_len		= -1;
-static int hf_conf_chnam		= -1;
-static int hf_conf_phasor_mod_b15	= -1;
-static int hf_conf_phasor_mod_b10	= -1;
-static int hf_conf_phasor_mod_b09	= -1;
-static int hf_conf_phasor_mod_b08	= -1;
-static int hf_conf_phasor_mod_b07	= -1;
-static int hf_conf_phasor_mod_b06	= -1;
-static int hf_conf_phasor_mod_b05	= -1;
-static int hf_conf_phasor_mod_b04	= -1;
-static int hf_conf_phasor_mod_b03	= -1;
-static int hf_conf_phasor_mod_b02	= -1;
-static int hf_conf_phasor_mod_b01	= -1;
-static int hf_conf_phasor_type_b03	= -1;
-static int hf_conf_phasor_type_b02to00	= -1;
-static int hf_conf_phasor_user_data	= -1;
-static int hf_conf_phasor_scale_factor	= -1;
-static int hf_conf_phasor_angle_offset	= -1;
-static int hf_conf_analog_scale_factor	= -1;
-static int hf_conf_analog_offset	= -1;
-static int hf_conf_pmu_lat		= -1;
-static int hf_conf_pmu_lon		= -1;
-static int hf_conf_pmu_elev		= -1;
-static int hf_conf_pmu_lat_unknown	= -1;
-static int hf_conf_pmu_lon_unknown	= -1;
-static int hf_conf_pmu_elev_unknown	= -1;
-static int hf_conf_svc_class		= -1;
-static int hf_conf_window		= -1;
-static int hf_conf_grp_dly		= -1;
-static int hf_conf_fnom			= -1;
-static int hf_conf_cfgcnt		= -1;
-static int hf_data_statb15to14		= -1;
-static int hf_data_statb13		= -1;
-static int hf_data_statb12		= -1;
-static int hf_data_statb11		= -1;
-static int hf_data_statb10		= -1;
-static int hf_data_statb09		= -1;
-static int hf_data_statb08to06		= -1;
-static int hf_data_statb05to04		= -1;
-static int hf_data_statb03to00		= -1;
-static int hf_command			= -1;
-static int hf_cfg_frame_num		= -1;
+static int hf_sync;
+static int hf_sync_frtype;
+static int hf_sync_version;
+static int hf_station_name_len;
+static int hf_station_name;
+static int hf_idcode_stream_source;
+static int hf_idcode_data_source;
+static int hf_g_pmu_id;
+static int hf_frsize;
+static int hf_soc;
+static int hf_timeqal_lsdir;
+static int hf_timeqal_lsocc;
+static int hf_timeqal_lspend;
+static int hf_timeqal_timequalindic;
+static int hf_fracsec_raw;
+static int hf_fracsec_ms;
+static int hf_cont_idx;
+static int hf_conf_timebase;
+static int hf_conf_numpmu;
+static int hf_conf_formatb3;
+static int hf_conf_formatb2;
+static int hf_conf_formatb1;
+static int hf_conf_formatb0;
+static int hf_conf_chnam_len;
+static int hf_conf_chnam;
+static int hf_conf_phasor_mod_b15;
+static int hf_conf_phasor_mod_b10;
+static int hf_conf_phasor_mod_b09;
+static int hf_conf_phasor_mod_b08;
+static int hf_conf_phasor_mod_b07;
+static int hf_conf_phasor_mod_b06;
+static int hf_conf_phasor_mod_b05;
+static int hf_conf_phasor_mod_b04;
+static int hf_conf_phasor_mod_b03;
+static int hf_conf_phasor_mod_b02;
+static int hf_conf_phasor_mod_b01;
+static int hf_conf_phasor_type_b03;
+static int hf_conf_phasor_type_b02to00;
+static int hf_conf_phasor_user_data;
+static int hf_conf_phasor_scale_factor;
+static int hf_conf_phasor_angle_offset;
+static int hf_conf_analog_scale_factor;
+static int hf_conf_analog_offset;
+static int hf_conf_pmu_lat;
+static int hf_conf_pmu_lon;
+static int hf_conf_pmu_elev;
+static int hf_conf_pmu_lat_unknown;
+static int hf_conf_pmu_lon_unknown;
+static int hf_conf_pmu_elev_unknown;
+static int hf_conf_svc_class;
+static int hf_conf_window;
+static int hf_conf_grp_dly;
+static int hf_conf_fnom;
+static int hf_conf_cfgcnt;
+static int hf_data_statb15to14;
+static int hf_data_statb13;
+static int hf_data_statb12;
+static int hf_data_statb11;
+static int hf_data_statb10;
+static int hf_data_statb09;
+static int hf_data_statb08to06;
+static int hf_data_statb05to04;
+static int hf_data_statb03to00;
+static int hf_command;
+static int hf_cfg_frame_num;
 
 /* Generated from convert_proto_tree_add_text.pl */
-static int hf_synphasor_data					= -1;
-static int hf_synphasor_checksum				= -1;
-static int hf_synphasor_checksum_status				= -1;
-static int hf_synphasor_num_phasors				= -1;
-static int hf_synphasor_num_analog_values			= -1;
-static int hf_synphasor_num_digital_status_words		= -1;
-static int hf_synphasor_rate_of_transmission			= -1;
-static int hf_synphasor_phasor					= -1;
-static int hf_synphasor_actual_frequency_value			= -1;
-static int hf_synphasor_rate_change_frequency			= -1;
-static int hf_synphasor_frequency_deviation_from_nominal	= -1;
-static int hf_synphasor_analog_value				= -1;
-static int hf_synphasor_digital_status_word			= -1;
-static int hf_synphasor_conversion_factor			= -1;
-static int hf_synphasor_factor_for_analog_value			= -1;
-static int hf_synphasor_channel_name				= -1;
-static int hf_synphasor_extended_frame_data			= -1;
-static int hf_synphasor_unknown_data				= -1;
-static int hf_synphasor_status_word_mask_normal_state		= -1;
-static int hf_synphasor_status_word_mask_valid_bits		= -1;
+static int hf_synphasor_data;
+static int hf_synphasor_checksum;
+static int hf_synphasor_checksum_status;
+static int hf_synphasor_num_phasors;
+static int hf_synphasor_num_analog_values;
+static int hf_synphasor_num_digital_status_words;
+static int hf_synphasor_rate_of_transmission;
+static int hf_synphasor_phasor;
+static int hf_synphasor_actual_frequency_value;
+static int hf_synphasor_rate_change_frequency;
+static int hf_synphasor_frequency_deviation_from_nominal;
+static int hf_synphasor_analog_value;
+static int hf_synphasor_digital_status_word;
+static int hf_synphasor_conversion_factor;
+static int hf_synphasor_factor_for_analog_value;
+static int hf_synphasor_channel_name;
+static int hf_synphasor_extended_frame_data;
+static int hf_synphasor_unknown_data;
+static int hf_synphasor_status_word_mask_normal_state;
+static int hf_synphasor_status_word_mask_valid_bits;
 
-static expert_field ei_synphasor_extended_frame_data	= EI_INIT;
-static expert_field ei_synphasor_checksum		= EI_INIT;
-static expert_field ei_synphasor_data_error		= EI_INIT;
-static expert_field ei_synphasor_pmu_not_sync		= EI_INIT;
+static expert_field ei_synphasor_extended_frame_data;
+static expert_field ei_synphasor_checksum;
+static expert_field ei_synphasor_data_error;
+static expert_field ei_synphasor_pmu_not_sync;
 
 static dissector_handle_t synphasor_udp_handle;
+static dissector_handle_t synphasor_tcp_handle;
 
 /* the different frame types for this protocol */
 enum FrameType {
@@ -188,8 +190,9 @@ enum FrameType {
 /* Structures to save CFG frame content. */
 
 /* type to indicate the format for (D)FREQ/PHASORS/ANALOG in data frame	 */
-typedef enum {	integer,	/* 16 bit signed integer */
-	       floating_point	/* single precision floating point */
+typedef enum {
+	integer,	/* 16-bit signed integer */
+	floating_point	/* single precision floating point */
 } data_format;
 
 typedef enum { rect, polar } phasor_notation_e;
@@ -200,7 +203,7 @@ typedef enum { V, A } unit_e;
 typedef struct {
 	char	name[MAX_NAME_LEN + 1];
 	unit_e	unit;
-	guint32	conv;			/* cfg-2 conversion factor in 10^-5 scale */
+	uint32_t	conv;			/* cfg-2 conversion factor in 10^-5 scale */
 	float	conv_cfg3;		/* cfg-3 conversion scale factor */
 	float	angle_offset_cfg3;	/* cfg-3 angle offset */
 } phasor_info;
@@ -208,22 +211,22 @@ typedef struct {
 /* holds the information for an analog value */
 typedef struct {
 	char	name[MAX_NAME_LEN + 1];
-	guint32	conv;		/* cfg-2 conversion scale factor, user defined scaling (so it's pretty useless) */
+	uint32_t	conv;		/* cfg-2 conversion scale factor, user defined scaling (so it's pretty useless) */
 	float	conv_cfg3;	/* cfg-3 conversion scale factor */
 	float	offset_cfg3;	/* cfg-3 conversion offset */
 } analog_info;
 
 /* holds information required to dissect a single PMU block in a data frame */
 typedef struct {
-	guint16		   id;			/* (Data Source ID) identifies source of block     */
+	uint16_t		   id;			/* (Data Source ID) identifies source of block     */
 	char		   name[MAX_NAME_LEN + 1]; /* holds STN			  */
-	guint8		   cfg_frame_type;	/* Config Frame Type (1,2,3,...)  */
+	uint8_t		   cfg_frame_type;	/* Config Frame Type (1,2,3,...)  */
 	data_format	   format_fr;		/* data format of FREQ and DFREQ  */
 	data_format	   format_ph;		/* data format of PHASORS	  */
 	data_format	   format_an;		/* data format of ANALOG	  */
 	phasor_notation_e  phasor_notation;	/* format of the phasors	  */
-	guint		   fnom;		/* nominal line frequency	  */
-	guint		   num_dg;		/* number of digital status words */
+	unsigned		   fnom;		/* nominal line frequency	  */
+	unsigned		   num_dg;		/* number of digital status words */
 	wmem_array_t	  *phasors;		/* array of phasor_infos	  */
 	wmem_array_t	  *analogs;		/* array of analog_infos	  */
 } config_block;
@@ -231,11 +234,11 @@ typedef struct {
 /* holds the id the configuration comes from an and
  * an array of config_block members */
 typedef struct {
-	guint32		fnum;		/* frame number */
-	guint16		id;		/* (Stream Source ID) identifies source of stream */
-	guint32		time_base;	/* Time base - resolution of FRACSEC time stamp. */
+	uint32_t		fnum;		/* frame number */
+	uint16_t		id;		/* (Stream Source ID) identifies source of stream */
+	uint32_t		time_base;	/* Time base - resolution of FRACSEC time stamp. */
 	wmem_array_t	*config_blocks; /* Contains a config_block struct for
-				      * every PMU included in the config frame */
+									 * every PMU included in the config frame */
 } config_frame;
 
 /* strings for type bits in SYNC */
@@ -381,7 +384,7 @@ static const value_string conf_phasor_type[] = {
 };
 
 static const true_false_string conf_phasor_type_b03 = {
-	"Currrent",
+	"Current",
 	"Voltage"
 };
 
@@ -468,18 +471,18 @@ static const value_string      data_statb03to00names[] = {
 	{   0, NULL				}
 };
 
-/* strings to decode the commands (CMD Field) acording Table 15, p.26
-*  0000 0000 0000 0001  -  Turn off transmission of data frames
-*  0000 0000 0000 0010  -  Turn on transmission of data frames
-*  0000 0000 0000 0011  -  Send HDR frame
-*  0000 0000 0000 0100  -  Send CFG-1 frame.
-*  0000 0000 0000 0101  -  Send CFG-2 frame.
-*  0000 0000 0000 0110  -  Send CFG-3 frame (optional command).
-*  0000 0000 0000 1000  -  Extended frame.
-*  0000 0000 xxxx xxxx  -  All undesignated codes reserved.
-*  0000 yyyy xxxx xxxx  -  All codes where yyyy ≠ 0 available for user designation.
-*  zzzz xxxx xxxx xxxx  -  All codes where zzzz ≠ 0 reserved.
-*/
+/* strings to decode the commands (CMD Field) according Table 15, p.26
+ *  0000 0000 0000 0001  -  Turn off transmission of data frames
+ *  0000 0000 0000 0010  -  Turn on transmission of data frames
+ *  0000 0000 0000 0011  -  Send HDR frame
+ *  0000 0000 0000 0100  -  Send CFG-1 frame.
+ *  0000 0000 0000 0101  -  Send CFG-2 frame.
+ *  0000 0000 0000 0110  -  Send CFG-3 frame (optional command).
+ *  0000 0000 0000 1000  -  Extended frame.
+ *  0000 0000 xxxx xxxx  -  All undesignated codes reserved.
+ *  0000 yyyy xxxx xxxx  -  All codes where yyyy ≠ 0 available for user designation.
+ *  zzzz xxxx xxxx xxxx  -  All codes where zzzz ≠ 0 reserved.
+ */
 static const range_string command_names[] = {
 	{  0x0000, 0x0000, "reserved codes"		},
 	{  0x0001, 0x0001, "data transmission off"	},
@@ -498,19 +501,19 @@ static const range_string command_names[] = {
 
 
 /******************************************************************************
-* functions
-******************************************************************************/
+ * functions
+ ******************************************************************************/
 
 /* read in the size length for names found in config 3 frames
-	0 - no name
-	1-255 - length of name
-*/
-static guint8 get_name_length(tvbuff_t *tvb, gint offset)
+   0 - no name
+   1-255 - length of name
+ */
+static uint8_t get_name_length(tvbuff_t *tvb, int offset)
 {
-	guint8 name_length;
+	uint8_t name_length;
 
 	/* read the size of the name */
-	name_length = tvb_get_guint8(tvb, offset);
+	name_length = tvb_get_uint8(tvb, offset);
 
 	return name_length;
 }
@@ -518,18 +521,18 @@ static guint8 get_name_length(tvbuff_t *tvb, gint offset)
 /* Checks the CRC of a synchrophasor frame, 'tvb' has to include the whole
  * frame, including CRC, the calculated CRC is returned in '*computedcrc'.
  */
-static gboolean check_crc(tvbuff_t *tvb, guint16 *computedcrc)
+static bool check_crc(tvbuff_t *tvb, uint16_t *computedcrc)
 {
-	guint16 crc;
-	guint	len = tvb_get_ntohs(tvb, 2);
+	uint16_t crc;
+	unsigned	len = tvb_get_ntohs(tvb, 2);
 
 	crc = tvb_get_ntohs(tvb, len - 2);
 	*computedcrc = crc16_x25_ccitt_tvb(tvb, len - 2);
 
 	if (crc == *computedcrc)
-		return TRUE;
+		return true;
 
-	return FALSE;
+	return false;
 }
 
 /* Dissects a configuration frame (only the most important stuff, tries
@@ -541,8 +544,8 @@ static gboolean check_crc(tvbuff_t *tvb, guint16 *computedcrc)
  */
 static config_frame *config_frame_fast(tvbuff_t *tvb)
 {
-	guint16		num_pmu;
-	gint		offset;
+	uint16_t		num_pmu;
+	int		offset;
 	config_frame	*frame;
 
 	/* get a new frame and initialize it */
@@ -556,7 +559,7 @@ static config_frame *config_frame_fast(tvbuff_t *tvb)
 
 	/* Skip to time base for FRACSEC */
 	offset += 11; // high 8 bits reserved for flags, so +1 byte
-	frame->time_base = tvb_get_guint24(tvb, offset,ENC_BIG_ENDIAN);
+	frame->time_base = tvb_get_uint24(tvb, offset,ENC_BIG_ENDIAN);
 
 	/* Next number of PMU blocks */
 	offset += 3;
@@ -566,14 +569,9 @@ static config_frame *config_frame_fast(tvbuff_t *tvb)
 	offset += 2;
 
 	while (num_pmu) {
-		guint16	     format_flags;
-		gint	     num_ph,
-			     num_an,
-			     num_dg;
-		gint	     i,
-			     phunit,
-			     anunit,
-			     fnom;
+		uint16_t	format_flags;
+		uint16_t	i, num_ph, num_an, num_dg;
+		int	        phunit, anunit, fnom;
 		config_block block;
 
 		/* initialize the block */
@@ -604,7 +602,7 @@ static config_frame *config_frame_fast(tvbuff_t *tvb)
 		/* read num_ph phasor names and conversion factors */
 		for (i = 0; i != num_ph; i++) {
 			phasor_info  pi;
-			guint32	     conv;
+			uint32_t	     conv;
 
 			/* copy the phasor name from the tvb, and add NULL byte */
 			tvb_memcpy(tvb, pi.name, offset, CHNAM_LEN); offset += CHNAM_LEN;
@@ -622,7 +620,7 @@ static config_frame *config_frame_fast(tvbuff_t *tvb)
 		/* read num_an analog value names and conversion factors */
 		for (i = 0; i != num_an; i++) {
 			analog_info ai;
-			guint32	    conv;
+			uint32_t	    conv;
 
 			/* copy the phasor name from the tvb, and add NULL byte */
 			tvb_memcpy(tvb, ai.name, offset, CHNAM_LEN); offset += CHNAM_LEN;
@@ -660,14 +658,14 @@ static config_frame *config_frame_fast(tvbuff_t *tvb)
  *
  * use 'config_frame_free()' to free the config_frame again
  */
-static config_frame * config_3_frame_fast(tvbuff_t *tvb)
+static config_frame * config_3_frame_fast(packet_info *pinfo, tvbuff_t *tvb)
 {
-	guint16	      num_pmu;
-	gint	      offset;
+	uint16_t	      num_pmu;
+	int	      offset;
 	config_frame *frame;
 	phasor_info  *pi = NULL;
 	analog_info  *ai = NULL;
-	gboolean      frame_not_fragmented;
+	bool          frame_not_fragmented;
 
 	/* get a new frame and initialize it */
 	frame = wmem_new(wmem_file_scope(), config_frame);
@@ -680,11 +678,11 @@ static config_frame * config_3_frame_fast(tvbuff_t *tvb)
 
 	/* Skip to CONT_IDX -- Fragmented Frames not supported at this time */
 	offset += 10;
-	frame_not_fragmented = tvb_get_guint16(tvb, offset, ENC_BIG_ENDIAN) == 0;
+	frame_not_fragmented = tvb_get_uint16(tvb, offset, ENC_BIG_ENDIAN) == 0;
 
 	/* Skip to time base for FRACSEC */
 	offset += 3; // high 8 bits reserved for flags, so +1 byte
-	frame->time_base = tvb_get_guint24(tvb, offset,ENC_BIG_ENDIAN);
+	frame->time_base = tvb_get_uint24(tvb, offset,ENC_BIG_ENDIAN);
 
 	/* Skip to number of PMU blocks */
 	offset += 3;
@@ -693,12 +691,9 @@ static config_frame * config_3_frame_fast(tvbuff_t *tvb)
 	/* start of repeating blocks */
 	offset += 2;
 	while ((num_pmu) && (frame_not_fragmented)) {
-		guint16	     format_flags;
-		gint	     num_ph,
-			     num_an,
-			     num_dg;
-		gint	     i;
-		guint8	     name_length;
+		uint16_t     format_flags;
+		uint16_t     i, num_ph, num_an, num_dg;
+		uint8_t	     name_length;
 		config_block block;
 
 		/* initialize the block */
@@ -744,7 +739,9 @@ static config_frame * config_3_frame_fast(tvbuff_t *tvb)
 		/* grab phasor names */
 		if (num_ph > 0)
 		{
-			pi = (phasor_info *)wmem_alloc(wmem_file_scope(), sizeof(phasor_info)*num_ph);
+			/* The values are copied into the block.phasors array and
+			 * so this can be pinfo->pool scope. */
+			pi = (phasor_info *)wmem_alloc(pinfo->pool, sizeof(phasor_info)*num_ph);
 
 			for (i = 0; i != num_ph; i++) {
 				/* copy the phasor name from the tvb, and add NULL byte */
@@ -761,7 +758,9 @@ static config_frame * config_3_frame_fast(tvbuff_t *tvb)
 		/* grab analog names */
 		if (num_an > 0)
 		{
-			ai = (analog_info *)wmem_alloc(wmem_file_scope(), sizeof(analog_info)*num_an);
+			/* The values are copied into the block.analog array and
+			 * so these can be pinfo->pool scope. */
+			ai = (analog_info *)wmem_alloc(pinfo->pool, sizeof(analog_info)*num_an);
 
 			for (i = 0; i != num_an; i++) {
 				/* copy the phasor name from the tvb, and add NULL byte */
@@ -788,7 +787,7 @@ static config_frame * config_3_frame_fast(tvbuff_t *tvb)
 		if (num_ph > 0)
 		{
 			for (i = 0; i != num_ph; i++) {
-				guint32 phasor_unit;
+				uint32_t phasor_unit;
 
 				/* get unit */
 				phasor_unit = tvb_get_ntohl(tvb, offset);
@@ -797,10 +796,9 @@ static config_frame * config_3_frame_fast(tvbuff_t *tvb)
 				pi[i].conv_cfg3 = tvb_get_ntohieee_float(tvb, offset + 4);
 				pi[i].angle_offset_cfg3 = tvb_get_ntohieee_float(tvb, offset + 8);
 
-				wmem_array_append_one(block.phasors, pi[i]);
-
 				offset += 12;
 			}
+			wmem_array_append(block.phasors, pi, num_ph);
 		}
 
 		/* get analog conversion factors */
@@ -811,10 +809,9 @@ static config_frame * config_3_frame_fast(tvbuff_t *tvb)
 				ai[i].conv_cfg3 = tvb_get_ntohieee_float(tvb, offset);
 				ai[i].offset_cfg3 = tvb_get_ntohieee_float(tvb, offset + 4);
 
-				wmem_array_append_one(block.analogs, ai[i]);
-
 				offset += 8;
 			}
+			wmem_array_append(block.analogs, ai, num_an);
 		}
 
 		/* skip digital masks */
@@ -835,6 +832,16 @@ static config_frame * config_3_frame_fast(tvbuff_t *tvb)
 		/* skip CFGCNT - offset ready for next PMU */
 		offset += 2;
 
+		/* appending the block at the end here, and adding the
+		 * conversation data *after* this function is called in
+		 * the outer function, means that this block is orphaned
+		 * if there's an exception (it's file scope memory, so
+		 * it will be cleaned eventually.) That has a benefit -
+		 * we avoid the conversation data having a block where
+		 * num_ph is greater than the actual size of the phasors
+		 * array, which could lead to NULL pointer dereferences if
+		 * not careful - but also means that we can't do partial
+		 * dissection if the caplen is short. */
 		wmem_array_append_one(frame->config_blocks, block);
 		num_pmu--;
 	}
@@ -847,14 +854,14 @@ static config_frame * config_3_frame_fast(tvbuff_t *tvb)
  * Returns the framesize, in contrast to most
  * other helper functions that return the offset.
  */
-static gint dissect_header(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo)
+static int dissect_header(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo)
 {
 	proto_tree *temp_tree;
 	proto_item *temp_item;
 	config_frame *conf;
 
-	gint	offset = 0;
-	guint16	framesize;
+	int	offset = 0;
+	uint16_t	framesize;
 
 	conf = (config_frame *)p_get_proto_data(wmem_file_scope(), pinfo, proto_synphasor, 0);
 
@@ -886,13 +893,16 @@ static gint dissect_header(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo)
 	proto_tree_add_item(temp_tree, hf_timeqal_timequalindic, tvb, offset, 1, ENC_BIG_ENDIAN);
 	offset += 1;
 
+	// Add RAW FRACSEC
+	proto_tree_add_item(tree, hf_fracsec_raw,  tvb, offset, 3, ENC_BIG_ENDIAN);
+
+	// If exist configuration frame, add fracsec in milliseconds
 	if (conf){
-		guint32 fracsec_raw = tvb_get_guint24(tvb, offset, ENC_BIG_ENDIAN);
+		uint32_t fracsec_raw = tvb_get_uint24(tvb, offset, ENC_BIG_ENDIAN);
 		float	fracsec_ms = 1000.0f*fracsec_raw/conf->time_base;
-		proto_tree_add_uint_format(tree, hf_fracsec, tvb, offset, 3, fracsec_raw, "Fraction of second: %.6g ms, raw: %u", fracsec_ms, fracsec_raw);
+		proto_tree_add_float(tree, hf_fracsec_ms, tvb, offset, 3, fracsec_ms);
 	} else
 	{
-		proto_tree_add_item(tree, hf_fracsec,  tvb, offset, 3, ENC_BIG_ENDIAN);
 	}
 	/*offset += 3;*/
 
@@ -901,9 +911,9 @@ static gint dissect_header(tvbuff_t *tvb, proto_tree *tree, packet_info *pinfo)
 
 /* Dissects a single phasor for 'dissect_PHASORS()' */
 static int dissect_single_phasor(tvbuff_t *tvb, int offset,
-					gdouble *mag, gdouble *phase, /* returns the resulting values in polar format here */
-					gdouble* real, gdouble* imag, /* returns the resulting values in rectangular format here*/
-					gdouble* mag_real_unscaled, gdouble* phase_imag_unscaled, /* returns unscaled values*/
+					double *mag, double *phase, /* returns the resulting values in polar format here */
+					double* real, double* imag, /* returns the resulting values in rectangular format here*/
+					double* mag_real_unscaled, double* phase_imag_unscaled, /* returns unscaled values*/
 					config_block *block,	      /* information needed to... */
 					phasor_info* pi)	      /*  ...dissect the phasor	*/
 {
@@ -935,7 +945,7 @@ static int dissect_single_phasor(tvbuff_t *tvb, int offset,
 			   field. However, the angle field is restricted to ±31416. A value of 0x8000 (–32768) used in the angle field
 			   will be used to signify absent data.
 			   bullet 6.3.1 page 16 IEEE Std C37.118.2-2011
-			*/
+			 */
 			if (*phase_imag_unscaled == -32768) {
 				*phase_imag_unscaled = NAN;
 				*mag_real_unscaled = NAN;
@@ -963,7 +973,7 @@ static int dissect_single_phasor(tvbuff_t *tvb, int offset,
 			/* For fixed-point data in rectangular format the PDC will use
 			   0x8000 (–32768) as the substitute for the absent data.
 			   bullet 6.3.1 page 16 IEEE Std C37.118.2-2011
-			*/
+			 */
 			if (*mag_real_unscaled == -32768) {
 				*mag_real_unscaled = NAN;
 			}
@@ -992,12 +1002,12 @@ static int dissect_single_phasor(tvbuff_t *tvb, int offset,
 }
 
 /* used by 'dissect_data_frame()' to dissect the PHASORS field */
-static gint dissect_PHASORS(tvbuff_t *tvb, proto_tree *tree, config_block *block, gint offset)
+static int dissect_PHASORS(tvbuff_t *tvb, proto_tree *tree, config_block *block, int offset)
 {
 	proto_tree *phasor_tree;
-	guint	    length;
-	gint	    j;
-	gint	    cnt = wmem_array_get_count(block->phasors); /* number of phasors to dissect */
+	unsigned	    length;
+	int	    j;
+	int	    cnt = wmem_array_get_count(block->phasors); /* number of phasors to dissect */
 
 	if (0 == cnt)
 		return offset;
@@ -1011,8 +1021,8 @@ static gint dissect_PHASORS(tvbuff_t *tvb, proto_tree *tree, config_block *block
 	/* dissect a phasor for every phasor_info saved in the config_block */
 	for (j = 0; j < cnt; j++) {
 		proto_item  *temp_item;
-		gdouble	     mag, phase,real, imag;
-		gdouble	     mag_real_unscaled = NAN, phase_imag_unscaled = NAN;
+		double	     mag, phase,real, imag;
+		double	     mag_real_unscaled = NAN, phase_imag_unscaled = NAN;
 		phasor_info *pi;
 
 		pi = (phasor_info *)wmem_array_index(block->phasors, j);
@@ -1042,7 +1052,7 @@ static gint dissect_PHASORS(tvbuff_t *tvb, proto_tree *tree, config_block *block
 }
 
 /* used by 'dissect_data_frame()' to dissect the FREQ and DFREQ fields */
-static gint dissect_DFREQ(tvbuff_t *tvb, proto_tree *tree, config_block *block, gint offset)
+static int dissect_DFREQ(tvbuff_t *tvb, proto_tree *tree, config_block *block, int offset)
 {
 	if (floating_point == block->format_fr) {
 		proto_tree_add_item(tree, hf_synphasor_actual_frequency_value, tvb, offset, 4, ENC_BIG_ENDIAN);
@@ -1055,7 +1065,7 @@ static gint dissect_DFREQ(tvbuff_t *tvb, proto_tree *tree, config_block *block, 
 		offset += 4;
 	}
 	else {
-		gint16 tmp;
+		int16_t tmp;
 
 		tmp = tvb_get_ntohs(tvb, offset);
 		proto_tree_add_int_format_value(tree, hf_synphasor_frequency_deviation_from_nominal, tvb, offset, 2, tmp,
@@ -1063,18 +1073,18 @@ static gint dissect_DFREQ(tvbuff_t *tvb, proto_tree *tree, config_block *block, 
 		offset += 2;
 
 		tmp = tvb_get_ntohs(tvb, offset);
-		proto_tree_add_float_format_value(tree, hf_synphasor_rate_change_frequency, tvb, offset, 2, (gfloat)(tmp / 100.0), "%.3fHz/s", tmp / 100.0); offset += 2;
+		proto_tree_add_float_format_value(tree, hf_synphasor_rate_change_frequency, tvb, offset, 2, (float)(tmp / 100.0), "%.3fHz/s", tmp / 100.0); offset += 2;
 	}
 	return offset;
 }
 
 /* used by 'dissect_data_frame()' to dissect the ANALOG field */
-static gint dissect_ANALOG(tvbuff_t *tvb, proto_tree *tree, config_block *block, gint offset)
+static int dissect_ANALOG(tvbuff_t *tvb, proto_tree *tree, config_block *block, int offset)
 {
 	proto_tree *analog_tree;
-	guint	    length;
-	gint	    j;
-	gint	    cnt = wmem_array_get_count(block->analogs); /* number of analog values to dissect */
+	unsigned	    length;
+	int	    j;
+	int	    cnt = wmem_array_get_count(block->analogs); /* number of analog values to dissect */
 
 	if (0 == cnt)
 		return offset;
@@ -1094,7 +1104,7 @@ static gint dissect_ANALOG(tvbuff_t *tvb, proto_tree *tree, config_block *block,
 		if (block->cfg_frame_type == 3)
 		{
 			if (floating_point == block->format_an) {
-				gfloat tmp;
+				float tmp;
 
 				tmp = tvb_get_ntohieee_float(tvb, offset);
 				offset += 4;
@@ -1103,9 +1113,9 @@ static gint dissect_ANALOG(tvbuff_t *tvb, proto_tree *tree, config_block *block,
 			}
 			else {
 				/* the "standard" doesn't say if this is signed or unsigned,
-				* so I just use gint16 */
-				gint16 tmp_i;
-				gfloat tmp_f;
+				 * so I just use int16_t */
+				int16_t tmp_i;
+				float tmp_f;
 
 				tmp_i = tvb_get_ntohs(tvb, offset);
 				offset += 2;
@@ -1118,15 +1128,15 @@ static gint dissect_ANALOG(tvbuff_t *tvb, proto_tree *tree, config_block *block,
 		else
 		{
 			if (floating_point == block->format_an) {
-				gfloat tmp = tvb_get_ntohieee_float(tvb, offset); offset += 4;
+				float tmp = tvb_get_ntohieee_float(tvb, offset); offset += 4;
 				proto_item_append_text(temp_item, ", %.3f", tmp);
 			}
 			else {
 				/* the "standard" doesn't say if this is signed or unsigned,
-				 * so I just use gint16; the scaling of the conversion factor
+				 * so I just use int16_t; the scaling of the conversion factor
 				 * is also "user defined", so I just write it after the analog value */
-				gint16 tmp = tvb_get_ntohs(tvb, offset); offset += 2;
-				proto_item_append_text(temp_item, ", %" G_GINT16_FORMAT " (conversion factor: %#06x)",
+				int16_t tmp = tvb_get_ntohs(tvb, offset); offset += 2;
+				proto_item_append_text(temp_item, ", %" PRId16 " (conversion factor: %#06x)",
 						       tmp, ai->conv);
 			}
 		}
@@ -1135,10 +1145,10 @@ static gint dissect_ANALOG(tvbuff_t *tvb, proto_tree *tree, config_block *block,
 }
 
 /* used by 'dissect_data_frame()' to dissect the DIGITAL field */
-static gint dissect_DIGITAL(tvbuff_t *tvb, proto_tree *tree, config_block *block, gint offset)
+static int dissect_DIGITAL(tvbuff_t *tvb, proto_tree *tree, config_block *block, int offset)
 {
-	gint	    j;
-	gint	    cnt = block->num_dg; /* number of digital status words to dissect */
+	int	    j;
+	int	    cnt = block->num_dg; /* number of digital status words to dissect */
 
 	if (0 == cnt)
 		return offset;
@@ -1147,7 +1157,7 @@ static gint dissect_DIGITAL(tvbuff_t *tvb, proto_tree *tree, config_block *block
 					     "Digital status words (%u)", cnt);
 
 	for (j = 0; j < cnt; j++) {
-		guint16 tmp = tvb_get_ntohs(tvb, offset);
+		uint16_t tmp = tvb_get_ntohs(tvb, offset);
 		proto_tree_add_uint_format(tree, hf_synphasor_digital_status_word, tvb, offset, 2, tmp, "Digital status word #%u: 0x%04x", j + 1, tmp);
 		offset += 2;
 	}
@@ -1155,10 +1165,10 @@ static gint dissect_DIGITAL(tvbuff_t *tvb, proto_tree *tree, config_block *block
 }
 
 /* used by 'dissect_config_frame()' to dissect the PHUNIT field */
-static gint dissect_PHUNIT(tvbuff_t *tvb, proto_tree *tree, gint offset, gint cnt)
+static int dissect_PHUNIT(tvbuff_t *tvb, proto_tree *tree, int offset, int cnt)
 {
 	proto_tree *temp_tree;
-	gint i;
+	int i;
 
 	if (0 == cnt)
 		return offset;
@@ -1171,7 +1181,7 @@ static gint dissect_PHUNIT(tvbuff_t *tvb, proto_tree *tree, gint offset, gint cn
 	 * Lower 3 Bytes: unsigned 24-bit word in 10^-5 V or A per bit to scale the phasor value
 	 */
 	for (i = 0; i < cnt; i++) {
-		guint32 tmp = tvb_get_ntohl(tvb, offset);
+		uint32_t tmp = tvb_get_ntohl(tvb, offset);
 		proto_tree_add_uint_format(temp_tree, hf_synphasor_conversion_factor, tvb, offset, 4,
 				    tmp, "#%u factor: %u * 10^-5, unit: %s",
 				    i + 1,
@@ -1184,10 +1194,10 @@ static gint dissect_PHUNIT(tvbuff_t *tvb, proto_tree *tree, gint offset, gint cn
 }
 
 /* used by 'dissect_config_3_frame()' to dissect the PHSCALE field */
-static gint dissect_PHSCALE(tvbuff_t *tvb, proto_tree *tree, gint offset, gint cnt)
+static int dissect_PHSCALE(tvbuff_t *tvb, proto_tree *tree, int offset, int cnt)
 {
 	proto_tree *temp_tree;
-	gint i;
+	int i;
 
 	if (0 == cnt) {
 		return offset;
@@ -1208,7 +1218,7 @@ static gint dissect_PHSCALE(tvbuff_t *tvb, proto_tree *tree, gint offset, gint c
 
 		data_flag_tree = proto_tree_add_subtree_format(single_phasor_scaling_and_flags_tree, tvb, offset, 4,
 							       ett_conf_phflags, NULL, "Phasor Data flags: %s",
-							       conf_phasor_type[tvb_get_guint8(tvb, offset + 2)].strptr);
+							       val_to_str_const(tvb_get_uint8(tvb, offset + 2), conf_phasor_type, "Unknown"));
 
 		/* first and second bytes - phasor modification flags*/
 		phasor_flag1_tree = proto_tree_add_subtree_format(data_flag_tree, tvb, offset, 2, ett_conf_phmod_flags,
@@ -1236,7 +1246,7 @@ static gint dissect_PHSCALE(tvbuff_t *tvb, proto_tree *tree, gint offset, gint c
 		/* fourth byte - user designation*/
 		phasor_flag2_tree = proto_tree_add_subtree_format(data_flag_tree, tvb, offset, 1, ett_conf_ph_user_flags,
 								  NULL, "User designated flags: 0x%02x",
-								  tvb_get_guint8(tvb, offset));
+								  tvb_get_uint8(tvb, offset));
 
 		proto_tree_add_item(phasor_flag2_tree, hf_conf_phasor_user_data, tvb, offset, 1, ENC_BIG_ENDIAN);
 		offset += 1;
@@ -1256,11 +1266,11 @@ static gint dissect_PHSCALE(tvbuff_t *tvb, proto_tree *tree, gint offset, gint c
 }
 
 /* used by 'dissect_config_frame()' to dissect the ANUNIT field */
-static gint dissect_ANUNIT(tvbuff_t *tvb, proto_tree *tree, gint offset, gint cnt)
+static int dissect_ANUNIT(tvbuff_t *tvb, proto_tree *tree, int offset, int cnt)
 {
 	proto_item *temp_item;
 	proto_tree *temp_tree;
-	gint i;
+	int i;
 
 	if (0 == cnt)
 		return offset;
@@ -1273,7 +1283,7 @@ static gint dissect_ANUNIT(tvbuff_t *tvb, proto_tree *tree, gint offset, gint cn
 	 * Lower 3 Bytes: signed 24-bit word, user-defined scaling
 	 */
 	for (i = 0; i < cnt; i++) {
-		gint32 tmp = tvb_get_ntohl(tvb, offset);
+		int32_t tmp = tvb_get_ntohl(tvb, offset);
 		temp_item = proto_tree_add_uint_format(temp_tree, hf_synphasor_factor_for_analog_value, tvb, offset, 4,
 						tmp, "Factor for analog value #%i: %s",
 						i + 1,
@@ -1283,7 +1293,7 @@ static gint dissect_ANUNIT(tvbuff_t *tvb, proto_tree *tree, gint offset, gint cn
 		if (	tmp &  0x00800000) /* sign bit set */
 			tmp |= 0xFF000000;
 
-		proto_item_append_text(temp_item, ", value: %" G_GINT32_FORMAT, tmp);
+		proto_item_append_text(temp_item, ", value: %" PRId32, tmp);
 
 		offset += 4;
 	}
@@ -1292,10 +1302,10 @@ static gint dissect_ANUNIT(tvbuff_t *tvb, proto_tree *tree, gint offset, gint cn
 }
 
 /* used by 'dissect_config_3_frame()' to dissect the ANSCALE field */
-static gint dissect_ANSCALE(tvbuff_t *tvb, proto_tree *tree, gint offset, gint cnt)
+static int dissect_ANSCALE(tvbuff_t *tvb, proto_tree *tree, int offset, int cnt)
 {
 	proto_tree *temp_tree;
-	gint i;
+	int i;
 
 	if (0 == cnt) {
 		return offset;
@@ -1330,10 +1340,10 @@ static gint dissect_ANSCALE(tvbuff_t *tvb, proto_tree *tree, gint offset, gint c
 }
 
 /* used by 'dissect_config_frame()' to dissect the DIGUNIT field */
-static gint dissect_DIGUNIT(tvbuff_t *tvb, proto_tree *tree, gint offset, gint cnt)
+static int dissect_DIGUNIT(tvbuff_t *tvb, proto_tree *tree, int offset, int cnt)
 {
 	proto_tree *temp_tree, *mask_tree;
-	gint i;
+	int i;
 
 	if (0 == cnt)
 		return offset;
@@ -1356,10 +1366,10 @@ static gint dissect_DIGUNIT(tvbuff_t *tvb, proto_tree *tree, gint offset, gint c
 }
 
 /* used by 'dissect_config_frame()' to dissect the "channel name"-fields */
-static gint dissect_CHNAM(tvbuff_t *tvb, proto_tree *tree, gint offset, gint cnt, const char *prefix)
+static int dissect_CHNAM(tvbuff_t *tvb, packet_info* pinfo, proto_tree *tree, int offset, int cnt, const char *prefix)
 {
 	proto_tree *temp_tree;
-	gint i;
+	int i;
 
 	if (0 == cnt)
 		return offset;
@@ -1370,7 +1380,7 @@ static gint dissect_CHNAM(tvbuff_t *tvb, proto_tree *tree, gint offset, gint cnt
 	/* dissect the 'cnt' channel names */
 	for (i = 0; i < cnt; i++) {
 		char *str;
-		str = (char *)tvb_get_string_enc(wmem_packet_scope(), tvb, offset, CHNAM_LEN, ENC_ASCII);
+		str = (char *)tvb_get_string_enc(pinfo->pool, tvb, offset, CHNAM_LEN, ENC_ASCII);
 		proto_tree_add_string_format(temp_tree, hf_synphasor_channel_name, tvb, offset, CHNAM_LEN,
 				    str, "%s #%i: \"%s\"", prefix, i+1, str);
 		offset += CHNAM_LEN;
@@ -1380,13 +1390,13 @@ static gint dissect_CHNAM(tvbuff_t *tvb, proto_tree *tree, gint offset, gint cnt
 }
 
 /* used by 'dissect_config_3_frame()' to dissect the "channel name"-fields */
-static gint dissect_config_3_CHNAM(tvbuff_t *tvb, proto_tree *tree, gint offset, gint cnt, const char *prefix)
+static int dissect_config_3_CHNAM(tvbuff_t *tvb, packet_info* pinfo, proto_tree *tree, int offset, int cnt, const char *prefix)
 {
 	proto_tree *temp_tree, *chnam_tree;
-	gint i;
-	guint8 name_length;
-	gint temp_offset;
-	gint subsection_length = 0;
+	int i;
+	uint8_t name_length;
+	int temp_offset;
+	int subsection_length = 0;
 
 	if (0 == cnt) {
 		return offset;
@@ -1409,7 +1419,7 @@ static gint dissect_config_3_CHNAM(tvbuff_t *tvb, proto_tree *tree, gint offset,
 		char *str;
 
 		name_length = get_name_length(tvb, offset);
-		str = (char *)tvb_get_string_enc(wmem_packet_scope(), tvb, offset + 1, name_length, ENC_ASCII);
+		str = (char *)tvb_get_string_enc(pinfo->pool, tvb, offset + 1, name_length, ENC_ASCII);
 		chnam_tree = proto_tree_add_subtree_format(temp_tree, tvb, offset, name_length + 1, ett_conf,
 							   NULL, "%s #%i: \"%s\"", prefix, i + 1, str);
 
@@ -1424,11 +1434,11 @@ static gint dissect_config_3_CHNAM(tvbuff_t *tvb, proto_tree *tree, gint offset,
 }
 
 /* dissects a configuration frame (type 1 and 2) and adds fields to 'config_item' */
-static int dissect_config_frame(tvbuff_t *tvb, proto_item *config_item)
+static int dissect_config_frame(tvbuff_t *tvb, packet_info* pinfo, proto_item *config_item)
 {
 	proto_tree *config_tree;
-	gint	    offset = 0;
-	guint16	    num_pmu, j;
+	int	    offset = 0;
+	uint16_t	    num_pmu, j;
 
 	proto_item_set_text   (config_item, "Configuration data");
 	config_tree = proto_item_add_subtree(config_item, ett_conf);
@@ -1439,20 +1449,20 @@ static int dissect_config_frame(tvbuff_t *tvb, proto_item *config_item)
 	proto_tree_add_item(config_tree, hf_conf_numpmu,   tvb, offset, 2, ENC_BIG_ENDIAN);
 	/* add number of included PMUs to the text in the list view  */
 	num_pmu = tvb_get_ntohs(tvb, offset); offset += 2;
-	proto_item_append_text(config_item, ", %"G_GUINT16_FORMAT" PMU(s) included", num_pmu);
+	proto_item_append_text(config_item, ", %"PRIu16" PMU(s) included", num_pmu);
 
 	/* dissect the repeating PMU blocks */
 	for (j = 0; j < num_pmu; j++) {
-		guint16	    num_ph, num_an, num_dg;
+		uint16_t	    num_ph, num_an, num_dg;
 		proto_item *station_item;
 		proto_tree *station_tree;
 		proto_tree *temp_tree;
 		char	   *str;
 
-		gint oldoffset = offset; /* to calculate the length of the whole PMU block later */
+		int old_offset = offset; /* to calculate the length of the whole PMU block later */
 
 		/* STN with new tree to add the rest of the PMU block */
-		str = (char *)tvb_get_string_enc(wmem_packet_scope(), tvb, offset, CHNAM_LEN, ENC_ASCII);
+		str = (char *)tvb_get_string_enc(pinfo->pool, tvb, offset, CHNAM_LEN, ENC_ASCII);
 		station_tree = proto_tree_add_subtree_format(config_tree, tvb, offset, CHNAM_LEN,
 							     ett_conf_station, &station_item,
 							     "Station #%i: \"%s\"", j + 1, str);
@@ -1480,9 +1490,9 @@ static int dissect_config_frame(tvbuff_t *tvb, proto_item *config_item)
 		offset += 6;
 
 		/* CHNAM, the channel names */
-		offset = dissect_CHNAM(tvb, station_tree, offset, num_ph     , "Phasor name"	     );
-		offset = dissect_CHNAM(tvb, station_tree, offset, num_an     , "Analog value"	     );
-		offset = dissect_CHNAM(tvb, station_tree, offset, num_dg * 16, "Digital status label");
+		offset = dissect_CHNAM(tvb, pinfo, station_tree, offset, num_ph     , "Phasor name"	     );
+		offset = dissect_CHNAM(tvb, pinfo, station_tree, offset, num_an     , "Analog value"	     );
+		offset = dissect_CHNAM(tvb, pinfo, station_tree, offset, num_dg * 16, "Digital status label");
 
 		/* PHUNIT, ANUINT and DIGUNIT */
 		offset = dissect_PHUNIT (tvb, station_tree, offset, num_ph);
@@ -1494,18 +1504,18 @@ static int dissect_config_frame(tvbuff_t *tvb, proto_item *config_item)
 		proto_tree_add_item(station_tree, hf_conf_cfgcnt, tvb, offset, 2, ENC_BIG_ENDIAN); offset += 2;
 
 		/* set the correct length for the "Station :" item */
-		proto_item_set_len(station_item, offset - oldoffset);
+		proto_item_set_len(station_item, offset - old_offset);
 	} /* for() PMU blocks */
 
 	/* DATA_RATE */
 	{
-		gint16 tmp = tvb_get_ntohis(tvb, offset);
+		int16_t tmp = tvb_get_ntohis(tvb, offset);
 		if (tmp > 0)
 			proto_tree_add_int_format_value(config_tree, hf_synphasor_rate_of_transmission, tvb, offset, 2, tmp,
                         "%d frame(s) per second", tmp);
 		else
 			proto_tree_add_int_format_value(config_tree, hf_synphasor_rate_of_transmission, tvb, offset, 2, tmp,
-                        "1 frame per %d second(s)", (gint16)-tmp);
+                        "1 frame per %d second(s)", (int16_t)-tmp);
 		offset += 2;
 	}
 
@@ -1513,11 +1523,11 @@ static int dissect_config_frame(tvbuff_t *tvb, proto_item *config_item)
 } /* dissect_config_frame() */
 
 /* dissects a configuration frame type 3 and adds fields to 'config_item' */
-static int dissect_config_3_frame(tvbuff_t *tvb, proto_item *config_item)
+static int dissect_config_3_frame(tvbuff_t *tvb, packet_info* pinfo, proto_item *config_item)
 {
 	proto_tree *config_tree, *wgs84_tree;
-	gint	    offset = 0;
-	guint16	    num_pmu, j;
+	int	    offset = 0;
+	uint16_t	    num_pmu, j;
 
 	proto_item_set_text(config_item, "Configuration data");
 	config_tree = proto_item_add_subtree(config_item, ett_conf);
@@ -1538,26 +1548,26 @@ static int dissect_config_3_frame(tvbuff_t *tvb, proto_item *config_item)
 	num_pmu = tvb_get_ntohs(tvb, offset);
 	offset += 2;
 
-	proto_item_append_text(config_item, ", %"G_GUINT16_FORMAT" PMU(s) included", num_pmu);
+	proto_item_append_text(config_item, ", %"PRIu16" PMU(s) included", num_pmu);
 
 	/* dissect the repeating PMU blocks */
 	for (j = 0; j < num_pmu; j++) {
-		guint16    num_ph, num_an, num_dg, i;
-		guint8     name_length;
-		gint       oldoffset;
-		gfloat     pmu_lat, pmu_long, pmu_elev;
+		uint16_t   num_ph, num_an, num_dg, i;
+		uint8_t    name_length;
+		int        old_offset;
+		float      pmu_lat, pmu_long, pmu_elev;
 		proto_item *station_item;
 		proto_tree *station_tree;
 		proto_tree *temp_tree;
 		char       *str, *service_class;
 		char       *unspecified_location = "Unspecified Location";
-		guint8     g_pmu_id_array[G_PMU_ID_LEN];
+		uint8_t    g_pmu_id_array[G_PMU_ID_LEN];
 
-		oldoffset = offset; /* to calculate the length of the whole PMU block later */
+		old_offset = offset; /* to calculate the length of the whole PMU block later */
 
 		/* STN with new tree to add the rest of the PMU block */
 		name_length = get_name_length(tvb, offset);
-		str = (char *)tvb_get_string_enc(wmem_packet_scope(), tvb, offset + 1, name_length, ENC_ASCII);
+		str = (char *)tvb_get_string_enc(pinfo->pool, tvb, offset + 1, name_length, ENC_ASCII);
 		station_tree = proto_tree_add_subtree_format(config_tree, tvb, offset, name_length + 1,
 							     ett_conf_station, &station_item,
 							     "Station #%i: \"%s\"", j + 1, str);
@@ -1577,7 +1587,7 @@ static int dissect_config_3_frame(tvbuff_t *tvb, proto_item *config_item)
 		/* G_PMU_ID */
 		/* A 128 bit display as raw bytes */
 		for (i = 0; i < G_PMU_ID_LEN; i++) {
-			g_pmu_id_array[i] = tvb_get_guint8(tvb, offset + i);
+			g_pmu_id_array[i] = tvb_get_uint8(tvb, offset + i);
 		}
 
 		proto_tree_add_bytes_format(station_tree, hf_g_pmu_id, tvb, offset, G_PMU_ID_LEN, 0,
@@ -1607,9 +1617,9 @@ static int dissect_config_3_frame(tvbuff_t *tvb, proto_item *config_item)
 		offset += 6;
 
 		/* CHNAM, the channel names */
-		offset = dissect_config_3_CHNAM(tvb, station_tree, offset, num_ph, "Phasor name");
-		offset = dissect_config_3_CHNAM(tvb, station_tree, offset, num_an, "Analog value");
-		offset = dissect_config_3_CHNAM(tvb, station_tree, offset, num_dg * 16, "Digital label");
+		offset = dissect_config_3_CHNAM(tvb, pinfo, station_tree, offset, num_ph, "Phasor name");
+		offset = dissect_config_3_CHNAM(tvb, pinfo, station_tree, offset, num_an, "Analog value");
+		offset = dissect_config_3_CHNAM(tvb, pinfo, station_tree, offset, num_dg * 16, "Digital label");
 
 		/* PHUNIT, ANUINT and DIGUNIT */
 		offset = dissect_PHSCALE(tvb, station_tree, offset, num_ph);
@@ -1628,9 +1638,9 @@ static int dissect_config_3_frame(tvbuff_t *tvb, proto_item *config_item)
 		pmu_elev = tvb_get_ntohieee_float(tvb, offset + 8);
 
 		/* PMU_LAT */
-		if ((isinf(pmu_lat) == 1) || (isinf(pmu_lat) == -1)) {
-			proto_tree_add_string(wgs84_tree, hf_conf_pmu_lat_unknown, tvb, offset,
-					      4, unspecified_location);
+		if (isinf(pmu_lat)) {
+			proto_tree_add_float_format_value(wgs84_tree, hf_conf_pmu_lat_unknown, tvb, offset,
+					      4, INFINITY, "%s", unspecified_location);
 		}
 		else {
 			proto_tree_add_item(wgs84_tree, hf_conf_pmu_lat, tvb, offset, 4, ENC_BIG_ENDIAN);
@@ -1638,9 +1648,9 @@ static int dissect_config_3_frame(tvbuff_t *tvb, proto_item *config_item)
 		offset += 4;
 
 		/* PMU_LON */
-		if ((isinf(pmu_long) == 1) || (isinf(pmu_long) == -1)) {
-			proto_tree_add_string(wgs84_tree, hf_conf_pmu_lon_unknown, tvb, offset,
-					      4, unspecified_location);
+		if (isinf(pmu_long)) {
+			proto_tree_add_float_format_value(wgs84_tree, hf_conf_pmu_lon_unknown, tvb, offset,
+					      4, INFINITY, "%s", unspecified_location);
 		}
 		else {
 			proto_tree_add_item(wgs84_tree, hf_conf_pmu_lon, tvb, offset, 4, ENC_BIG_ENDIAN);
@@ -1648,9 +1658,9 @@ static int dissect_config_3_frame(tvbuff_t *tvb, proto_item *config_item)
 		offset += 4;
 
 		/* PMU_ELEV */
-		if ((isinf(pmu_elev) == 1) || (isinf(pmu_elev) == -1)) {
-			proto_tree_add_string(wgs84_tree, hf_conf_pmu_elev_unknown, tvb, offset,
-					      4, unspecified_location);
+		if (isinf(pmu_elev)) {
+			proto_tree_add_float_format_value(wgs84_tree, hf_conf_pmu_elev_unknown, tvb, offset,
+					      4, INFINITY, "%s", unspecified_location);
 		}
 		else {
 			proto_tree_add_item(wgs84_tree, hf_conf_pmu_elev, tvb, offset, 4, ENC_BIG_ENDIAN);
@@ -1658,7 +1668,7 @@ static int dissect_config_3_frame(tvbuff_t *tvb, proto_item *config_item)
 		offset += 4;
 
 		/* SVC_CLASS */
-		service_class = (char *)tvb_get_string_enc(wmem_packet_scope(), tvb, offset, 1, ENC_ASCII);
+		service_class = (char *)tvb_get_string_enc(pinfo->pool, tvb, offset, 1, ENC_ASCII);
 		if ((strcmp(service_class, "P") == 0) || (strcmp(service_class, "p") == 0)) {
 			proto_tree_add_string(station_tree, hf_conf_svc_class, tvb, offset, 1, "Protection");
 		}
@@ -1686,19 +1696,19 @@ static int dissect_config_3_frame(tvbuff_t *tvb, proto_item *config_item)
 		offset += 2;
 
 		/* set the correct length for the "Station :" item */
-		proto_item_set_len(station_item, offset - oldoffset);
+		proto_item_set_len(station_item, offset - old_offset);
 	} /* for() PMU blocks */
 
 	/* DATA_RATE */
 	{
-		gint16 tmp = tvb_get_ntohis(tvb, offset);
+		int16_t tmp = tvb_get_ntohis(tvb, offset);
 		if (tmp > 0) {
 			proto_tree_add_int_format_value(config_tree, hf_synphasor_rate_of_transmission, tvb, offset, 2, tmp,
 							"%d frame(s) per second", tmp);
 		}
 		else {
 			proto_tree_add_int_format_value(config_tree, hf_synphasor_rate_of_transmission, tvb, offset, 2, tmp,
-							"1 frame per %d second(s)", (gint16)-tmp);
+							"1 frame per %d second(s)", (int16_t)-tmp);
 		}
 		offset += 2;
 	}
@@ -1719,8 +1729,8 @@ static int dissect_data_frame(tvbuff_t	  *tvb,
 			      packet_info *pinfo)     /* used to find the data from a CFG-2 or CFG-3 frame */
 {
 	proto_tree	*data_tree;
-	gint		offset	 = 0;
-	guint		i;
+	int		offset	 = 0;
+	unsigned		i;
 	config_frame	*conf;
 
 	proto_item_set_text(data_item, "Measurement data");
@@ -1728,7 +1738,7 @@ static int dissect_data_frame(tvbuff_t	  *tvb,
 
 	/* search for configuration information to dissect the frame */
 	{
-		gboolean config_found = FALSE;
+		bool config_found = false;
 		conf = (config_frame *)p_get_proto_data(wmem_file_scope(), pinfo, proto_synphasor, 0);
 
 		if (conf) {
@@ -1744,7 +1754,7 @@ static int dissect_data_frame(tvbuff_t	  *tvb,
 				// Add link to CFG Frame
 				proto_item* item = proto_tree_add_uint(data_tree, hf_cfg_frame_num, tvb, 0,0, conf->fnum);
 				proto_item_set_generated(item);
-				config_found = TRUE;
+				config_found = true;
 			}
 		}
 
@@ -1766,12 +1776,12 @@ static int dissect_data_frame(tvbuff_t	  *tvb,
 		proto_tree *temp_tree = proto_tree_add_subtree(block_tree, tvb, offset, 2, ett_data_stat, NULL, "Flags");
 
 		proto_item *temp_item = proto_tree_add_item(temp_tree, hf_data_statb15to14, tvb, offset, 2, ENC_BIG_ENDIAN);
-		guint16 flag_bits = tvb_get_guint16(tvb, offset, ENC_BIG_ENDIAN)  >> 14; // Get bits 15-14
+		uint16_t flag_bits = tvb_get_uint16(tvb, offset, ENC_BIG_ENDIAN)  >> 14; // Get bits 15-14
 		if (flag_bits != 0) {
 			expert_add_info(pinfo, temp_item, &ei_synphasor_data_error);
 		}
 		temp_item = proto_tree_add_item(temp_tree, hf_data_statb13,	    tvb, offset, 2, ENC_BIG_ENDIAN);
-		flag_bits = tvb_get_guint16(tvb, offset, ENC_BIG_ENDIAN); // Get flag bits
+		flag_bits = tvb_get_uint16(tvb, offset, ENC_BIG_ENDIAN); // Get flag bits
 		if ((flag_bits >> 13)&1) { // Check 13 bit
 			expert_add_info(pinfo, temp_item, &ei_synphasor_pmu_not_sync);
 		}
@@ -1803,7 +1813,7 @@ static int dissect_command_frame(tvbuff_t    *tvb,
 				 packet_info *pinfo)
 {
 	proto_tree *command_tree;
-	guint	    tvbsize	  = tvb_reported_length(tvb);
+	unsigned	    tvbsize	  = tvb_reported_length(tvb);
 	const char *s;
 
 	proto_item_set_text(command_item, "Command data");
@@ -1835,22 +1845,22 @@ static int dissect_command_frame(tvbuff_t    *tvb,
  */
 static int dissect_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
 {
-	guint8	frame_type;
-	guint16 crc;
-	guint	tvbsize = tvb_reported_length(tvb);
+	uint8_t	frame_type;
+	uint16_t crc;
+	unsigned	tvbsize = tvb_reported_length(tvb);
 
 	/* some heuristics */
 	if (tvbsize < 17		    /* 17 bytes = header frame with only a
 					       NULL character, useless but valid */
-	 || tvb_get_guint8(tvb, 0) != 0xAA) /* every synchrophasor frame starts with 0xAA */
+	 || tvb_get_uint8(tvb, 0) != 0xAA) /* every synchrophasor frame starts with 0xAA */
 		return 0;
 
 	/* write the protocol name to the info column */
-	col_set_str(pinfo->cinfo, COL_PROTOCOL, PROTOCOL_SHORT_NAME);
+	col_set_str(pinfo->cinfo, COL_PROTOCOL, "SYNCHROPHASOR");
 
-	frame_type = tvb_get_guint8(tvb, 1) >> 4;
+	frame_type = tvb_get_uint8(tvb, 1) >> 4;
 
-	col_add_fstr(pinfo->cinfo, COL_INFO, "%s", val_to_str_const(frame_type, typenames, "invalid packet type"));
+	col_set_str(pinfo->cinfo, COL_INFO, val_to_str_const(frame_type, typenames, "invalid packet type"));
 
 	/* CFG-2, CFG3, and DATA frames need special treatment during the first run:
 	 * For CFG-2 & CFG-3 frames, a 'config_frame' struct is created to hold the
@@ -1858,51 +1868,94 @@ static int dissect_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, v
 	 * struct is saved in the conversation and is copied to the
 	 * per-packet information if a DATA frame is dissected.
 	 */
-	if (!pinfo->fd->visited) {
-		if (CFG2 == frame_type &&
-		    check_crc(tvb, &crc)) {
-			conversation_t *conversation;
+	if (!PINFO_FD_VISITED(pinfo)) {
+		conversation_t *conversation;
+		config_frame *frame = NULL;
 
+		if (CFG2 == frame_type && check_crc(tvb, &crc)) {
 			/* fill the config_frame */
-			config_frame *frame = config_frame_fast(tvb);
+			frame = config_frame_fast(tvb);
 			frame->fnum = pinfo->num;
 
 			/* find a conversation, create a new one if none exists */
+			conversation_element_t *conv_el = wmem_alloc_array(pinfo->pool, conversation_element_t, 4);
+			conv_el[0].type=CE_ADDRESS;
+			copy_address_shallow(&(conv_el[0].addr_val), &pinfo->src);
+			conv_el[1].type=CE_ADDRESS;
+			copy_address_shallow(&(conv_el[1].addr_val), &pinfo->dst);
+			conv_el[2].type=CE_UINT;
+			conv_el[2].uint_val=frame->id;
+			conv_el[3].type=CE_CONVERSATION_TYPE;
+			conv_el[3].conversation_type_val=CONVERSATION_SYNCHROPHASOR;
+
+			pinfo->use_conv_addr_port_endpoints = false;
+			pinfo->conv_addr_port_endpoints = NULL;
+			pinfo->conv_elements = conv_el;
 			conversation = find_or_create_conversation(pinfo);
 
 			/* remove data from a previous CFG-2 frame, only
 			 * the most recent configuration frame is relevant */
+			/* XXX - That is not true for dissecting in random order;
+			 * something like a wmem_tree should be used. Also, note
+			 * that this is basically a no-op, and doesn't actually
+			 * free the stored conversation data, only removes it
+			 * from the conversation. */
 			if (conversation_get_proto_data(conversation, proto_synphasor))
 				conversation_delete_proto_data(conversation, proto_synphasor);
 
 			conversation_add_proto_data(conversation, proto_synphasor, frame);
 		}
 		else if ((CFG3 == frame_type) && check_crc(tvb, &crc)) {
-			conversation_t *conversation;
-			config_frame *frame;
-
 			/* fill the config_frame */
-			frame = config_3_frame_fast(tvb);
+			frame = config_3_frame_fast(pinfo, tvb);
 			frame->fnum = pinfo->num;
 
 			/* find a conversation, create a new one if none exists */
+			conversation_element_t *conv_el = wmem_alloc_array(pinfo->pool, conversation_element_t, 4);
+			conv_el[0].type=CE_ADDRESS;
+			copy_address_shallow(&(conv_el[0].addr_val), &pinfo->src);
+			conv_el[1].type=CE_ADDRESS;
+			copy_address_shallow(&(conv_el[1].addr_val), &pinfo->dst);
+			conv_el[2].type=CE_UINT;
+			conv_el[2].uint_val=frame->id;
+			conv_el[3].type=CE_CONVERSATION_TYPE;
+			conv_el[3].conversation_type_val=CONVERSATION_SYNCHROPHASOR;
+
+			pinfo->use_conv_addr_port_endpoints = false;
+			pinfo->conv_addr_port_endpoints = NULL;
+			pinfo->conv_elements = conv_el;
 			conversation = find_or_create_conversation(pinfo);
 
 			/* remove data from a previous CFG-3 frame, only
 			 * the most recent configuration frame is relevant */
+			/* XXX - That is not true for dissecting in random order;
+			 * something like a wmem_tree should be used. */
 			if (conversation_get_proto_data(conversation, proto_synphasor)) {
 				conversation_delete_proto_data(conversation, proto_synphasor);
 			}
 
 			conversation_add_proto_data(conversation, proto_synphasor, frame);
 		}
-		// Add conf to any frame for dissection fracsec
-		conversation_t *conversation = find_conversation_pinfo(pinfo, 0);
-		if (conversation) {
-			config_frame *conf = (config_frame *)conversation_get_proto_data(conversation, proto_synphasor);
-			/* no problem if 'conf' is NULL, the frame dissector checks this again */
-		p_add_proto_data(wmem_file_scope(), pinfo, proto_synphasor, 0, conf);
+		else {
+			conversation_element_t *conv_el = wmem_alloc_array(pinfo->pool, conversation_element_t, 4);
+			conv_el[0].type=CE_ADDRESS;
+			copy_address_shallow(&(conv_el[0].addr_val), &pinfo->src);
+			conv_el[1].type=CE_ADDRESS;
+			copy_address_shallow(&(conv_el[1].addr_val), &pinfo->dst);
+			conv_el[2].type=CE_UINT;
+			conv_el[2].uint_val=tvb_get_uint16(tvb, 4, ENC_BIG_ENDIAN);	// ID
+			conv_el[3].type=CE_CONVERSATION_TYPE;
+			conv_el[3].conversation_type_val=CONVERSATION_SYNCHROPHASOR;
+
+			conversation = find_conversation_full(pinfo->num, conv_el);
 		}
+
+		// Add config_frame to any frame for dissection fracsec
+		if ((frame == NULL) && (conversation != NULL)) {
+			frame = (config_frame *)conversation_get_proto_data(conversation, proto_synphasor);
+		}
+		/* no problem if 'frame' is NULL, the frame dissector checks this again */
+		p_add_proto_data(wmem_file_scope(), pinfo, proto_synphasor, 0, frame);
 	} /* if (!visited) */
 
 	{
@@ -1910,10 +1963,10 @@ static int dissect_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, v
 		proto_item *temp_item;
 		proto_item *sub_item;
 
-		gint	    offset;
-		guint16	    framesize;
+		int	    offset;
+		uint16_t	    framesize;
 		tvbuff_t   *sub_tvb;
-		gboolean   crc_good;
+		bool       crc_good;
 
 		temp_item = proto_tree_add_item(tree, proto_synphasor, tvb, 0, -1, ENC_NA);
 		proto_item_append_text(temp_item, ", %s", val_to_str_const(frame_type, typenames,
@@ -1936,7 +1989,7 @@ static int dissect_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, v
 		else {
 			/* create a new tvb to pass to the subdissector
 			   '-16': length of header + 2 CRC bytes */
-			sub_tvb = tvb_new_subset_length_caplen(tvb, offset, tvbsize - 16, framesize - 16);
+			sub_tvb = tvb_new_subset_length(tvb, offset, framesize - 16);
 
 			/* call subdissector */
 			switch (frame_type) {
@@ -1948,20 +2001,20 @@ static int dissect_common(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, v
 					break;
 				case CFG1:
 				case CFG2:
-					dissect_config_frame(sub_tvb, sub_item);
+					dissect_config_frame(sub_tvb, pinfo, sub_item);
 					break;
 				case CMD:
 					dissect_command_frame(sub_tvb, sub_item, pinfo);
 					break;
 				case CFG3:
-					/* Note:  The C37.118-2.2001 stanadard is vague on how to handle fragmented frames.
-						  Until further clarification is given, fragmented frames with the CONT_IDX
-						  are not supported. */
-					if (tvb_get_guint16(tvb, offset, ENC_BIG_ENDIAN) != 0) {
+					/* Note:  The C37.118-2.2001 standard is vague on how to handle fragmented frames.
+					   Until further clarification is given, fragmented frames with the CONT_IDX
+					   are not supported. */
+					if (tvb_get_uint16(tvb, offset, ENC_BIG_ENDIAN) != 0) {
 						proto_item_append_text(sub_item, ", CFG-3 Fragmented Frame (Not Supported)");
 					}
 					else {
-						dissect_config_3_frame(sub_tvb, sub_item);
+						dissect_config_3_frame(sub_tvb, pinfo, sub_item);
 					}
 					break;
 				default:
@@ -1983,7 +2036,7 @@ static int dissect_udp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void
 }
 
 /* callback for 'tcp_dissect_pdus()' to give it the length of the frame */
-static guint get_pdu_length(packet_info *pinfo _U_, tvbuff_t *tvb,
+static unsigned get_pdu_length(packet_info *pinfo _U_, tvbuff_t *tvb,
                             int offset, void *data _U_)
 {
 	return tvb_get_ntohs(tvb, offset + 2);
@@ -1991,7 +2044,7 @@ static guint get_pdu_length(packet_info *pinfo _U_, tvbuff_t *tvb,
 
 static int dissect_tcp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
-	tcp_dissect_pdus(tvb, pinfo, tree, TRUE, 4, get_pdu_length, dissect_common, data);
+	tcp_dissect_pdus(tvb, pinfo, tree, true, 4, get_pdu_length, dissect_common, data);
 
 	return tvb_reported_length(tvb);
 }
@@ -2019,12 +2072,12 @@ void proto_register_synphasor(void)
 			  VALS(versionnames), 0x000F, NULL, HFILL }},
 
 		{ &hf_frsize,
-		{ "Framesize", "synphasor.frsize", FT_UINT16, BASE_DEC,
-		  NULL, 0x0, NULL, HFILL }},
+		{ "Framesize", "synphasor.frsize", FT_UINT16, BASE_DEC | BASE_UNIT_STRING,
+		  UNS(&units_byte_bytes), 0x0, NULL, HFILL }},
 
 		{ &hf_station_name_len,
 		{ "Station name length", "synphasor.station_name_len", FT_UINT8,
-		  BASE_DEC | BASE_UNIT_STRING, &units_byte_bytes, 0x0, NULL, HFILL }},
+		  BASE_DEC | BASE_UNIT_STRING, UNS(&units_byte_bytes), 0x0, NULL, HFILL }},
 
 		{ &hf_station_name,
 		{ "Station name", "synphasor.station_name", FT_STRING, BASE_NONE,
@@ -2064,9 +2117,13 @@ void proto_register_synphasor(void)
 		  VALS(timequalcodes), 0x0F, NULL, HFILL }},
 
 		/* Fraction of second */
-		{ &hf_fracsec,
-		{ "Fraction of second (raw)", "synphasor.fracsec", FT_UINT24, BASE_DEC,
+		{ &hf_fracsec_raw,
+		{ "Fraction of second (raw)", "synphasor.fracsec_raw", FT_UINT24, BASE_DEC,
 		  NULL, 0x0, NULL, HFILL }},
+
+		{ &hf_fracsec_ms,
+		{ "Fraction of second", "synphasor.fracsec_ms", FT_FLOAT, BASE_NONE | BASE_UNIT_STRING,
+		  UNS(&units_millisecond_milliseconds), 0x0, NULL, HFILL }},
 
 	/* Data types for configuration frames */
 		{ &hf_cont_idx,
@@ -2100,67 +2157,67 @@ void proto_register_synphasor(void)
 
 		{ &hf_conf_chnam_len,
 		{ "Channel name length", "synphasor.conf.chnam_len", FT_UINT8,
-		  BASE_DEC | BASE_UNIT_STRING, &units_byte_bytes, 0x0, NULL, HFILL }},
+		  BASE_DEC | BASE_UNIT_STRING, UNS(&units_byte_bytes), 0x0, NULL, HFILL }},
 
 		{ &hf_conf_chnam,
-		{ "Channel name", "synphasor.conf.chnam_len", FT_STRING, BASE_NONE,
+		{ "Channel name", "synphasor.conf.chnam", FT_STRING, BASE_NONE,
 		  NULL, 0x0, NULL, HFILL }},
 
 		{ &hf_conf_phasor_mod_b15,
-		{ "Modification", "synphasor.conf.phasor_flags", FT_BOOLEAN, 16,
+		{ "Modification", "synphasor.conf.phasor_mod.type_not_def", FT_BOOLEAN, 16,
 		  TFS(&conf_phasor_mod_b15), 0x8000, NULL, HFILL }},
 
 		{ &hf_conf_phasor_mod_b10,
-		{ "Modification", "synphasor.conf.phasor_flags", FT_BOOLEAN, 16,
+		{ "Modification", "synphasor.conf.phasor_mod.pseudo_phasor", FT_BOOLEAN, 16,
 		  TFS(&conf_phasor_mod_b10), 0x0400, NULL, HFILL }},
 
 		{ &hf_conf_phasor_mod_b09,
-		{ "Modification", "synphasor.conf.phasor_flags", FT_BOOLEAN, 16,
+		{ "Modification", "synphasor.conf.phasor_mod.phase_rotation", FT_BOOLEAN, 16,
 		  TFS(&conf_phasor_mod_b09), 0x0200, NULL, HFILL }},
 
 		{ &hf_conf_phasor_mod_b08,
-		{ "Modification", "synphasor.conf.phasor_flags", FT_BOOLEAN, 16,
+		{ "Modification", "synphasor.conf.phasor_mod.phase_calibration", FT_BOOLEAN, 16,
 		  TFS(&conf_phasor_mod_b08), 0x0100, NULL, HFILL }},
 
 		{ &hf_conf_phasor_mod_b07,
-		{ "Modification", "synphasor.conf.phasor_flags", FT_BOOLEAN, 16,
+		{ "Modification", "synphasor.conf.phasor_mod.mag_calibration", FT_BOOLEAN, 16,
 		  TFS(&conf_phasor_mod_b07), 0x0080, NULL, HFILL }},
 
 		{ &hf_conf_phasor_mod_b06,
-		{ "Modification", "synphasor.conf.phasor_flags", FT_BOOLEAN, 16,
+		{ "Modification", "synphasor.conf.phasor_mod.filtered", FT_BOOLEAN, 16,
 		  TFS(&conf_phasor_mod_b06), 0x0040, NULL, HFILL }},
 
 		{ &hf_conf_phasor_mod_b05,
-		{ "Modification", "synphasor.conf.phasor_flags", FT_BOOLEAN, 16,
+		{ "Modification", "synphasor.conf.phasor_mod.downsampled", FT_BOOLEAN, 16,
 		  TFS(&conf_phasor_mod_b05), 0x0020, NULL, HFILL }},
 
 		{ &hf_conf_phasor_mod_b04,
-		{ "Modification", "synphasor.conf.phasor_flags", FT_BOOLEAN, 16,
+		{ "Modification", "synphasor.conf.phasor_mod.downsampled_fir", FT_BOOLEAN, 16,
 		  TFS(&conf_phasor_mod_b04), 0x0010, NULL, HFILL }},
 
 		{ &hf_conf_phasor_mod_b03,
-		{ "Modification", "synphasor.conf.phasor_flags", FT_BOOLEAN, 16,
+		{ "Modification", "synphasor.conf.phasor_mod.downsampled_reselect", FT_BOOLEAN, 16,
 		  TFS(&conf_phasor_mod_b03), 0x0008, NULL, HFILL }},
 
 		{ &hf_conf_phasor_mod_b02,
-		{ "Modification", "synphasor.conf.phasor_flags", FT_BOOLEAN, 16,
+		{ "Modification", "synphasor.conf.phasor_mod.upsampled_extrapolation", FT_BOOLEAN, 16,
 		  TFS(&conf_phasor_mod_b02), 0x0004, NULL, HFILL }},
 
 		{ &hf_conf_phasor_mod_b01,
-		{ "Modification", "synphasor.conf.phasor_flags", FT_BOOLEAN, 16,
+		{ "Modification", "synphasor.conf.phasor_mod.upsampled_interpolation", FT_BOOLEAN, 16,
 		  TFS(&conf_phasor_mod_b01), 0x0002, NULL, HFILL }},
 
 		{ &hf_conf_phasor_type_b03,
-		{ "Phasor Type", "synphasor.conf.phasor_flags", FT_BOOLEAN, 8,
-		  TFS(&conf_phasor_type_b03), 0x0008, NULL, HFILL }},
+		{ "Phasor Type", "synphasor.conf.phasor_type", FT_BOOLEAN, 8,
+		  TFS(&conf_phasor_type_b03), 0x8, NULL, HFILL }},
 
 		{ &hf_conf_phasor_type_b02to00,
-		{ "Phasor Type", "synphasor.conf.phasor_flags", FT_UINT16, BASE_HEX,
-		  VALS(conf_phasor_type_b02to00), 0x0007, NULL, HFILL }},
+		{ "Phasor Type", "synphasor.conf.phasor_component", FT_UINT8, BASE_HEX,
+		  VALS(conf_phasor_type_b02to00), 0x7, NULL, HFILL }},
 
 		{ &hf_conf_phasor_user_data,
 		{ "Binary format", "synphasor.conf.phasor_user_flags", FT_BOOLEAN, 8,
-		  TFS(&conf_phasor_user_defined), 0x00ff, NULL, HFILL }},
+		  TFS(&conf_phasor_user_defined), 0xff, NULL, HFILL }},
 
 		{ &hf_conf_phasor_scale_factor,
 		{ "Phasor scale factor", "synphasor.conf.phasor_scale_factor", FT_FLOAT,
@@ -2168,7 +2225,7 @@ void proto_register_synphasor(void)
 
 		{ &hf_conf_phasor_angle_offset,
 		{ "Phasor angle offset", "synphasor.conf.phasor_angle_offset", FT_FLOAT,
-		  BASE_NONE | BASE_UNIT_STRING, &units_degree_degrees, 0x0, NULL, HFILL }},
+		  BASE_NONE | BASE_UNIT_STRING, UNS(&units_degree_degrees), 0x0, NULL, HFILL }},
 
 		{ &hf_conf_analog_scale_factor,
 		{ "Analog scale factor", "synphasor.conf.analog_scale_factor", FT_FLOAT,
@@ -2180,26 +2237,26 @@ void proto_register_synphasor(void)
 
 		{ &hf_conf_pmu_lat,
 		{ "PMU Latitude", "synphasor.conf.pmu_latitude", FT_FLOAT,
-		  BASE_NONE | BASE_UNIT_STRING, &units_degree_degrees, 0x0, NULL, HFILL }},
+		  BASE_NONE | BASE_UNIT_STRING, UNS(&units_degree_degrees), 0x0, NULL, HFILL }},
 
 		{ &hf_conf_pmu_lon,
 		{ "PMU Longitude", "synphasor.conf.pmu_longitude", FT_FLOAT,
-		  BASE_NONE | BASE_UNIT_STRING, &units_degree_degrees, 0x0, NULL, HFILL }},
+		  BASE_NONE | BASE_UNIT_STRING, UNS(&units_degree_degrees), 0x0, NULL, HFILL }},
 
 		{ &hf_conf_pmu_elev,
 		{ "PMU Elevation", "synphasor.conf.pmu_elevation", FT_FLOAT,
-		  BASE_NONE | BASE_UNIT_STRING, &units_meter_meters, 0x0, NULL, HFILL }},
+		  BASE_NONE | BASE_UNIT_STRING, UNS(&units_meter_meters), 0x0, NULL, HFILL }},
 
 		{ &hf_conf_pmu_lat_unknown,
-		{ "PMU Latitude", "synphasor.conf.pmu_latitude", FT_STRING, BASE_NONE,
+		{ "PMU Latitude", "synphasor.conf.pmu_latitude", FT_FLOAT, BASE_NONE,
 		  NULL, 0x0, NULL, HFILL }},
 
 		{ &hf_conf_pmu_lon_unknown,
-		{ "PMU Longitude", "synphasor.conf.pmu_longitude", FT_STRING, BASE_NONE,
+		{ "PMU Longitude", "synphasor.conf.pmu_longitude", FT_FLOAT, BASE_NONE,
 		  NULL, 0x0, NULL, HFILL }},
 
 		{ &hf_conf_pmu_elev_unknown,
-		{ "PMU Elevation", "synphasor.conf.pmu_elevation", FT_STRING, BASE_NONE,
+		{ "PMU Elevation", "synphasor.conf.pmu_elevation", FT_FLOAT, BASE_NONE,
 		  NULL, 0x0, NULL, HFILL }},
 
 		{ &hf_conf_svc_class,
@@ -2208,11 +2265,11 @@ void proto_register_synphasor(void)
 
 		{ &hf_conf_window,
 		{ "PM window length", "synphasor.conf.window", FT_UINT32,
-		  BASE_DEC | BASE_UNIT_STRING, &units_microsecond_microseconds, 0x0, NULL, HFILL }},
+		  BASE_DEC | BASE_UNIT_STRING, UNS(&units_microsecond_microseconds), 0x0, NULL, HFILL }},
 
 		{ &hf_conf_grp_dly,
 		{ "PM group delay", "synphasor.conf.grp_dly", FT_UINT32,
-		  BASE_DEC | BASE_UNIT_STRING, &units_microsecond_microseconds, 0x0, NULL, HFILL }},
+		  BASE_DEC | BASE_UNIT_STRING, UNS(&units_microsecond_microseconds), 0x0, NULL, HFILL }},
 
 		{ &hf_conf_fnom,
 		{ "Nominal line frequency", "synphasor.conf.fnom", FT_BOOLEAN, 16,
@@ -2267,7 +2324,7 @@ void proto_register_synphasor(void)
 	/* Data type for command frame */
 		{ &hf_command,
 		{ "Command", "synphasor.command", FT_UINT16, BASE_HEX|BASE_RANGE_STRING,
-		  RVALS(command_names), 0xFFFF, NULL, HFILL }},
+		  RVALS(command_names), 0x0, NULL, HFILL }},
 
       /* Generated from convert_proto_tree_add_text.pl */
       { &hf_synphasor_data, { "Data", "synphasor.data", FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }},
@@ -2278,8 +2335,8 @@ void proto_register_synphasor(void)
       { &hf_synphasor_num_digital_status_words, { "Number of digital status words", "synphasor.num_digital_status_words", FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }},
       { &hf_synphasor_rate_of_transmission, { "Rate of transmission", "synphasor.rate_of_transmission", FT_INT16, BASE_DEC, NULL, 0x0, NULL, HFILL }},
       { &hf_synphasor_phasor, { "Phasor", "synphasor.phasor", FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
-      { &hf_synphasor_actual_frequency_value, { "Actual frequency value", "synphasor.actual_frequency_value", FT_FLOAT, BASE_NONE|BASE_UNIT_STRING, &units_hz, 0x0, NULL, HFILL }},
-      { &hf_synphasor_rate_change_frequency, { "Rate of change of frequency", "synphasor.rate_change_frequency", FT_FLOAT, BASE_NONE|BASE_UNIT_STRING, &units_hz_s, 0x0, NULL, HFILL }},
+      { &hf_synphasor_actual_frequency_value, { "Actual frequency value", "synphasor.actual_frequency_value", FT_FLOAT, BASE_NONE|BASE_UNIT_STRING, UNS(&units_hz), 0x0, NULL, HFILL }},
+      { &hf_synphasor_rate_change_frequency, { "Rate of change of frequency", "synphasor.rate_change_frequency", FT_FLOAT, BASE_NONE|BASE_UNIT_STRING, UNS(&units_hz_s), 0x0, NULL, HFILL }},
       { &hf_synphasor_frequency_deviation_from_nominal, { "Frequency deviation from nominal", "synphasor.frequency_deviation_from_nominal", FT_INT16, BASE_DEC, NULL, 0x0, NULL, HFILL }},
       { &hf_synphasor_analog_value, { "Analog value", "synphasor.analog_value", FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }},
       { &hf_synphasor_digital_status_word, { "Digital status word", "synphasor.digital_status_word", FT_UINT16, BASE_HEX, NULL, 0x0, NULL, HFILL }},
@@ -2293,7 +2350,7 @@ void proto_register_synphasor(void)
 	};
 
 	/* protocol subtree array */
-	static gint *ett[] = {
+	static int *ett[] = {
 		&ett_synphasor,
 		&ett_frtype,
 		&ett_timequal,
@@ -2333,12 +2390,11 @@ void proto_register_synphasor(void)
 	expert_module_t* expert_synphasor;
 
 	/* register protocol */
-	proto_synphasor = proto_register_protocol(PROTOCOL_NAME,
-						  PROTOCOL_SHORT_NAME,
-						  PROTOCOL_ABBREV);
+	proto_synphasor = proto_register_protocol("IEEE C37.118 Synchrophasor Protocol", "SYNCHROPHASOR", "synphasor");
 
 	/* Registering protocol to be called by another dissector */
 	synphasor_udp_handle = register_dissector("synphasor", dissect_udp, proto_synphasor);
+	synphasor_tcp_handle = register_dissector("synphasor.tcp", dissect_tcp, proto_synphasor);
 
 	proto_register_field_array(proto_synphasor, hf, array_length(hf));
 	proto_register_subtree_array(ett, array_length(ett));
@@ -2350,13 +2406,9 @@ void proto_register_synphasor(void)
 /* called at startup and when the preferences change */
 void proto_reg_handoff_synphasor(void)
 {
-	dissector_handle_t synphasor_tcp_handle;
-
-	synphasor_tcp_handle = create_dissector_handle(dissect_tcp, proto_synphasor);
 	dissector_add_for_decode_as("rtacser.data", synphasor_udp_handle);
 	dissector_add_uint_with_preference("udp.port", SYNPHASOR_UDP_PORT, synphasor_udp_handle);
 	dissector_add_uint_with_preference("tcp.port", SYNPHASOR_TCP_PORT, synphasor_tcp_handle);
-
 } /* proto_reg_handoff_synphasor() */
 
 /*

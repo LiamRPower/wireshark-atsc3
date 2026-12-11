@@ -1,11 +1,8 @@
 /* Do not modify this file. Changes will be overwritten.                      */
 /* Generated automatically by the ASN.1 to Wireshark dissector compiler       */
 /* packet-tcg-cp-oids.c                                                       */
-/* asn2wrs.py -b -p tcg-cp-oids -c ./tcg-cp-oids.cnf -s ./packet-tcg-cp-oids-template -D . -O ../.. tcg-cp-oids.asn */
+/* asn2wrs.py -b -q -L -p tcg-cp-oids -c ./tcg-cp-oids.cnf -s ./packet-tcg-cp-oids-template -D . -O ../.. tcg-cp-oids.asn */
 
-/* Input file: packet-tcg-cp-oids-template.c */
-
-#line 1 "./asn1/tcg-cp-oids/packet-tcg-cp-oids-template.c"
 /* packet-tcg-cp-oids.c
  *
  * Wireshark - Network traffic analyzer
@@ -20,112 +17,94 @@
 #include <epan/packet.h>
 #include <epan/oids.h>
 #include <epan/asn1.h>
+#include <wsutil/array.h>
 
 #include "packet-tcg-cp-oids.h"
 #include "packet-ber.h"
 #include "packet-pkix1explicit.h"
 #include "packet-pkix1implicit.h"
 
-#define PNAME  "TCG_CP_OIDS"
-#define PSNAME "TCG_CP_OIDS"
-#define PFNAME "tcg_cp_oids"
-
 void proto_register_tcg_cp_oids(void);
 void proto_reg_handoff_tcg_cp_oids(void);
 
 /* Initialize the protocol and registered fields */
-static int proto_tcg_cp_oids = -1;
-
-/*--- Included file: packet-tcg-cp-oids-hf.c ---*/
-#line 1 "./asn1/tcg-cp-oids/packet-tcg-cp-oids-hf.c"
-static int hf_tcg_cp_oids_TPMSpecification_PDU = -1;  /* TPMSpecification */
-static int hf_tcg_cp_oids_TCGPlatformSpecification_PDU = -1;  /* TCGPlatformSpecification */
-static int hf_tcg_cp_oids_TCPASpecVersion_PDU = -1;  /* TCPASpecVersion */
-static int hf_tcg_cp_oids_TPMSecurityAssertions_PDU = -1;  /* TPMSecurityAssertions */
-static int hf_tcg_cp_oids_TBBSecurityAssertions_PDU = -1;  /* TBBSecurityAssertions */
-static int hf_tcg_cp_oids_ProtectionProfile_PDU = -1;  /* ProtectionProfile */
-static int hf_tcg_cp_oids_SecurityTarget_PDU = -1;  /* SecurityTarget */
-static int hf_tcg_cp_oids_TCGRelevantCredentials_PDU = -1;  /* TCGRelevantCredentials */
-static int hf_tcg_cp_oids_TCGRelevantManifests_PDU = -1;  /* TCGRelevantManifests */
-static int hf_tcg_cp_oids_VirtualPlatformAttestationServiceURI_PDU = -1;  /* VirtualPlatformAttestationServiceURI */
-static int hf_tcg_cp_oids_MigrationControllerAttestationServiceURI_PDU = -1;  /* MigrationControllerAttestationServiceURI */
-static int hf_tcg_cp_oids_MigrationControllerRegistrationServiceURI_PDU = -1;  /* MigrationControllerRegistrationServiceURI */
-static int hf_tcg_cp_oids_VirtualPlatformBackupServiceURI_PDU = -1;  /* VirtualPlatformBackupServiceURI */
-static int hf_tcg_cp_oids_family = -1;            /* UTF8String */
-static int hf_tcg_cp_oids_tpm_specification_level = -1;  /* INTEGER */
-static int hf_tcg_cp_oids_revision = -1;          /* INTEGER */
-static int hf_tcg_cp_oids_majorVersion = -1;      /* INTEGER */
-static int hf_tcg_cp_oids_minorVersion = -1;      /* INTEGER */
-static int hf_tcg_cp_oids_tcg_specification_vesion = -1;  /* TCGSpecificationVersion */
-static int hf_tcg_cp_oids_platformClass = -1;     /* OCTET_STRING */
-static int hf_tcg_cp_oids_major = -1;             /* INTEGER */
-static int hf_tcg_cp_oids_minor = -1;             /* INTEGER */
-static int hf_tcg_cp_oids_security_assertions_version = -1;  /* Version */
-static int hf_tcg_cp_oids_fieldUpgradable = -1;   /* BOOLEAN */
-static int hf_tcg_cp_oids_ekGenerationType = -1;  /* EKGenerationType */
-static int hf_tcg_cp_oids_ekGenerationLocation = -1;  /* EKGenerationLocation */
-static int hf_tcg_cp_oids_ekCertificateGenerationLocation = -1;  /* EKCertificateGenerationLocation */
-static int hf_tcg_cp_oids_ccInfo = -1;            /* CommonCriteriaMeasures */
-static int hf_tcg_cp_oids_fipsLevel = -1;         /* FIPSLevel */
-static int hf_tcg_cp_oids_iso9000Certified = -1;  /* BOOLEAN */
-static int hf_tcg_cp_oids_iso9000Uri = -1;        /* IA5String */
-static int hf_tcg_cp_oids_rtmType = -1;           /* MeasurementRootType */
-static int hf_tcg_cp_oids_cc_measures_version_string = -1;  /* IA5String */
-static int hf_tcg_cp_oids_assurancelevel = -1;    /* EvaluationAssuranceLevel */
-static int hf_tcg_cp_oids_evaluationStatus = -1;  /* EvaluationStatus */
-static int hf_tcg_cp_oids_plus = -1;              /* BOOLEAN */
-static int hf_tcg_cp_oids_strengthOfFunction = -1;  /* StrengthOfFunction */
-static int hf_tcg_cp_oids_profileOid = -1;        /* OBJECT_IDENTIFIER */
-static int hf_tcg_cp_oids_profileUri = -1;        /* URIReference */
-static int hf_tcg_cp_oids_targetOid = -1;         /* OBJECT_IDENTIFIER */
-static int hf_tcg_cp_oids_targetUri = -1;         /* URIReference */
-static int hf_tcg_cp_oids_uniformResourceIdentifier = -1;  /* IA5String */
-static int hf_tcg_cp_oids_hashAlgorithm = -1;     /* AlgorithmIdentifier */
-static int hf_tcg_cp_oids_uri_reference_hashvalue = -1;  /* BIT_STRING */
-static int hf_tcg_cp_oids_fips_level_version_string = -1;  /* IA5String */
-static int hf_tcg_cp_oids_fips_security_level = -1;  /* SecurityLevel */
-static int hf_tcg_cp_oids_hashAlg = -1;           /* AlgorithmIdentifier */
-static int hf_tcg_cp_oids_hash_alg_and_value_hashvalue = -1;  /* OCTET_STRING */
-static int hf_tcg_cp_oids_documentURI = -1;       /* IA5String */
-static int hf_tcg_cp_oids_documentAccessInfo = -1;  /* OBJECT_IDENTIFIER */
-static int hf_tcg_cp_oids_documentHashInfo = -1;  /* HashAlgAndValue */
-static int hf_tcg_cp_oids_TCGRelevantCredentials_item = -1;  /* HashedSubjectInfoURI */
-static int hf_tcg_cp_oids_TCGRelevantManifests_item = -1;  /* HashedSubjectInfoURI */
-static int hf_tcg_cp_oids_restoreAllowed = -1;    /* BOOLEAN */
-static int hf_tcg_cp_oids_backupServiceURI = -1;  /* IA5String */
-
-/*--- End of included file: packet-tcg-cp-oids-hf.c ---*/
-#line 31 "./asn1/tcg-cp-oids/packet-tcg-cp-oids-template.c"
-static int hf_tcg_cp_oids_UTF8String_PDU = -1;
+static int proto_tcg_cp_oids;
+static int hf_tcg_cp_oids_TPMSpecification_PDU;   /* TPMSpecification */
+static int hf_tcg_cp_oids_TCGPlatformSpecification_PDU;  /* TCGPlatformSpecification */
+static int hf_tcg_cp_oids_TCPASpecVersion_PDU;    /* TCPASpecVersion */
+static int hf_tcg_cp_oids_TPMSecurityAssertions_PDU;  /* TPMSecurityAssertions */
+static int hf_tcg_cp_oids_TBBSecurityAssertions_PDU;  /* TBBSecurityAssertions */
+static int hf_tcg_cp_oids_ProtectionProfile_PDU;  /* ProtectionProfile */
+static int hf_tcg_cp_oids_SecurityTarget_PDU;     /* SecurityTarget */
+static int hf_tcg_cp_oids_TCGRelevantCredentials_PDU;  /* TCGRelevantCredentials */
+static int hf_tcg_cp_oids_TCGRelevantManifests_PDU;  /* TCGRelevantManifests */
+static int hf_tcg_cp_oids_VirtualPlatformAttestationServiceURI_PDU;  /* VirtualPlatformAttestationServiceURI */
+static int hf_tcg_cp_oids_MigrationControllerAttestationServiceURI_PDU;  /* MigrationControllerAttestationServiceURI */
+static int hf_tcg_cp_oids_MigrationControllerRegistrationServiceURI_PDU;  /* MigrationControllerRegistrationServiceURI */
+static int hf_tcg_cp_oids_VirtualPlatformBackupServiceURI_PDU;  /* VirtualPlatformBackupServiceURI */
+static int hf_tcg_cp_oids_family;                 /* UTF8String */
+static int hf_tcg_cp_oids_tpm_specification_level;  /* INTEGER */
+static int hf_tcg_cp_oids_revision;               /* INTEGER */
+static int hf_tcg_cp_oids_majorVersion;           /* INTEGER */
+static int hf_tcg_cp_oids_minorVersion;           /* INTEGER */
+static int hf_tcg_cp_oids_tcg_specification_vesion;  /* TCGSpecificationVersion */
+static int hf_tcg_cp_oids_platformClass;          /* OCTET_STRING */
+static int hf_tcg_cp_oids_major;                  /* INTEGER */
+static int hf_tcg_cp_oids_minor;                  /* INTEGER */
+static int hf_tcg_cp_oids_security_assertions_version;  /* Version */
+static int hf_tcg_cp_oids_fieldUpgradable;        /* BOOLEAN */
+static int hf_tcg_cp_oids_ekGenerationType;       /* EKGenerationType */
+static int hf_tcg_cp_oids_ekGenerationLocation;   /* EKGenerationLocation */
+static int hf_tcg_cp_oids_ekCertificateGenerationLocation;  /* EKCertificateGenerationLocation */
+static int hf_tcg_cp_oids_ccInfo;                 /* CommonCriteriaMeasures */
+static int hf_tcg_cp_oids_fipsLevel;              /* FIPSLevel */
+static int hf_tcg_cp_oids_iso9000Certified;       /* BOOLEAN */
+static int hf_tcg_cp_oids_iso9000Uri;             /* IA5String */
+static int hf_tcg_cp_oids_rtmType;                /* MeasurementRootType */
+static int hf_tcg_cp_oids_cc_measures_version_string;  /* IA5String */
+static int hf_tcg_cp_oids_assurancelevel;         /* EvaluationAssuranceLevel */
+static int hf_tcg_cp_oids_evaluationStatus;       /* EvaluationStatus */
+static int hf_tcg_cp_oids_plus;                   /* BOOLEAN */
+static int hf_tcg_cp_oids_strengthOfFunction;     /* StrengthOfFunction */
+static int hf_tcg_cp_oids_profileOid;             /* OBJECT_IDENTIFIER */
+static int hf_tcg_cp_oids_profileUri;             /* URIReference */
+static int hf_tcg_cp_oids_targetOid;              /* OBJECT_IDENTIFIER */
+static int hf_tcg_cp_oids_targetUri;              /* URIReference */
+static int hf_tcg_cp_oids_uniformResourceIdentifier;  /* IA5String */
+static int hf_tcg_cp_oids_hashAlgorithm;          /* AlgorithmIdentifier */
+static int hf_tcg_cp_oids_uri_reference_hashvalue;  /* BIT_STRING */
+static int hf_tcg_cp_oids_fips_level_version_string;  /* IA5String */
+static int hf_tcg_cp_oids_fips_security_level;    /* SecurityLevel */
+static int hf_tcg_cp_oids_hashAlg;                /* AlgorithmIdentifier */
+static int hf_tcg_cp_oids_hash_alg_and_value_hashvalue;  /* OCTET_STRING */
+static int hf_tcg_cp_oids_documentURI;            /* IA5String */
+static int hf_tcg_cp_oids_documentAccessInfo;     /* OBJECT_IDENTIFIER */
+static int hf_tcg_cp_oids_documentHashInfo;       /* HashAlgAndValue */
+static int hf_tcg_cp_oids_TCGRelevantCredentials_item;  /* HashedSubjectInfoURI */
+static int hf_tcg_cp_oids_TCGRelevantManifests_item;  /* HashedSubjectInfoURI */
+static int hf_tcg_cp_oids_restoreAllowed;         /* BOOLEAN */
+static int hf_tcg_cp_oids_backupServiceURI;       /* IA5String */
+static int hf_tcg_cp_oids_UTF8String_PDU;
 
 /* Initialize the subtree pointers */
-
-/*--- Included file: packet-tcg-cp-oids-ett.c ---*/
-#line 1 "./asn1/tcg-cp-oids/packet-tcg-cp-oids-ett.c"
-static gint ett_tcg_cp_oids_TPMSpecification = -1;
-static gint ett_tcg_cp_oids_TCGSpecificationVersion = -1;
-static gint ett_tcg_cp_oids_TCGPlatformSpecification = -1;
-static gint ett_tcg_cp_oids_TCPASpecVersion = -1;
-static gint ett_tcg_cp_oids_TPMSecurityAssertions = -1;
-static gint ett_tcg_cp_oids_TBBSecurityAssertions = -1;
-static gint ett_tcg_cp_oids_CommonCriteriaMeasures = -1;
-static gint ett_tcg_cp_oids_URIReference = -1;
-static gint ett_tcg_cp_oids_FIPSLevel = -1;
-static gint ett_tcg_cp_oids_HashAlgAndValue = -1;
-static gint ett_tcg_cp_oids_HashedSubjectInfoURI = -1;
-static gint ett_tcg_cp_oids_TCGRelevantCredentials = -1;
-static gint ett_tcg_cp_oids_TCGRelevantManifests = -1;
-static gint ett_tcg_cp_oids_VirtualPlatformBackupServiceURI = -1;
-
-/*--- End of included file: packet-tcg-cp-oids-ett.c ---*/
-#line 35 "./asn1/tcg-cp-oids/packet-tcg-cp-oids-template.c"
-
-/*--- Included file: packet-tcg-cp-oids-fn.c ---*/
-#line 1 "./asn1/tcg-cp-oids/packet-tcg-cp-oids-fn.c"
+static int ett_tcg_cp_oids_TPMSpecification;
+static int ett_tcg_cp_oids_TCGSpecificationVersion;
+static int ett_tcg_cp_oids_TCGPlatformSpecification;
+static int ett_tcg_cp_oids_TCPASpecVersion;
+static int ett_tcg_cp_oids_TPMSecurityAssertions;
+static int ett_tcg_cp_oids_TBBSecurityAssertions;
+static int ett_tcg_cp_oids_CommonCriteriaMeasures;
+static int ett_tcg_cp_oids_URIReference;
+static int ett_tcg_cp_oids_FIPSLevel;
+static int ett_tcg_cp_oids_HashAlgAndValue;
+static int ett_tcg_cp_oids_HashedSubjectInfoURI;
+static int ett_tcg_cp_oids_TCGRelevantCredentials;
+static int ett_tcg_cp_oids_TCGRelevantManifests;
+static int ett_tcg_cp_oids_VirtualPlatformBackupServiceURI;
 
 
-static int
-dissect_tcg_cp_oids_UTF8String(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_UTF8String(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_restricted_string(implicit_tag, BER_UNI_TAG_UTF8String,
                                             actx, tree, tvb, offset, hf_index,
                                             NULL);
@@ -135,8 +114,8 @@ dissect_tcg_cp_oids_UTF8String(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int
 
 
 
-static int
-dissect_tcg_cp_oids_INTEGER(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_INTEGER(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                                 NULL);
 
@@ -151,8 +130,8 @@ static const ber_sequence_t TPMSpecification_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_tcg_cp_oids_TPMSpecification(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_TPMSpecification(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    TPMSpecification_sequence, hf_index, ett_tcg_cp_oids_TPMSpecification);
 
@@ -167,8 +146,8 @@ static const ber_sequence_t TCGSpecificationVersion_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_tcg_cp_oids_TCGSpecificationVersion(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_TCGSpecificationVersion(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    TCGSpecificationVersion_sequence, hf_index, ett_tcg_cp_oids_TCGSpecificationVersion);
 
@@ -177,8 +156,8 @@ dissect_tcg_cp_oids_TCGSpecificationVersion(gboolean implicit_tag _U_, tvbuff_t 
 
 
 
-static int
-dissect_tcg_cp_oids_OCTET_STRING(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_OCTET_STRING(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_octet_string(implicit_tag, actx, tree, tvb, offset, hf_index,
                                        NULL);
 
@@ -192,8 +171,8 @@ static const ber_sequence_t TCGPlatformSpecification_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_tcg_cp_oids_TCGPlatformSpecification(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_TCGPlatformSpecification(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    TCGPlatformSpecification_sequence, hf_index, ett_tcg_cp_oids_TCGPlatformSpecification);
 
@@ -207,8 +186,8 @@ static const ber_sequence_t TCPASpecVersion_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_tcg_cp_oids_TCPASpecVersion(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_TCPASpecVersion(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    TCPASpecVersion_sequence, hf_index, ett_tcg_cp_oids_TCPASpecVersion);
 
@@ -217,8 +196,8 @@ dissect_tcg_cp_oids_TCPASpecVersion(gboolean implicit_tag _U_, tvbuff_t *tvb _U_
 
 
 
-static int
-dissect_tcg_cp_oids_Version(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_Version(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                                 NULL);
 
@@ -227,8 +206,8 @@ dissect_tcg_cp_oids_Version(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int of
 
 
 
-static int
-dissect_tcg_cp_oids_BOOLEAN(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_BOOLEAN(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_boolean(implicit_tag, actx, tree, tvb, offset, hf_index, NULL);
 
   return offset;
@@ -244,8 +223,8 @@ static const value_string tcg_cp_oids_EKGenerationType_vals[] = {
 };
 
 
-static int
-dissect_tcg_cp_oids_EKGenerationType(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_EKGenerationType(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                   NULL);
 
@@ -261,8 +240,8 @@ static const value_string tcg_cp_oids_EKGenerationLocation_vals[] = {
 };
 
 
-static int
-dissect_tcg_cp_oids_EKGenerationLocation(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_EKGenerationLocation(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                   NULL);
 
@@ -278,8 +257,8 @@ static const value_string tcg_cp_oids_EKCertificateGenerationLocation_vals[] = {
 };
 
 
-static int
-dissect_tcg_cp_oids_EKCertificateGenerationLocation(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_EKCertificateGenerationLocation(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                   NULL);
 
@@ -288,8 +267,8 @@ dissect_tcg_cp_oids_EKCertificateGenerationLocation(gboolean implicit_tag _U_, t
 
 
 
-static int
-dissect_tcg_cp_oids_IA5String(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_IA5String(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_restricted_string(implicit_tag, BER_UNI_TAG_IA5String,
                                             actx, tree, tvb, offset, hf_index,
                                             NULL);
@@ -310,8 +289,8 @@ static const value_string tcg_cp_oids_EvaluationAssuranceLevel_vals[] = {
 };
 
 
-static int
-dissect_tcg_cp_oids_EvaluationAssuranceLevel(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_EvaluationAssuranceLevel(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                   NULL);
 
@@ -327,8 +306,8 @@ static const value_string tcg_cp_oids_EvaluationStatus_vals[] = {
 };
 
 
-static int
-dissect_tcg_cp_oids_EvaluationStatus(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_EvaluationStatus(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                   NULL);
 
@@ -344,8 +323,8 @@ static const value_string tcg_cp_oids_StrengthOfFunction_vals[] = {
 };
 
 
-static int
-dissect_tcg_cp_oids_StrengthOfFunction(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_StrengthOfFunction(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                   NULL);
 
@@ -354,8 +333,8 @@ dissect_tcg_cp_oids_StrengthOfFunction(gboolean implicit_tag _U_, tvbuff_t *tvb 
 
 
 
-static int
-dissect_tcg_cp_oids_OBJECT_IDENTIFIER(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_OBJECT_IDENTIFIER(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_object_identifier(implicit_tag, actx, tree, tvb, offset, hf_index, NULL);
 
   return offset;
@@ -363,8 +342,8 @@ dissect_tcg_cp_oids_OBJECT_IDENTIFIER(gboolean implicit_tag _U_, tvbuff_t *tvb _
 
 
 
-static int
-dissect_tcg_cp_oids_BIT_STRING(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_BIT_STRING(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_bitstring(implicit_tag, actx, tree, tvb, offset,
                                     NULL, 0, hf_index, -1,
                                     NULL);
@@ -380,8 +359,8 @@ static const ber_sequence_t URIReference_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_tcg_cp_oids_URIReference(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_URIReference(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    URIReference_sequence, hf_index, ett_tcg_cp_oids_URIReference);
 
@@ -402,8 +381,8 @@ static const ber_sequence_t CommonCriteriaMeasures_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_tcg_cp_oids_CommonCriteriaMeasures(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_CommonCriteriaMeasures(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    CommonCriteriaMeasures_sequence, hf_index, ett_tcg_cp_oids_CommonCriteriaMeasures);
 
@@ -420,8 +399,8 @@ static const value_string tcg_cp_oids_SecurityLevel_vals[] = {
 };
 
 
-static int
-dissect_tcg_cp_oids_SecurityLevel(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_SecurityLevel(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                   NULL);
 
@@ -436,8 +415,8 @@ static const ber_sequence_t FIPSLevel_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_tcg_cp_oids_FIPSLevel(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_FIPSLevel(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    FIPSLevel_sequence, hf_index, ett_tcg_cp_oids_FIPSLevel);
 
@@ -458,8 +437,8 @@ static const ber_sequence_t TPMSecurityAssertions_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_tcg_cp_oids_TPMSecurityAssertions(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_TPMSecurityAssertions(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    TPMSecurityAssertions_sequence, hf_index, ett_tcg_cp_oids_TPMSecurityAssertions);
 
@@ -478,8 +457,8 @@ static const value_string tcg_cp_oids_MeasurementRootType_vals[] = {
 };
 
 
-static int
-dissect_tcg_cp_oids_MeasurementRootType(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_MeasurementRootType(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_integer(implicit_tag, actx, tree, tvb, offset, hf_index,
                                   NULL);
 
@@ -497,8 +476,8 @@ static const ber_sequence_t TBBSecurityAssertions_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_tcg_cp_oids_TBBSecurityAssertions(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_TBBSecurityAssertions(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    TBBSecurityAssertions_sequence, hf_index, ett_tcg_cp_oids_TBBSecurityAssertions);
 
@@ -507,8 +486,8 @@ dissect_tcg_cp_oids_TBBSecurityAssertions(gboolean implicit_tag _U_, tvbuff_t *t
 
 
 
-static int
-dissect_tcg_cp_oids_ProtectionProfile(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_ProtectionProfile(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_object_identifier(implicit_tag, actx, tree, tvb, offset, hf_index, NULL);
 
   return offset;
@@ -516,8 +495,8 @@ dissect_tcg_cp_oids_ProtectionProfile(gboolean implicit_tag _U_, tvbuff_t *tvb _
 
 
 
-static int
-dissect_tcg_cp_oids_SecurityTarget(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_SecurityTarget(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_object_identifier(implicit_tag, actx, tree, tvb, offset, hf_index, NULL);
 
   return offset;
@@ -530,8 +509,8 @@ static const ber_sequence_t HashAlgAndValue_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_tcg_cp_oids_HashAlgAndValue(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_HashAlgAndValue(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    HashAlgAndValue_sequence, hf_index, ett_tcg_cp_oids_HashAlgAndValue);
 
@@ -546,8 +525,8 @@ static const ber_sequence_t HashedSubjectInfoURI_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_tcg_cp_oids_HashedSubjectInfoURI(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_HashedSubjectInfoURI(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    HashedSubjectInfoURI_sequence, hf_index, ett_tcg_cp_oids_HashedSubjectInfoURI);
 
@@ -559,8 +538,8 @@ static const ber_sequence_t TCGRelevantCredentials_sequence_of[1] = {
   { &hf_tcg_cp_oids_TCGRelevantCredentials_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_tcg_cp_oids_HashedSubjectInfoURI },
 };
 
-static int
-dissect_tcg_cp_oids_TCGRelevantCredentials(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_TCGRelevantCredentials(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
                                       TCGRelevantCredentials_sequence_of, hf_index, ett_tcg_cp_oids_TCGRelevantCredentials);
 
@@ -572,8 +551,8 @@ static const ber_sequence_t TCGRelevantManifests_sequence_of[1] = {
   { &hf_tcg_cp_oids_TCGRelevantManifests_item, BER_CLASS_UNI, BER_UNI_TAG_SEQUENCE, BER_FLAGS_NOOWNTAG, dissect_tcg_cp_oids_HashedSubjectInfoURI },
 };
 
-static int
-dissect_tcg_cp_oids_TCGRelevantManifests(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_TCGRelevantManifests(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence_of(implicit_tag, actx, tree, tvb, offset,
                                       TCGRelevantManifests_sequence_of, hf_index, ett_tcg_cp_oids_TCGRelevantManifests);
 
@@ -582,8 +561,8 @@ dissect_tcg_cp_oids_TCGRelevantManifests(gboolean implicit_tag _U_, tvbuff_t *tv
 
 
 
-static int
-dissect_tcg_cp_oids_VirtualPlatformAttestationServiceURI(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_VirtualPlatformAttestationServiceURI(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_restricted_string(implicit_tag, BER_UNI_TAG_IA5String,
                                             actx, tree, tvb, offset, hf_index,
                                             NULL);
@@ -593,8 +572,8 @@ dissect_tcg_cp_oids_VirtualPlatformAttestationServiceURI(gboolean implicit_tag _
 
 
 
-static int
-dissect_tcg_cp_oids_MigrationControllerAttestationServiceURI(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_MigrationControllerAttestationServiceURI(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_restricted_string(implicit_tag, BER_UNI_TAG_IA5String,
                                             actx, tree, tvb, offset, hf_index,
                                             NULL);
@@ -604,8 +583,8 @@ dissect_tcg_cp_oids_MigrationControllerAttestationServiceURI(gboolean implicit_t
 
 
 
-static int
-dissect_tcg_cp_oids_MigrationControllerRegistrationServiceURI(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_MigrationControllerRegistrationServiceURI(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_restricted_string(implicit_tag, BER_UNI_TAG_IA5String,
                                             actx, tree, tvb, offset, hf_index,
                                             NULL);
@@ -620,8 +599,8 @@ static const ber_sequence_t VirtualPlatformBackupServiceURI_sequence[] = {
   { NULL, 0, 0, 0, NULL }
 };
 
-static int
-dissect_tcg_cp_oids_VirtualPlatformBackupServiceURI(gboolean implicit_tag _U_, tvbuff_t *tvb _U_, int offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
+static unsigned
+dissect_tcg_cp_oids_VirtualPlatformBackupServiceURI(bool implicit_tag _U_, tvbuff_t *tvb _U_, unsigned offset _U_, asn1_ctx_t *actx _U_, proto_tree *tree _U_, int hf_index _U_) {
   offset = dissect_ber_sequence(implicit_tag, actx, tree, tvb, offset,
                                    VirtualPlatformBackupServiceURI_sequence, hf_index, ett_tcg_cp_oids_VirtualPlatformBackupServiceURI);
 
@@ -631,100 +610,97 @@ dissect_tcg_cp_oids_VirtualPlatformBackupServiceURI(gboolean implicit_tag _U_, t
 /*--- PDUs ---*/
 
 static int dissect_TPMSpecification_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_tcg_cp_oids_TPMSpecification(FALSE, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_TPMSpecification_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_tcg_cp_oids_TPMSpecification(false, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_TPMSpecification_PDU);
   return offset;
 }
 static int dissect_TCGPlatformSpecification_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_tcg_cp_oids_TCGPlatformSpecification(FALSE, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_TCGPlatformSpecification_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_tcg_cp_oids_TCGPlatformSpecification(false, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_TCGPlatformSpecification_PDU);
   return offset;
 }
 static int dissect_TCPASpecVersion_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_tcg_cp_oids_TCPASpecVersion(FALSE, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_TCPASpecVersion_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_tcg_cp_oids_TCPASpecVersion(false, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_TCPASpecVersion_PDU);
   return offset;
 }
 static int dissect_TPMSecurityAssertions_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_tcg_cp_oids_TPMSecurityAssertions(FALSE, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_TPMSecurityAssertions_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_tcg_cp_oids_TPMSecurityAssertions(false, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_TPMSecurityAssertions_PDU);
   return offset;
 }
 static int dissect_TBBSecurityAssertions_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_tcg_cp_oids_TBBSecurityAssertions(FALSE, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_TBBSecurityAssertions_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_tcg_cp_oids_TBBSecurityAssertions(false, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_TBBSecurityAssertions_PDU);
   return offset;
 }
 static int dissect_ProtectionProfile_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_tcg_cp_oids_ProtectionProfile(FALSE, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_ProtectionProfile_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_tcg_cp_oids_ProtectionProfile(false, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_ProtectionProfile_PDU);
   return offset;
 }
 static int dissect_SecurityTarget_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_tcg_cp_oids_SecurityTarget(FALSE, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_SecurityTarget_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_tcg_cp_oids_SecurityTarget(false, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_SecurityTarget_PDU);
   return offset;
 }
 static int dissect_TCGRelevantCredentials_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_tcg_cp_oids_TCGRelevantCredentials(FALSE, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_TCGRelevantCredentials_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_tcg_cp_oids_TCGRelevantCredentials(false, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_TCGRelevantCredentials_PDU);
   return offset;
 }
 static int dissect_TCGRelevantManifests_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_tcg_cp_oids_TCGRelevantManifests(FALSE, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_TCGRelevantManifests_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_tcg_cp_oids_TCGRelevantManifests(false, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_TCGRelevantManifests_PDU);
   return offset;
 }
 static int dissect_VirtualPlatformAttestationServiceURI_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_tcg_cp_oids_VirtualPlatformAttestationServiceURI(FALSE, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_VirtualPlatformAttestationServiceURI_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_tcg_cp_oids_VirtualPlatformAttestationServiceURI(false, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_VirtualPlatformAttestationServiceURI_PDU);
   return offset;
 }
 static int dissect_MigrationControllerAttestationServiceURI_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_tcg_cp_oids_MigrationControllerAttestationServiceURI(FALSE, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_MigrationControllerAttestationServiceURI_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_tcg_cp_oids_MigrationControllerAttestationServiceURI(false, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_MigrationControllerAttestationServiceURI_PDU);
   return offset;
 }
 static int dissect_MigrationControllerRegistrationServiceURI_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_tcg_cp_oids_MigrationControllerRegistrationServiceURI(FALSE, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_MigrationControllerRegistrationServiceURI_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_tcg_cp_oids_MigrationControllerRegistrationServiceURI(false, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_MigrationControllerRegistrationServiceURI_PDU);
   return offset;
 }
 static int dissect_VirtualPlatformBackupServiceURI_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-  int offset = 0;
+  unsigned offset = 0;
   asn1_ctx_t asn1_ctx;
-  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, TRUE, pinfo);
-  offset = dissect_tcg_cp_oids_VirtualPlatformBackupServiceURI(FALSE, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_VirtualPlatformBackupServiceURI_PDU);
+  asn1_ctx_init(&asn1_ctx, ASN1_ENC_BER, true, pinfo);
+  offset = dissect_tcg_cp_oids_VirtualPlatformBackupServiceURI(false, tvb, offset, &asn1_ctx, tree, hf_tcg_cp_oids_VirtualPlatformBackupServiceURI_PDU);
   return offset;
 }
 
-
-/*--- End of included file: packet-tcg-cp-oids-fn.c ---*/
-#line 36 "./asn1/tcg-cp-oids/packet-tcg-cp-oids-template.c"
 
 
 /*--- proto_register_tcg_cp_oids ----------------------------------------------*/
@@ -736,9 +712,6 @@ void proto_register_tcg_cp_oids(void) {
       { "UTF8String", "tcg-cp-oids.UTF8String",
         FT_STRING, BASE_NONE, NULL, 0,
         NULL, HFILL }},
-
-/*--- Included file: packet-tcg-cp-oids-hfarr.c ---*/
-#line 1 "./asn1/tcg-cp-oids/packet-tcg-cp-oids-hfarr.c"
     { &hf_tcg_cp_oids_TPMSpecification_PDU,
       { "TPMSpecification", "tcg-cp-oids.TPMSpecification_element",
         FT_NONE, BASE_NONE, NULL, 0,
@@ -796,7 +769,7 @@ void proto_register_tcg_cp_oids(void) {
         FT_STRING, BASE_NONE, NULL, 0,
         "UTF8String", HFILL }},
     { &hf_tcg_cp_oids_tpm_specification_level,
-      { "level", "tcg-cp-oids.level",
+      { "level", "tcg-cp-oids.tpm_specification_level",
         FT_INT32, BASE_DEC, NULL, 0,
         "INTEGER", HFILL }},
     { &hf_tcg_cp_oids_revision,
@@ -812,7 +785,7 @@ void proto_register_tcg_cp_oids(void) {
         FT_INT32, BASE_DEC, NULL, 0,
         "INTEGER", HFILL }},
     { &hf_tcg_cp_oids_tcg_specification_vesion,
-      { "version", "tcg-cp-oids.version_element",
+      { "version", "tcg-cp-oids.tcg_specification_vesion_element",
         FT_NONE, BASE_NONE, NULL, 0,
         "TCGSpecificationVersion", HFILL }},
     { &hf_tcg_cp_oids_platformClass,
@@ -828,7 +801,7 @@ void proto_register_tcg_cp_oids(void) {
         FT_INT32, BASE_DEC, NULL, 0,
         "INTEGER", HFILL }},
     { &hf_tcg_cp_oids_security_assertions_version,
-      { "version", "tcg-cp-oids.version",
+      { "version", "tcg-cp-oids.security_assertions_version",
         FT_INT32, BASE_DEC, VALS(pkix1explicit_Version_vals), 0,
         NULL, HFILL }},
     { &hf_tcg_cp_oids_fieldUpgradable,
@@ -868,7 +841,7 @@ void proto_register_tcg_cp_oids(void) {
         FT_UINT32, BASE_DEC, VALS(tcg_cp_oids_MeasurementRootType_vals), 0,
         "MeasurementRootType", HFILL }},
     { &hf_tcg_cp_oids_cc_measures_version_string,
-      { "version", "tcg-cp-oids.version",
+      { "version", "tcg-cp-oids.cc_measures_version_string",
         FT_STRING, BASE_NONE, NULL, 0,
         "IA5String", HFILL }},
     { &hf_tcg_cp_oids_assurancelevel,
@@ -912,15 +885,15 @@ void proto_register_tcg_cp_oids(void) {
         FT_NONE, BASE_NONE, NULL, 0,
         "AlgorithmIdentifier", HFILL }},
     { &hf_tcg_cp_oids_uri_reference_hashvalue,
-      { "hashValue", "tcg-cp-oids.hashValue",
+      { "hashValue", "tcg-cp-oids.uri_reference_hashvalue",
         FT_BYTES, BASE_NONE, NULL, 0,
         "BIT_STRING", HFILL }},
     { &hf_tcg_cp_oids_fips_level_version_string,
-      { "version", "tcg-cp-oids.version",
+      { "version", "tcg-cp-oids.fips_level_version_string",
         FT_STRING, BASE_NONE, NULL, 0,
         "IA5String", HFILL }},
     { &hf_tcg_cp_oids_fips_security_level,
-      { "level", "tcg-cp-oids.level",
+      { "level", "tcg-cp-oids.fips_security_level",
         FT_UINT32, BASE_DEC, VALS(tcg_cp_oids_SecurityLevel_vals), 0,
         "SecurityLevel", HFILL }},
     { &hf_tcg_cp_oids_hashAlg,
@@ -928,7 +901,7 @@ void proto_register_tcg_cp_oids(void) {
         FT_NONE, BASE_NONE, NULL, 0,
         "AlgorithmIdentifier", HFILL }},
     { &hf_tcg_cp_oids_hash_alg_and_value_hashvalue,
-      { "hashValue", "tcg-cp-oids.hashValue",
+      { "hashValue", "tcg-cp-oids.hash_alg_and_value_hashvalue",
         FT_BYTES, BASE_NONE, NULL, 0,
         "OCTET_STRING", HFILL }},
     { &hf_tcg_cp_oids_documentURI,
@@ -959,16 +932,10 @@ void proto_register_tcg_cp_oids(void) {
       { "backupServiceURI", "tcg-cp-oids.backupServiceURI",
         FT_STRING, BASE_NONE, NULL, 0,
         "IA5String", HFILL }},
-
-/*--- End of included file: packet-tcg-cp-oids-hfarr.c ---*/
-#line 48 "./asn1/tcg-cp-oids/packet-tcg-cp-oids-template.c"
   };
 
   /* List of subtrees */
-  static gint *ett[] = {
-
-/*--- Included file: packet-tcg-cp-oids-ettarr.c ---*/
-#line 1 "./asn1/tcg-cp-oids/packet-tcg-cp-oids-ettarr.c"
+  static int *ett[] = {
     &ett_tcg_cp_oids_TPMSpecification,
     &ett_tcg_cp_oids_TCGSpecificationVersion,
     &ett_tcg_cp_oids_TCGPlatformSpecification,
@@ -983,13 +950,10 @@ void proto_register_tcg_cp_oids(void) {
     &ett_tcg_cp_oids_TCGRelevantCredentials,
     &ett_tcg_cp_oids_TCGRelevantManifests,
     &ett_tcg_cp_oids_VirtualPlatformBackupServiceURI,
-
-/*--- End of included file: packet-tcg-cp-oids-ettarr.c ---*/
-#line 53 "./asn1/tcg-cp-oids/packet-tcg-cp-oids-template.c"
   };
 
   /* Register protocol */
-  proto_tcg_cp_oids = proto_register_protocol(PNAME, PSNAME, PFNAME);
+  proto_tcg_cp_oids = proto_register_protocol("TCG_CP_OIDS", "TCG_CP_OIDS", "tcg_cp_oids");
 
   /* Register fields and subtrees */
   proto_register_field_array(proto_tcg_cp_oids, hf, array_length(hf));
@@ -999,18 +963,15 @@ void proto_register_tcg_cp_oids(void) {
 /* to be able to register OIDs for UTF8String */
 static int
 dissect_tcg_cp_oids_UTF8String_PDU(tvbuff_t *tvb _U_, packet_info *pinfo _U_, proto_tree *tree _U_, void *data _U_) {
-    int offset = 0;
+    unsigned offset = 0;
     asn1_ctx_t actx;
-    asn1_ctx_init(&actx, ASN1_ENC_BER, TRUE, pinfo);
-    offset = dissect_ber_restricted_string(FALSE, BER_UNI_TAG_UTF8String, &actx, tree, tvb, offset, hf_tcg_cp_oids_UTF8String_PDU, NULL);
+    asn1_ctx_init(&actx, ASN1_ENC_BER, true, pinfo);
+    offset = dissect_ber_restricted_string(false, BER_UNI_TAG_UTF8String, &actx, tree, tvb, offset, hf_tcg_cp_oids_UTF8String_PDU, NULL);
     return offset;
 }
 
 /*--- proto_reg_handoff_tcg_cp_oids -------------------------------------------*/
 void proto_reg_handoff_tcg_cp_oids(void) {
-
-/*--- Included file: packet-tcg-cp-oids-dis-tab.c ---*/
-#line 1 "./asn1/tcg-cp-oids/packet-tcg-cp-oids-dis-tab.c"
   register_ber_oid_dissector("2.23.133.1", dissect_TCPASpecVersion_PDU, proto_tcg_cp_oids, "tcg-tcpaSpecVersion");
   register_ber_oid_dissector("2.23.133.2.11", dissect_ProtectionProfile_PDU, proto_tcg_cp_oids, "tcg-at-tpmProtectionProfile");
   register_ber_oid_dissector("2.23.133.2.12", dissect_SecurityTarget_PDU, proto_tcg_cp_oids, "tcg-at-tpmSecurityTarget");
@@ -1027,9 +988,6 @@ void proto_reg_handoff_tcg_cp_oids(void) {
   register_ber_oid_dissector("2.23.133.6.6", dissect_MigrationControllerRegistrationServiceURI_PDU, proto_tcg_cp_oids, "tcg-ce-migrationControllerRegistrationService");
   register_ber_oid_dissector("2.23.133.6.7", dissect_VirtualPlatformBackupServiceURI_PDU, proto_tcg_cp_oids, "tcg-ce-virtualPlatformBackupService");
 
-
-/*--- End of included file: packet-tcg-cp-oids-dis-tab.c ---*/
-#line 76 "./asn1/tcg-cp-oids/packet-tcg-cp-oids-template.c"
   oid_add_from_string("tcg","2.23.133");
   oid_add_from_string("tcg-attribute","2.23.133.2");
   oid_add_from_string("tcg-protocol","2.23.133.3");

@@ -19,7 +19,8 @@
 #include <epan/oids.h>
 #include <epan/expert.h>
 #include <epan/asn1.h>
-
+#include <epan/prefs.h>
+#include <wsutil/array.h>
 #include "packet-ber.h"
 #include "packet-p1.h"
 
@@ -31,27 +32,24 @@
 #define CDT_P3         3
 #define CDT_P7         4
 
-#define PNAME  "Compressed Data Type"
-#define PSNAME "CDT"
-#define PFNAME "cdt"
-
 void proto_register_cdt(void);
 void proto_reg_handoff_cdt(void);
 
-static proto_tree *top_tree = NULL;
-static proto_item *cdt_item = NULL;
+static proto_tree *top_tree;
+static proto_item *cdt_item;
 
-static guint32 content_type = 0;
+static uint32_t content_type;
 
 /* Initialize the protocol and registered fields */
-static int proto_cdt = -1;
+static int proto_cdt;
 #include "packet-cdt-hf.c"
 
 /* Initialize the subtree pointers */
 #include "packet-cdt-ett.c"
 
-static expert_field ei_cdt_unable_compress_content = EI_INIT;
-static expert_field ei_cdt_unable_uncompress_content = EI_INIT;
+static expert_field ei_cdt_unable_compress_content;
+static expert_field ei_cdt_unable_uncompress_content;
+static expert_field ei_cdt_too_deep;
 
 #include "packet-cdt-fn.c"
 
@@ -64,6 +62,8 @@ static expert_field ei_cdt_unable_uncompress_content = EI_INIT;
 void dissect_cdt (tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree)
 {
   proto_tree *tree = NULL;
+  proto_tree *saved_top_tree = top_tree;
+  proto_item *saved_cdt_item = cdt_item;
 
   /* save parent_tree so subdissectors can create new top nodes */
   top_tree = parent_tree;
@@ -79,6 +79,17 @@ void dissect_cdt (tvbuff_t *tvb, packet_info *pinfo, proto_tree *parent_tree)
   col_clear (pinfo->cinfo, COL_INFO);
 
   dissect_CompressedData_PDU (tvb, pinfo, tree, NULL);
+
+  /* Restore the trees of an enclosing CDT, they are gone after this packet */
+  top_tree = saved_top_tree;
+  cdt_item = saved_cdt_item;
+}
+
+static int
+dissect_cdt_ber(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
+{
+  dissect_cdt(tvb, pinfo, tree);
+  return tvb_captured_length(tvb);
 }
 
 void proto_register_cdt (void) {
@@ -89,19 +100,20 @@ void proto_register_cdt (void) {
   };
 
   /* List of subtrees */
-  static gint *ett[] = {
+  static int *ett[] = {
 #include "packet-cdt-ettarr.c"
   };
 
   static ei_register_info ei[] = {
      { &ei_cdt_unable_compress_content, { "cdt.unable_compress_content", PI_UNDECODED, PI_ERROR, "Unable to get compressed content", EXPFILL }},
      { &ei_cdt_unable_uncompress_content, { "cdt.unable_uncompress_content", PI_UNDECODED, PI_ERROR, "Unable to get uncompressed content", EXPFILL }},
+     { &ei_cdt_too_deep, { "cdt.too_deep", PI_UNDECODED, PI_WARN, "Content nested too deep, not dissected", EXPFILL }},
   };
 
   expert_module_t* expert_cdt;
 
   /* Register protocol */
-  proto_cdt = proto_register_protocol (PNAME, PSNAME, PFNAME);
+  proto_cdt = proto_register_protocol ("Compressed Data Type", "CDT", "cdt");
 
   /* Register fields and subtrees */
   proto_register_field_array (proto_cdt, hf, array_length(hf));
@@ -113,5 +125,5 @@ void proto_register_cdt (void) {
 
 /*--- proto_reg_handoff_cdt ---------------------------------------*/
 void proto_reg_handoff_cdt (void) {
-#include "packet-cdt-dis-tab.c"
+  register_ber_oid_dissector("1.3.26.0.4406.0.4.2", dissect_cdt_ber, proto_cdt, "cdt");
 }

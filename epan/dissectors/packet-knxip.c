@@ -17,10 +17,37 @@
  *
  * for the specifications.
  */
-#include "packet-knxip.h"
+
+#include "config.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include <epan/packet.h>
+#include <epan/expert.h>
+#include <epan/proto.h>
+#include <epan/prefs.h>
+#include <epan/proto_data.h>
+#include <epan/to_str.h>
+#include <epan/tvbuff.h>
 #include <epan/strutil.h>
+#include <epan/unit_strings.h>
+#include <epan/iana-info.h>
+#include <wsutil/to_str.h>
+
+#include "packet-tcp.h"
+#include "packet-udp.h"
+#include "packet-knxip.h"
+#include "packet-knxip_decrypt.h"
+
+#define KIP_DEFAULT_PORT_RANGE "3671" /* IANA-assigned (EIBnet aka KNXnet) */
+/* Other ports are commonly used, especially 3672 by KNX IP Gateways, but
+ * not registered.
+ */
 
 #define ECDH_PUBLIC_VALUE_SIZE  32
+
+#define KIP_HDR_LEN 6
 
  /* The following service families are defined for the
  version 1.0 KNXnet/IP implementation of the eFCP protocol
@@ -178,89 +205,105 @@
 /* Initialize the protocol identifier that is needed for the
  protocol hook and to register the fields in the protocol tree
 */
-static gint proto_knxip = -1;
+static int proto_knxip;
 
 /* Initialize the registered fields identifiers. These fields
  will be registered with the protocol during initialization.
  Protocol fields are like type definitions. The protocol dissector
  later on adds items of these types to the protocol tree.
 */
-static gint hf_bytes = -1;
-static gint hf_folder = -1;
-static gint hf_knxip_header_length = -1;
-static gint hf_knxip_protocol_version = -1;
-static gint hf_knxip_service_id = -1;
-static gint hf_knxip_service_family = -1;
-static gint hf_knxip_service_type = -1;
-static gint hf_knxip_total_length = -1;
-static gint hf_knxip_structure_length = -1;
-static gint hf_knxip_host_protocol = -1;
-static gint hf_knxip_ip_address = -1;
-static gint hf_knxip_port = -1;
-static gint hf_knxip_description_type = -1;
-static gint hf_knxip_knx_medium = -1;
-static gint hf_knxip_device_status = -1;
-static gint hf_knxip_program_mode = -1;
-static gint hf_knxip_knx_address = -1;
-static gint hf_knxip_project_id = -1;
-static gint hf_knxip_project_number = -1;
-static gint hf_knxip_installation_number = -1;
-static gint hf_knxip_serial_number = -1;
-static gint hf_knxip_multicast_address = -1;
-static gint hf_knxip_mac_address = -1;
-static gint hf_knxip_friendly_name = -1;
-static gint hf_knxip_service_version = -1;
-static gint hf_knxip_security_version = -1;
-static gint hf_knxip_manufacturer_code = -1;
-static gint hf_knxip_connection_type = -1;
-static gint hf_knxip_knx_layer = -1;
-static gint hf_knxip_reserved = -1;
-static gint hf_knxip_channel = -1;
-static gint hf_knxip_status = -1;
-static gint hf_knxip_seq_counter = -1;
-static gint hf_knxip_ip_subnet = -1;
-static gint hf_knxip_ip_gateway = -1;
-static gint hf_knxip_ip_assign = -1;
-static gint hf_knxip_ip_caps = -1;
-static gint hf_knxip_ip_dhcp = -1;
-static gint hf_knxip_tunnel_feature = -1;
-static gint hf_knxip_routing_loss = -1;
-static gint hf_knxip_busy_time = -1;
-static gint hf_knxip_busy_control = -1;
-static gint hf_knxip_selector = -1;
-static gint hf_knxip_max_apdu_length = -1;
-static gint hf_knxip_medium_status = -1;
-static gint hf_knxip_mask_version = -1;
-static gint hf_knxip_srp_mandatory = -1;
-static gint hf_knxip_srp_type = -1;
-static gint hf_knxip_reset_command = -1;
-static gint hf_knxip_session = -1;
-static gint hf_knxip_tag = -1;
-static gint hf_knxip_user = -1;
-static gint hf_knxip_session_status = -1;
+static int hf_bytes;
+static int hf_folder;
+static int hf_knxip_header_length;
+static int hf_knxip_protocol_version;
+static int hf_knxip_service_id;
+static int hf_knxip_service_family;
+static int hf_knxip_service_type;
+static int hf_knxip_total_length;
+static int hf_knxip_structure_length;
+static int hf_knxip_host_protocol;
+static int hf_knxip_ip_address;
+static int hf_knxip_port;
+static int hf_knxip_description_type;
+static int hf_knxip_knx_medium;
+static int hf_knxip_knx_medium_flags_ip;
+static int hf_knxip_knx_medium_flags_rf;
+static int hf_knxip_knx_medium_flags_pl132;
+static int hf_knxip_knx_medium_flags_pl110;
+static int hf_knxip_knx_medium_flags_tp1;
+static int hf_knxip_knx_medium_flags_tp0;
+static int hf_knxip_device_status;
+static int hf_knxip_program_mode;
+static int hf_knxip_knx_address;
+static int hf_knxip_knx_tunnel_usable;
+static int hf_knxip_knx_tunnel_authorized;
+static int hf_knxip_knx_tunnel_free;
+static int hf_knxip_project_id;
+static int hf_knxip_project_number;
+static int hf_knxip_installation_number;
+static int hf_knxip_serial_number;
+static int hf_knxip_multicast_address;
+static int hf_knxip_mac_address;
+static int hf_knxip_friendly_name;
+static int hf_knxip_service_version;
+static int hf_knxip_security_version;
+static int hf_knxip_manufacturer_code;
+static int hf_knxip_connection_type;
+static int hf_knxip_knx_layer;
+static int hf_knxip_reserved;
+static int hf_knxip_channel;
+static int hf_knxip_status;
+static int hf_knxip_seq_counter;
+static int hf_knxip_ip_subnet;
+static int hf_knxip_ip_gateway;
+static int hf_knxip_ip_assign;
+static int hf_knxip_ip_assign_auto;
+static int hf_knxip_ip_assign_dhcp;
+static int hf_knxip_ip_assign_bootp;
+static int hf_knxip_ip_assign_manual;
+static int hf_knxip_ip_caps;
+static int hf_knxip_ip_dhcp;
+static int hf_knxip_ip_caps_auto;
+static int hf_knxip_ip_caps_dhcp;
+static int hf_knxip_ip_caps_bootp;
+static int hf_knxip_tunnel_feature;
+static int hf_knxip_routing_loss;
+static int hf_knxip_busy_time;
+static int hf_knxip_busy_control;
+static int hf_knxip_selector;
+static int hf_knxip_max_apdu_length;
+static int hf_knxip_medium_status;
+static int hf_knxip_mask_version;
+static int hf_knxip_srp_mandatory;
+static int hf_knxip_srp_type;
+static int hf_knxip_reset_command;
+static int hf_knxip_session;
+static int hf_knxip_tag;
+static int hf_knxip_user;
+static int hf_knxip_session_status;
 
 /* Initialize the subtree pointers. These pointers are needed to
  display the protocol in a structured tree. Subtrees hook on
  already defined fields or (the topmost) on the protocol itself
 */
-static gint ett_kip = -1;
-static gint ett_efcp = -1;
-static gint ett_service = -1;
-static gint ett_hpai = -1;
-static gint ett_dib = -1;
-static gint ett_medium = -1;
-static gint ett_status = -1;
-static gint ett_projectid = -1;
-static gint ett_service_family = -1;
-static gint ett_ip_assignment = -1;
-static gint ett_cri = -1;
-static gint ett_crd = -1;
-static gint ett_cnhdr = -1;
-static gint ett_loss = -1;
-static gint ett_busy = -1;
-static gint ett_selector = -1;
-static gint ett_decrypted = -1;
-static gint ett_tunnel = -1;
+static int ett_kip;
+static int ett_efcp;
+static int ett_service;
+static int ett_hpai;
+static int ett_dib;
+static int ett_medium;
+static int ett_status;
+static int ett_projectid;
+static int ett_service_family;
+static int ett_ip_assignment;
+static int ett_cri;
+static int ett_crd;
+static int ett_cnhdr;
+static int ett_loss;
+static int ett_busy;
+static int ett_selector;
+static int ett_decrypted;
+static int ett_tunnel;
 
 /* Set up the value_string tables for the service families
  and the service types (note that the service types in KNXnet/IP
@@ -460,34 +503,43 @@ static const value_string session_status_vals[] = {
   { 0, NULL }
 };
 
-guint8 knxip_error;
-guint8 knxip_host_protocol;
+static int* const knx_ip_assign_flags[] = {
+  &hf_knxip_ip_assign_auto,
+  &hf_knxip_ip_assign_dhcp,
+  &hf_knxip_ip_assign_bootp,
+  &hf_knxip_ip_assign_manual,
+  NULL
+};
 
-expert_field ei_knxip_error = EI_INIT;
-expert_field ei_knxip_warning = EI_INIT;
+uint8_t knxip_error;
+uint8_t knxip_host_protocol;
 
-static const gchar* pref_key_texts[ MAX_KNX_DECRYPTION_KEYS ];
-//static const gchar* authentication_code_text;
-//static const gchar* password_hash_text;
-static const gchar* pref_key_file_name;
-static const gchar* pref_key_file_pwd;
-static const gchar* pref_key_info_file_name;
+expert_field ei_knxip_error;
+expert_field ei_knxip_warning;
+
+static bool pref_desegment = true;
+static const char* pref_key_texts[ MAX_KNX_DECRYPTION_KEYS ];
+//static const char* authentication_code_text;
+//static const char* password_hash_text;
+static const char* pref_key_file_name;
+static const char* pref_key_file_pwd;
+static const char* pref_key_info_file_name;
 
 /* KNX decryption keys
 */
-guint8 knx_decryption_keys[ MAX_KNX_DECRYPTION_KEYS ][ KNX_KEY_LENGTH ];
-guint8 knx_decryption_key_count;
+uint8_t knx_decryption_keys[ MAX_KNX_DECRYPTION_KEYS ][ KNX_KEY_LENGTH ];
+uint8_t knx_decryption_key_count;
 
 /* Forward declarations
 */
-static void dissect_knxip( guint8 level, tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree );
+static int dissect_knxip( tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, void* data _U_ );
 void proto_reg_handoff_knxip( void );
 void proto_register_knxip( void );
 
 /* Add raw data to list view, tree view, and parent folder
 */
-static proto_item* knxip_tree_add_data( proto_tree* tree, tvbuff_t* tvb, gint offset, gint length, column_info* cinfo, proto_item* item,
-  const gchar* name, const gchar* text1, const gchar* text2 )
+static proto_item* knxip_tree_add_data( proto_tree* tree, tvbuff_t* tvb, int offset, int length, column_info* cinfo, proto_item* item,
+  const char* name, const char* text1, const char* text2 )
 {
   proto_item* new_item = proto_tree_add_bytes_format( tree, hf_bytes, tvb, offset, length, NULL, "%s: $", name );
   if( text1 ) col_append_str( cinfo, COL_INFO, text1 );
@@ -495,7 +547,7 @@ static proto_item* knxip_tree_add_data( proto_tree* tree, tvbuff_t* tvb, gint of
 
   while( length > 0 )
   {
-    guint8 value = tvb_get_guint8( tvb, offset );
+    uint8_t value = tvb_get_uint8( tvb, offset );
     if( text1 ) col_append_fstr( cinfo, COL_INFO, "%02X", value );
     if( text2 ) proto_item_append_text( item, "%02X", value );
     proto_item_append_text( new_item, " %02X", value );
@@ -508,15 +560,15 @@ static proto_item* knxip_tree_add_data( proto_tree* tree, tvbuff_t* tvb, gint of
 
 /* Show unknown or unexpected data
 */
-static proto_item* knxip_tree_add_unknown_data( proto_tree* tree, tvbuff_t* tvb, gint offset, gint length )
+static proto_item* knxip_tree_add_unknown_data( proto_tree* tree, tvbuff_t* tvb, int offset, int length )
 {
   return proto_tree_add_bytes_format( tree, hf_bytes, tvb, offset, length, NULL, "? Unknown data (%d bytes)", length );
 }
 
-static guint8 hex_to_knx_key( const gchar* text, guint8 key[ KNX_KEY_LENGTH ] )
+static uint8_t hex_to_knx_key( const char* text, uint8_t key[ KNX_KEY_LENGTH ] )
 {
   size_t n_bytes = 0;
-  guint8* bytes = convert_string_to_hex( text, &n_bytes );
+  uint8_t* bytes = convert_string_to_hex( text, &n_bytes );
   if( bytes == NULL )
   {
     n_bytes = 0;
@@ -534,15 +586,15 @@ static guint8 hex_to_knx_key( const gchar* text, guint8 key[ KNX_KEY_LENGTH ] )
   return n_bytes != 0;
 }
 
-static proto_item* knxip_tree_add_status( proto_tree* tree, tvbuff_t* tvb, gint offset )
+static proto_item* knxip_tree_add_status( proto_tree* tree, tvbuff_t* tvb, int offset )
 {
   return proto_tree_add_item( tree, hf_knxip_status, tvb, offset, 1, ENC_BIG_ENDIAN );
 }
 
-static proto_item* knxip_tree_add_reserved( proto_tree* tree, tvbuff_t* tvb, gint offset, packet_info* pinfo, guint8* p_ok )
+static proto_item* knxip_tree_add_reserved( proto_tree* tree, tvbuff_t* tvb, int offset, packet_info* pinfo, uint8_t* p_ok )
 {
   proto_item* new_item = proto_tree_add_item( tree, hf_knxip_reserved, tvb, offset, 1, ENC_BIG_ENDIAN );
-  if( tvb_get_guint8( tvb, offset ) )
+  if( tvb_get_uint8( tvb, offset ) )
   {
     proto_item_prepend_text( new_item, "? " );
     expert_add_info_format( pinfo, new_item, KIP_ERROR, "Expected: 0x00" );
@@ -551,95 +603,41 @@ static proto_item* knxip_tree_add_reserved( proto_tree* tree, tvbuff_t* tvb, gin
   return new_item;
 }
 
-static proto_item* knxip_tree_add_missing_reserved( proto_tree* tree, tvbuff_t* tvb, gint offset, packet_info* pinfo )
+static proto_item* knxip_tree_add_missing_reserved( proto_tree* tree, tvbuff_t* tvb, int offset, packet_info* pinfo )
 {
   proto_item* new_item = proto_tree_add_expert_format( tree, pinfo, KIP_ERROR, tvb, offset, 0, "? Reserved: expected 1 byte" );
   return new_item;
 }
 
-static proto_item* knxip_tree_add_length( proto_tree* tree, tvbuff_t* tvb, gint offset, gint value )
-{
-  return proto_tree_add_uint_format_value( tree, hf_knxip_structure_length, tvb, offset, 1, value, "%u bytes", value );
-}
 
-static void knxip_item_illegal_length( proto_item* length_item, packet_info* pinfo, const gchar* info )
+static void knxip_item_illegal_length( proto_item* length_item, packet_info* pinfo, const char* info )
 {
   proto_item_prepend_text( length_item, "? " );
   expert_add_info_format( pinfo, length_item, KIP_ERROR, "%s", info );
 }
 
-static proto_item* knxip_tree_add_ip_address( proto_tree* tree, tvbuff_t* tvb, gint offset, gchar* output, gint output_max )
+static proto_item* knxip_tree_add_knx_address( proto_tree* tree, int hfindex, tvbuff_t* tvb, int offset, char** output, wmem_allocator_t* output_scope )
 {
-  if( output )
-  {
-    const guint8* ipa = tvb_get_ptr( tvb, offset, 4 );
-    g_snprintf( output, output_max, "%u.%u.%u.%u", ipa[ 0 ], ipa[ 1 ], ipa[ 2 ], ipa[ 3 ] );
-  }
-  return proto_tree_add_item( tree, hf_knxip_ip_address, tvb, offset, 4, ENC_BIG_ENDIAN );
-}
-
-static proto_item* knxip_tree_add_knx_address( proto_tree* tree, gint hfindex, tvbuff_t* tvb, gint offset, gchar* output, gint output_max )
-{
-  guint16 value = tvb_get_ntohs( tvb, offset );
-  gchar text[ 32 ];
-  g_snprintf( text, sizeof text, "%u.%u.%u", (value >> 12) & 0xF, (value >> 8) & 0xF, value & 0xFF );
-  if( output ) g_snprintf( output, output_max, "%s", text );
+  uint16_t value = tvb_get_ntohs( tvb, offset );
+  *output = wmem_strdup_printf(output_scope, "%u.%u.%u", (value >> 12) & 0xF, (value >> 8) & 0xF, value & 0xFF);
   proto_item* new_item = proto_tree_add_item( tree, hfindex, tvb, offset, 2, ENC_BIG_ENDIAN );
-  proto_item_append_text( new_item, " = %s", text );
+  proto_item_append_text( new_item, " = %s", *output);
   return new_item;
-}
-
-static proto_item* knxip_tree_add_bit( proto_tree* tree, tvbuff_t* tvb, gint offset, gint bitpos, const gchar* name, gchar* output, gint output_max )
-{
-  gchar format[ 32 ] = ".... .... = %s: %d";
-  guint8 value = (tvb_get_guint8( tvb, offset ) >> bitpos) & 1;
-  format[ 7 - bitpos + (bitpos < 4) ] = '0' + value;
-
-  if( value && output )
-  {
-    if( *output )
-    {
-      do { ++output; --output_max; } while( *output );
-      g_snprintf( output, output_max, " | " );
-      while( *output ) { ++output; --output_max; }
-    }
-
-    g_snprintf( output, output_max, "%s", name );
-  }
-
-  return proto_tree_add_bytes_format( tree, hf_bytes, tvb, offset, 1, NULL, format, name, value );
-}
-
-static proto_item* knxip_tree_add_ip_assignment( proto_tree* tree, gint hfindex, tvbuff_t* tvb, gint offset, guint8 manual )
-{
-  proto_item* node = proto_tree_add_item( tree, hfindex, tvb, offset, 1, ENC_BIG_ENDIAN );
-  proto_tree* list = proto_item_add_subtree( node, ett_ip_assignment );
-  gchar output[ 128 ];
-  *output = '\0';
-  knxip_tree_add_bit( list, tvb, offset, 2 + manual, "AutoIP", output, sizeof output );
-  knxip_tree_add_bit( list, tvb, offset, 1 + manual, "DHCP", output, sizeof output );
-  knxip_tree_add_bit( list, tvb, offset, 0 + manual, "BootP", output, sizeof output );
-  if( manual ) knxip_tree_add_bit( list, tvb, offset, 0, "manual", output, sizeof output );
-  if( *output ) proto_item_append_text( node, " = %s", output );
-  return node;
 }
 
 /* Dissect HPAI field
 */
-static guint8 dissect_hpai( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, gint* p_offset, guint8* p_ok, gchar* name, guint8 check_protocol )
+static uint8_t dissect_hpai( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, int* p_offset, uint8_t* p_ok, char* name, uint8_t check_protocol )
 {
-  guint8 ok = 1;
-  gint offset = *p_offset;
-  gint remaining_len = tvb_captured_length_remaining( tvb, offset );
-  guint8 struct_len = (remaining_len <= 0) ? 0 : tvb_get_guint8( tvb, offset );
-  gint eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
+  uint8_t ok = 1;
+  int offset = *p_offset;
+  int remaining_len = tvb_captured_length_remaining( tvb, offset );
+  uint8_t struct_len = (remaining_len <= 0) ? 0 : tvb_get_uint8( tvb, offset );
+  int eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
 
   proto_item* hpai_item = proto_tree_add_none_format( tree, hf_folder, tvb, offset, eff_struct_len, "HPAI %s Endpoint", name );
 
-  gchar info[ 80 ];
-  gchar* output = info;
-  gint output_max = sizeof info;
-  g_snprintf( info, sizeof info, "???" );
+  wmem_strbuf_t* info = wmem_strbuf_new(pinfo->pool, "???");
 
   if( struct_len <= 0 )
   {
@@ -651,10 +649,10 @@ static guint8 dissect_hpai( tvbuff_t* tvb, packet_info* pinfo, proto_item* item,
   {
     /* 1 byte Structure Length */
     proto_tree* hpai_tree = proto_item_add_subtree( hpai_item, ett_hpai );
-    proto_item* length_item = knxip_tree_add_length( hpai_tree, tvb, offset, struct_len );
+    proto_item* length_item = proto_tree_add_uint( hpai_tree, hf_knxip_structure_length, tvb, offset, 1, struct_len);
     proto_item* node;
 
-    gint end_pos = offset + eff_struct_len;
+    int end_pos = offset + eff_struct_len;
     offset++;
 
     if( struct_len != 8 )
@@ -666,7 +664,7 @@ static guint8 dissect_hpai( tvbuff_t* tvb, packet_info* pinfo, proto_item* item,
     if( struct_len > remaining_len )
     {
       expert_add_info_format( pinfo, length_item, KIP_ERROR, "Available: %u bytes", remaining_len );
-      struct_len = (guint8) remaining_len;
+      struct_len = (uint8_t) remaining_len;
 
       if( ok )
       {
@@ -682,9 +680,9 @@ static guint8 dissect_hpai( tvbuff_t* tvb, packet_info* pinfo, proto_item* item,
     else
     {
       /* 1 byte Host Protocol */
-      guint8 host_protocol = tvb_get_guint8( tvb, offset );
-      const gchar* host_protocol_name = "???";
-      guint8 protocol_error = 0;
+      uint8_t host_protocol = tvb_get_uint8( tvb, offset );
+      const char* host_protocol_name = "???";
+      uint8_t protocol_error = 0;
 
       node = proto_tree_add_item( hpai_tree, hf_knxip_host_protocol, tvb, offset, 1, ENC_BIG_ENDIAN );
 
@@ -732,9 +730,10 @@ static guint8 dissect_hpai( tvbuff_t* tvb, packet_info* pinfo, proto_item* item,
       else
       {
         /* 4 bytes IP Address */
-        node = knxip_tree_add_ip_address( hpai_tree, tvb, offset, output, output_max );
+        ws_in4_addr addr_ipv4;
+        node = proto_tree_add_item_ret_ipv4(hpai_tree, hf_knxip_ip_address, tvb, offset, 4, ENC_BIG_ENDIAN, &addr_ipv4);
 
-        if( host_protocol == KIP_IPV4_TCP && strcmp( output, "0.0.0.0" ) != 0 )
+        if( host_protocol == KIP_IPV4_TCP && addr_ipv4 != 0 )
         {
           proto_item_prepend_text( node, "? " );
           expert_add_info_format( pinfo, node, KIP_ERROR, "Expected: 0.0.0.0" );
@@ -743,9 +742,8 @@ static guint8 dissect_hpai( tvbuff_t* tvb, packet_info* pinfo, proto_item* item,
 
         offset += 4;
 
-        while( *output ) { ++output; --output_max; }
-        if( output_max > 1 ) { *output++ = ':'; --output_max; }
-        g_snprintf( output, output_max, "???" );
+        info = wmem_strbuf_new(pinfo->pool, ip_addr_to_str(pinfo->pool, &addr_ipv4));
+        wmem_strbuf_append_c(info, ':');
 
         if( struct_len < 8 )
         {
@@ -755,12 +753,10 @@ static guint8 dissect_hpai( tvbuff_t* tvb, packet_info* pinfo, proto_item* item,
         else
         {
           /* 2 bytes Port Number */
-          guint16 port = tvb_get_ntohs( tvb, offset );
+          uint32_t port = tvb_get_ntohs( tvb, offset );
 
-          g_snprintf( output, output_max, "%u", port );
-          while( *output ) { ++output; --output_max; }
-
-          node = proto_tree_add_item( hpai_tree, hf_knxip_port, tvb, offset, 2, ENC_BIG_ENDIAN );
+          node = proto_tree_add_item_ret_uint( hpai_tree, hf_knxip_port, tvb, offset, 2, ENC_BIG_ENDIAN, &port);
+          wmem_strbuf_append_printf(info, "%u", port);
 
           if( host_protocol == KIP_IPV4_TCP && port != 0 )
           {
@@ -779,12 +775,12 @@ static guint8 dissect_hpai( tvbuff_t* tvb, packet_info* pinfo, proto_item* item,
         ok = 0;
       }
 
-      proto_item_append_text( hpai_item, ": %s %s", info, host_protocol_name );
+      proto_item_append_text( hpai_item, ": %s %s", wmem_strbuf_get_str(info), host_protocol_name );
     }
   }
 
-  col_append_fstr( pinfo->cinfo, COL_INFO, " @%s", info );
-  proto_item_append_text( item, ", %s @ %s", name, info );
+  col_append_fstr( pinfo->cinfo, COL_INFO, " @%s", wmem_strbuf_get_str(info));
+  proto_item_append_text( item, ", %s @ %s", name, wmem_strbuf_get_str(info));
 
   if( !ok )
   {
@@ -798,20 +794,19 @@ static guint8 dissect_hpai( tvbuff_t* tvb, packet_info* pinfo, proto_item* item,
 
 /* Dissect CRI (= Connection Request Information)
 */
-static guint8 dissect_cri( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, gint* p_offset, guint8* p_ok )
+static uint8_t dissect_cri( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, int* p_offset, uint8_t* p_ok )
 {
-  gint offset = *p_offset;
-  gint remaining_len = tvb_captured_length_remaining( tvb, offset );
-  guint8 struct_len = (remaining_len <= 0) ? 0 : tvb_get_guint8( tvb, offset );
-  gint eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
+  int offset = *p_offset;
+  int remaining_len = tvb_captured_length_remaining( tvb, offset );
+  uint8_t struct_len = (remaining_len <= 0) ? 0 : tvb_get_uint8( tvb, offset );
+  int eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
 
   proto_item* cri_item = proto_tree_add_none_format( tree, hf_folder, tvb, offset, eff_struct_len, "CRI" );
 
-  guint8 conn_type = 0;
-  const gchar* conn_type_name = NULL;
-  guint8 ok = 0;
-  gchar extra_text[ 32 ];
-  *extra_text = '\0';
+  uint8_t conn_type = 0;
+  const char* conn_type_name = NULL;
+  uint8_t ok = 0;
+  char* extra_text = NULL;
 
   if( struct_len <= 0 )
   {
@@ -822,14 +817,14 @@ static guint8 dissect_cri( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
   else
   {
     proto_tree* cri_tree = proto_item_add_subtree( cri_item, ett_cri );
-    proto_item* length_item = knxip_tree_add_length( cri_tree, tvb, offset, struct_len );
+    proto_item* length_item = proto_tree_add_uint(cri_tree, hf_knxip_structure_length, tvb, offset, 1, struct_len);
     proto_item* type_item = NULL;
-    guint8 length_ok = 1;
+    uint8_t length_ok = 1;
 
     if( struct_len > remaining_len )
     {
       expert_add_info_format( pinfo, length_item, KIP_ERROR, "Available: %u bytes", remaining_len );
-      struct_len = (guint8) remaining_len;
+      struct_len = (uint8_t) remaining_len;
       //ok = 0;
       length_ok = 0;
     }
@@ -841,7 +836,7 @@ static guint8 dissect_cri( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
     }
     else
     {
-      conn_type = tvb_get_guint8( tvb, offset + 1 );
+      conn_type = tvb_get_uint8( tvb, offset + 1 );
       type_item = proto_tree_add_item( cri_tree, hf_knxip_connection_type, tvb, offset + 1, 1, ENC_BIG_ENDIAN );
       conn_type_name = try_val_to_str( conn_type, connection_type_vals );
       if( !conn_type_name )
@@ -885,8 +880,8 @@ static guint8 dissect_cri( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
           }
           if( struct_len >= 3 )
           {
-            guint8 knx_layer = tvb_get_guint8( tvb, offset + 2 );
-            const gchar* knx_layer_name = try_val_to_str( knx_layer, knx_layer_vals );
+            uint8_t knx_layer = tvb_get_uint8( tvb, offset + 2 );
+            const char* knx_layer_name = try_val_to_str( knx_layer, knx_layer_vals );
             proto_item* layer_item = proto_tree_add_item( cri_tree, hf_knxip_knx_layer, tvb, offset + 2, 1, ENC_BIG_ENDIAN );
             proto_item_append_text( cri_item, ", Layer: %s", knx_layer_name ? knx_layer_name : "Unknown" );
             if( !knx_layer_name )
@@ -907,7 +902,7 @@ static guint8 dissect_cri( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
             }
             if( struct_len >= 6 )
             {
-              knxip_tree_add_knx_address( cri_tree, hf_knxip_knx_address, tvb, offset + 4, extra_text, sizeof extra_text );
+              knxip_tree_add_knx_address( cri_tree, hf_knxip_knx_address, tvb, offset + 4, &extra_text, pinfo->pool );
             }
             if( struct_len > 6 )
             {
@@ -937,16 +932,16 @@ static guint8 dissect_cri( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
     {
       column_info* cinfo = pinfo->cinfo;
       col_prepend_fstr( cinfo, COL_INFO, "%s ", conn_type_name );
-      if( *extra_text )
+      if (extra_text != NULL)
       {
-        col_append_fstr( cinfo, COL_INFO, ", %s", extra_text );
+        col_append_fstr( cinfo, COL_INFO, ", %s", extra_text);
       }
     }
 
     proto_item_append_text( item, ", %s", conn_type_name );
-    if( *extra_text )
+    if (extra_text != NULL)
     {
-      proto_item_append_text( item, ", %s", extra_text );
+      proto_item_append_text( item, ", %s", extra_text);
     }
   }
 
@@ -962,18 +957,18 @@ static guint8 dissect_cri( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
 
 /* Dissect CRD (= Connection Response Data)
 */
-static guint8 dissect_crd( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, gint* p_offset, guint8* p_ok )
+static uint8_t dissect_crd( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, int* p_offset, uint8_t* p_ok )
 {
-  gint offset = *p_offset;
-  gint remaining_len = tvb_captured_length_remaining( tvb, offset );
-  guint8 struct_len = (remaining_len <= 0) ? 0 : tvb_get_guint8( tvb, offset );
-  gint eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
+  int offset = *p_offset;
+  int remaining_len = tvb_captured_length_remaining( tvb, offset );
+  uint8_t struct_len = (remaining_len <= 0) ? 0 : tvb_get_uint8( tvb, offset );
+  int eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
 
   proto_item* crd_item = proto_tree_add_none_format( tree, hf_folder, tvb, offset, eff_struct_len, "CRD" );
 
-  guint8 conn_type = 0;
-  const gchar* conn_type_name = NULL;
-  guint8 ok = 0;
+  uint8_t conn_type = 0;
+  const char* conn_type_name = NULL;
+  uint8_t ok = 0;
 
   if( struct_len <= 0 )
   {
@@ -984,14 +979,14 @@ static guint8 dissect_crd( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
   else
   {
     proto_tree* crd_tree = proto_item_add_subtree( crd_item, ett_crd );
-    proto_item* length_item = knxip_tree_add_length( crd_tree, tvb, offset, struct_len );
+    proto_item* length_item = proto_tree_add_uint(crd_tree, hf_knxip_structure_length, tvb, offset, 1, struct_len);
     proto_item* type_item = NULL;
-    guint8 length_ok = 1;
+    uint8_t length_ok = 1;
 
     if( struct_len > remaining_len )
     {
       expert_add_info_format( pinfo, length_item, KIP_ERROR, "Available: %u bytes", remaining_len );
-      struct_len = (guint8) remaining_len;
+      struct_len = (uint8_t) remaining_len;
       //ok = 0;
       length_ok = 0;
     }
@@ -1003,7 +998,7 @@ static guint8 dissect_crd( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
     }
     else
     {
-      conn_type = tvb_get_guint8( tvb, offset + 1 );
+      conn_type = tvb_get_uint8( tvb, offset + 1 );
       type_item = proto_tree_add_item( crd_tree, hf_knxip_connection_type, tvb, offset + 1, 1, ENC_BIG_ENDIAN );
       conn_type_name = try_val_to_str( conn_type, connection_type_vals );
       if( !conn_type_name )
@@ -1056,13 +1051,10 @@ static guint8 dissect_crd( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
           }
           else
           {
-            gchar output[ 40 ];
-            knxip_tree_add_knx_address( crd_tree, hf_knxip_knx_address, tvb, offset + 2, output, sizeof output );
+            char* output;
+            knxip_tree_add_knx_address( crd_tree, hf_knxip_knx_address, tvb, offset + 2, &output, pinfo->pool );
             proto_item_append_text( crd_item, ", KNX Address: %s", output );
-            if( pinfo )
-            {
-              col_append_fstr( pinfo->cinfo, COL_INFO, ", %s", output );
-            }
+            col_append_fstr( pinfo->cinfo, COL_INFO, ", %s", output );
             if( item )
             {
               proto_item_append_text( item, ", %s", output );
@@ -1085,7 +1077,7 @@ static guint8 dissect_crd( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
   }
 
   conn_type_name = try_val_to_str( conn_type, conn_type_vals );
-  if( pinfo && conn_type_name ) col_prepend_fstr( pinfo->cinfo, COL_INFO, "%s ", conn_type_name );
+  if( conn_type_name ) col_prepend_fstr( pinfo->cinfo, COL_INFO, "%s ", conn_type_name );
   proto_item_append_text( item, ", %s", conn_type_name ? conn_type_name : "???" );
 
   if( !ok )
@@ -1100,23 +1092,17 @@ static guint8 dissect_crd( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
 
 /* Dissect Connection Header
 */
-static guint8 dissect_cnhdr( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, gint* p_offset, guint8* p_ok, guint8 response )
+static uint8_t dissect_cnhdr( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, int* p_offset, uint8_t* p_ok, uint8_t response )
 {
-  gint offset = *p_offset;
-  gint remaining_len = tvb_captured_length_remaining( tvb, offset );
-  guint8 struct_len = (remaining_len <= 0) ? 0 : tvb_get_guint8( tvb, offset );
-  gint eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
+  int offset = *p_offset;
+  int remaining_len = tvb_captured_length_remaining( tvb, offset );
+  uint8_t struct_len = (remaining_len <= 0) ? 0 : tvb_get_uint8( tvb, offset );
+  int eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
 
   proto_item* cnhdr_item = proto_tree_add_none_format( tree, hf_folder, tvb, offset, eff_struct_len, "Connection Header" );
 
-  guint8 ok = 0;
-  gchar info[ 100 ];
-  gint output_max = sizeof info;
-  gchar* output = info;
-
-  *output++ = '#';
-  output_max--;
-  g_snprintf( output, output_max, "???" );
+  uint8_t ok = 0;
+  wmem_strbuf_t* info = wmem_strbuf_new(pinfo->pool, "#");
 
   if( struct_len <= 0 )
   {
@@ -1126,9 +1112,9 @@ static guint8 dissect_cnhdr( tvbuff_t* tvb, packet_info* pinfo, proto_item* item
   else
   {
     proto_tree* cnhdr_tree = proto_item_add_subtree( cnhdr_item, ett_cnhdr );
-    proto_item* length_item = knxip_tree_add_length( cnhdr_tree, tvb, offset, struct_len );
+    proto_item* length_item = proto_tree_add_uint(cnhdr_tree, hf_knxip_structure_length, tvb, offset, 1, struct_len);
 
-    gint end_pos = offset + eff_struct_len;
+    int end_pos = offset + eff_struct_len;
     offset++;
 
     if( struct_len == 4 )
@@ -1143,7 +1129,7 @@ static guint8 dissect_cnhdr( tvbuff_t* tvb, packet_info* pinfo, proto_item* item
     if( struct_len > remaining_len )
     {
       expert_add_info_format( pinfo, length_item, KIP_ERROR, "Available: %u bytes", remaining_len );
-      struct_len = (guint8) remaining_len;
+      struct_len = (uint8_t) remaining_len;
 
       if( ok )
       {
@@ -1159,10 +1145,7 @@ static guint8 dissect_cnhdr( tvbuff_t* tvb, packet_info* pinfo, proto_item* item
     }
     else
     {
-      g_snprintf( output, output_max, "%02X:", tvb_get_guint8( tvb, offset ) );
-      while( *output ) { ++output; --output_max; }
-      g_snprintf( output, output_max, "???" );
-
+      wmem_strbuf_append_printf(info, "%02X:", tvb_get_uint8(tvb, offset));
       proto_tree_add_item( cnhdr_tree, hf_knxip_channel, tvb, offset, 1, ENC_BIG_ENDIAN );
       offset++;
 
@@ -1173,32 +1156,22 @@ static guint8 dissect_cnhdr( tvbuff_t* tvb, packet_info* pinfo, proto_item* item
       }
       else
       {
-        g_snprintf( output, output_max, "%u", tvb_get_guint8( tvb, offset ) );
-        while( *output ) { ++output; --output_max; }
-
+        wmem_strbuf_append_printf(info, "%u", tvb_get_uint8(tvb, offset));
         proto_tree_add_item( cnhdr_tree, hf_knxip_seq_counter, tvb, offset, 1, ENC_BIG_ENDIAN );
         offset++;
 
         if( response )
-        {
-          if( output_max > 1 )
-          {
-            *output++ = ' ';
-            output_max--;
-            g_snprintf( output, output_max, "???" );
-          }
-        }
+          wmem_strbuf_append_c(info, ' ');
 
         if( struct_len < 4 )
         {
           expert_add_info_format( pinfo, cnhdr_item, KIP_ERROR, "Missing 1 byte %s", response ? "Status" : "Reserved" );
-          //ok = 0;
         }
         else
         {
           if( response )
           {
-            g_snprintf( output, output_max, "%s", val_to_str( tvb_get_guint8( tvb, offset ), error_vals, "Error 0x%02x" ) );
+            wmem_strbuf_append_printf(info, "%s", val_to_str(pinfo->pool, tvb_get_uint8( tvb, offset ), error_vals, "Error 0x%02x" ) );
             knxip_tree_add_status( cnhdr_tree, tvb, offset );
           }
           else
@@ -1216,12 +1189,12 @@ static guint8 dissect_cnhdr( tvbuff_t* tvb, packet_info* pinfo, proto_item* item
         //ok = 0;
       }
 
-      proto_item_append_text( cnhdr_item, ": %s", info );
+      proto_item_append_text( cnhdr_item, ": %s", wmem_strbuf_get_str(info) );
     }
   }
 
-  if( pinfo ) col_append_fstr( pinfo->cinfo, COL_INFO, " %s", info );
-  proto_item_append_text( item, ", %s", info );
+  col_append_fstr( pinfo->cinfo, COL_INFO, " %s", wmem_strbuf_get_str(info));
+  proto_item_append_text( item, ", %s", wmem_strbuf_get_str(info));
 
   if( !ok )
   {
@@ -1235,20 +1208,20 @@ static guint8 dissect_cnhdr( tvbuff_t* tvb, packet_info* pinfo, proto_item* item
 
 /* Dissect tunneling feature frames.
 */
-static void dissect_tunneling_feature( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, gint* p_offset, guint8* p_ok, guint16 service )
+static void dissect_tunneling_feature( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, int* p_offset, uint8_t* p_ok, uint16_t service )
 {
   column_info* cinfo = pinfo->cinfo;
-  gint offset = *p_offset;
-  gint remaining_len;
+  int offset = *p_offset;
+  int remaining_len;
   proto_item* node;
-  guint8 c;
-  const gchar* name;
-  guint8 ok = 1;
-  guint8 isResponse = (service == KIP_TUNNELING_FEATURE_RESPONSE);
-  guint8 status = 0;
+  uint8_t c;
+  const char* name;
+  uint8_t ok = 1;
+  uint8_t isResponse = (service == KIP_TUNNELING_FEATURE_RESPONSE);
+  uint8_t status = 0;
 
   /* Connection Header */
-  dissect_cnhdr( tvb, pinfo, item, tree, &offset, &ok, FALSE );
+  dissect_cnhdr( tvb, pinfo, item, tree, &offset, &ok, false );
 
   remaining_len = tvb_captured_length_remaining( tvb, offset );
 
@@ -1260,7 +1233,7 @@ static void dissect_tunneling_feature( tvbuff_t* tvb, packet_info* pinfo, proto_
   }
   else
   {
-    c = tvb_get_guint8( tvb, offset );
+    c = tvb_get_uint8( tvb, offset );
     name = try_val_to_str( c, tunneling_feature_id_vals );
     if( !name ) name = "Unknown";
     node = proto_tree_add_item( tree, hf_knxip_tunnel_feature, tvb, offset, 1, ENC_BIG_ENDIAN );
@@ -1281,7 +1254,7 @@ static void dissect_tunneling_feature( tvbuff_t* tvb, packet_info* pinfo, proto_
   }
   else
   {
-    status = tvb_get_guint8( tvb, offset );
+    status = tvb_get_uint8( tvb, offset );
     proto_tree_add_item( tree, isResponse ? hf_knxip_status : hf_knxip_reserved, tvb, offset, 1, ENC_BIG_ENDIAN );
 
     if( isResponse && (status != 0 || remaining_len == 1) )
@@ -1321,10 +1294,10 @@ static void dissect_tunneling_feature( tvbuff_t* tvb, packet_info* pinfo, proto_
 
 /* Dissect cEMI
 */
-static void dissect_cemi( tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, gint* p_offset )
+static void dissect_cemi( tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, int* p_offset )
 {
-  gint offset = *p_offset;
-  gint remaining_len = tvb_captured_length_remaining( tvb, offset );
+  int offset = *p_offset;
+  int remaining_len = tvb_captured_length_remaining( tvb, offset );
 
   /* Call the cEMI data dissector for the remaining bytes
   */
@@ -1342,18 +1315,17 @@ static void dissect_cemi( tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, g
 
 /* Dissect ROUTING_LOSS
 */
-static guint8 dissect_routing_loss( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, gint* p_offset )
+static uint8_t dissect_routing_loss( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, int* p_offset )
 {
-  gint offset = *p_offset;
-  gint remaining_len = tvb_captured_length_remaining( tvb, offset );
-  guint8 struct_len = (remaining_len <= 0) ? 0 : tvb_get_guint8( tvb, offset );
-  gint eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
-  guint8 ok = 0;
+  int offset = *p_offset;
+  int remaining_len = tvb_captured_length_remaining( tvb, offset );
+  uint8_t struct_len = (remaining_len <= 0) ? 0 : tvb_get_uint8( tvb, offset );
+  int eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
+  uint8_t ok = 0;
 
   proto_item* info_item = proto_tree_add_none_format( tree, hf_folder, tvb, offset, struct_len, "Loss Info" );
 
-  gchar info[ 16 ];
-  g_snprintf( info, sizeof info, "???" );
+  char* info = "???";
 
   if( struct_len <= 0 )
   {
@@ -1363,9 +1335,9 @@ static guint8 dissect_routing_loss( tvbuff_t* tvb, packet_info* pinfo, proto_ite
   else
   {
     proto_tree* info_tree = proto_item_add_subtree( info_item, ett_loss );
-    proto_item* length_item = knxip_tree_add_length( info_tree, tvb, offset, struct_len );
+    proto_item* length_item = proto_tree_add_uint(info_tree, hf_knxip_structure_length, tvb, offset, 1, struct_len);
 
-    gint end_pos = offset + eff_struct_len;
+    int end_pos = offset + eff_struct_len;
     offset++;
 
     if( struct_len == 4 )
@@ -1380,7 +1352,7 @@ static guint8 dissect_routing_loss( tvbuff_t* tvb, packet_info* pinfo, proto_ite
     if( struct_len > remaining_len )
     {
       expert_add_info_format( pinfo, length_item, KIP_ERROR, "Available: %u bytes", remaining_len );
-      struct_len = (guint8) remaining_len;
+      struct_len = (uint8_t) remaining_len;
       ok = 0;
     }
 
@@ -1397,9 +1369,9 @@ static guint8 dissect_routing_loss( tvbuff_t* tvb, packet_info* pinfo, proto_ite
       /* 2 bytes Lost Messages */
       if( struct_len >= 4 )
       {
-        guint16 loss = tvb_get_ntohs( tvb, offset );
-        g_snprintf( info, sizeof info, "%u", loss );
-        proto_tree_add_item( info_tree, hf_knxip_routing_loss, tvb, offset, 2, ENC_BIG_ENDIAN );
+        uint32_t loss;
+        proto_tree_add_item_ret_uint( info_tree, hf_knxip_routing_loss, tvb, offset, 2, ENC_BIG_ENDIAN, &loss );
+        info = wmem_strdup_printf(pinfo->pool, "%u", loss);
         offset += 2;
       }
 
@@ -1426,18 +1398,17 @@ static guint8 dissect_routing_loss( tvbuff_t* tvb, packet_info* pinfo, proto_ite
 
 /* Dissect ROUTING_BUSY
 */
-static guint8 dissect_routing_busy( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, gint* p_offset )
+static uint8_t dissect_routing_busy( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, int* p_offset )
 {
-  gint offset = *p_offset;
-  gint remaining_len = tvb_captured_length_remaining( tvb, offset );
-  guint8 struct_len = (remaining_len <= 0) ? 0 : tvb_get_guint8( tvb, offset );
-  gint eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
-  guint8 ok = 0;
+  int offset = *p_offset;
+  int remaining_len = tvb_captured_length_remaining( tvb, offset );
+  uint8_t struct_len = (remaining_len <= 0) ? 0 : tvb_get_uint8( tvb, offset );
+  int eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
+  uint8_t ok = 0;
 
   proto_item* info_item = proto_tree_add_none_format( tree, hf_folder, tvb, offset, eff_struct_len, "Busy Info" );
 
-  gchar info[ 16 ];
-  g_snprintf( info, sizeof info, "???" );
+  char* info = "???";
 
   if( struct_len <= 0 )
   {
@@ -1447,9 +1418,9 @@ static guint8 dissect_routing_busy( tvbuff_t* tvb, packet_info* pinfo, proto_ite
   else
   {
     proto_tree* info_tree = proto_item_add_subtree( info_item, ett_loss );
-    proto_item* length_item = knxip_tree_add_length( info_tree, tvb, offset, struct_len );
+    proto_item* length_item = proto_tree_add_uint(info_tree, hf_knxip_structure_length, tvb, offset, 1, struct_len);
 
-    gint end_pos = offset + eff_struct_len;
+    int end_pos = offset + eff_struct_len;
     offset++;
 
     if( struct_len == 6 )
@@ -1464,7 +1435,7 @@ static guint8 dissect_routing_busy( tvbuff_t* tvb, packet_info* pinfo, proto_ite
     if( struct_len > remaining_len )
     {
       expert_add_info_format( pinfo, length_item, KIP_ERROR, "Available: %u bytes", remaining_len );
-      struct_len = (guint8) remaining_len;
+      struct_len = (uint8_t) remaining_len;
       ok = 0;
     }
 
@@ -1481,9 +1452,9 @@ static guint8 dissect_routing_busy( tvbuff_t* tvb, packet_info* pinfo, proto_ite
       if( struct_len >= 4 )
       {
         /* 2 bytes Wait Time (ms) */
-        proto_item* new_item = proto_tree_add_item( info_tree, hf_knxip_busy_time, tvb, offset, 2, ENC_BIG_ENDIAN );
-        proto_item_append_text( new_item, " ms" );
-        g_snprintf( info, sizeof info, "%u ms", tvb_get_ntohs( tvb, offset ) );
+        uint32_t busy_time;
+        proto_tree_add_item_ret_uint( info_tree, hf_knxip_busy_time, tvb, offset, 2, ENC_BIG_ENDIAN, &busy_time );
+        info = wmem_strdup_printf(pinfo->pool, "%u ms", busy_time);
         offset += 2;
 
         if( struct_len >= 6 )
@@ -1517,18 +1488,17 @@ static guint8 dissect_routing_busy( tvbuff_t* tvb, packet_info* pinfo, proto_ite
 
 /* Dissect SELECTOR field
 */
-static guint8 dissect_selector( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, gint* p_offset, guint8* p_ok )
+static uint8_t dissect_selector( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, int* p_offset, uint8_t* p_ok )
 {
-  gint offset = *p_offset;
-  gint remaining_len = tvb_captured_length_remaining( tvb, offset );
-  guint8 struct_len = (remaining_len <= 0) ? 0 : tvb_get_guint8( tvb, offset );
-  gint eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
-  guint8 ok = 0;
+  int offset = *p_offset;
+  int remaining_len = tvb_captured_length_remaining( tvb, offset );
+  uint8_t struct_len = (remaining_len <= 0) ? 0 : tvb_get_uint8( tvb, offset );
+  int eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
+  uint8_t ok = 0;
 
   proto_item* info_item = proto_tree_add_none_format( tree, hf_folder, tvb, offset, eff_struct_len, "Selector" );
 
-  gchar info[ 40 ];
-  g_snprintf( info, sizeof info, "???" );
+  char* info = "???";
 
   if( struct_len <= 0 )
   {
@@ -1539,10 +1509,10 @@ static guint8 dissect_selector( tvbuff_t* tvb, packet_info* pinfo, proto_item* i
   else
   {
     proto_tree* info_tree = proto_item_add_subtree( info_item, ett_loss );
-    proto_item* length_item = knxip_tree_add_length( info_tree, tvb, offset, struct_len );
-    guint8 length_ok = 1;
+    proto_item* length_item = proto_tree_add_uint(info_tree, hf_knxip_structure_length, tvb, offset, 1, struct_len);
+    uint8_t length_ok = 1;
 
-    gint end_pos = offset + eff_struct_len;
+    int end_pos = offset + eff_struct_len;
     offset++;
 
     if( struct_len > remaining_len )
@@ -1550,7 +1520,7 @@ static guint8 dissect_selector( tvbuff_t* tvb, packet_info* pinfo, proto_item* i
       expert_add_info_format( pinfo, length_item, KIP_ERROR, "Available: %u bytes", remaining_len );
       //ok = 0;
       length_ok = 0;
-      struct_len = (guint8) remaining_len;
+      struct_len = (uint8_t) remaining_len;
     }
 
     if( struct_len < 2 )
@@ -1562,7 +1532,7 @@ static guint8 dissect_selector( tvbuff_t* tvb, packet_info* pinfo, proto_item* i
     else
     {
       /* 1 byte Selection Type */
-      guint8 sel = tvb_get_guint8( tvb, offset );
+      uint8_t sel = tvb_get_uint8( tvb, offset );
       proto_item* type_item = proto_tree_add_item( info_tree, hf_knxip_selector, tvb, offset, 1, ENC_BIG_ENDIAN );
       proto_item_append_text( type_item, " = %s", (sel == SELECT_PROGMODE) ? "ProgMode" : (sel == SELECT_MACADDRESS) ? "MAC" : "Unknown" );
       offset++;
@@ -1570,7 +1540,7 @@ static guint8 dissect_selector( tvbuff_t* tvb, packet_info* pinfo, proto_item* i
 
       if( sel == SELECT_PROGMODE )
       {
-        g_snprintf( info, sizeof info, "ProgMode" );
+        info = "ProgMode";
 
         if( struct_len != 2 )
         {
@@ -1581,11 +1551,7 @@ static guint8 dissect_selector( tvbuff_t* tvb, packet_info* pinfo, proto_item* i
       }
       else if( sel == SELECT_MACADDRESS )
       {
-        gchar* output = info;
-        gint output_max = sizeof info;
-        g_snprintf( output, output_max, "MAC=" );
-        while( *output ) { ++output; --output_max; }
-        g_snprintf( output, output_max, "???" );
+        info = "MAC=???";
 
         if( struct_len != 8 )
         {
@@ -1597,10 +1563,8 @@ static guint8 dissect_selector( tvbuff_t* tvb, packet_info* pinfo, proto_item* i
         if( struct_len >= 8 )
         {
           /* 6 bytes MAC Address */
-          guint8 mac[ 6 ];
-          tvb_memcpy( tvb, mac, offset, 6 );
-          g_snprintf( output, output_max, "%02x:%02x:%02x:%02x:%02x:%02x", mac[ 0 ], mac[ 1 ], mac[ 2 ], mac[ 3 ], mac[ 4 ], mac[ 5 ] );
           proto_tree_add_item( info_tree, hf_knxip_mac_address, tvb, offset, 6, ENC_NA );
+          info = wmem_strdup_printf(pinfo->pool, "MAC=%s", tvb_ether_to_str(pinfo->pool, tvb, offset));
           offset += 6;
         }
       }
@@ -1642,14 +1606,14 @@ static guint8 dissect_selector( tvbuff_t* tvb, packet_info* pinfo, proto_item* i
 
 /* Dissect DevInfo DIB
 */
-static guint8 dissect_dib_devinfo( tvbuff_t* tvb, packet_info* pinfo,
-  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, guint8 length_ok,
-  gint* p_offset, guint8 struct_len, wmem_strbuf_t* output )
+static uint8_t dissect_dib_devinfo( tvbuff_t* tvb, packet_info* pinfo,
+  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, uint8_t length_ok,
+  int* p_offset, uint8_t struct_len, wmem_strbuf_t* output )
 {
-  gint offset = *p_offset;
-  wmem_strbuf_t* info = wmem_strbuf_new(wmem_packet_scope(), "");
-  guint8 prog_mode = 0;
-  guint8 ok = 1;
+  int offset = *p_offset;
+  wmem_strbuf_t* info = wmem_strbuf_new(pinfo->pool, "");
+  uint8_t prog_mode = 0;
+  uint8_t ok = 1;
 
   if( struct_len != 54 )
   {
@@ -1659,28 +1623,31 @@ static guint8 dissect_dib_devinfo( tvbuff_t* tvb, packet_info* pinfo,
 
   if( struct_len >= 3 )
   {
+    static int* const knx_medium_flags[] = {
+        &hf_knxip_knx_medium_flags_ip,
+        &hf_knxip_knx_medium_flags_rf,
+        &hf_knxip_knx_medium_flags_pl132,
+        &hf_knxip_knx_medium_flags_pl110,
+        &hf_knxip_knx_medium_flags_tp1,
+        &hf_knxip_knx_medium_flags_tp0,
+        NULL
+    };
+
     /* 1 byte KNX Medium */
-    guint8 knx_medium = tvb_get_guint8( tvb, offset );
-    proto_item* item = proto_tree_add_item( dib_tree, hf_knxip_knx_medium, tvb, offset, 1, ENC_BIG_ENDIAN );
-    proto_tree* tree = proto_item_add_subtree( item, ett_medium );
-    knxip_tree_add_bit( tree, tvb, offset, 5, "IP", NULL, 0 );
-    knxip_tree_add_bit( tree, tvb, offset, 4, "RF", NULL, 0 );
-    knxip_tree_add_bit( tree, tvb, offset, 3, "PL132", NULL, 0 );
-    knxip_tree_add_bit( tree, tvb, offset, 2, "PL110", NULL, 0 );
-    knxip_tree_add_bit( tree, tvb, offset, 1, "TP1", NULL, 0 );
-    knxip_tree_add_bit( tree, tvb, offset, 0, "TP0", NULL, 0 );
+    uint8_t knx_medium = tvb_get_uint8( tvb, offset );
+    proto_item* item = proto_tree_add_bitmask( dib_tree, tvb, offset, hf_knxip_knx_medium, ett_medium, knx_medium_flags, ENC_BIG_ENDIAN);
 
     /* Check for missing or multiple medium */
     {
-      guint8 data = knx_medium;
-      guint8 media = 0;
+      uint8_t data = knx_medium;
+      uint8_t media = 0;
       while( data )
       {
         if( data & 1 )
         {
           media++;
         }
-        data >>= 1;;
+        data >>= 1;
       }
 
       if( media != 1 )
@@ -1693,25 +1660,22 @@ static guint8 dissect_dib_devinfo( tvbuff_t* tvb, packet_info* pinfo,
 
     if( struct_len >= 4 )
     {
+      static int* const knx_status_flags[] = {
+        &hf_knxip_program_mode,
+        NULL
+      };
+
       /* 1 byte Device Status */
-      guint8 status = tvb_get_guint8( tvb, offset );
-      item = proto_tree_add_item( dib_tree, hf_knxip_device_status, tvb, offset, 1, ENC_BIG_ENDIAN );
-      tree = proto_item_add_subtree( item, ett_status );
-      proto_tree_add_item( tree, hf_knxip_program_mode, tvb, offset, 1, ENC_BIG_ENDIAN );
-
-      if( status & 0x01 )
-      {
-        proto_item_append_text( item, " (ProgMode)" );
-        prog_mode = 1;
-      }
-
+      uint8_t status = tvb_get_uint8(tvb, offset);
+      proto_tree_add_bitmask(dib_tree, tvb, offset, hf_knxip_device_status, ett_status, knx_status_flags, ENC_BIG_ENDIAN);
+      prog_mode = (status & 0x01);
       offset++;
 
       if( struct_len >= 6 )
       {
         /* 2 bytes KNX Address */
-        gchar addr[ 32 ];
-        knxip_tree_add_knx_address( dib_tree, hf_knxip_knx_address, tvb, offset, addr, sizeof addr );
+        char* addr;
+        knxip_tree_add_knx_address( dib_tree, hf_knxip_knx_address, tvb, offset, &addr, pinfo->pool );
         wmem_strbuf_append( info, addr );
 
         offset += 2;
@@ -1719,9 +1683,9 @@ static guint8 dissect_dib_devinfo( tvbuff_t* tvb, packet_info* pinfo,
         if( struct_len >= 8 )
         {
           /* 2 bytes Project Installation Identifier */
-          guint16 project_id = tvb_get_ntohs( tvb, offset );
+          uint16_t project_id = tvb_get_ntohs( tvb, offset );
           item = proto_tree_add_item( dib_tree, hf_knxip_project_id, tvb, offset, 2, ENC_BIG_ENDIAN );
-          tree = proto_item_add_subtree( item, ett_projectid );
+          proto_tree* tree = proto_item_add_subtree( item, ett_projectid );
           proto_tree_add_item( tree, hf_knxip_project_number, tvb, offset, 2, ENC_BIG_ENDIAN );
           proto_tree_add_item( tree, hf_knxip_installation_number, tvb, offset, 2, ENC_BIG_ENDIAN );
           proto_item_append_text( item, " (%u:%u)", project_id / 16, project_id % 16 );
@@ -1752,7 +1716,7 @@ static guint8 dissect_dib_devinfo( tvbuff_t* tvb, packet_info* pinfo,
                 /* 30 bytes Friendly Name - ISO 8859-1 */
                 char *friendly_name;
 
-                proto_tree_add_item_ret_display_string( dib_tree, hf_knxip_friendly_name, tvb, offset, 30, ENC_ISO_8859_1 | ENC_NA, wmem_packet_scope(), &friendly_name );
+                proto_tree_add_item_ret_display_string( dib_tree, hf_knxip_friendly_name, tvb, offset, 30, ENC_ISO_8859_1 | ENC_NA, pinfo->pool, &friendly_name );
 
                 wmem_strbuf_append_printf( info, " \"%s\"", friendly_name );
 
@@ -1785,15 +1749,15 @@ static guint8 dissect_dib_devinfo( tvbuff_t* tvb, packet_info* pinfo,
 
 /* Dissect SuppSvc DIB
 */
-static guint8 dissect_dib_suppsvc( tvbuff_t* tvb, packet_info* pinfo,
-  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, guint8 length_ok,
-  gint* p_offset, guint8 struct_len )
+static uint8_t dissect_dib_suppsvc( tvbuff_t* tvb, packet_info* pinfo,
+  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, uint8_t length_ok,
+  int* p_offset, uint8_t struct_len )
 {
-  gint offset = *p_offset;
-  gint end_pos = offset - 2 + struct_len;
-  guint8 ok = 1;
-  gchar separator = ':';
-  guint8 sf_count[ 8 ] = { 0 };
+  int offset = *p_offset;
+  int end_pos = offset - 2 + struct_len;
+  uint8_t ok = 1;
+  char separator = ':';
+  uint8_t sf_count[ 8 ] = { 0 };
 
   if( struct_len & 1 )
   {
@@ -1803,9 +1767,9 @@ static guint8 dissect_dib_suppsvc( tvbuff_t* tvb, packet_info* pinfo,
 
   while( offset + 2 <= end_pos )
   {
-    guint8 service_family = tvb_get_guint8( tvb, offset );
-    guint8 version = tvb_get_guint8( tvb, offset + 1 );
-    const gchar* service_family_name = try_val_to_str( service_family, knxip_service_family_vals );
+    uint8_t service_family = tvb_get_uint8( tvb, offset );
+    uint8_t version = tvb_get_uint8( tvb, offset + 1 );
+    const char* service_family_name = try_val_to_str( service_family, knxip_service_family_vals );
     proto_item* item = proto_tree_add_none_format( dib_tree, hf_folder, tvb, offset, 2, "KNXnet/IP %s v%u",
       service_family_name ? service_family_name : "Unknown Service Family", version );
     proto_tree* tree = proto_item_add_subtree( item, ett_service_family );
@@ -1845,13 +1809,13 @@ static guint8 dissect_dib_suppsvc( tvbuff_t* tvb, packet_info* pinfo,
 
 /* Dissect IpConfig DIB
 */
-static guint8 dissect_dib_ipconfig( tvbuff_t* tvb, packet_info* pinfo,
-  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, guint8 length_ok,
-  gint* p_offset, guint8 struct_len )
+static uint8_t dissect_dib_ipconfig( tvbuff_t* tvb, packet_info* pinfo,
+  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, uint8_t length_ok,
+  int* p_offset, uint8_t struct_len )
 {
-  gint offset = *p_offset;
-  guint8 ok = 1;
-  gchar text[ 32 ];
+  int offset = *p_offset;
+  uint8_t ok = 1;
+  char* text;
 
   if( struct_len != 16 )
   {
@@ -1861,12 +1825,14 @@ static guint8 dissect_dib_ipconfig( tvbuff_t* tvb, packet_info* pinfo,
 
   if( struct_len < 6 )
   {
-    g_snprintf( text, sizeof text, "???" );
+    text = "???";
   }
   else
   {
     /* 4 bytes IP Address */
-    knxip_tree_add_ip_address( dib_tree, tvb, offset, text, sizeof text );
+    ws_in4_addr addr_ipv4;
+    proto_tree_add_item_ret_ipv4(dib_tree, hf_knxip_ip_address, tvb, offset, 4, ENC_BIG_ENDIAN, &addr_ipv4);
+    text = ip_addr_to_str(pinfo->pool, &addr_ipv4);
     offset += 4;
 
     if( struct_len >= 10 )
@@ -1883,14 +1849,21 @@ static guint8 dissect_dib_ipconfig( tvbuff_t* tvb, packet_info* pinfo,
 
         if( struct_len >= 15 )
         {
+          static int* const ip_caps_flags[] = {
+            &hf_knxip_ip_caps_auto,
+            &hf_knxip_ip_caps_dhcp,
+            &hf_knxip_ip_caps_bootp,
+            NULL
+          };
+
           /* 1 byte IP Capabilities */
-          knxip_tree_add_ip_assignment( dib_tree, hf_knxip_ip_caps, tvb, offset, 0 );
+          proto_tree_add_bitmask_with_flags(dib_tree, tvb, offset, hf_knxip_ip_caps, ett_ip_assignment, ip_caps_flags, ENC_BIG_ENDIAN, BMT_NO_FALSE);
           offset++;
 
           if( struct_len >= 16 )
           {
             /* 1 byte IP Assignment Method */
-            knxip_tree_add_ip_assignment( dib_tree, hf_knxip_ip_assign, tvb, offset, 1 );
+            proto_tree_add_bitmask_with_flags(dib_tree, tvb, offset, hf_knxip_ip_assign, ett_ip_assignment, knx_ip_assign_flags, ENC_BIG_ENDIAN, BMT_NO_FALSE);
             offset++;
           }
         }
@@ -1906,13 +1879,13 @@ static guint8 dissect_dib_ipconfig( tvbuff_t* tvb, packet_info* pinfo,
 
 /* Dissect CurConfig DIB
 */
-static guint8 dissect_dib_curconfig( tvbuff_t* tvb, packet_info* pinfo,
-  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, guint8 length_ok,
-  gint* p_offset, guint8 struct_len )
+static uint8_t dissect_dib_curconfig( tvbuff_t* tvb, packet_info* pinfo,
+  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, uint8_t length_ok,
+  int* p_offset, uint8_t struct_len )
 {
-  gint offset = *p_offset;
-  guint8 ok = 1;
-  gchar text[ 32 ];
+  int offset = *p_offset;
+  uint8_t ok = 1;
+  char* text;
 
   if( struct_len != 20 )
   {
@@ -1922,12 +1895,14 @@ static guint8 dissect_dib_curconfig( tvbuff_t* tvb, packet_info* pinfo,
 
   if( struct_len < 6 )
   {
-    g_snprintf( text, sizeof text, "???" );
+    text = "???" ;
   }
   else
   {
     /* 4 bytes IP Address */
-    knxip_tree_add_ip_address( dib_tree, tvb, offset, text, sizeof text );
+    ws_in4_addr addr_ipv4;
+    proto_tree_add_item_ret_ipv4(dib_tree, hf_knxip_ip_address, tvb, offset, 4, ENC_BIG_ENDIAN, &addr_ipv4);
+    text = ip_addr_to_str(pinfo->pool, &addr_ipv4);
     offset += 4;
 
     if( struct_len >= 10 )
@@ -1951,7 +1926,7 @@ static guint8 dissect_dib_curconfig( tvbuff_t* tvb, packet_info* pinfo,
           if( struct_len >= 19 )
           {
             /* IP Assignment Method */
-            knxip_tree_add_ip_assignment( dib_tree, hf_knxip_ip_assign, tvb, offset, 1 );
+            proto_tree_add_bitmask_with_flags(dib_tree, tvb, offset, hf_knxip_ip_assign, ett_ip_assignment, knx_ip_assign_flags, ENC_BIG_ENDIAN, BMT_NO_FALSE);
             offset++;
 
             if( struct_len >= 20 )
@@ -1974,24 +1949,24 @@ static guint8 dissect_dib_curconfig( tvbuff_t* tvb, packet_info* pinfo,
 
 /* Dissect KnxAddr DIB
 */
-static guint8 dissect_dib_knxaddr( tvbuff_t* tvb, packet_info* pinfo,
-  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, guint8 length_ok,
-  gint* p_offset, guint8 struct_len )
+static uint8_t dissect_dib_knxaddr( tvbuff_t* tvb, packet_info* pinfo,
+  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, uint8_t length_ok,
+  int* p_offset, uint8_t struct_len )
 {
-  gint offset = *p_offset;
-  guint8 ok = 1;
-  gchar text1[ 32 ];
-  gchar text2[ 32 ];
+  int offset = *p_offset;
+  uint8_t ok = 1;
+  char* text1;
+  char* text2;
 
   if( struct_len < 4 )
   {
     if( length_ok ) knxip_item_illegal_length( length_item, pinfo, "Expected: >= 4 bytes" );
-    g_snprintf( text1, sizeof text1, "???" );
+    text1 = "???";
     ok = 0;
   }
   else
   {
-    gint end_pos = offset - 2 + struct_len;
+    int end_pos = offset - 2 + struct_len;
 
     if( struct_len & 1 )
     {
@@ -2000,14 +1975,14 @@ static guint8 dissect_dib_knxaddr( tvbuff_t* tvb, packet_info* pinfo,
     }
 
     /* 2 bytes KNX Address */
-    knxip_tree_add_knx_address( dib_tree, hf_knxip_knx_address, tvb, offset, text1, sizeof text1 );
+    knxip_tree_add_knx_address( dib_tree, hf_knxip_knx_address, tvb, offset, &text1, pinfo->pool);
     proto_item_append_text( dib_item, ": %s", text1 );
     offset += 2;
 
     while( offset + 2 <= end_pos )
     {
       /* 2 bytes Additional KNX Address */
-      knxip_tree_add_knx_address( dib_tree, hf_knxip_knx_address, tvb, offset, text2, sizeof text2 );
+      knxip_tree_add_knx_address( dib_tree, hf_knxip_knx_address, tvb, offset, &text2, pinfo->pool);
       proto_item_append_text( dib_item, ", %s", text2 );
       offset += 2;
     }
@@ -2019,14 +1994,14 @@ static guint8 dissect_dib_knxaddr( tvbuff_t* tvb, packet_info* pinfo,
 
 /* Dissect SecuredServices DIB
 */
-static guint8 dissect_dib_secured_service_families( tvbuff_t* tvb, packet_info* pinfo,
-  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, guint8 length_ok,
-  gint* p_offset, guint8 struct_len )
+static uint8_t dissect_dib_secured_service_families( tvbuff_t* tvb, packet_info* pinfo,
+  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, uint8_t length_ok,
+  int* p_offset, uint8_t struct_len )
 {
-  gint offset = *p_offset;
-  gint end_pos = offset - 2 + struct_len;
-  guint8 ok = 1;
-  gchar separator = ':';
+  int offset = *p_offset;
+  int end_pos = offset - 2 + struct_len;
+  uint8_t ok = 1;
+  char separator = ':';
 
   if( struct_len & 1 )
   {
@@ -2036,9 +2011,9 @@ static guint8 dissect_dib_secured_service_families( tvbuff_t* tvb, packet_info* 
 
   while( offset + 2 <= end_pos )
   {
-    guint8 service_family = tvb_get_guint8( tvb, offset );
-    guint8 version = tvb_get_guint8( tvb, offset + 1 );
-    const gchar* service_family_name = try_val_to_str( service_family, knxip_service_family_vals );
+    uint8_t service_family = tvb_get_uint8( tvb, offset );
+    uint8_t version = tvb_get_uint8( tvb, offset + 1 );
+    const char* service_family_name = try_val_to_str( service_family, knxip_service_family_vals );
     proto_item* item = proto_tree_add_none_format( dib_tree, hf_folder, tvb, offset, 2, "KNXnet/IP %s v%u",
       service_family_name ? service_family_name : "Unknown Service Family", version );
     proto_tree* tree = proto_item_add_subtree( item, ett_service_family );
@@ -2064,12 +2039,18 @@ static guint8 dissect_dib_secured_service_families( tvbuff_t* tvb, packet_info* 
 
 /* Dissect TunnelingInfo DIB
 */
-static guint8 dissect_dib_tunneling_info( tvbuff_t* tvb, packet_info* pinfo,
-  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, guint8 length_ok,
-  gint* p_offset, guint8 struct_len )
+static uint8_t dissect_dib_tunneling_info( tvbuff_t* tvb, packet_info* pinfo,
+  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, uint8_t length_ok,
+  int* p_offset, uint8_t struct_len )
 {
-  gint offset = *p_offset;
-  guint8 ok = 1;
+  int offset = *p_offset;
+  uint8_t ok = 1;
+  static int* const tunnel_flags[] = {
+      &hf_knxip_knx_tunnel_usable,
+      &hf_knxip_knx_tunnel_authorized,
+      &hf_knxip_knx_tunnel_free,
+      NULL
+  };
 
   if( struct_len < 4 )
   {
@@ -2081,8 +2062,8 @@ static guint8 dissect_dib_tunneling_info( tvbuff_t* tvb, packet_info* pinfo,
   }
   else
   {
-    gint end_pos = offset - 2 + struct_len;
-    gchar separator = ':';
+    int end_pos = offset - 2 + struct_len;
+    char separator = ':';
 
     /* 2 bytes Max APDU Length */
     proto_tree_add_item( dib_tree, hf_knxip_max_apdu_length, tvb, offset, 2, ENC_BIG_ENDIAN );
@@ -2099,9 +2080,9 @@ static guint8 dissect_dib_tunneling_info( tvbuff_t* tvb, packet_info* pinfo,
 
     while( offset + 4 <= end_pos )
     {
-      guint8 flags = tvb_get_guint8( tvb, offset + 3 );
-      guint8 is_free = flags & 1;
-      gchar text[ 32 ];
+      uint8_t flags;
+      uint8_t is_free;
+      char* text;
       proto_item* node;
       proto_tree* list;
 
@@ -2109,14 +2090,14 @@ static guint8 dissect_dib_tunneling_info( tvbuff_t* tvb, packet_info* pinfo,
       list = proto_item_add_subtree( node, ett_tunnel );
 
       /* 2 bytes KNX Address, 1 byte reserved */
-      knxip_tree_add_knx_address( list, hf_knxip_knx_address, tvb, offset, text, sizeof text );
-      proto_item_append_text( node, ": %s Free=%u", text, is_free );
+      knxip_tree_add_knx_address( list, hf_knxip_knx_address, tvb, offset, &text, pinfo->pool );
       offset += 3;
 
       /* 1 byte flags */
-      knxip_tree_add_bit( list, tvb, offset, 2, "Usable", NULL, 0 );
-      knxip_tree_add_bit( list, tvb, offset, 1, "Authorized", NULL, 0 );
-      knxip_tree_add_bit( list, tvb, offset, 0, "Free", NULL, 0 );
+      proto_tree_add_bitmask_list(list, tvb, offset, 1, tunnel_flags, ENC_BIG_ENDIAN);
+      flags = tvb_get_uint8(tvb, offset);
+      is_free = flags & 1;
+      proto_item_append_text(node, ": %s Free=%u", text, is_free);
       offset++;
 
       if( !is_free )
@@ -2133,13 +2114,13 @@ static guint8 dissect_dib_tunneling_info( tvbuff_t* tvb, packet_info* pinfo,
 
 /* Dissect ExtDevInfo DIB
 */
-static guint8 dissect_dib_extdevinfo( tvbuff_t* tvb, packet_info* pinfo,
-  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, guint8 length_ok,
-  gint* p_offset, guint8 struct_len )
+static uint8_t dissect_dib_extdevinfo( tvbuff_t* tvb, packet_info* pinfo,
+  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, uint8_t length_ok,
+  int* p_offset, uint8_t struct_len )
 {
-  gint offset = *p_offset;
-  guint8 status = 0;
-  guint8 ok = 1;
+  int offset = *p_offset;
+  uint8_t status = 0;
+  uint8_t ok = 1;
 
   if( struct_len != 8 )
   {
@@ -2150,7 +2131,7 @@ static guint8 dissect_dib_extdevinfo( tvbuff_t* tvb, packet_info* pinfo,
   if( struct_len >= 3 )
   {
     /* 1 byte Medium Status */
-    status = tvb_get_guint8( tvb, offset );
+    status = tvb_get_uint8( tvb, offset );
     proto_tree_add_item( dib_tree, hf_knxip_medium_status, tvb, offset, 1, ENC_BIG_ENDIAN );
     if( status )
     {
@@ -2187,24 +2168,25 @@ static guint8 dissect_dib_extdevinfo( tvbuff_t* tvb, packet_info* pinfo,
 
 /* Dissect MfrData DIB
 */
-static guint8 dissect_dib_mfrdata( tvbuff_t* tvb, packet_info* pinfo,
-  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, guint8 length_ok,
-  gint* p_offset, guint8 struct_len )
+static uint8_t dissect_dib_mfrdata( tvbuff_t* tvb, packet_info* pinfo,
+  proto_item* dib_item, proto_tree* dib_tree, proto_item* length_item, uint8_t length_ok,
+  int* p_offset, uint8_t struct_len )
 {
-  gint offset = *p_offset;
-  guint8 ok = 1;
-  gchar text[ 32 ];
+  int offset = *p_offset;
+  uint8_t ok = 1;
+  char* text;
 
   if( struct_len < 4 )
   {
     if( length_ok ) knxip_item_illegal_length( length_item, pinfo, "Expected: >= 4 bytes" );
-    g_snprintf( text, sizeof text, "???" );
+    text = "???";
     ok = 0;
   }
   else
   {
-    proto_tree_add_item( dib_tree, hf_knxip_manufacturer_code, tvb, offset, 2, ENC_BIG_ENDIAN );
-    g_snprintf( text, sizeof text, "0x%04x", tvb_get_ntohs( tvb, offset ) );
+    uint32_t code;
+    proto_tree_add_item_ret_uint( dib_tree, hf_knxip_manufacturer_code, tvb, offset, 2, ENC_BIG_ENDIAN, &code);
+    text = wmem_strdup_printf(pinfo->pool, "0x%04x", code);
     offset += 2;
   }
 
@@ -2216,24 +2198,24 @@ static guint8 dissect_dib_mfrdata( tvbuff_t* tvb, packet_info* pinfo,
 
 /* Dissect DIB
 */
-static guint8 dissect_dib( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree,
-  gint* p_offset, wmem_strbuf_t* output, gchar separator, guint8* p_count, guint8* p_ok )
+static uint8_t dissect_dib( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree,
+  int* p_offset, wmem_strbuf_t* output, char separator, uint8_t* p_count, uint8_t* p_ok )
 {
-  gint offset = *p_offset;
-  gint remaining_len = tvb_captured_length_remaining( tvb, offset );
-  guint8 struct_len = (remaining_len <= 0) ? 0 : tvb_get_guint8( tvb, offset );
+  int offset = *p_offset;
+  int remaining_len = tvb_captured_length_remaining( tvb, offset );
+  uint8_t struct_len = (remaining_len <= 0) ? 0 : tvb_get_uint8( tvb, offset );
   if( struct_len > 0 )
   {
-    gint eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
-    gint end_pos = offset + eff_struct_len;
-    const gchar* dib_name = NULL;
-    guint8 dib_type = 0;
-    guint8 ok = 1;
-    guint8 length_ok = 1;
+    int eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
+    int end_pos = offset + eff_struct_len;
+    const char* dib_name = NULL;
+    uint8_t dib_type = 0;
+    uint8_t ok = 1;
+    uint8_t length_ok = 1;
 
     proto_item* dib_item = proto_tree_add_none_format( tree, hf_folder, tvb, offset, eff_struct_len, "DIB" );
     proto_tree* dib_tree = proto_item_add_subtree( dib_item, ett_dib );
-    proto_item* length_item = knxip_tree_add_length( dib_tree, tvb, offset, struct_len );
+    proto_item* length_item = proto_tree_add_uint(dib_tree, hf_knxip_structure_length, tvb, offset, 1, struct_len);
 
     offset++;
 
@@ -2241,7 +2223,7 @@ static guint8 dissect_dib( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
     {
       proto_item_prepend_text( length_item, "? " );
       expert_add_info_format( pinfo, length_item, KIP_ERROR, "Available: %u bytes", remaining_len );
-      struct_len = (guint8) remaining_len;
+      struct_len = (uint8_t) remaining_len;
       ok = 0;
       length_ok = 0;
     }
@@ -2255,7 +2237,7 @@ static guint8 dissect_dib( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
     {
       proto_item* type_item = proto_tree_add_item( dib_tree, hf_knxip_description_type, tvb, offset, 1, ENC_BIG_ENDIAN );
 
-      dib_type = tvb_get_guint8( tvb, offset );
+      dib_type = tvb_get_uint8( tvb, offset );
       dib_name = try_val_to_str( dib_type, descr_type_vals );
       offset++;
 
@@ -2372,7 +2354,7 @@ static guint8 dissect_dib( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
 
 /* Dissect sequence of DIBs
 */
-static gchar dissect_dibs( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, gint* p_offset, wmem_strbuf_t* output, gchar separator, guint8* p_count, guint8* p_ok )
+static char dissect_dibs( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, int* p_offset, wmem_strbuf_t* output, char separator, uint8_t* p_count, uint8_t* p_ok )
 {
   while( dissect_dib( tvb, pinfo, item, tree, p_offset, output, separator, p_count, p_ok ) )
   {
@@ -2384,21 +2366,21 @@ static gchar dissect_dibs( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
 
 /* Dissect SRP
 */
-static guint8 dissect_srp( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, gint* p_offset, guint8* p_ok )
+static uint8_t dissect_srp( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, int* p_offset, uint8_t* p_ok )
 {
-  gint offset = *p_offset;
-  gint remaining_len = tvb_captured_length_remaining( tvb, offset );
-  guint8 struct_len = (remaining_len <= 0) ? 0 : tvb_get_guint8( tvb, offset );
+  int offset = *p_offset;
+  int remaining_len = tvb_captured_length_remaining( tvb, offset );
+  uint8_t struct_len = (remaining_len <= 0) ? 0 : tvb_get_uint8( tvb, offset );
   if( struct_len > 0 )
   {
-    gint eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
-    gint end_pos = offset + eff_struct_len;
+    int eff_struct_len = (struct_len <= remaining_len) ? struct_len : remaining_len;
+    int end_pos = offset + eff_struct_len;
     column_info* cinfo = pinfo ? pinfo->cinfo : NULL;
     proto_item* srp_item = proto_tree_add_none_format( tree, hf_folder, tvb, offset, eff_struct_len, "SRP" );
     proto_tree* srp_tree = proto_item_add_subtree( srp_item, ett_dib );
-    proto_item* length_item = knxip_tree_add_length( srp_tree, tvb, offset, struct_len );
-    guint8 ok = 1;
-    guint8 length_ok = 1;
+    proto_item* length_item = proto_tree_add_uint(srp_tree, hf_knxip_structure_length, tvb, offset, 1, struct_len);
+    uint8_t ok = 1;
+    uint8_t length_ok = 1;
 
     offset++;
 
@@ -2420,11 +2402,11 @@ static guint8 dissect_srp( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
       proto_tree_add_item( srp_tree, hf_knxip_srp_mandatory, tvb, offset, 1, ENC_BIG_ENDIAN );
 
       /* 7 bits SRP Type */
-      guint8 srp_type = tvb_get_guint8( tvb, offset ) & 0x7F;
-      const gchar* srp_name = try_val_to_str( srp_type, srp_type_vals );
+      uint8_t srp_type = tvb_get_uint8( tvb, offset ) & 0x7F;
+      const char* srp_name = try_val_to_str( srp_type, srp_type_vals );
       proto_item* type_item = proto_tree_add_item( srp_tree, hf_knxip_srp_type, tvb, offset, 1, ENC_BIG_ENDIAN );
-      guint8 expected_len = 0;
-      guint8 unknown = !srp_name;
+      uint8_t expected_len = 0;
+      uint8_t unknown = !srp_name;
       if( unknown )
       {
         expert_add_info_format( pinfo, type_item, KIP_WARNING, "Unknown SRP Type" );
@@ -2471,7 +2453,7 @@ static guint8 dissect_srp( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
         proto_item_append_text( srp_item, ": $" );
         while( offset < end_pos )
         {
-          proto_item_append_text( srp_item, " %02X", tvb_get_guint8( tvb, offset ) );
+          proto_item_append_text( srp_item, " %02X", tvb_get_uint8( tvb, offset ) );
           ++offset;
         }
 
@@ -2498,22 +2480,22 @@ static guint8 dissect_srp( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, 
 
 /* Dissect sequence of SRPs
 */
-static void dissect_srps( tvbuff_t *tvb, packet_info *pinfo, proto_item *item, proto_tree *tree, gint *p_offset, guint8* p_ok )
+static void dissect_srps( tvbuff_t *tvb, packet_info *pinfo, proto_item *item, proto_tree *tree, int *p_offset, uint8_t* p_ok )
 {
   while( dissect_srp( tvb, pinfo, item, tree, p_offset, p_ok ) );
 }
 
 /* Dissect RESET command
 */
-static guint8 dissect_resetter( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, gint* p_offset )
+static uint8_t dissect_resetter( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, int* p_offset )
 {
-  guint8 ok = 0;
-  gint offset = *p_offset;
-  gint remaining_len = tvb_captured_length_remaining( tvb, offset );
-  guint8 struct_len = ((guint) remaining_len < 2) ? (guint8) remaining_len : 2;
-  guint8 mode = (struct_len <= 0) ? 0 : tvb_get_guint8( tvb, offset );
-  const gchar* mode_name = (mode == 0x01) ? "Restart" : (mode == 0x02) ? "Master Reset" : NULL;
-  const gchar* mode_info = mode_name ? mode_name : "???";
+  uint8_t ok = 0;
+  int offset = *p_offset;
+  int remaining_len = tvb_captured_length_remaining( tvb, offset );
+  uint8_t struct_len = ((unsigned) remaining_len < 2) ? (uint8_t) remaining_len : 2;
+  uint8_t mode = (struct_len <= 0) ? 0 : tvb_get_uint8( tvb, offset );
+  const char* mode_name = (mode == 0x01) ? "Restart" : (mode == 0x02) ? "Master Reset" : NULL;
+  const char* mode_info = mode_name ? mode_name : "???";
   proto_item* node;
 
   if( struct_len <= 0 )
@@ -2556,10 +2538,10 @@ static guint8 dissect_resetter( tvbuff_t* tvb, packet_info* pinfo, proto_item* i
 
 /* Decrypt SECURE_WRAPPER. Returns decrypted part if MAC matches
 */
-static guint8* decrypt_secure_wrapper( const guint8* key, const guint8* data, gint h_length, gint p_length )
+static uint8_t* decrypt_secure_wrapper(wmem_allocator_t* scope, const uint8_t* key, const uint8_t* data, int h_length, int p_length )
 {
-  guint8 header_length = *data;
-  gint a_length = header_length + 2;
+  uint8_t header_length = *data;
+  int a_length = header_length + 2;
   if( a_length > h_length )
   {
     a_length = h_length;
@@ -2567,13 +2549,13 @@ static guint8* decrypt_secure_wrapper( const guint8* key, const guint8* data, gi
 
   if( h_length >= header_length + 16 && p_length >= 16 )
   {
-    const guint8* nonce = data + a_length;
-    guint8* decrypted = knxip_ccm_decrypt( NULL, key, data + h_length, p_length, nonce, 14 );
+    const uint8_t* nonce = data + a_length;
+    uint8_t* decrypted = knxip_ccm_decrypt(scope, NULL, key, data + h_length, p_length, nonce, 14 );
 
     if( decrypted )
     {
       /* Calculate MAC */
-      guint8 mac[ 16 ];
+      uint8_t mac[ KNX_KEY_LENGTH ];
       p_length -= 16;
 
       knxip_ccm_calc_cbc_mac( mac, key, data, a_length, decrypted, p_length, nonce, 14 );
@@ -2581,7 +2563,7 @@ static guint8* decrypt_secure_wrapper( const guint8* key, const guint8* data, gi
       /* Check MAC */
       if( memcmp( decrypted + p_length, mac, 16 ) != 0 )
       {
-        wmem_free( wmem_packet_scope(), decrypted );
+        wmem_free(scope, decrypted );
         decrypted = NULL;
       }
     }
@@ -2592,42 +2574,41 @@ static guint8* decrypt_secure_wrapper( const guint8* key, const guint8* data, gi
   return NULL;
 }
 
-static void make_key_info( gchar* text, gint text_max, const guint8* key, const gchar* context )
+static const char* make_key_info(wmem_allocator_t* scope, const uint8_t* key, const char* context )
 {
-  guint8 count;
+  uint8_t count;
 
-  if( !key )
+  if( key  == NULL)
+    return "without key";
+
+  wmem_strbuf_t* buf = wmem_strbuf_new(scope, "");
+  if (context)
   {
-    g_snprintf( text, text_max, "without key" );
+      wmem_strbuf_append_printf(buf, "with %s key", context);
   }
   else
   {
-    if( context  )
-    {
-      g_snprintf( text, text_max, "with %s key", context );
-    }
-    else
-    {
-      g_snprintf( text, text_max, "with key" );
-    }
-
-    for( count = 16; count; --count )
-    {
-      while( *text ) { ++text; --text_max; }
-      g_snprintf( text, text_max, " %02X", *key++ );
-    }
+      wmem_strbuf_append(buf, "with key");
   }
+
+  for (count = 16; count; --count)
+  {
+      wmem_strbuf_append_printf(buf, " %02X", *key++);
+  }
+
+  return wmem_strbuf_finalize(buf);
 }
 
 /* Dissect SECURE_WRAPPER
 */
-static guint8 dissect_secure_wrapper( guint8 header_length, tvbuff_t* tvb, packet_info* pinfo, proto_tree* root, proto_item* item, proto_tree* tree, gint* p_offset )
+// NOLINTNEXTLINE(misc-no-recursion)
+static uint8_t dissect_secure_wrapper( uint8_t header_length, tvbuff_t* tvb, packet_info* pinfo, proto_tree* root, proto_item* item, proto_tree* tree, int* p_offset )
 {
-  guint8 ok = 1;
-  gint offset = *p_offset;
-  gint size = tvb_captured_length_remaining( tvb, offset );
+  uint8_t ok = 1;
+  int offset = *p_offset;
+  int size = tvb_captured_length_remaining( tvb, offset );
   column_info* cinfo = pinfo->cinfo;
-  const guint8* dest_addr = (pinfo->dst.type == AT_IPv4) ? (const guint8*) pinfo->dst.data : NULL;
+  const uint8_t* dest_addr = (pinfo->dst.type == AT_IPv4) ? (const uint8_t*) pinfo->dst.data : NULL;
   proto_item* node;
 
   /* 2 bytes Session ID */
@@ -2639,7 +2620,7 @@ static guint8 dissect_secure_wrapper( guint8 header_length, tvbuff_t* tvb, packe
   }
   else
   {
-    guint16 session = tvb_get_ntohs( tvb, offset );
+    uint16_t session = tvb_get_ntohs( tvb, offset );
     proto_tree_add_item( tree, hf_knxip_session, tvb, offset, 2, ENC_BIG_ENDIAN );
 
     if( session )
@@ -2686,7 +2667,7 @@ static guint8 dissect_secure_wrapper( guint8 header_length, tvbuff_t* tvb, packe
         }
         else
         {
-          guint16 tag = tvb_get_ntohs( tvb, offset );
+          uint16_t tag = tvb_get_ntohs( tvb, offset );
           proto_tree_add_item( tree, hf_knxip_tag, tvb, offset, 2, ENC_BIG_ENDIAN );
           col_append_fstr( cinfo, COL_INFO, ".%04X", tag );
           proto_item_append_text( item, ", Tag: $%04X", tag );
@@ -2702,18 +2683,16 @@ static guint8 dissect_secure_wrapper( guint8 header_length, tvbuff_t* tvb, packe
           }
           else
           {
-            const guint8* encrypted = tvb_get_ptr( tvb, offset, size - offset );
-            const gint a_length = header_length + 16;  // length of leading non-encrypted data
-            const guint8* a_data = encrypted - a_length;  // ptr to KIP header
-            guint8* decrypted = NULL;
-            const guint8* key = NULL;
-            gchar decrypt_info[ 128 ];
+            const uint8_t* encrypted = tvb_get_ptr( tvb, offset, size );
+            const int a_length = header_length + 16;  // length of leading non-encrypted data
+            const uint8_t* a_data = encrypted - a_length;  // ptr to KIP header
+            uint8_t* decrypted = NULL;
+            const uint8_t* key = NULL;
+            const char* decrypt_info = NULL;
             struct knx_keyring_mca_keys* mca_key;
-            guint8 key_index;
+            uint8_t key_index;
 
             node = proto_tree_add_bytes_format( tree, hf_bytes, tvb, offset, size, encrypted, "Encrypted (%d bytes)", size );
-
-            *decrypt_info = '\0';
 
             if( dest_addr )
             {
@@ -2723,10 +2702,10 @@ static guint8 dissect_secure_wrapper( guint8 header_length, tvbuff_t* tvb, packe
                 if( memcmp( mca_key->mca, dest_addr, 4 ) == 0 )
                 {
                   key = mca_key->key;
-                  decrypted = decrypt_secure_wrapper( key, a_data, a_length, size );
+                  decrypted = decrypt_secure_wrapper(pinfo->pool, key, a_data, a_length, size );
                   if( decrypted )
                   {
-                    make_key_info( decrypt_info, sizeof decrypt_info, key, "MCA" );
+                    decrypt_info = make_key_info(pinfo->pool, key, "MCA");
                     break;
                   }
                 }
@@ -2739,10 +2718,10 @@ static guint8 dissect_secure_wrapper( guint8 header_length, tvbuff_t* tvb, packe
               for( key_index = 0; key_index < knx_decryption_key_count; ++key_index )
               {
                 key = knx_decryption_keys[ key_index ];
-                decrypted = decrypt_secure_wrapper( key, a_data, a_length, size );
+                decrypted = decrypt_secure_wrapper(pinfo->pool, key, a_data, a_length, size );
                 if( decrypted )
                 {
-                  make_key_info( decrypt_info, sizeof decrypt_info, key, NULL );
+                  decrypt_info = make_key_info(pinfo->pool, key, NULL );
                   break;
                 }
               }
@@ -2750,13 +2729,13 @@ static guint8 dissect_secure_wrapper( guint8 header_length, tvbuff_t* tvb, packe
 
             if( !decrypted )
             {
-              const gchar* text = knx_decryption_key_count ? " (decryption failed)" : knx_keyring_mca_keys ? " (no key found)" : " (no key available)";
+              const char* text = knx_decryption_key_count ? " (decryption failed)" : knx_keyring_mca_keys ? " (no key found)" : " (no key available)";
               proto_item_append_text( node, "%s", text );
             }
             else
             {
               tvbuff_t* tvb2 = tvb_new_child_real_data( tvb, decrypted, size, size );
-              gint size2 = size - 16;
+              int size2 = size - 16;
               proto_item_append_text( item, ", MAC OK" );
               //tvb_set_free_cb( tvb2, wmem_free );
               add_new_data_source( pinfo, tvb2, "Decrypted" );
@@ -2764,7 +2743,7 @@ static guint8 dissect_secure_wrapper( guint8 header_length, tvbuff_t* tvb, packe
               item = proto_tree_add_none_format( root, hf_folder, tvb2, 0, size, "Decrypted" );
               tree = proto_item_add_subtree( item, ett_decrypted );
 
-              if( *decrypt_info )
+              if ( decrypt_info != NULL )
               {
                 proto_item_append_text( item, " (%s)", decrypt_info );
               }
@@ -2778,7 +2757,9 @@ static guint8 dissect_secure_wrapper( guint8 header_length, tvbuff_t* tvb, packe
               /* Dissect embedded KIP packet */
               {
                 tvbuff_t* tvb3 = tvb_new_subset_length( tvb2, 0, size2 );
-                dissect_knxip( 1, tvb3, pinfo, root );
+                increment_dissection_depth(pinfo);
+                dissect_knxip( tvb3, pinfo, root, NULL );
+                decrement_dissection_depth(pinfo);
               }
             }
           }
@@ -2793,13 +2774,13 @@ static guint8 dissect_secure_wrapper( guint8 header_length, tvbuff_t* tvb, packe
 
 /* Check encrypted MAC in TIMER_NOTIFY
 */
-static guint8 check_timer_sync_mac( const guint8* key, const guint8* data, gint header_length )
+static uint8_t check_timer_sync_mac(wmem_allocator_t* scope, const uint8_t* key, const uint8_t* data, int header_length )
 {
   // Calculate and encrypt MAC
-  const guint8* nonce = data + header_length;
-  guint8 mac[ 16 ];
-  knxip_ccm_calc_cbc_mac( mac, key, data, header_length, NULL, 0, nonce, 14 );
-  knxip_ccm_encrypt( mac, key, NULL, 0, mac, nonce, 14 );
+  const uint8_t* nonce = data + header_length;
+  uint8_t mac[ KNX_KEY_LENGTH ];
+  knxip_ccm_calc_cbc_mac(mac, key, data, header_length, NULL, 0, nonce, 14 );
+  knxip_ccm_encrypt( scope, mac, key, NULL, 0, mac, nonce, 14 );
 
   // Check MAC
   return (memcmp( nonce + 14, mac, 16 ) == 0);
@@ -2807,13 +2788,13 @@ static guint8 check_timer_sync_mac( const guint8* key, const guint8* data, gint 
 
 /* Dissect TIMER_NOTIFY
 */
-static guint8 dissect_timer_notify( guint8 header_length, tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, gint* p_offset )
+static uint8_t dissect_timer_notify( uint8_t header_length, tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, int* p_offset )
 {
-  guint8 ok = 1;
-  gint offset = *p_offset;
-  gint size = tvb_captured_length_remaining( tvb, offset );
+  uint8_t ok = 1;
+  int offset = *p_offset;
+  int size = tvb_captured_length_remaining( tvb, offset );
   column_info* cinfo = pinfo->cinfo;
-  const guint8* dest_addr = (pinfo->dst.type == AT_IPv4) ? (const guint8*) pinfo->dst.data : NULL;
+  const uint8_t* dest_addr = (pinfo->dst.type == AT_IPv4) ? (const uint8_t*) pinfo->dst.data : NULL;
   proto_item* node;
 
   /* 6 bytes Timestamp */
@@ -2851,7 +2832,7 @@ static guint8 dissect_timer_notify( guint8 header_length, tvbuff_t* tvb, packet_
       }
       else
       {
-        guint16 tag = tvb_get_ntohs( tvb, offset );
+        uint16_t tag = tvb_get_ntohs( tvb, offset );
         proto_tree_add_item( tree, hf_knxip_tag, tvb, offset, 2, ENC_BIG_ENDIAN );
         col_append_fstr( cinfo, COL_INFO, ".%04X", tag );
         proto_item_append_text( item, ", Tag: $%04X", tag );
@@ -2867,18 +2848,16 @@ static guint8 dissect_timer_notify( guint8 header_length, tvbuff_t* tvb, packet_
         }
         else
         {
-          const gint a_length = header_length + 14;  // length of leading non-encrypted data
-          const guint8* a_data = tvb_get_ptr( tvb, offset - a_length, a_length + 16 );
-          const guint8* key = NULL;
-          guint8 mac_ok = 0;
-          guint8 mac_error = 0;
-          gchar mac_info[ 128 ];
+          const int a_length = header_length + 14;  // length of leading non-encrypted data
+          const uint8_t* a_data = tvb_get_ptr( tvb, offset - a_length, a_length + 16 );
+          const uint8_t* key = NULL;
+          uint8_t mac_ok = 0;
+          uint8_t mac_error = 0;
+          const char* mac_info = NULL;
           struct knx_keyring_mca_keys* mca_key;
-          guint8 key_index;
+          uint8_t key_index;
 
           knxip_tree_add_data( tree, tvb, offset, 16, NULL, NULL, "Message Authentication Code", NULL, NULL );
-
-          *mac_info = '\0';
 
           if( dest_addr )
           {
@@ -2888,10 +2867,10 @@ static guint8 dissect_timer_notify( guint8 header_length, tvbuff_t* tvb, packet_
               if( memcmp( mca_key->mca, dest_addr, 4 ) == 0 )
               {
                 key = mca_key->key;
-                if( check_timer_sync_mac( key, a_data, header_length ) )
+                if( check_timer_sync_mac(pinfo->pool, key, a_data, header_length ) )
                 {
                   mac_ok = 1;
-                  make_key_info( mac_info, sizeof mac_info, key, "MCA" );
+                  mac_info = make_key_info(pinfo->pool, key, "MCA");
                   break;
                 }
               }
@@ -2904,10 +2883,10 @@ static guint8 dissect_timer_notify( guint8 header_length, tvbuff_t* tvb, packet_
             for( key_index = 0; key_index < knx_decryption_key_count; ++key_index )
             {
               key = knx_decryption_keys[ key_index ];
-              if( check_timer_sync_mac( key, a_data, header_length ) )
+              if( check_timer_sync_mac(pinfo->pool, key, a_data, header_length ) )
               {
                 mac_ok = 1;
-                make_key_info( mac_info, sizeof mac_info, key, NULL );
+                mac_info = make_key_info(pinfo->pool, key, NULL );
                 break;
               }
             }
@@ -2919,11 +2898,12 @@ static guint8 dissect_timer_notify( guint8 header_length, tvbuff_t* tvb, packet_
             col_append_str( cinfo, COL_INFO, " OK" );
             proto_item_append_text( item, ", MAC OK" );
 
-            if( *mac_info )
+            if ( mac_info != NULL )
             {
               proto_item_append_text( node, " (%s)", mac_info );
             }
 
+	    /* TODO: mac_error is never being set... */
             if( mac_error )
             {
               expert_add_info_format( pinfo, node, KIP_WARNING, "OK with wrong key" );
@@ -2945,15 +2925,15 @@ static guint8 dissect_timer_notify( guint8 header_length, tvbuff_t* tvb, packet_
 
 /* Dissect SESSION_REQUEST
 */
-static guint8 dissect_session_request( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, gint* p_offset )
+static uint8_t dissect_session_request( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, int* p_offset )
 {
-  guint8 ok = 1;
-  gint offset = *p_offset;
+  uint8_t ok = 1;
+  int offset = *p_offset;
 
   /* Control Endpoint HPAI */
   if( dissect_hpai( tvb, pinfo, item, tree, &offset, &ok, "Control", 1 ) )
   {
-    gint size = tvb_captured_length_remaining( tvb, offset );
+    int size = tvb_captured_length_remaining( tvb, offset );
     proto_item* node;
 
     /* DH Client Public Value */
@@ -2985,12 +2965,12 @@ static guint8 dissect_session_request( tvbuff_t* tvb, packet_info* pinfo, proto_
 
 /* Dissect SESSION_RESPONSE
 */
-static guint8 dissect_session_response( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, gint* p_offset )
+static uint8_t dissect_session_response( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, int* p_offset )
 {
-  guint8 ok = 1;
-  gint offset = *p_offset;
+  uint8_t ok = 1;
+  int offset = *p_offset;
   column_info* cinfo = pinfo->cinfo;
-  gint size = tvb_captured_length_remaining( tvb, offset );
+  int size = tvb_captured_length_remaining( tvb, offset );
   proto_item *node;
 
   /* 2 bytes Session ID */
@@ -3003,7 +2983,7 @@ static guint8 dissect_session_response( tvbuff_t* tvb, packet_info* pinfo, proto
   }
   else
   {
-    guint16 session = tvb_get_ntohs( tvb, offset );
+    uint16_t session = tvb_get_ntohs( tvb, offset );
     col_append_fstr( cinfo, COL_INFO, " #%04X", session );
     proto_item_append_text( item, " #%04X", session );
     proto_tree_add_item( tree, hf_knxip_session, tvb, offset, 2, ENC_BIG_ENDIAN );
@@ -3012,7 +2992,7 @@ static guint8 dissect_session_response( tvbuff_t* tvb, packet_info* pinfo, proto
 
     /* DH Server Public Value */
     {
-      gint size2 = size - 16;
+      int size2 = size - 16;
       if( size2 < 0 )
       {
         size2 = 0;
@@ -3052,12 +3032,12 @@ static guint8 dissect_session_response( tvbuff_t* tvb, packet_info* pinfo, proto
 
 /* Dissect SESSION_AUTHENTICATE
 */
-static guint8 dissect_session_auth( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, gint* p_offset )
+static uint8_t dissect_session_auth( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, int* p_offset )
 {
-  guint8 ok = 1;
-  gint offset = *p_offset;
+  uint8_t ok = 1;
+  int offset = *p_offset;
   column_info* cinfo = pinfo->cinfo;
-  gint size = tvb_captured_length_remaining( tvb, offset );
+  int size = tvb_captured_length_remaining( tvb, offset );
   proto_item* node;
 
   /* 1 byte Reserved */
@@ -3080,7 +3060,7 @@ static guint8 dissect_session_auth( tvbuff_t* tvb, packet_info* pinfo, proto_ite
     }
     else
     {
-      guint8 user_id = tvb_get_guint8( tvb, offset );
+      uint8_t user_id = tvb_get_uint8( tvb, offset );
       col_append_fstr( cinfo, COL_INFO, " User=%u", user_id );
       proto_item_append_text( item, ", User = %u", user_id );
       proto_tree_add_item( tree, hf_knxip_user, tvb, offset, 1, ENC_BIG_ENDIAN );
@@ -3109,12 +3089,12 @@ static guint8 dissect_session_auth( tvbuff_t* tvb, packet_info* pinfo, proto_ite
 
 /* Dissect SESSION_STATUS
 */
-static guint8 dissect_session_status( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, gint* p_offset )
+static uint8_t dissect_session_status( tvbuff_t* tvb, packet_info* pinfo, proto_item* item, proto_tree* tree, int* p_offset )
 {
-  guint8 ok = 1;
-  gint offset = *p_offset;
+  uint8_t ok = 1;
+  int offset = *p_offset;
   column_info* cinfo = pinfo->cinfo;
-  gint size = tvb_captured_length_remaining( tvb, offset );
+  int size = tvb_captured_length_remaining( tvb, offset );
 
   /* 1 byte Status */
   if( size <= 0 )
@@ -3124,7 +3104,7 @@ static guint8 dissect_session_status( tvbuff_t* tvb, packet_info* pinfo, proto_i
   }
   else
   {
-    guint8 status = tvb_get_guint8( tvb, offset );
+    uint8_t status = tvb_get_uint8( tvb, offset );
     col_append_fstr( cinfo, COL_INFO, " %u", status );
     proto_item_append_text( item, ": %u", status );
     proto_tree_add_item( tree, hf_knxip_session_status, tvb, offset, 1, ENC_BIG_ENDIAN );
@@ -3151,22 +3131,22 @@ static guint8 dissect_session_status( tvbuff_t* tvb, packet_info* pinfo, proto_i
 
 /* Dissect KNX-IP data after KNX-IP header
 */
-static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U_, guint16 service, tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, proto_item* kip_item, proto_tree* kip_tree )
+// NOLINTNEXTLINE(misc-no-recursion)
+static void dissect_knxip_data( uint8_t header_length, uint8_t protocol_version _U_, uint16_t service, tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, proto_item* kip_item, proto_tree* kip_tree )
 {
-  guint8 ok = 1;
-  guint8 service_family = (service >> 8);
-  const gchar* service_family_name = try_val_to_str( service_family, knxip_service_family_vals );
-  const gchar* service_name = try_val_to_str( service, knxip_service_type_vals );
-  const gchar* svc_name = try_val_to_str( service, svc_vals );
-  gint offset = header_length;
-  gint remaining_len = tvb_captured_length_remaining( tvb, offset );
-  column_info* cinfo = pinfo->cinfo;
+  uint8_t ok = 1;
+  uint8_t service_family = (service >> 8);
+  const char* service_family_name = try_val_to_str( service_family, knxip_service_family_vals );
+  const char* service_name = try_val_to_str( service, knxip_service_type_vals );
+  const char* svc_name = try_val_to_str( service, svc_vals );
+  int offset = header_length;
+  int remaining_len = tvb_captured_length_remaining( tvb, offset );
 
   /* Make sure that we cope with a well known service family
   */
   if( service_family_name == NULL )
   {
-    col_add_str( cinfo, COL_INFO, "Unknown Service Family" );
+    col_set_str(pinfo->cinfo, COL_INFO, "Unknown Service Family" );
     proto_item_append_text( kip_item, " Unknown Service Family" );
     ok = 0;
   }
@@ -3176,13 +3156,13 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
     */
     if( service_name == NULL )
     {
-      col_append_fstr( cinfo, COL_INFO, "%s: ? Unknown Service Type", service_family_name );
+      col_append_fstr(pinfo->cinfo, COL_INFO, "%s: ? Unknown Service Type", service_family_name );
       proto_item_append_text( kip_item, " Unknown Service Type" );
       ok = 0;
     }
     else
     {
-      col_append_str( cinfo, COL_INFO, svc_name ? svc_name : service_name );
+      col_append_str(pinfo->cinfo, COL_INFO, svc_name ? svc_name : service_name );
       proto_item_append_text( kip_item, " %s", service_name );
 
       /* Dissect according to Service Type
@@ -3217,16 +3197,16 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
           if( dissect_hpai( tvb, pinfo, kip_item, kip_tree, &offset, &ok, "Control", 0 ) )
           {
             /* DIBs */
-            guint8 dib_count[ 256 ] = { 0 };
+            uint8_t dib_count[ 256 ] = { 0 };
             wmem_strbuf_t* output;
             char *info;
 
-            output = wmem_strbuf_new(wmem_packet_scope(), "");
+            output = wmem_strbuf_new(pinfo->pool, "");
             dissect_dibs( tvb, pinfo, kip_item, kip_tree, &offset, output, '\0', dib_count, &ok );
             info = wmem_strbuf_finalize(output);
             if( *info )
             {
-              col_append_fstr( cinfo, COL_INFO, ", %s", info );
+              col_append_fstr(pinfo->cinfo, COL_INFO, ", %s", info );
               proto_item_append_text( kip_item, ", %s", info );
             }
 
@@ -3257,7 +3237,7 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
       case KIP_DESCRIPTION_RESPONSE:
         {
           /* DIBs */
-          guint8 dib_count[ 256 ] = { 0 };
+          uint8_t dib_count[ 256 ] = { 0 };
           dissect_dibs( tvb, pinfo, kip_item, kip_tree, &offset, NULL, ':', dib_count, &ok );
           if( !dib_count[ KIP_DIB_DEVICE_INFO ] )
           {
@@ -3292,34 +3272,34 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
           /* 1 byte Channel ID */
           if( remaining_len < 1 )
           {
-            col_append_fstr( cinfo, COL_INFO, " ???" );
+            col_append_str(pinfo->cinfo, COL_INFO, " ???" );
             proto_item_append_text( kip_item, ", ???" );
             expert_add_info_format( pinfo, kip_item, KIP_ERROR, "Missing 1 byte Channel" );
             ok = 0;
           }
           else
           {
-            guint8 channel = tvb_get_guint8( tvb, offset );
+            uint8_t channel = tvb_get_uint8( tvb, offset );
             proto_tree_add_item( kip_tree, hf_knxip_channel, tvb, offset, 1, ENC_BIG_ENDIAN );
             offset++;
 
             /* 1 byte Status */
             if( remaining_len < 2 )
             {
-              col_append_fstr( cinfo, COL_INFO, " ???" );
+              col_append_str(pinfo->cinfo, COL_INFO, " ???" );
               proto_item_append_text( kip_item, ", ???" );
               expert_add_info_format( pinfo, kip_item, KIP_ERROR, "Missing 1 byte Status" );
               ok = 0;
             }
             else
             {
-              guint8 status = tvb_get_guint8( tvb, offset );
+              uint8_t status = tvb_get_uint8( tvb, offset );
               knxip_tree_add_status( kip_tree, tvb, offset );
               offset++;
 
               if( status == KIP_E_NO_ERROR )
               {
-                col_append_fstr( cinfo, COL_INFO, " #%02X", channel );
+                col_append_fstr(pinfo->cinfo, COL_INFO, " #%02X", channel );
                 proto_item_append_text( kip_item, ", Conn #%02X", channel );
 
                 /* Data Endpoint HPAI */
@@ -3331,8 +3311,8 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
               }
               else
               {
-                const gchar* status_info = val_to_str( status, error_vals, "Error 0x%02x" );
-                col_append_fstr( cinfo, COL_INFO, " %s", status_info );
+                const char* status_info = val_to_str(pinfo->pool, status, error_vals, "Error 0x%02x" );
+                col_append_fstr(pinfo->cinfo, COL_INFO, " %s", status_info );
                 proto_item_append_text( kip_item, ": %s", status_info );
               }
             }
@@ -3343,20 +3323,20 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
       case KIP_CONNECTIONSTATE_REQUEST:
         {
           /* 1 byte Channel ID */
-          col_append_fstr( cinfo, COL_INFO, " #" );
+          col_append_str(pinfo->cinfo, COL_INFO, " #" );
           proto_item_append_text( kip_item, ", Conn #" );
 
           if( remaining_len < 1 )
           {
-            col_append_fstr( cinfo, COL_INFO, "???" );
+            col_append_str(pinfo->cinfo, COL_INFO, "???" );
             proto_item_append_text( kip_item, "???" );
             expert_add_info_format( pinfo, kip_item, KIP_ERROR, "Missing 1 byte Channel" );
             ok = 0;
           }
           else
           {
-            guint8 channel = tvb_get_guint8( tvb, offset );
-            col_append_fstr( cinfo, COL_INFO, "%02X", channel );
+            uint8_t channel = tvb_get_uint8( tvb, offset );
+            col_append_fstr(pinfo->cinfo, COL_INFO, "%02X", channel );
             proto_item_append_text( kip_item, "%02X", channel );
             proto_tree_add_item( kip_tree, hf_knxip_channel, tvb, offset, 1, ENC_BIG_ENDIAN );
             offset++;
@@ -3382,20 +3362,20 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
       case KIP_CONNECTIONSTATE_RESPONSE:
         {
           /* 1 byte Channel ID */
-          col_append_fstr( cinfo, COL_INFO, " #" );
+          col_append_str(pinfo->cinfo, COL_INFO, " #" );
           proto_item_append_text( kip_item, ", Conn #" );
 
           if( remaining_len < 1 )
           {
-            col_append_fstr( cinfo, COL_INFO, "???" );
+            col_append_str(pinfo->cinfo, COL_INFO, "???" );
             proto_item_append_text( kip_item, "???" );
             expert_add_info_format( pinfo, kip_item, KIP_ERROR, "Missing 1 byte Channel" );
             ok = 0;
           }
           else
           {
-            guint8 channel = tvb_get_guint8( tvb, offset );
-            col_append_fstr( cinfo, COL_INFO, "%02X ", channel );
+            uint8_t channel = tvb_get_uint8( tvb, offset );
+            col_append_fstr(pinfo->cinfo, COL_INFO, "%02X ", channel );
             proto_item_append_text( kip_item, "%02X: ", channel );
             proto_tree_add_item( kip_tree, hf_knxip_channel, tvb, offset, 1, ENC_BIG_ENDIAN );
             offset++;
@@ -3403,16 +3383,16 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
             /* 1 byte Status */
             if( remaining_len < 2 )
             {
-              col_append_fstr( cinfo, COL_INFO, "???" );
+              col_append_str(pinfo->cinfo, COL_INFO, "???" );
               proto_item_append_text( kip_item, "???" );
               expert_add_info_format( pinfo, kip_item, KIP_ERROR, "Missing 1 byte Status" );
               ok = 0;
             }
             else
             {
-              guint8 status = tvb_get_guint8( tvb, offset );
-              const gchar* status_info = val_to_str( status, error_vals, "Error 0x%02x" );
-              col_append_fstr( cinfo, COL_INFO, "%s", status_info );
+              uint8_t status = tvb_get_uint8( tvb, offset );
+              const char* status_info = val_to_str(pinfo->pool, status, error_vals, "Error 0x%02x" );
+              col_append_str(pinfo->cinfo, COL_INFO, status_info );
               proto_item_append_text( kip_item, "%s", status_info );
               knxip_tree_add_status( kip_tree, tvb, offset );
               offset++;
@@ -3424,20 +3404,20 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
       case KIP_DISCONNECT_REQUEST:
         {
           /* 1 byte Channel ID */
-          col_append_fstr( cinfo, COL_INFO, " #" );
+          col_append_str(pinfo->cinfo, COL_INFO, " #" );
           proto_item_append_text( kip_item, ", Conn #" );
 
           if( remaining_len < 1 )
           {
-            col_append_fstr( cinfo, COL_INFO, "???" );
+            col_append_str(pinfo->cinfo, COL_INFO, "???" );
             proto_item_append_text( kip_item, "???" );
             expert_add_info_format( pinfo, kip_item, KIP_ERROR, "Missing 1 byte Channel" );
             ok = 0;
           }
           else
           {
-            guint8 channel = tvb_get_guint8( tvb, offset );
-            col_append_fstr( cinfo, COL_INFO, "%02X", channel );
+            uint8_t channel = tvb_get_uint8( tvb, offset );
+            col_append_fstr(pinfo->cinfo, COL_INFO, "%02X", channel );
             proto_item_append_text( kip_item, "%02X", channel );
             proto_tree_add_item( kip_tree, hf_knxip_channel, tvb, offset, 1, ENC_BIG_ENDIAN );
             offset++;
@@ -3463,20 +3443,20 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
       case KIP_DISCONNECT_RESPONSE:
         {
           /* 1 byte Channel ID */
-          col_append_fstr( cinfo, COL_INFO, " #" );
+          col_append_str(pinfo->cinfo, COL_INFO, " #" );
           proto_item_append_text( kip_item, ", Conn #" );
 
           if( remaining_len < 1 )
           {
-            col_append_fstr( cinfo, COL_INFO, "???" );
+            col_append_str(pinfo->cinfo, COL_INFO, "???" );
             proto_item_append_text( kip_item, "???" );
             expert_add_info_format( pinfo, kip_item, KIP_ERROR, "Missing 1 byte Channel" );
             ok = 0;
           }
           else
           {
-            guint8 channel = tvb_get_guint8( tvb, offset );
-            col_append_fstr( cinfo, COL_INFO, "%02X ", channel );
+            uint8_t channel = tvb_get_uint8( tvb, offset );
+            col_append_fstr(pinfo->cinfo, COL_INFO, "%02X ", channel );
             proto_item_append_text( kip_item, "%02X: ", channel );
             proto_tree_add_item( kip_tree, hf_knxip_channel, tvb, offset, 1, ENC_BIG_ENDIAN );
             offset++;
@@ -3484,16 +3464,16 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
             /* 1 byte Status */
             if( remaining_len < 2 )
             {
-              col_append_fstr( cinfo, COL_INFO, "???" );
+              col_append_str(pinfo->cinfo, COL_INFO, "???" );
               proto_item_append_text( kip_item, "???" );
               expert_add_info_format( pinfo, kip_item, KIP_ERROR, "Missing 1 byte Status" );
               ok = 0;
             }
             else
             {
-              guint8 status = tvb_get_guint8( tvb, offset );
-              const gchar* status_info = val_to_str( status, error_vals, "Error 0x%02x" );
-              col_append_fstr( cinfo, COL_INFO, "%s", status_info );
+              uint8_t status = tvb_get_uint8( tvb, offset );
+              const char* status_info = val_to_str(pinfo->pool, status, error_vals, "Error 0x%02x" );
+              col_append_str(pinfo->cinfo, COL_INFO, status_info );
               proto_item_append_text( kip_item, "%s", status_info );
               knxip_tree_add_status( kip_tree, tvb, offset );
               offset++;
@@ -3507,7 +3487,7 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
       case KIP_CONFIGURATION_REQUEST:
         {
           /* Connection Header */
-          if( dissect_cnhdr( tvb, pinfo, kip_item, kip_tree, &offset, &ok, FALSE ) )
+          if( dissect_cnhdr( tvb, pinfo, kip_item, kip_tree, &offset, &ok, false ) )
           {
             /* cEMI */
             dissect_cemi( tvb, pinfo, tree, &offset );
@@ -3518,7 +3498,7 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
       case KIP_CONFIGURATION_ACK:
         {
           /* Connection Header */
-          dissect_cnhdr( tvb, pinfo, kip_item, kip_tree, &offset, &ok, TRUE );
+          dissect_cnhdr( tvb, pinfo, kip_item, kip_tree, &offset, &ok, true );
         }
         break;
 
@@ -3527,7 +3507,7 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
       case KIP_TUNNELING_REQUEST:
         {
           /* Connection Header */
-          if( dissect_cnhdr( tvb, pinfo, kip_item, kip_tree, &offset, &ok, FALSE ) )
+          if( dissect_cnhdr( tvb, pinfo, kip_item, kip_tree, &offset, &ok, false ) )
           {
             /* cEMI */
             dissect_cemi( tvb, pinfo, tree, &offset );
@@ -3538,7 +3518,7 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
       case KIP_TUNNELING_ACK:
         {
           /* Connection Header */
-          dissect_cnhdr( tvb, pinfo, kip_item, kip_tree, &offset, &ok, TRUE );
+          dissect_cnhdr( tvb, pinfo, kip_item, kip_tree, &offset, &ok, true );
         }
         break;
 
@@ -3601,7 +3581,7 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
           if( dissect_selector( tvb, pinfo, kip_item, kip_tree, &offset, &ok ) )
           {
             /* DIBs */
-            guint8 dib_count[ 256 ] = { 0 };
+            uint8_t dib_count[ 256 ] = { 0 };
             dissect_dibs( tvb, pinfo, kip_item, kip_tree, &offset, NULL, ',', dib_count, &ok );
             if( !dib_count[ KIP_DIB_IP_CONFIG ] )
             {
@@ -3631,7 +3611,7 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
             if( dissect_selector( tvb, pinfo, kip_item, kip_tree, &offset, &ok ) )
             {
               /* DIBs */
-              gint old_offset = offset;
+              int old_offset = offset;
               dissect_dibs( tvb, pinfo, kip_item, kip_tree, &offset, NULL, ',', NULL, &ok );
               if( offset <= old_offset )
               {
@@ -3688,7 +3668,7 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
       if( tree )
       {
         proto_item* unknown_item = knxip_tree_add_unknown_data( kip_tree, tvb, offset, remaining_len );
-        expert_add_info_format( pinfo, unknown_item, KIP_ERROR, "Unexpexted trailing data" );
+        expert_add_info_format( pinfo, unknown_item, KIP_ERROR, "Unexpected trailing data" );
       }
 
       ok = 0;
@@ -3701,22 +3681,29 @@ static void dissect_knxip_data( guint8 header_length, guint8 protocol_version _U
     if( !knxip_error )
     {
       knxip_error = 1;
-      col_prepend_fstr( cinfo, COL_INFO, "? " );
+      col_prepend_fstr(pinfo->cinfo, COL_INFO, "? " );
     }
 
     proto_item_prepend_text( kip_item, "? " );
   }
 }
 
-static void dissect_knxip( guint8 level, tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree )
+static unsigned
+get_knxip_pdu_len(packet_info *pinfo _U_, tvbuff_t *tvb, int offset, void *data _U_)
 {
-  gint offset = 0;
-  guint remaining_len = tvb_captured_length( tvb );
-  guint8 header_len = 0;
-  guint8 protocol_version = 0;
-  guint16 service_id = 0;
-  guint16 total_len = 0;
-  guint8 error = 0;
+  return tvb_get_ntohs( tvb, offset+4 );
+}
+
+// NOLINTNEXTLINE(misc-no-recursion)
+static int dissect_knxip( tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, void* data _U_ )
+{
+  int offset = 0;
+  unsigned remaining_len = tvb_captured_length( tvb );
+  uint8_t header_len = 0;
+  uint8_t protocol_version = 0;
+  uint16_t service_id = 0;
+  uint16_t total_len = 0;
+  uint8_t error = 0;
 
   column_info* cinfo = pinfo->cinfo;
 
@@ -3730,8 +3717,9 @@ static void dissect_knxip( guint8 level, tvbuff_t* tvb, packet_info* pinfo, prot
   proto_tree* service_tree = NULL;
   proto_item* total_length_item = NULL;
 
-  gchar version_info[ 16 ];
+  char* version_info2;
 
+  unsigned level = p_get_proto_depth(pinfo, proto_knxip);
   if( level == 0 )
   {
     knxip_error = 0;
@@ -3742,6 +3730,7 @@ static void dissect_knxip( guint8 level, tvbuff_t* tvb, packet_info* pinfo, prot
   {
     col_append_str( cinfo, COL_INFO, " " );
   }
+  p_set_proto_depth(pinfo, proto_knxip, level+1);
 
   kip_item = proto_tree_add_item( tree, proto_knxip, tvb, offset, (remaining_len <= 0) ? 0 : -1, ENC_BIG_ENDIAN );
   kip_tree = proto_item_add_subtree( kip_item, ett_kip );
@@ -3764,15 +3753,15 @@ static void dissect_knxip( guint8 level, tvbuff_t* tvb, packet_info* pinfo, prot
   else
   {
     /* 1 byte Header Length */
-    header_len = tvb_get_guint8( tvb, 0 );
+    header_len = tvb_get_uint8( tvb, 0 );
 
     if( tree )
     {
       header_item = proto_tree_add_none_format( kip_tree, hf_folder, tvb, 0,
         (header_len <= remaining_len) ? header_len : remaining_len, "KNX/IP Header" );
       header_tree = proto_item_add_subtree( header_item, ett_efcp );
-      header_len_item = proto_tree_add_uint_format( header_tree, hf_knxip_header_length,
-        tvb, 0, 1, header_len, "Header Length: %u bytes", header_len );
+      header_len_item = proto_tree_add_uint_format_value( header_tree, hf_knxip_header_length,
+        tvb, 0, 1, header_len, "%u bytes", header_len );
     }
 
     if( header_len > remaining_len )
@@ -3780,9 +3769,9 @@ static void dissect_knxip( guint8 level, tvbuff_t* tvb, packet_info* pinfo, prot
       proto_item_prepend_text( header_len_item, "? " );
       expert_add_info_format( pinfo, header_len_item, KIP_ERROR, "Available: %u bytes", remaining_len );
       error = 1;
-      header_len = (guint8) remaining_len;
+      header_len = (uint8_t) remaining_len;
     }
-    else if( header_len != 0x06 )
+    else if( header_len != KIP_HDR_LEN )
     {
       proto_item_prepend_text( header_len_item, "? " );
       expert_add_info_format( pinfo, header_len_item, KIP_ERROR, "Expected: 6 bytes" );
@@ -3794,14 +3783,11 @@ static void dissect_knxip( guint8 level, tvbuff_t* tvb, packet_info* pinfo, prot
     if( header_len >= 2 )
     {
       /* 1 byte Protocol Version */
-      protocol_version = tvb_get_guint8( tvb, 1 );
-      g_snprintf( version_info, sizeof version_info, "%u.%u", hi_nibble( protocol_version ), lo_nibble( protocol_version ) );
+      protocol_version = tvb_get_uint8( tvb, 1 );
+      version_info2 = wmem_strdup_printf(pinfo->pool, "%u.%u", hi_nibble( protocol_version ), lo_nibble( protocol_version ) );
 
-      if( tree )
-      {
-        version_item = proto_tree_add_uint_format( header_tree, hf_knxip_protocol_version,
-          tvb, 1, 1, protocol_version, "Protocol Version: %s", version_info );
-      }
+      version_item = proto_tree_add_uint_format_value( header_tree, hf_knxip_protocol_version,
+          tvb, 1, 1, protocol_version, "%s", version_info2 );
 
       if( protocol_version != 0x10 )
       {
@@ -3819,7 +3805,7 @@ static void dissect_knxip( guint8 level, tvbuff_t* tvb, packet_info* pinfo, prot
 
         if( tree )
         {
-          const gchar* name = try_val_to_str( service_id, knxip_service_type_vals );
+          const char* name = try_val_to_str( service_id, knxip_service_type_vals );
           proto_item_append_text( header_item, ": " );
           if( name )
             proto_item_append_text( header_item, "%s", name );
@@ -3833,15 +3819,15 @@ static void dissect_knxip( guint8 level, tvbuff_t* tvb, packet_info* pinfo, prot
 
         offset += 2;
 
-        if( header_len >= 6 )
+        if( header_len >= KIP_HDR_LEN )
         {
           /* 2 bytes Total Length */
           total_len = tvb_get_ntohs( tvb, 4 );
 
           if( tree )
           {
-            total_length_item = proto_tree_add_uint_format( header_tree, hf_knxip_total_length,
-              tvb, 4, 2, total_len, "Total Length: %u bytes", total_len );
+            total_length_item = proto_tree_add_uint_format_value( header_tree, hf_knxip_total_length,
+              tvb, 4, 2, total_len, "%u bytes", total_len );
           }
 
           if( total_len < header_len )
@@ -3894,19 +3880,21 @@ static void dissect_knxip( guint8 level, tvbuff_t* tvb, packet_info* pinfo, prot
 
     dissect_knxip_data( header_len, protocol_version, service_id, tvb, pinfo, tree, kip_item, kip_tree );
   }
-}
-
-static gint dissect_tcp_knxip( tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, void* udata _U_ )
-{
-  knxip_host_protocol = IP_PROTO_TCP;
-  dissect_knxip( 0, tvb, pinfo, tree );
   return tvb_captured_length( tvb );
 }
 
-static gint dissect_udp_knxip( tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, void* udata _U_ )
+static int dissect_tcp_knxip( tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, void* udata )
+{
+  knxip_host_protocol = IP_PROTO_TCP;
+  tcp_dissect_pdus(tvb, pinfo, tree, pref_desegment, KIP_HDR_LEN, get_knxip_pdu_len, dissect_knxip, udata);
+
+  return tvb_captured_length( tvb );
+}
+
+static int dissect_udp_knxip( tvbuff_t* tvb, packet_info* pinfo, proto_tree* tree, void* udata )
 {
   knxip_host_protocol = IP_PROTO_UDP;
-  dissect_knxip( 0, tvb, pinfo, tree );
+  udp_dissect_pdus( tvb, pinfo, tree, KIP_HDR_LEN, NULL, get_knxip_pdu_len, dissect_knxip, udata );
   return tvb_captured_length( tvb );
 }
 
@@ -3923,15 +3911,24 @@ void proto_register_knxip( void )
     { &hf_knxip_service_family, { "Service Family", "knxip.service.family", FT_UINT8, BASE_HEX, VALS( knxip_service_family_vals ), 0, NULL, HFILL } },
     { &hf_knxip_service_type, { "Service Type", "knxip.service.type", FT_UINT16, BASE_HEX, VALS( knxip_service_type_vals ), 0, NULL, HFILL } },
     { &hf_knxip_total_length, { "Total Length", "knxip.totallength", FT_UINT16, BASE_DEC, NULL, 0, NULL, HFILL } },
-    { &hf_knxip_structure_length, { "Structure Length", "knxip.struct.length", FT_UINT8, BASE_DEC, NULL, 0, NULL, HFILL } },
+    { &hf_knxip_structure_length, { "Structure Length", "knxip.struct.length", FT_UINT8, BASE_DEC|BASE_UNIT_STRING, UNS(&units_byte_bytes), 0, NULL, HFILL } },
     { &hf_knxip_host_protocol, { "Host Protocol", "knxip.hostprotocol", FT_UINT8, BASE_HEX, VALS( host_protocol_vals ), 0, NULL, HFILL } },
     { &hf_knxip_ip_address, { "IP Address", "knxip.ipaddr", FT_IPv4, BASE_NONE, NULL, 0, NULL, HFILL } },
     { &hf_knxip_port, { "Port Number", "knxip.port", FT_UINT16, BASE_DEC, NULL, 0, NULL, HFILL } },
     { &hf_knxip_description_type, { "Description Type", "knxip.dibtype", FT_UINT8, BASE_HEX, VALS( description_type_vals ), 0, NULL, HFILL } },
     { &hf_knxip_knx_medium, { "KNX Medium", "knxip.medium", FT_UINT8, BASE_HEX, VALS( medium_type_vals ), 0, NULL, HFILL } },
+    { &hf_knxip_knx_medium_flags_ip, { "IP", "knxip.medium.ip", FT_UINT8, BASE_DEC, NULL, KIP_KNXTYPE_IP, NULL, HFILL } },
+    { &hf_knxip_knx_medium_flags_rf, { "RF", "knxip.medium.rf", FT_UINT8, BASE_DEC, NULL, KIP_KNXTYPE_RF, NULL, HFILL } },
+    { &hf_knxip_knx_medium_flags_pl132, { "PL132", "knxip.medium.pl132", FT_UINT8, BASE_DEC, NULL, KIP_KNXTYPE_PL132, NULL, HFILL } },
+    { &hf_knxip_knx_medium_flags_pl110, { "PL110", "knxip.medium.pl110", FT_UINT8, BASE_DEC, NULL, KIP_KNXTYPE_PL110, NULL, HFILL } },
+    { &hf_knxip_knx_medium_flags_tp1, { "TP1", "knxip.medium.tp1", FT_UINT8, BASE_DEC, NULL, KIP_KNXTYPE_TP1, NULL, HFILL } },
+    { &hf_knxip_knx_medium_flags_tp0, { "TP0", "knxip.medium.tp0", FT_UINT8, BASE_DEC, NULL, KIP_KNXTYPE_TP0, NULL, HFILL } },
     { &hf_knxip_device_status, { "Device Status", "knxip.device.status", FT_UINT8, BASE_HEX, NULL, 0, NULL, HFILL } },
-    { &hf_knxip_program_mode, { "Programming Mode", "knxip.progmode", FT_UINT8, BASE_DEC, NULL, 0, NULL, HFILL } },
+    { &hf_knxip_program_mode, { "Programming Mode", "knxip.progmode", FT_UINT8, BASE_DEC, NULL, 0x1, NULL, HFILL } },
     { &hf_knxip_knx_address, { "KNX Individual Address", "knxip.knxaddr", FT_UINT16, BASE_HEX, NULL, 0, NULL, HFILL } },
+    { &hf_knxip_knx_tunnel_usable, { "Usable", "knxip.tunnel.usable", FT_UINT8, BASE_DEC, NULL, 0x04, NULL, HFILL } },
+    { &hf_knxip_knx_tunnel_authorized, { "Authorized", "knxip.tunnel.authorized", FT_UINT8, BASE_DEC, NULL, 0x02, NULL, HFILL } },
+    { &hf_knxip_knx_tunnel_free, { "Free", "knxip.tunnel.free", FT_UINT8, BASE_DEC, NULL, 0x01, NULL, HFILL } },
     { &hf_knxip_project_id, { "Project Installation Identifier", "knxip.project", FT_UINT16, BASE_HEX, NULL, 0, NULL, HFILL } },
     { &hf_knxip_project_number, { "Project Number", "knxip.project.nr", FT_UINT16, BASE_DEC, NULL, 0xFFF0, NULL, HFILL } },
     { &hf_knxip_installation_number, { "Installation Number", "knxip.project.installation", FT_UINT16, BASE_DEC, NULL, 0x000F, NULL, HFILL } },
@@ -3951,11 +3948,18 @@ void proto_register_knxip( void )
     { &hf_knxip_ip_subnet, { "Subnet Mask", "knxip.subnet", FT_IPv4, BASE_NONE, NULL, 0, NULL, HFILL } },
     { &hf_knxip_ip_gateway, { "Default Gateway", "knxip.gateway", FT_IPv4, BASE_NONE, NULL, 0, NULL, HFILL } },
     { &hf_knxip_ip_assign, { "IP Assignment", "knxip.ipassign", FT_UINT8, BASE_HEX, NULL, 0, NULL, HFILL } },
+    { &hf_knxip_ip_assign_auto, { "AutoIP", "knxip.ipassign.auto", FT_BOOLEAN, 8, NULL, 0x08, NULL, HFILL } },
+    { &hf_knxip_ip_assign_dhcp, { "DHCP", "knxip.ipassign.dhcp", FT_BOOLEAN, 8, NULL, 0x04, NULL, HFILL } },
+    { &hf_knxip_ip_assign_bootp, { "BootP", "knxip.ipassign.bootp", FT_BOOLEAN, 8, NULL, 0x02, NULL, HFILL } },
+    { &hf_knxip_ip_assign_manual, { "Manual", "knxip.ipassign.manual", FT_BOOLEAN, 8, NULL, 0x01, NULL, HFILL } },
     { &hf_knxip_ip_caps, { "IP Capabilities", "knxip.ipcaps", FT_UINT8, BASE_HEX, NULL, 0, NULL, HFILL } },
+    { &hf_knxip_ip_caps_auto, { "AutoIP", "knxip.ipcaps.auto", FT_BOOLEAN, 8, NULL, 0x04, NULL, HFILL } },
+    { &hf_knxip_ip_caps_dhcp, { "DHCP", "knxip.ipcaps.dhcp", FT_BOOLEAN, 8, NULL, 0x02, NULL, HFILL } },
+    { &hf_knxip_ip_caps_bootp, { "BootP", "knxip.ipcaps.bootp", FT_BOOLEAN, 8, NULL, 0x01, NULL, HFILL } },
     { &hf_knxip_ip_dhcp, { "DHCP Server", "knxip.dhcp", FT_IPv4, BASE_NONE, NULL, 0, NULL, HFILL } },
     { &hf_knxip_tunnel_feature, { "Tunneling Feature Identifier", "knxip.tunnel.feature", FT_UINT8, BASE_HEX, NULL, 0, NULL, HFILL } },
     { &hf_knxip_routing_loss, { "Lost Messages", "knxip.loss", FT_UINT16, BASE_DEC, NULL, 0, NULL, HFILL } },
-    { &hf_knxip_busy_time, { "Wait Time", "knxip.busy.time", FT_UINT16, BASE_DEC, NULL, 0, NULL, HFILL } },
+    { &hf_knxip_busy_time, { "Wait Time", "knxip.busy.time", FT_UINT16, BASE_DEC|BASE_UNIT_STRING, UNS(&units_milliseconds), 0, NULL, HFILL}},
     { &hf_knxip_busy_control, { "Control", "knxip.busy.control", FT_UINT16, BASE_HEX, NULL, 0, NULL, HFILL } },
     { &hf_knxip_selector, { "Selector", "knxip.selector", FT_UINT8, BASE_HEX, NULL, 0, NULL, HFILL } },
     { &hf_knxip_max_apdu_length, { "Max APDU Length", "knxip.maxapdulength", FT_UINT16, BASE_DEC, NULL, 0, NULL, HFILL } },
@@ -3971,7 +3975,7 @@ void proto_register_knxip( void )
   };
 
   /* Subtrees */
-  static gint *ett[] =
+  static int *ett[] =
   {
     &ett_kip,
     &ett_efcp,
@@ -4001,7 +4005,7 @@ void proto_register_knxip( void )
 
   expert_module_t* expert_knxip;
   module_t* knxip_module;
-  guint8 x;
+  uint8_t x;
 
   proto_knxip = proto_register_protocol( "KNX/IP", "KNX/IP", "kip" );
 
@@ -4019,11 +4023,11 @@ void proto_register_knxip( void )
   knxip_module = prefs_register_protocol( proto_knxip, proto_reg_handoff_knxip );
 
   prefs_register_filename_preference( knxip_module, "key_file", "Key file", "Keyring.XML file (exported from ETS)",
-    &pref_key_file_name, FALSE );
+    &pref_key_file_name, false );
   prefs_register_string_preference( knxip_module, "key_file_pwd", "Key file password", "Keyring password",
     &pref_key_file_pwd );
   prefs_register_filename_preference( knxip_module, "key_info_file", "Key info output file", "Output file (- for stdout) for keys extracted from key file",
-    &pref_key_info_file_name, FALSE );
+    &pref_key_info_file_name, false );
 
   prefs_register_static_text_preference( knxip_module, "", "", NULL );
 
@@ -4039,33 +4043,31 @@ void proto_register_knxip( void )
 
   for( x = 1; x <= MAX_KNX_DECRYPTION_KEYS; ++x )
   {
-    gchar* name = wmem_strdup_printf( wmem_epan_scope(), "key_%u", x );
-    gchar* title = wmem_strdup_printf( wmem_epan_scope(), "%u. key", x );
+    char* name = wmem_strdup_printf( wmem_epan_scope(), "key_%u", x );
+    char* title = wmem_strdup_printf( wmem_epan_scope(), "%u. key", x );
     prefs_register_string_preference( knxip_module, name, title,
       "KNX decryption key (format: 16 bytes as hex; example: A0 A1 A2 A3 A4 A5 A6 A7 A8 A9 AA AB AC AD AE AF)",
       &pref_key_texts[ x - 1 ] );
   }
+
+  prefs_register_bool_preference(knxip_module, "desegment", "Reassemble KNX/IP messages spanning multiple TCP segments.", "Whether the KNX/IP dissector should reassemble messages spanning multiple TCP segments.  To use this option, you must also enable \"Allow subdissectors to reassemble TCP streams\" in the TCP protocol settings.", &pref_desegment);
 }
 
 void proto_reg_handoff_knxip( void )
 {
   dissector_handle_t knxip_handle;
-  guint8 x;
-  const gchar* text;
+  uint8_t x;
+  const char* text;
 
   knxip_handle = find_dissector( "udp.knxip" );
-  dissector_add_uint( "udp.port", 3671, knxip_handle );
-  dissector_add_uint( "udp.port", 3672, knxip_handle );
-  dissector_add_uint( "udp.port", 40000, knxip_handle );
+  dissector_add_uint_range_with_preference("udp.port", KIP_DEFAULT_PORT_RANGE, knxip_handle);
 
   knxip_handle = find_dissector( "tcp.knxip" );
-  dissector_add_uint( "tcp.port", 3671, knxip_handle );
-  dissector_add_uint( "tcp.port", 3672, knxip_handle );
-  dissector_add_uint( "tcp.port", 40000, knxip_handle );
+  dissector_add_uint_range_with_preference("tcp.port", KIP_DEFAULT_PORT_RANGE, knxip_handle);
 
   /* Evaluate preferences
   */
-  if( pref_key_file_name )
+  if ((pref_key_file_name != NULL) && (pref_key_file_name[0] != '\0'))
   {
     /* Read Keyring.XML file (containing decryption keys, exported from ETS) */
     read_knx_keyring_xml_file( pref_key_file_name, pref_key_file_pwd, pref_key_info_file_name );

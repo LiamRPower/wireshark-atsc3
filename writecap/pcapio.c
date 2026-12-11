@@ -28,6 +28,8 @@
 
 #include <config.h>
 
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <errno.h>
@@ -36,14 +38,18 @@
 #include <sys/time.h>
 #endif
 #ifdef _WIN32
-#include <Windows.h>
+#include <windows.h>
 #endif
 
 #include <glib.h>
 
 #include <wsutil/epochs.h>
+#include <wsutil/file_util.h>
+#include <wsutil/file_compressed.h>
+#include <wsutil/ws_padding_to.h>
 
 #include "pcapio.h"
+#include <wiretap/file_wrappers.h>
 
 /* Magic numbers in "libpcap" files.
 
@@ -64,21 +70,21 @@
 
 /* "libpcap" file header. */
 struct pcap_hdr {
-        guint32 magic;          /* magic number */
-        guint16 version_major;  /* major version number */
-        guint16 version_minor;  /* minor version number */
-        gint32  thiszone;       /* GMT to local correction */
-        guint32 sigfigs;        /* accuracy of timestamps */
-        guint32 snaplen;        /* max length of captured packets, in octets */
-        guint32 network;        /* data link type */
+    uint32_t magic;          /* magic number */
+    uint16_t version_major;  /* major version number */
+    uint16_t version_minor;  /* minor version number */
+    int32_t  thiszone;       /* GMT to local correction */
+    uint32_t sigfigs;        /* accuracy of timestamps */
+    uint32_t snaplen;        /* max length of captured packets, in octets */
+    uint32_t network;        /* data link type */
 };
 
 /* "libpcap" record header. */
 struct pcaprec_hdr {
-        guint32 ts_sec;         /* timestamp seconds */
-        guint32 ts_usec;        /* timestamp microseconds (nsecs for PCAP_NSEC_MAGIC) */
-        guint32 incl_len;       /* number of octets of packet saved in file */
-        guint32 orig_len;       /* actual length of packet */
+    uint32_t ts_sec;         /* timestamp seconds */
+    uint32_t ts_usec;        /* timestamp microseconds (nsecs for PCAP_NSEC_MAGIC) */
+    uint32_t incl_len;       /* number of octets of packet saved in file */
+    uint32_t orig_len;       /* actual length of packet */
 };
 
 /* Magic numbers in ".pcapng" files.
@@ -98,56 +104,69 @@ struct pcaprec_hdr {
 
 /* Section Header Block without options and trailing Block Total Length */
 struct shb {
-        guint32 block_type;
-        guint32 block_total_length;
-        guint32 byte_order_magic;
-        guint16 major_version;
-        guint16 minor_version;
-        guint64 section_length;
+    uint32_t block_type;
+    uint32_t block_total_length;
+    uint32_t byte_order_magic;
+    uint16_t major_version;
+    uint16_t minor_version;
+    uint64_t section_length;
 };
 #define SECTION_HEADER_BLOCK_TYPE 0x0A0D0D0A
 
 /* Interface Description Block without options and trailing Block Total Length */
 struct idb {
-        guint32 block_type;
-        guint32 block_total_length;
-        guint16 link_type;
-        guint16 reserved;
-        guint32 snap_len;
+    uint32_t block_type;
+    uint32_t block_total_length;
+    uint16_t link_type;
+    uint16_t reserved;
+    uint32_t snap_len;
 };
 #define INTERFACE_DESCRIPTION_BLOCK_TYPE 0x00000001
 
 /* Interface Statistics Block without actual packet, options, and trailing
    Block Total Length */
 struct isb {
-        guint32 block_type;
-        guint32 block_total_length;
-        guint32 interface_id;
-        guint32 timestamp_high;
-        guint32 timestamp_low;
+    uint32_t block_type;
+    uint32_t block_total_length;
+    uint32_t interface_id;
+    uint32_t timestamp_high;
+    uint32_t timestamp_low;
 };
 #define INTERFACE_STATISTICS_BLOCK_TYPE 0x00000005
 
 /* Enhanced Packet Block without actual packet, options, and trailing
    Block Total Length */
 struct epb {
-        guint32 block_type;
-        guint32 block_total_length;
-        guint32 interface_id;
-        guint32 timestamp_high;
-        guint32 timestamp_low;
-        guint32 captured_len;
-        guint32 packet_len;
+    uint32_t block_type;
+    uint32_t block_total_length;
+    uint32_t interface_id;
+    uint32_t timestamp_high;
+    uint32_t timestamp_low;
+    uint32_t captured_len;
+    uint32_t packet_len;
 };
 #define ENHANCED_PACKET_BLOCK_TYPE 0x00000006
 
-struct option {
-        guint16 type;
-        guint16 value_length;
+struct ws_option_tlv {
+    uint16_t type;
+    uint16_t value_length;
 };
+/* A Custom Block that may be copied, with the Wireshark Foundation's PEN. */
+#define CUSTOM_BLOCK_TYPE 0x00000BAD
+#define PEN_WIRESHARK     32622
+#define WIRESHARK_CB_ENTRY_PROCESS_INFORMATION 3
+
 #define OPT_ENDOFOPT      0
 #define OPT_COMMENT       1
 #define EPB_FLAGS         2
+#define EPB_PROCESSID_THREADID 8
+#define PIB_NAME          2
+#define PIB_PATH          3
+#define PIB_CMDLINE       4
+#define PIB_PPID          5
+#define PIB_UID           6
+#define PIB_USER          7
+#define PIB_STARTTIME     9
 #define SHB_HARDWARE      2 /* currently not used */
 #define SHB_OS            3
 #define SHB_USERAPPL      4
@@ -167,123 +186,104 @@ struct option {
 #define ISB_USRDELIV      8
 #define ADD_PADDING(x) ((((x) + 3) >> 2) << 2)
 
-/* Write to capture file */
-static gboolean
-write_to_file(FILE* pfile, const guint8* data, size_t data_length,
-              guint64 *bytes_written, int *err)
-{
-        size_t nwritten;
-
-        nwritten = fwrite(data, data_length, 1, pfile);
-        if (nwritten != 1) {
-                if (ferror(pfile)) {
-                        *err = errno;
-                } else {
-                        *err = 0;
-                }
-                return FALSE;
-        }
-
-        (*bytes_written) += data_length;
-        return TRUE;
-}
-
 /* Writing pcap files */
 
 /* Write the file header to a dump file.
-   Returns TRUE on success, FALSE on failure.
+   Returns true on success, false on failure.
    Sets "*err" to an error code, or 0 for a short write, on failure*/
-gboolean
-libpcap_write_file_header(FILE* pfile, int linktype, int snaplen, gboolean ts_nsecs, guint64 *bytes_written, int *err)
+bool
+libpcap_write_file_header(ws_cwstream* pfile, int linktype, int snaplen, bool ts_nsecs, uint64_t *bytes_written, int *err)
 {
-        struct pcap_hdr file_hdr;
+    struct pcap_hdr file_hdr;
 
-        file_hdr.magic = ts_nsecs ? PCAP_NSEC_MAGIC : PCAP_MAGIC;
-        /* current "libpcap" format is 2.4 */
-        file_hdr.version_major = 2;
-        file_hdr.version_minor = 4;
-        file_hdr.thiszone = 0;  /* XXX - current offset? */
-        file_hdr.sigfigs = 0;   /* unknown, but also apparently unused */
-        file_hdr.snaplen = snaplen;
-        file_hdr.network = linktype;
+    file_hdr.magic = ts_nsecs ? PCAP_NSEC_MAGIC : PCAP_MAGIC;
+    /* current "libpcap" format is 2.4 */
+    file_hdr.version_major = 2;
+    file_hdr.version_minor = 4;
+    file_hdr.thiszone = 0;  /* XXX - current offset? */
+    file_hdr.sigfigs = 0;   /* unknown, but also apparently unused */
+    file_hdr.snaplen = snaplen;
+    file_hdr.network = linktype;
 
-        return write_to_file(pfile, (const guint8*)&file_hdr, sizeof(file_hdr), bytes_written, err);
+    return ws_cwstream_write(pfile, (const uint8_t*)&file_hdr, sizeof(file_hdr), bytes_written, err);
 }
 
 /* Write a record for a packet to a dump file.
-   Returns TRUE on success, FALSE on failure. */
-gboolean
-libpcap_write_packet(FILE* pfile,
-                     time_t sec, guint32 usec,
-                     guint32 caplen, guint32 len,
-                     const guint8 *pd,
-                     guint64 *bytes_written, int *err)
+   Returns true on success, false on failure. */
+bool
+libpcap_write_packet(ws_cwstream* pfile,
+                     time_t sec, uint32_t usec,
+                     uint32_t caplen, uint32_t len,
+                     const uint8_t *pd,
+                     uint64_t *bytes_written, int *err)
 {
-        struct pcaprec_hdr rec_hdr;
+    struct pcaprec_hdr rec_hdr;
 
-        rec_hdr.ts_sec = (guint32)sec; /* Y2.038K issue in pcap format.... */
-        rec_hdr.ts_usec = usec;
-        rec_hdr.incl_len = caplen;
-        rec_hdr.orig_len = len;
-        if (!write_to_file(pfile, (const guint8*)&rec_hdr, sizeof(rec_hdr), bytes_written, err))
-                return FALSE;
+    rec_hdr.ts_sec = (uint32_t)sec; /* Y2.038K issue in pcap format.... */
+    rec_hdr.ts_usec = usec;
+    rec_hdr.incl_len = caplen;
+    rec_hdr.orig_len = len;
+    if (!ws_cwstream_write(pfile, (const uint8_t*)&rec_hdr, sizeof(rec_hdr), bytes_written, err))
+        return false;
 
-        return write_to_file(pfile, pd, caplen, bytes_written, err);
+    return ws_cwstream_write(pfile, pd, caplen, bytes_written, err);
 }
 
 /* Writing pcapng files */
 
-static guint32
+static uint32_t
 pcapng_count_string_option(const char *option_value)
 {
-        if ((option_value != NULL) && (strlen(option_value) > 0) && (strlen(option_value) < G_MAXUINT16)) {
-                /* There's a value to write; get its length */
-                return (guint32)(sizeof(struct option) +
-                                 (guint16)ADD_PADDING(strlen(option_value)));
-        }
-        return 0; /* nothing to write */
+    if ((option_value != NULL) && (strlen(option_value) > 0) && (strlen(option_value) < UINT16_MAX)) {
+        /* There's a value to write; get its length */
+        return (uint32_t)(sizeof(struct ws_option_tlv) +
+                         (uint16_t)ADD_PADDING(strlen(option_value)));
+    }
+    return 0; /* nothing to write */
 }
 
-static gboolean
-pcapng_write_string_option(FILE* pfile,
-                           guint16 option_type, const char *option_value,
-                           guint64 *bytes_written, int *err)
+static bool
+pcapng_write_string_option(ws_cwstream* pfile,
+                           uint16_t option_type, const char *option_value,
+                           uint64_t *bytes_written, int *err)
 {
-        size_t option_value_length;
-        struct option option;
-        const guint32 padding = 0;
+    size_t option_value_length;
+    struct ws_option_tlv option;
+    const uint32_t padding = 0;
+    unsigned option_padding_length;
 
-        if (option_value == NULL)
-                return TRUE; /* nothing to write */
-        option_value_length = strlen(option_value);
-        if ((option_value_length > 0) && (option_value_length < G_MAXUINT16)) {
-                /* something to write */
-                option.type = option_type;
-                option.value_length = (guint16)option_value_length;
+    if (option_value == NULL)
+        return true; /* nothing to write */
+    option_value_length = strlen(option_value);
+    if ((option_value_length > 0) && (option_value_length < UINT16_MAX)) {
+        /* something to write */
+        option.type = option_type;
+        option.value_length = (uint16_t)option_value_length;
 
-                if (!write_to_file(pfile, (const guint8*)&option, sizeof(struct option), bytes_written, err))
-                        return FALSE;
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&option, sizeof(struct ws_option_tlv), bytes_written, err))
+            return false;
 
-                if (!write_to_file(pfile, (const guint8*)option_value, (int) option_value_length, bytes_written, err))
-                        return FALSE;
+        if (!ws_cwstream_write(pfile, (const uint8_t*)option_value, (int) option_value_length, bytes_written, err))
+            return false;
 
-                if (option_value_length % 4) {
-                        if (!write_to_file(pfile, (const guint8*)&padding, 4 - option_value_length % 4, bytes_written, err))
-                                return FALSE;
-                }
+        option_padding_length = WS_PADDING_TO_4(option_value_length);
+        if (option_padding_length != 0) {
+            if (!ws_cwstream_write(pfile, (const uint8_t*)&padding, option_padding_length, bytes_written, err))
+                return false;
         }
-        return TRUE;
+    }
+    return true;
 }
 
 /* Write a pre-formatted pcapng block directly to the output file */
-gboolean
-pcapng_write_block(FILE* pfile,
-                   const guint8 *data,
-                   guint32 length,
-                   guint64 *bytes_written,
+bool
+pcapng_write_block(ws_cwstream* pfile,
+                   const uint8_t *data,
+                   uint32_t length,
+                   uint64_t *bytes_written,
                    int *err)
 {
-    guint32 block_length, end_length;
+    uint32_t block_length, end_length;
     /* Check
      * - length and data are aligned to 4 bytes
      * - block_total_length field is the same at the start and end of the block
@@ -292,85 +292,93 @@ pcapng_write_block(FILE* pfile,
      * getting the trailing block_total_length from the length argument gives
      * us an implicit check of correctness without needing to do an endian swap
      */
-    if (((length & 3) != 0) || (((gintptr)data & 3) != 0)) {
+    if (((length & 3) != 0) || (((intptr_t)data & 3) != 0)) {
         *err = EINVAL;
-        return FALSE;
+        return false;
     }
-    block_length = *(const guint32 *) (data+sizeof(guint32));
-    end_length = *(const guint32 *) (data+length-sizeof(guint32));
+    block_length = *(const uint32_t *) (data+sizeof(uint32_t));
+    end_length = *(const uint32_t *) (data+length-sizeof(uint32_t));
     if (block_length != end_length) {
         *err = EBADMSG;
-        return FALSE;
+        return false;
     }
-    return write_to_file(pfile, data, length, bytes_written, err);
+    return ws_cwstream_write(pfile, data, length, bytes_written, err);
 }
 
-gboolean
-pcapng_write_section_header_block(FILE* pfile,
-                                  const char *comment,
+bool
+pcapng_write_section_header_block(ws_cwstream* pfile,
+                                  GPtrArray *comments,
                                   const char *hw,
                                   const char *os,
                                   const char *appname,
-                                  guint64 section_length,
-                                  guint64 *bytes_written,
+                                  uint64_t section_length,
+                                  uint64_t *bytes_written,
                                   int *err)
 {
-        struct shb shb;
-        struct option option;
-        guint32 block_total_length;
-        guint32 options_length;
+    struct shb shb;
+    struct ws_option_tlv option;
+    uint32_t block_total_length;
+    uint32_t options_length;
 
-        /* Size of base header */
-        block_total_length = sizeof(struct shb) +
-                             sizeof(guint32);
-        options_length = 0;
-        options_length += pcapng_count_string_option(comment);
-        options_length += pcapng_count_string_option(hw);
-        options_length += pcapng_count_string_option(os);
-        options_length += pcapng_count_string_option(appname);
-        /* If we have options add size of end-of-options */
-        if (options_length != 0) {
-                options_length += (guint32)sizeof(struct option);
+    /* Size of base header */
+    block_total_length = sizeof(struct shb) + sizeof(uint32_t);
+    options_length = 0;
+    if (comments != NULL) {
+        for (unsigned i = 0; i < comments->len; i++) {
+            options_length += pcapng_count_string_option((char *)g_ptr_array_index(comments, i));
         }
-        block_total_length += options_length;
+    }
+    options_length += pcapng_count_string_option(hw);
+    options_length += pcapng_count_string_option(os);
+    options_length += pcapng_count_string_option(appname);
+    /* If we have options add size of end-of-options */
+    if (options_length != 0) {
+        options_length += (uint32_t)sizeof(struct ws_option_tlv);
+    }
+    block_total_length += options_length;
 
-        /* write shb header */
-        shb.block_type = SECTION_HEADER_BLOCK_TYPE;
-        shb.block_total_length = block_total_length;
-        shb.byte_order_magic = PCAPNG_MAGIC;
-        shb.major_version = PCAPNG_MAJOR_VERSION;
-        shb.minor_version = PCAPNG_MINOR_VERSION;
-        shb.section_length = section_length;
+    /* write shb header */
+    shb.block_type = SECTION_HEADER_BLOCK_TYPE;
+    shb.block_total_length = block_total_length;
+    shb.byte_order_magic = PCAPNG_MAGIC;
+    shb.major_version = PCAPNG_MAJOR_VERSION;
+    shb.minor_version = PCAPNG_MINOR_VERSION;
+    shb.section_length = section_length;
 
-        if (!write_to_file(pfile, (const guint8*)&shb, sizeof(struct shb), bytes_written, err))
-                return FALSE;
+    if (!ws_cwstream_write(pfile, (const uint8_t*)&shb, sizeof(struct shb), bytes_written, err))
+        return false;
 
-        if (!pcapng_write_string_option(pfile, OPT_COMMENT, comment,
-                                        bytes_written, err))
-                return FALSE;
-        if (!pcapng_write_string_option(pfile, SHB_HARDWARE, hw,
-                                        bytes_written, err))
-                return FALSE;
-        if (!pcapng_write_string_option(pfile, SHB_OS, os,
-                                        bytes_written, err))
-                return FALSE;
-        if (!pcapng_write_string_option(pfile, SHB_USERAPPL, appname,
-                                        bytes_written, err))
-                return FALSE;
-        if (options_length != 0) {
-                /* write end of options */
-                option.type = OPT_ENDOFOPT;
-                option.value_length = 0;
-                if (!write_to_file(pfile, (const guint8*)&option, sizeof(struct option), bytes_written, err))
-                        return FALSE;
+    if (comments != NULL) {
+        for (unsigned i = 0; i < comments->len; i++) {
+            if (!pcapng_write_string_option(pfile, OPT_COMMENT,
+                                            (char *)g_ptr_array_index(comments, i),
+                                            bytes_written, err))
+                return false;
         }
+    }
+    if (!pcapng_write_string_option(pfile, SHB_HARDWARE, hw,
+                                    bytes_written, err))
+        return false;
+    if (!pcapng_write_string_option(pfile, SHB_OS, os,
+                                    bytes_written, err))
+        return false;
+    if (!pcapng_write_string_option(pfile, SHB_USERAPPL, appname,
+                                    bytes_written, err))
+        return false;
+    if (options_length != 0) {
+        /* write end of options */
+        option.type = OPT_ENDOFOPT;
+        option.value_length = 0;
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&option, sizeof(struct ws_option_tlv), bytes_written, err))
+            return false;
+    }
 
-        /* write the trailing block total length */
-        return write_to_file(pfile, (const guint8*)&block_total_length, sizeof(guint32), bytes_written, err);
+    /* write the trailing block total length */
+    return ws_cwstream_write(pfile, (const uint8_t*)&block_total_length, sizeof(uint32_t), bytes_written, err);
 }
 
-gboolean
-pcapng_write_interface_description_block(FILE* pfile,
+bool
+pcapng_write_interface_description_block(ws_cwstream* pfile,
                                          const char *comment,  /* OPT_COMMENT        1 */
                                          const char *name,     /* IDB_NAME           2 */
                                          const char *descr,    /* IDB_DESCRIPTION    3 */
@@ -379,417 +387,511 @@ pcapng_write_interface_description_block(FILE* pfile,
                                          const char *hardware, /* IDB_HARDWARE      15 */
                                          int link_type,
                                          int snap_len,
-                                         guint64 *bytes_written,
-                                         guint64 if_speed,     /* IDB_IF_SPEED       8 */
-                                         guint8 tsresol,       /* IDB_TSRESOL        9 */
+                                         uint64_t *bytes_written,
+                                         uint64_t if_speed,     /* IDB_IF_SPEED       8 */
+                                         uint8_t tsresol,       /* IDB_TSRESOL        9 */
                                          int *err)
 {
-        struct idb idb;
-        struct option option;
-        guint32 block_total_length;
-        guint32 options_length;
-        const guint32 padding = 0;
+    struct idb idb;
+    struct ws_option_tlv option;
+    uint32_t block_total_length;
+    uint32_t options_length;
+    const uint32_t padding = 0;
+    unsigned option_padding_length;
 
-        block_total_length = (guint32)(sizeof(struct idb) + sizeof(guint32));
-        options_length = 0;
-        /* 01 - OPT_COMMENT */
-        options_length += pcapng_count_string_option(comment);
+    block_total_length = (uint32_t)(sizeof(struct idb) + sizeof(uint32_t));
+    options_length = 0;
+    /* 01 - OPT_COMMENT */
+    options_length += pcapng_count_string_option(comment);
 
-        /* 02 - IDB_NAME */
-        options_length += pcapng_count_string_option(name);
+    /* 02 - IDB_NAME */
+    options_length += pcapng_count_string_option(name);
 
-        /* 03 - IDB_DESCRIPTION */
-        options_length += pcapng_count_string_option(descr);
+    /* 03 - IDB_DESCRIPTION */
+    options_length += pcapng_count_string_option(descr);
 
-        /* 08 - IDB_IF_SPEED */
-        if (if_speed != 0) {
-                options_length += (guint32)(sizeof(struct option) +
-                                            sizeof(guint64));
+    /* 08 - IDB_IF_SPEED */
+    if (if_speed != 0) {
+        options_length += (uint32_t)(sizeof(struct ws_option_tlv) +
+                                    sizeof(uint64_t));
+    }
+
+    /* 09 - IDB_TSRESOL */
+    if (tsresol != 0) {
+        options_length += (uint32_t)(sizeof(struct ws_option_tlv) +
+                                    sizeof(struct ws_option_tlv));
+    }
+
+    /* 11 - IDB_FILTER */
+    if ((filter != NULL) && (strlen(filter) > 0) && (strlen(filter) < UINT16_MAX - 1)) {
+        /* No, this isn't a string, it has an extra type byte */
+        options_length += (uint32_t)(sizeof(struct ws_option_tlv) +
+                                    (uint16_t)(ADD_PADDING(strlen(filter)+ 1)));
+    }
+
+    /* 12 - IDB_OS */
+    options_length += pcapng_count_string_option(os);
+
+    /* 15 - IDB_HARDWARE */
+    options_length += pcapng_count_string_option(hardware);
+
+    /* If we have options add size of end-of-options */
+    if (options_length != 0) {
+        options_length += (uint32_t)sizeof(struct ws_option_tlv);
+    }
+    block_total_length += options_length;
+
+    /* write block header */
+    idb.block_type = INTERFACE_DESCRIPTION_BLOCK_TYPE;
+    idb.block_total_length = block_total_length;
+    idb.link_type = link_type;
+    idb.reserved = 0;
+    idb.snap_len = snap_len;
+    if (!ws_cwstream_write(pfile, (const uint8_t*)&idb, sizeof(struct idb), bytes_written, err))
+        return false;
+
+    /* 01 - OPT_COMMENT - write comment string if applicable */
+    if (!pcapng_write_string_option(pfile, OPT_COMMENT, comment,
+                                    bytes_written, err))
+        return false;
+
+    /* 02 - IDB_NAME - write interface name string if applicable */
+    if (!pcapng_write_string_option(pfile, IDB_NAME, name,
+                                    bytes_written, err))
+        return false;
+
+    /* 03 - IDB_DESCRIPTION */
+    /* write interface description string if applicable */
+    if (!pcapng_write_string_option(pfile, IDB_DESCRIPTION, descr,
+                                    bytes_written, err))
+        return false;
+
+    /* 08 - IDB_IF_SPEED */
+    if (if_speed != 0) {
+        option.type = IDB_IF_SPEED;
+        option.value_length = sizeof(uint64_t);
+
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&option, sizeof(struct ws_option_tlv), bytes_written, err))
+            return false;
+
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&if_speed, sizeof(uint64_t), bytes_written, err))
+            return false;
+    }
+
+    /* 09 - IDB_TSRESOL */
+    if (tsresol != 0) {
+        option.type = IDB_TSRESOL;
+        option.value_length = sizeof(uint8_t);
+
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&option, sizeof(struct ws_option_tlv), bytes_written, err))
+            return false;
+
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&tsresol, sizeof(uint8_t), bytes_written, err))
+            return false;
+
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&padding, 3, bytes_written, err))
+            return false;
+    }
+
+    /* 11 - IDB_FILTER - write filter string if applicable
+     * We write out the libpcap filter expression, not the
+     * generated BPF code.
+     */
+    if ((filter != NULL) && (strlen(filter) > 0) && (strlen(filter) < UINT16_MAX - 1)) {
+        option.type = IDB_FILTER;
+        option.value_length = (uint16_t)(strlen(filter) + 1 );
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&option, sizeof(struct ws_option_tlv), bytes_written, err))
+            return false;
+
+        /* The first byte of the Option Data keeps a code of the filter used, 0 = libpcap filter string */
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&padding, 1, bytes_written, err))
+            return false;
+        if (!ws_cwstream_write(pfile, (const uint8_t*)filter, (int) strlen(filter), bytes_written, err))
+            return false;
+        option_padding_length = WS_PADDING_TO_4(strlen(filter) + 1);
+        if (option_padding_length != 0) {
+            if (!ws_cwstream_write(pfile, (const uint8_t*)&padding, option_padding_length, bytes_written, err))
+                return false;
         }
+    }
 
-        /* 09 - IDB_TSRESOL */
-        if (tsresol != 0) {
-                options_length += (guint32)(sizeof(struct option) +
-                                            sizeof(struct option));
-        }
+    /* 12 - IDB_OS - write os string if applicable */
+    if (!pcapng_write_string_option(pfile, IDB_OS, os,
+                                    bytes_written, err))
+        return false;
 
-        /* 11 - IDB_FILTER */
-        if ((filter != NULL) && (strlen(filter) > 0) && (strlen(filter) < G_MAXUINT16)) {
-                /* No, this isn't a string, it has an extra type byte */
-                options_length += (guint32)(sizeof(struct option) +
-                                            (guint16)(ADD_PADDING(strlen(filter)+ 1)));
-        }
+    /* 15 - IDB_HARDWARE - write hardware string if applicable */
+    if (!pcapng_write_string_option(pfile, IDB_HARDWARE, hardware,
+                                    bytes_written, err))
+        return false;
 
-        /* 12 - IDB_OS */
-        options_length += pcapng_count_string_option(os);
+    if (options_length != 0) {
+        /* write end of options */
+        option.type = OPT_ENDOFOPT;
+        option.value_length = 0;
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&option, sizeof(struct ws_option_tlv), bytes_written, err))
+            return false;
+    }
 
-        /* 15 - IDB_HARDWARE */
-        options_length += pcapng_count_string_option(hardware);
-
-        /* If we have options add size of end-of-options */
-        if (options_length != 0) {
-                options_length += (guint32)sizeof(struct option);
-        }
-        block_total_length += options_length;
-
-        /* write block header */
-        idb.block_type = INTERFACE_DESCRIPTION_BLOCK_TYPE;
-        idb.block_total_length = block_total_length;
-        idb.link_type = link_type;
-        idb.reserved = 0;
-        idb.snap_len = snap_len;
-        if (!write_to_file(pfile, (const guint8*)&idb, sizeof(struct idb), bytes_written, err))
-                return FALSE;
-
-        /* 01 - OPT_COMMENT - write comment string if applicable */
-        if (!pcapng_write_string_option(pfile, OPT_COMMENT, comment,
-                                        bytes_written, err))
-                return FALSE;
-
-        /* 02 - IDB_NAME - write interface name string if applicable */
-        if (!pcapng_write_string_option(pfile, IDB_NAME, name,
-                                        bytes_written, err))
-                return FALSE;
-
-        /* 03 - IDB_DESCRIPTION */
-        /* write interface description string if applicable */
-        if (!pcapng_write_string_option(pfile, IDB_DESCRIPTION, descr,
-                                        bytes_written, err))
-                return FALSE;
-
-        /* 08 - IDB_IF_SPEED */
-        if (if_speed != 0) {
-                option.type = IDB_IF_SPEED;
-                option.value_length = sizeof(guint64);
-
-                if (!write_to_file(pfile, (const guint8*)&option, sizeof(struct option), bytes_written, err))
-                        return FALSE;
-
-                if (!write_to_file(pfile, (const guint8*)&if_speed, sizeof(guint64), bytes_written, err))
-                        return FALSE;
-        }
-
-        /* 09 - IDB_TSRESOL */
-        if (tsresol != 0) {
-                option.type = IDB_TSRESOL;
-                option.value_length = sizeof(guint8);
-
-                if (!write_to_file(pfile, (const guint8*)&option, sizeof(struct option), bytes_written, err))
-                        return FALSE;
-
-                if (!write_to_file(pfile, (const guint8*)&tsresol, sizeof(guint8), bytes_written, err))
-                        return FALSE;
-
-                if (!write_to_file(pfile, (const guint8*)&padding, 3, bytes_written, err))
-                        return FALSE;
-        }
-
-        /* 11 - IDB_FILTER - write filter string if applicable
-         * We only write version 1 of the filter, pcapng string
-         */
-        if ((filter != NULL) && (strlen(filter) > 0) && (strlen(filter) < G_MAXUINT16 - 1)) {
-                option.type = IDB_FILTER;
-                option.value_length = (guint16)(strlen(filter) + 1 );
-                if (!write_to_file(pfile, (const guint8*)&option, sizeof(struct option), bytes_written, err))
-                        return FALSE;
-
-                /* The first byte of the Option Data keeps a code of the filter used, 0 = lipbpcap filter string */
-                if (!write_to_file(pfile, (const guint8*)&padding, 1, bytes_written, err))
-                        return FALSE;
-                if (!write_to_file(pfile, (const guint8*)filter, (int) strlen(filter), bytes_written, err))
-                        return FALSE;
-                if ((strlen(filter) + 1) % 4) {
-                        if (!write_to_file(pfile, (const guint8*)&padding, 4 - (strlen(filter) + 1) % 4, bytes_written, err))
-                                return FALSE;
-                }
-        }
-
-        /* 12 - IDB_OS - write os string if applicable */
-        if (!pcapng_write_string_option(pfile, IDB_OS, os,
-                                        bytes_written, err))
-                return FALSE;
-
-        /* 15 - IDB_HARDWARE - write hardware string if applicable */
-        if (!pcapng_write_string_option(pfile, IDB_HARDWARE, hardware,
-                                        bytes_written, err))
-                return FALSE;
-
-        if (options_length != 0) {
-                /* write end of options */
-                option.type = OPT_ENDOFOPT;
-                option.value_length = 0;
-                if (!write_to_file(pfile, (const guint8*)&option, sizeof(struct option), bytes_written, err))
-                        return FALSE;
-        }
-
-        /* write the trailing Block Total Length */
-        return write_to_file(pfile, (const guint8*)&block_total_length, sizeof(guint32), bytes_written, err);
+    /* write the trailing Block Total Length */
+    return ws_cwstream_write(pfile, (const uint8_t*)&block_total_length, sizeof(uint32_t), bytes_written, err);
 }
 
 /* Write a record for a packet to a dump file.
-   Returns TRUE on success, FALSE on failure. */
-gboolean
-pcapng_write_enhanced_packet_block(FILE* pfile,
+   Returns true on success, false on failure. */
+bool
+pcapng_write_enhanced_packet_block(ws_cwstream* pfile,
                                    const char *comment,
-                                   time_t sec, guint32 usec,
-                                   guint32 caplen, guint32 len,
-                                   guint32 interface_id,
-                                   guint ts_mul,
-                                   const guint8 *pd,
-                                   guint32 flags,
-                                   guint64 *bytes_written,
+                                   time_t sec, uint32_t usec,
+                                   uint32_t caplen, uint32_t len,
+                                   uint32_t interface_id,
+                                   unsigned ts_mul,
+                                   const uint8_t *pd,
+                                   uint32_t flags,
+                                   const uint32_t *process_ids,
+                                   unsigned num_process_ids,
+                                   uint64_t *bytes_written,
                                    int *err)
 {
-        struct epb epb;
-        struct option option;
-        guint32 block_total_length;
-        guint64 timestamp;
-        guint32 options_length;
-        const guint32 padding = 0;
-        guint8 buff[8];
-        guint8 i;
-        guint8 pad_len = 0;
+    struct epb epb;
+    struct ws_option_tlv option;
+    uint32_t block_total_length;
+    uint64_t timestamp;
+    uint32_t options_length;
+    const uint32_t padding = 0;
+    uint8_t buff[8];
+    uint8_t i;
+    uint8_t pad_len;
 
-        block_total_length = (guint32)(sizeof(struct epb) +
-                                       ADD_PADDING(caplen) +
-                                       sizeof(guint32));
-        options_length = 0;
-        options_length += pcapng_count_string_option(comment);
-        if (flags != 0) {
-                options_length += (guint32)(sizeof(struct option) +
-                                            sizeof(guint32));
+    block_total_length = (uint32_t)(sizeof(struct epb) +
+                                    ADD_PADDING(caplen) +
+                                    sizeof(uint32_t));
+    options_length = 0;
+    options_length += pcapng_count_string_option(comment);
+    if (flags != 0) {
+        options_length += (uint32_t)(sizeof(struct ws_option_tlv) +
+                                    sizeof(uint32_t));
+    }
+    if (process_ids == NULL)
+        num_process_ids = 0;
+    options_length += num_process_ids * (uint32_t)(sizeof(struct ws_option_tlv) +
+                                                   2 * sizeof(uint32_t));
+    /* If we have options add size of end-of-options */
+    if (options_length != 0) {
+        options_length += (uint32_t)sizeof(struct ws_option_tlv);
+    }
+    block_total_length += options_length;
+    timestamp = (uint64_t)sec * ts_mul + (uint64_t)usec;
+    epb.block_type = ENHANCED_PACKET_BLOCK_TYPE;
+    epb.block_total_length = block_total_length;
+    epb.interface_id = interface_id;
+    epb.timestamp_high = (uint32_t)((timestamp>>32) & 0xffffffff);
+    epb.timestamp_low = (uint32_t)(timestamp & 0xffffffff);
+    epb.captured_len = caplen;
+    epb.packet_len = len;
+    if (!ws_cwstream_write(pfile, (const uint8_t*)&epb, sizeof(struct epb), bytes_written, err))
+        return false;
+    if (!ws_cwstream_write(pfile, pd, caplen, bytes_written, err))
+        return false;
+    /* Use more efficient write in case of no "extras" */
+    pad_len = WS_PADDING_TO_4(caplen);
+    /*
+     * If we have no options to write, just write out the padding and
+     * the block total length with one fwrite() call.
+     */
+    if(!comment && flags == 0 && options_length==0){
+        /* Put padding in the buffer */
+        for (i = 0; i < pad_len; i++) {
+            buff[i] = 0;
         }
-        /* If we have options add size of end-of-options */
-        if (options_length != 0) {
-                options_length += (guint32)sizeof(struct option);
-        }
-        block_total_length += options_length;
-        timestamp = (guint64)sec * ts_mul + (guint64)usec;
-        epb.block_type = ENHANCED_PACKET_BLOCK_TYPE;
-        epb.block_total_length = block_total_length;
-        epb.interface_id = interface_id;
-        epb.timestamp_high = (guint32)((timestamp>>32) & 0xffffffff);
-        epb.timestamp_low = (guint32)(timestamp & 0xffffffff);
-        epb.captured_len = caplen;
-        epb.packet_len = len;
-        if (!write_to_file(pfile, (const guint8*)&epb, sizeof(struct epb), bytes_written, err))
-                return FALSE;
-        if (!write_to_file(pfile, pd, caplen, bytes_written, err))
-                return FALSE;
-        /* Use more efficient write in case of no "extras" */
-        if(caplen % 4) {
-            pad_len = 4 - (caplen % 4);
-        }
-        /*
-         * If we have no options to write, just write out the padding and
-         * the block total length with one fwrite() call.
-         */
-        if(!comment && flags == 0 && options_length==0){
-            /* Put padding in the buffer */
-            for (i = 0; i < pad_len; i++) {
-                buff[i] = 0;
-            }
-            /* Write the total length */
-            memcpy(&buff[i], &block_total_length, sizeof(guint32));
-            i += sizeof(guint32);
-            return write_to_file(pfile, (const guint8*)&buff, i, bytes_written, err);
-        }
-        if (pad_len) {
-                if (!write_to_file(pfile, (const guint8*)&padding, pad_len, bytes_written, err))
-                        return FALSE;
-        }
-        if (!pcapng_write_string_option(pfile, OPT_COMMENT, comment,
-                                        bytes_written, err))
-                return FALSE;
-        if (flags != 0) {
-                option.type = EPB_FLAGS;
-                option.value_length = sizeof(guint32);
-                if (!write_to_file(pfile, (const guint8*)&option, sizeof(struct option), bytes_written, err))
-                        return FALSE;
-                if (!write_to_file(pfile, (const guint8*)&flags, sizeof(guint32), bytes_written, err))
-                        return FALSE;
-        }
-        if (options_length != 0) {
-                /* write end of options */
-                option.type = OPT_ENDOFOPT;
-                option.value_length = 0;
-                if (!write_to_file(pfile, (const guint8*)&option, sizeof(struct option), bytes_written, err))
-                        return FALSE;
-        }
+        /* Write the total length */
+        memcpy(&buff[i], &block_total_length, sizeof(uint32_t));
+        i += sizeof(uint32_t);
+        return ws_cwstream_write(pfile, (const uint8_t*)&buff, i, bytes_written, err);
+    }
+    if (pad_len) {
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&padding, pad_len, bytes_written, err))
+            return false;
+    }
+    if (!pcapng_write_string_option(pfile, OPT_COMMENT, comment,
+                                    bytes_written, err))
+        return false;
+    if (flags != 0) {
+        option.type = EPB_FLAGS;
+        option.value_length = sizeof(uint32_t);
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&option, sizeof(struct ws_option_tlv), bytes_written, err))
+            return false;
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&flags, sizeof(uint32_t), bytes_written, err))
+            return false;
+    }
+    for (unsigned n = 0; n < num_process_ids; n++) {
+        /* The process ID, then the thread ID, which is not known. */
+        const uint32_t procid_threadid[2] = { process_ids[n], 0 };
 
-       return write_to_file(pfile, (const guint8*)&block_total_length, sizeof(guint32), bytes_written, err);
-}
+        option.type = EPB_PROCESSID_THREADID;
+        option.value_length = sizeof procid_threadid;
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&option, sizeof(struct ws_option_tlv), bytes_written, err))
+            return false;
+        if (!ws_cwstream_write(pfile, (const uint8_t*)procid_threadid, sizeof procid_threadid, bytes_written, err))
+            return false;
+    }
+    if (options_length != 0) {
+        /* write end of options */
+        option.type = OPT_ENDOFOPT;
+        option.value_length = 0;
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&option, sizeof(struct ws_option_tlv), bytes_written, err))
+            return false;
+    }
 
-gboolean
-pcapng_write_interface_statistics_block(FILE* pfile,
-                                        guint32 interface_id,
-                                        guint64 *bytes_written,
-                                        const char *comment,   /* OPT_COMMENT           1 */
-                                        guint64 isb_starttime, /* ISB_STARTTIME         2 */
-                                        guint64 isb_endtime,   /* ISB_ENDTIME           3 */
-                                        guint64 isb_ifrecv,    /* ISB_IFRECV            4 */
-                                        guint64 isb_ifdrop,    /* ISB_IFDROP            5 */
-                                        int *err)
-{
-        struct isb isb;
-#ifdef _WIN32
-        FILETIME now;
-#else
-        struct timeval now;
-#endif
-        struct option option;
-        guint32 block_total_length;
-        guint32 options_length;
-        guint64 timestamp;
-
-#ifdef _WIN32
-        /*
-         * Current time, represented as 100-nanosecond intervals since
-         * January 1, 1601, 00:00:00 UTC.
-         *
-         * I think DWORD might be signed, so cast both parts of "now"
-         * to guint32 so that the sign bit doesn't get treated specially.
-         *
-         * Windows 8 provides GetSystemTimePreciseAsFileTime which we
-         * might want to use instead.
-         */
-        GetSystemTimeAsFileTime(&now);
-        timestamp = (((guint64)(guint32)now.dwHighDateTime) << 32) +
-                    (guint32)now.dwLowDateTime;
-
-        /*
-         * Convert to same thing but as 1-microsecond, i.e. 1000-nanosecond,
-         * intervals.
-         */
-        timestamp /= 10;
-
-        /*
-         * Subtract difference, in microseconds, between January 1, 1601
-         * 00:00:00 UTC and January 1, 1970, 00:00:00 UTC.
-         */
-        timestamp -= EPOCH_DELTA_1601_01_01_00_00_00_UTC*1000000;
-#else
-        /*
-         * Current time, represented as seconds and microseconds since
-         * January 1, 1970, 00:00:00 UTC.
-         */
-        gettimeofday(&now, NULL);
-
-        /*
-         * Convert to delta in microseconds.
-         */
-        timestamp = (guint64)(now.tv_sec) * 1000000 +
-                    (guint64)(now.tv_usec);
-#endif
-        block_total_length = (guint32)(sizeof(struct isb) + sizeof(guint32));
-        options_length = 0;
-        if (isb_ifrecv != G_MAXUINT64) {
-                options_length += (guint32)(sizeof(struct option) +
-                                            sizeof(guint64));
-        }
-        if (isb_ifdrop != G_MAXUINT64) {
-                options_length += (guint32)(sizeof(struct option) +
-                                            sizeof(guint64));
-        }
-        /* OPT_COMMENT */
-        options_length += pcapng_count_string_option(comment);
-        if (isb_starttime !=0) {
-                options_length += (guint32)(sizeof(struct option) +
-                                            sizeof(guint64)); /* ISB_STARTTIME */
-        }
-        if (isb_endtime !=0) {
-                options_length += (guint32)(sizeof(struct option) +
-                                            sizeof(guint64)); /* ISB_ENDTIME */
-        }
-        /* If we have options add size of end-of-options */
-        if (options_length != 0) {
-                options_length += (guint32)sizeof(struct option);
-        }
-        block_total_length += options_length;
-
-        isb.block_type = INTERFACE_STATISTICS_BLOCK_TYPE;
-        isb.block_total_length = block_total_length;
-        isb.interface_id = interface_id;
-        isb.timestamp_high = (guint32)((timestamp>>32) & 0xffffffff);
-        isb.timestamp_low = (guint32)(timestamp & 0xffffffff);
-        if (!write_to_file(pfile, (const guint8*)&isb, sizeof(struct isb), bytes_written, err))
-                return FALSE;
-
-        /* write comment string if applicable */
-        if (!pcapng_write_string_option(pfile, OPT_COMMENT, comment,
-                                        bytes_written, err))
-                return FALSE;
-
-        if (isb_starttime !=0) {
-                guint32 high, low;
-
-                option.type = ISB_STARTTIME;
-                option.value_length = sizeof(guint64);
-                high = (guint32)((isb_starttime>>32) & 0xffffffff);
-                low = (guint32)(isb_starttime & 0xffffffff);
-                if (!write_to_file(pfile, (const guint8*)&option, sizeof(struct option), bytes_written, err))
-                        return FALSE;
-
-                if (!write_to_file(pfile, (const guint8*)&high, sizeof(guint32), bytes_written, err))
-                        return FALSE;
-
-                if (!write_to_file(pfile, (const guint8*)&low, sizeof(guint32), bytes_written, err))
-                        return FALSE;
-        }
-        if (isb_endtime !=0) {
-                guint32 high, low;
-
-                option.type = ISB_ENDTIME;
-                option.value_length = sizeof(guint64);
-                high = (guint32)((isb_endtime>>32) & 0xffffffff);
-                low = (guint32)(isb_endtime & 0xffffffff);
-                if (!write_to_file(pfile, (const guint8*)&option, sizeof(struct option), bytes_written, err))
-                        return FALSE;
-
-                if (!write_to_file(pfile, (const guint8*)&high, sizeof(guint32), bytes_written, err))
-                        return FALSE;
-
-                if (!write_to_file(pfile, (const guint8*)&low, sizeof(guint32), bytes_written, err))
-                        return FALSE;
-        }
-        if (isb_ifrecv != G_MAXUINT64) {
-                option.type = ISB_IFRECV;
-                option.value_length = sizeof(guint64);
-                if (!write_to_file(pfile, (const guint8*)&option, sizeof(struct option), bytes_written, err))
-                        return FALSE;
-
-                if (!write_to_file(pfile, (const guint8*)&isb_ifrecv, sizeof(guint64), bytes_written, err))
-                        return FALSE;
-        }
-        if (isb_ifdrop != G_MAXUINT64) {
-                option.type = ISB_IFDROP;
-                option.value_length = sizeof(guint64);
-                if (!write_to_file(pfile, (const guint8*)&option, sizeof(struct option), bytes_written, err))
-                        return FALSE;
-
-                if (!write_to_file(pfile, (const guint8*)&isb_ifdrop, sizeof(guint64), bytes_written, err))
-                        return FALSE;
-        }
-        if (options_length != 0) {
-                /* write end of options */
-                option.type = OPT_ENDOFOPT;
-                option.value_length = 0;
-                if (!write_to_file(pfile, (const guint8*)&option, sizeof(struct option), bytes_written, err))
-                        return FALSE;
-        }
-
-        return write_to_file(pfile, (const guint8*)&block_total_length, sizeof(guint32), bytes_written, err);
+    return ws_cwstream_write(pfile, (const uint8_t*)&block_total_length, sizeof(uint32_t), bytes_written, err);
 }
 
 /*
- * Editor modelines  -  https://www.wireshark.org/tools/modelines.html
- *
- * Local variables:
- * c-basic-offset: 8
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * vi: set shiftwidth=8 tabstop=8 expandtab:
- * :indentSize=8:tabSize=8:noTabs=true:
+ * Append an option of a process information block body to the block being
+ * built: everything in it is little-endian, and the value is padded to a
+ * multiple of 4 bytes. Nothing is appended for an empty or oversized value.
  */
+static void
+pib_append_option(GByteArray *block, uint16_t type, const void *value, size_t length)
+{
+    struct ws_option_tlv option;
+    static const uint8_t padding[4] = { 0, 0, 0, 0 };
+
+    if (value == NULL || length == 0 || length > UINT16_MAX)
+        return;
+    option.type = GUINT16_TO_LE(type);
+    option.value_length = GUINT16_TO_LE((uint16_t)length);
+    g_byte_array_append(block, (const uint8_t*)&option, sizeof option);
+    g_byte_array_append(block, (const uint8_t*)value, (unsigned)length);
+    g_byte_array_append(block, padding, WS_PADDING_TO_4(length));
+}
+
+bool
+pcapng_write_process_information_block(ws_cwstream* pfile,
+                                       const ws_process_info_t *process,
+                                       uint64_t *bytes_written,
+                                       int *err)
+{
+    GByteArray *block;
+    const uint32_t block_type = CUSTOM_BLOCK_TYPE;
+    const uint32_t pen = PEN_WIRESHARK;
+    uint32_t block_total_length, entry_type, entry_length, value32;
+    uint64_t value64;
+    unsigned entry_length_offset, entry_offset;
+    struct ws_option_tlv option;
+    bool successful;
+
+    /*
+     * The block header and the PEN are in the byte order of the section,
+     * that is ours; the block entry type and length and the entry itself,
+     * the body of a process information block, are little-endian.
+     */
+    block = g_byte_array_new();
+    g_byte_array_append(block, (const uint8_t*)&block_type, sizeof block_type);
+    g_byte_array_set_size(block, block->len + sizeof block_total_length);  /* filled in below */
+    g_byte_array_append(block, (const uint8_t*)&pen, sizeof pen);
+    entry_type = GUINT32_TO_LE(WIRESHARK_CB_ENTRY_PROCESS_INFORMATION);
+    g_byte_array_append(block, (const uint8_t*)&entry_type, sizeof entry_type);
+    entry_length_offset = block->len;
+    g_byte_array_set_size(block, block->len + sizeof entry_length);         /* filled in below */
+
+    entry_offset = block->len;
+    value32 = GUINT32_TO_LE(process->pid);
+    g_byte_array_append(block, (const uint8_t*)&value32, sizeof value32);
+    pib_append_option(block, PIB_NAME, process->name,
+                      process->name != NULL ? strlen(process->name) : 0);
+    pib_append_option(block, PIB_PATH, process->path,
+                      process->path != NULL ? strlen(process->path) : 0);
+    pib_append_option(block, PIB_CMDLINE, process->cmdline, process->cmdline_len);
+    if (process->has_ppid) {
+        value32 = GUINT32_TO_LE(process->ppid);
+        pib_append_option(block, PIB_PPID, &value32, sizeof value32);
+    }
+    if (process->has_uid) {
+        value32 = GUINT32_TO_LE(process->uid);
+        pib_append_option(block, PIB_UID, &value32, sizeof value32);
+    }
+    pib_append_option(block, PIB_USER, process->user,
+                      process->user != NULL ? strlen(process->user) : 0);
+    if (process->start_time_ns != 0) {
+        value64 = GUINT64_TO_LE(process->start_time_ns);
+        pib_append_option(block, PIB_STARTTIME, &value64, sizeof value64);
+    }
+    if (block->len > entry_offset + sizeof value32) {
+        /* There are options; end them. */
+        option.type = OPT_ENDOFOPT;
+        option.value_length = 0;
+        g_byte_array_append(block, (const uint8_t*)&option, sizeof option);
+    }
+    entry_length = GUINT32_TO_LE(block->len - entry_offset);
+    memcpy(block->data + entry_length_offset, &entry_length, sizeof entry_length);
+
+    block_total_length = block->len + (uint32_t)sizeof block_total_length;
+    memcpy(block->data + sizeof block_type, &block_total_length, sizeof block_total_length);
+    g_byte_array_append(block, (const uint8_t*)&block_total_length, sizeof block_total_length);
+
+    successful = ws_cwstream_write(pfile, block->data, block->len, bytes_written, err);
+    g_byte_array_free(block, TRUE);
+    return successful;
+}
+
+bool
+pcapng_write_interface_statistics_block(ws_cwstream* pfile,
+                                        uint32_t interface_id,
+                                        uint64_t *bytes_written,
+                                        const char *comment,    /* OPT_COMMENT           1 */
+                                        uint64_t isb_starttime, /* ISB_STARTTIME         2 */
+                                        uint64_t isb_endtime,   /* ISB_ENDTIME           3 */
+                                        uint64_t isb_ifrecv,    /* ISB_IFRECV            4 */
+                                        uint64_t isb_ifdrop,    /* ISB_IFDROP            5 */
+                                        int *err)
+{
+    struct isb isb;
+#ifdef _WIN32
+    FILETIME now;
+#else
+    struct timeval now;
+#endif
+    struct ws_option_tlv option;
+    uint32_t block_total_length;
+    uint32_t options_length;
+    uint64_t timestamp;
+
+#ifdef _WIN32
+    /*
+     * Current time, represented as 100-nanosecond intervals since
+     * January 1, 1601, 00:00:00 UTC.
+     *
+     * I think DWORD might be signed, so cast both parts of "now"
+     * to uint32_t so that the sign bit doesn't get treated specially.
+     *
+     * Windows 8 provides GetSystemTimePreciseAsFileTime which we
+     * might want to use instead.
+     */
+    GetSystemTimeAsFileTime(&now);
+    timestamp = (((uint64_t)(uint32_t)now.dwHighDateTime) << 32) +
+                (uint32_t)now.dwLowDateTime;
+
+    /*
+     * Convert to same thing but as 1-microsecond, i.e. 1000-nanosecond,
+     * intervals.
+     */
+    timestamp /= 10;
+
+    /*
+     * Subtract difference, in microseconds, between January 1, 1601
+     * 00:00:00 UTC and January 1, 1970, 00:00:00 UTC.
+     */
+    timestamp -= EPOCH_DELTA_1601_01_01_00_00_00_UTC*1000000;
+#else
+    /*
+     * Current time, represented as seconds and microseconds since
+     * January 1, 1970, 00:00:00 UTC.
+     */
+    gettimeofday(&now, NULL);
+
+    /*
+     * Convert to delta in microseconds.
+     */
+    timestamp = (uint64_t)(now.tv_sec) * 1000000 +
+                (uint64_t)(now.tv_usec);
+#endif
+    block_total_length = (uint32_t)(sizeof(struct isb) + sizeof(uint32_t));
+    options_length = 0;
+    if (isb_ifrecv != UINT64_MAX) {
+        options_length += (uint32_t)(sizeof(struct ws_option_tlv) +
+                                    sizeof(uint64_t));
+    }
+    if (isb_ifdrop != UINT64_MAX) {
+        options_length += (uint32_t)(sizeof(struct ws_option_tlv) +
+                                    sizeof(uint64_t));
+    }
+    /* OPT_COMMENT */
+    options_length += pcapng_count_string_option(comment);
+    if (isb_starttime !=0) {
+        options_length += (uint32_t)(sizeof(struct ws_option_tlv) +
+                                    sizeof(uint64_t)); /* ISB_STARTTIME */
+    }
+    if (isb_endtime !=0) {
+        options_length += (uint32_t)(sizeof(struct ws_option_tlv) +
+                                    sizeof(uint64_t)); /* ISB_ENDTIME */
+    }
+    /* If we have options add size of end-of-options */
+    if (options_length != 0) {
+        options_length += (uint32_t)sizeof(struct ws_option_tlv);
+    }
+    block_total_length += options_length;
+
+    isb.block_type = INTERFACE_STATISTICS_BLOCK_TYPE;
+    isb.block_total_length = block_total_length;
+    isb.interface_id = interface_id;
+    isb.timestamp_high = (uint32_t)((timestamp>>32) & 0xffffffff);
+    isb.timestamp_low = (uint32_t)(timestamp & 0xffffffff);
+    if (!ws_cwstream_write(pfile, (const uint8_t*)&isb, sizeof(struct isb), bytes_written, err))
+        return false;
+
+    /* write comment string if applicable */
+    if (!pcapng_write_string_option(pfile, OPT_COMMENT, comment,
+                                    bytes_written, err))
+        return false;
+
+    if (isb_starttime !=0) {
+        uint32_t high, low;
+
+        option.type = ISB_STARTTIME;
+        option.value_length = sizeof(uint64_t);
+        high = (uint32_t)((isb_starttime>>32) & 0xffffffff);
+        low = (uint32_t)(isb_starttime & 0xffffffff);
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&option, sizeof(struct ws_option_tlv), bytes_written, err))
+            return false;
+
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&high, sizeof(uint32_t), bytes_written, err))
+            return false;
+
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&low, sizeof(uint32_t), bytes_written, err))
+            return false;
+    }
+    if (isb_endtime !=0) {
+        uint32_t high, low;
+
+        option.type = ISB_ENDTIME;
+        option.value_length = sizeof(uint64_t);
+        high = (uint32_t)((isb_endtime>>32) & 0xffffffff);
+        low = (uint32_t)(isb_endtime & 0xffffffff);
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&option, sizeof(struct ws_option_tlv), bytes_written, err))
+            return false;
+
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&high, sizeof(uint32_t), bytes_written, err))
+            return false;
+
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&low, sizeof(uint32_t), bytes_written, err))
+            return false;
+    }
+    if (isb_ifrecv != UINT64_MAX) {
+        option.type = ISB_IFRECV;
+        option.value_length = sizeof(uint64_t);
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&option, sizeof(struct ws_option_tlv), bytes_written, err))
+            return false;
+
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&isb_ifrecv, sizeof(uint64_t), bytes_written, err))
+            return false;
+    }
+    if (isb_ifdrop != UINT64_MAX) {
+        option.type = ISB_IFDROP;
+        option.value_length = sizeof(uint64_t);
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&option, sizeof(struct ws_option_tlv), bytes_written, err))
+            return false;
+
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&isb_ifdrop, sizeof(uint64_t), bytes_written, err))
+            return false;
+    }
+    if (options_length != 0) {
+        /* write end of options */
+        option.type = OPT_ENDOFOPT;
+        option.value_length = 0;
+        if (!ws_cwstream_write(pfile, (const uint8_t*)&option, sizeof(struct ws_option_tlv), bytes_written, err))
+            return false;
+    }
+
+    return ws_cwstream_write(pfile, (const uint8_t*)&block_total_length, sizeof(uint32_t), bytes_written, err);
+}

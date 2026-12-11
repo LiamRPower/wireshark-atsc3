@@ -1,0 +1,183 @@
+/** @file
+ *
+ * Wireshark - Network traffic analyzer
+ * By Gerald Combs <gerald@wireshark.org>
+ * Copyright 1998 Gerald Combs
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+
+#ifndef INCLUDE_PARENT_CHECK_BOX_H
+#define INCLUDE_PARENT_CHECK_BOX_H
+
+#include <config.h>
+
+#include <wsutil/profile_inherit.h>
+
+#include <QCheckBox>
+
+class ElidedLabel;
+class ListEditButtons;
+class QBoxLayout;
+#include <QIcon>
+#include <QStringList>
+#include <QStyleOptionViewItem>
+
+/**
+ * @brief A check box selecting whether the parent profiles are included for a configuration file.
+ *
+ * When checked, the entries of the current profile are followed by the
+ * entries of its parent profiles. The check box is hidden for the Default
+ * profile, which has no parent.
+ */
+class IncludeParentCheckBox : public QCheckBox
+{
+    Q_OBJECT
+
+public:
+    /**
+     * @brief Constructs a new IncludeParentCheckBox.
+     * @param parent The parent widget.
+     * @param filename The configuration file name, as used by CopyFromProfileButton.
+     */
+    explicit IncludeParentCheckBox(QWidget *parent = nullptr, const QString &filename = QString());
+
+    /**
+     * @brief Creates the check box next to the buttons editing a list, reached by Tab after the button clearing it.
+     * @param parent The parent widget, the dialog.
+     * @param layout The layout holding the edit buttons.
+     * @param edit_buttons The buttons editing the list.
+     * @param filename The configuration file name, as used by CopyFromProfileButton.
+     * @return The check box.
+     */
+    static IncludeParentCheckBox *addNextTo(QWidget *parent, QBoxLayout *layout, ListEditButtons *edit_buttons,
+                                            const QString &filename);
+
+    /**
+     * @brief Sets the configuration file name and shows whether the parent profiles are included, as saved.
+     * @param filename The configuration file name, empty to hide the check box.
+     */
+    void setFilename(const QString &filename);
+
+    /**
+     * @brief Whether the parent profiles are included, as selected.
+     * @return false if the profile has no parent.
+     */
+    bool includesParent() const;
+
+    /**
+     * @brief Shows whether the parent profiles are included, e.g. after another dialog changed it, without emitting includeParentChanged().
+     * @param include_parent Whether the parent profiles are included.
+     */
+    void syncIncludeParent(bool include_parent);
+
+    /**
+     * @brief Saves the selection in the profile settings, if it differs from the stored one.
+     * @param err Set to an error message on failure.
+     * @return true on success.
+     */
+    bool saveIncludeParent(QString &err);
+
+    /**
+     * @brief Sets the text of a path label, naming the profiles entries are inherited from.
+     *
+     * The label's text is the own path followed by the profiles, e.g.
+     * "/path + from 'Corporate', 'Default'".
+     * @param label The path label.
+     * @param own_path The path of the own file, or an empty string if it is not there.
+     * @param source_profiles The parent profiles the entries in use come from, nearest first,
+     * as given by inheritedProfiles(). A parent without such entries is not named.
+     */
+    void setPathText(ElidedLabel *label, const QString &own_path, const QStringList &source_profiles) const;
+
+    /**
+     * @brief Shows the path of the own file of the configuration file, if it is there, and the profiles entries come from.
+     *
+     * The path links to the file.
+     * @param label The path label.
+     * @param source_profiles The parent profiles the entries in use come from, as for setPathText().
+     * @param own_path The path of the own file, if not the one of the configuration file name.
+     */
+    void updatePathLabel(ElidedLabel *label, const QStringList &source_profiles, const QString &own_path = QString()) const;
+
+    /**
+     * @brief The look of an entry inherited from a parent profile.
+     *
+     * Italics, the disabled text color and a description naming the profile.
+     * @param role The item data role.
+     * @param profile The profile the entry comes from.
+     * @return The data, or an invalid QVariant for a role not styled.
+     */
+    static QVariant inheritedData(int role, const QString &profile);
+
+    /**
+     * @brief The lock marking an entry inherited from a parent profile.
+     *
+     * Sized like a check box, which it replaces, so that rows keep their height.
+     * @param color The color to draw the icon in, an invalid color for the theme's.
+     * @return The icon.
+     */
+    static QIcon inheritedIcon(const QColor &color = QColor());
+
+    /**
+     * @brief The icon marking an inherited entry not used, as an own entry overrides it.
+     *
+     * Sized like inheritedIcon().
+     * @param color The color to draw the icon in, an invalid color for the theme's.
+     * @return The icon.
+     */
+    static QIcon overriddenIcon(const QColor &color = QColor());
+
+    /**
+     * @brief An empty icon the size of inheritedIcon(), lining up own entries with inherited ones.
+     * @return The icon.
+     */
+    static QIcon inheritedPlaceholderIcon();
+
+    /**
+     * @brief The size of an item showing inheritedIcon() or inheritedPlaceholderIcon().
+     *
+     * The style adds room around an icon, which makes a row with the lock taller than
+     * a row of text only. The height is the one of the item without the icon, or with
+     * a check box when the column has check boxes, which the lock replaces.
+     * For use in QStyledItemDelegate::sizeHint().
+     * @param option The style options of the item, set up by QStyledItemDelegate::initStyleOption().
+     * @param size The size from QStyledItemDelegate::sizeHint().
+     * @param check_box True if the column has check boxes, also when no row shows one.
+     * @return The size.
+     */
+    static QSize inheritedSizeHint(const QStyleOptionViewItem &option, QSize size, bool check_box);
+
+    /**
+     * @brief The description of an entry inherited from a parent profile, e.g. for its tool tip.
+     * @param profile The parent profile the entry comes from.
+     * @return The text.
+     */
+    static QString inheritedText(const QString &profile);
+
+    /**
+     * @brief Tells why an inherited entry is not used.
+     * @param profile The profile the entry comes from.
+     * @return The explanation: an entry of this profile overrides it.
+     */
+    static QString notUsedText(const QString &profile);
+
+protected:
+    bool event(QEvent *event) override;
+
+signals:
+    /**
+     * @brief Emitted when the user checks or unchecks the check box.
+     * @param include_parent Whether the parent profiles are included.
+     */
+    void includeParentChanged(bool include_parent);
+
+private:
+    QString filename_;
+
+    bool hasParent() const;
+    bool savedIncludeParent() const;
+    void updateToolTip();
+};
+
+#endif // INCLUDE_PARENT_CHECK_BOX_H

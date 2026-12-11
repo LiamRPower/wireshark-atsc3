@@ -1,4 +1,4 @@
-/* packet-pw-satop.c
+/* packet-pw-cesopsn.c
  * Routines for CESoPSN PW dissection as per RFC5086.
  * Copyright 2009, Dmitry Trebich, Artem Tamazov <artem.tamazov@tellabs.com>
  *
@@ -29,33 +29,30 @@
 void proto_register_pw_cesopsn(void);
 void proto_reg_handoff_pw_cesopsn(void);
 
-static gint proto = -1;
-static gint ett_pw_cesopsn = -1;
+static int proto = -1;
+static int ett_pw_cesopsn;
 
-static int hf_cw = -1;
-static int hf_cw_bits03 = -1;
-static int hf_cw_lm = -1;
-static int hf_cw_r = -1;
-static int hf_cw_frg = -1;
-static int hf_cw_len = -1;
-static int hf_cw_seq = -1;
-static int hf_payload = -1;
-static int hf_payload_l = -1;
+static int hf_cw;
+static int hf_cw_bits03;
+static int hf_cw_lm;
+static int hf_cw_r;
+static int hf_cw_frg;
+static int hf_cw_len;
+static int hf_cw_seq;
+static int hf_payload;
+static int hf_payload_l;
 
-static expert_field ei_payload_size_invalid_undecoded = EI_INIT;
-static expert_field ei_cw_frg = EI_INIT;
-static expert_field ei_payload_size_invalid_error = EI_INIT;
-static expert_field ei_cw_bits03 = EI_INIT;
-static expert_field ei_pref_cw_len = EI_INIT;
-static expert_field ei_cw_lm = EI_INIT;
-static expert_field ei_packet_size_too_small = EI_INIT;
+static expert_field ei_payload_size_invalid_undecoded;
+static expert_field ei_cw_frg;
+static expert_field ei_payload_size_invalid_error;
+static expert_field ei_cw_bits03;
+static expert_field ei_pref_cw_len;
+static expert_field ei_cw_lm;
+static expert_field ei_packet_size_too_small;
 
 static dissector_handle_t pw_padding_handle;
 static dissector_handle_t pw_cesopsn_udp_handle;
-
-
-const char pwc_longname_pw_cesopsn[] = "CESoPSN basic NxDS0 mode (no RTP support)";
-static const char shortname[] = "CESoPSN basic (no RTP)";
+static dissector_handle_t pw_cesopsn_mpls_handle;
 
 static const value_string vals_cw_lm[] = {
 	/* note that bitmask in hs_register_info is 0xb == 1011B */
@@ -79,9 +76,9 @@ void dissect_pw_cesopsn( tvbuff_t * tvb_original
 						,pwc_demux_type_t demux)
 {
 	const int encaps_size = 4; /*RTP header in encapsulation is not supported yet*/
-	gint      packet_size;
-	gint      payload_size;
-	gint      padding_size;
+	int       packet_size;
+	int       payload_size;
+	int       padding_size;
 	int properties;
 
 	packet_size = tvb_reported_length_remaining(tvb_original, 0);
@@ -98,7 +95,7 @@ void dissect_pw_cesopsn( tvbuff_t * tvb_original
 		expert_add_info_format(pinfo, item, &ei_packet_size_too_small,
 				       "PW packet size (%d) is too small to carry sensible information"
 				       ,(int)packet_size);
-		col_set_str(pinfo->cinfo, COL_PROTOCOL, shortname);
+		col_set_str(pinfo->cinfo, COL_PROTOCOL, "CESoPSN basic (no RTP)");
 		col_set_str(pinfo->cinfo, COL_INFO, "Malformed: PW packet is too small");
 		return;
 	}
@@ -121,11 +118,11 @@ void dissect_pw_cesopsn( tvbuff_t * tvb_original
 	/* check how "good" is this packet */
 	/* also decide payload length from packet size and CW */
 	properties = PWC_PACKET_PROPERTIES_T_INITIALIZER;
-	if (0 != (tvb_get_guint8(tvb_original, 0) & 0xf0 /*bits03*/))
+	if (0 != (tvb_get_uint8(tvb_original, 0) & 0xf0 /*bits03*/))
 	{
 		properties |= PWC_CW_BAD_BITS03;
 	}
-	if (0 != (tvb_get_guint8(tvb_original, 1) & 0xc0 /*frag*/))
+	if (0 != (tvb_get_uint8(tvb_original, 1) & 0xc0 /*frag*/))
 	{
 		properties |= PWC_CW_BAD_FRAG;
 	}
@@ -144,13 +141,13 @@ void dissect_pw_cesopsn( tvbuff_t * tvb_original
 		 * We will use RFC5086's definition here.
 		 */
 		int  cw_len;
-		gint payload_size_from_packet;
+		int payload_size_from_packet;
 
-		cw_len = tvb_get_guint8(tvb_original, 1) & 0x3f;
+		cw_len = tvb_get_uint8(tvb_original, 1) & 0x3f;
 		payload_size_from_packet = packet_size - encaps_size;
 		if (cw_len != 0)
 		{
-			gint payload_size_from_cw;
+			int payload_size_from_cw;
 			payload_size_from_cw = cw_len - encaps_size;
 			/*
 			 * Assumptions for error case,
@@ -185,15 +182,15 @@ void dissect_pw_cesopsn( tvbuff_t * tvb_original
 	}
 
 	{
-		guint8 cw_lm;
-		cw_lm = tvb_get_guint8(tvb_original, 0) & 0x0b /*l+mod*/;
+		uint8_t cw_lm;
+		cw_lm = tvb_get_uint8(tvb_original, 0) & 0x0b /*l+mod*/;
 		if (NULL == try_val_to_str(cw_lm, vals_cw_lm))
 		{
 			properties |= PWC_CW_SUSPECT_LM;
 		}
 
 		{
-			guint8 l_bit, m_bits;
+			uint8_t l_bit, m_bits;
 			l_bit  = (cw_lm & 0x08) >> 3;
 			m_bits = (cw_lm & 0x03) >> 0;
 			if ((l_bit == 0 && m_bits == 0x0) /*CESoPSN data packet - normal situation*/
@@ -216,7 +213,7 @@ void dissect_pw_cesopsn( tvbuff_t * tvb_original
 	}
 
 	/* fill up columns*/
-	col_set_str(pinfo->cinfo, COL_PROTOCOL, shortname);
+	col_set_str(pinfo->cinfo, COL_PROTOCOL, "CESoPSN basic (no RTP)");
 	col_clear(pinfo->cinfo, COL_INFO);
 	if (properties & PWC_ANYOF_CW_BAD)
 	{
@@ -242,7 +239,7 @@ void dissect_pw_cesopsn( tvbuff_t * tvb_original
 	{
 		proto_item* item;
 		item = proto_tree_add_item(tree, proto, tvb_original, 0, -1, ENC_NA);
-		pwc_item_append_cw(item,tvb_get_ntohl(tvb_original, 0),TRUE);
+		pwc_item_append_cw(item,tvb_get_ntohl(tvb_original, 0),true);
 		pwc_item_append_text_n_items(item,(int)payload_size,"octet");
 		{
 			proto_tree* tree2;
@@ -252,7 +249,7 @@ void dissect_pw_cesopsn( tvbuff_t * tvb_original
 				proto_item* item2;
 				tvb = tvb_new_subset_length(tvb_original, 0, PWC_SIZEOF_CW);
 				item2 = proto_tree_add_item(tree2, hf_cw, tvb, 0, -1, ENC_NA);
-				pwc_item_append_cw(item2,tvb_get_ntohl(tvb, 0),FALSE);
+				pwc_item_append_cw(item2,tvb_get_ntohl(tvb, 0),false);
 				{
 					proto_tree* tree3;
 					tree3 = proto_item_add_subtree(item, ett_pw_cesopsn);
@@ -315,8 +312,7 @@ void dissect_pw_cesopsn( tvbuff_t * tvb_original
 			}
 			else
 			{
-				expert_add_info_format(pinfo, item, &ei_payload_size_invalid_undecoded,
-					"CESoPSN payload: omitted to conserve bandwidth");
+				expert_add_info(pinfo, item, &ei_payload_size_invalid_undecoded);
 			}
 		}
 		else
@@ -349,7 +345,7 @@ void dissect_pw_cesopsn( tvbuff_t * tvb_original
 			tree2 = proto_item_add_subtree(item, ett_pw_cesopsn);
 			{
 				tvbuff_t* tvb;
-				tvb = tvb_new_subset_length_caplen(tvb_original, PWC_SIZEOF_CW + payload_size, padding_size, -1);
+				tvb = tvb_new_subset_length(tvb_original, PWC_SIZEOF_CW + payload_size, padding_size);
 				call_dissector(pw_padding_handle, tvb, pinfo, tree2);
 			}
 		}
@@ -414,7 +410,7 @@ void proto_register_pw_cesopsn(void)
 				  ,0				,NULL			,HFILL }}
 	};
 
-	static gint *ett_array[] = {
+	static int *ett_array[] = {
 		&ett_pw_cesopsn
 	};
 	static ei_register_info ei[] = {
@@ -428,26 +424,24 @@ void proto_register_pw_cesopsn(void)
 	};
 	expert_module_t* expert_pwcesopsn;
 
-	proto = proto_register_protocol(pwc_longname_pw_cesopsn, shortname, "pwcesopsn");
+	proto = proto_register_protocol("CESoPSN basic NxDS0 mode (no RTP support)", "CESoPSN basic (no RTP)", "pwcesopsn");
 	proto_register_field_array(proto, hf, array_length(hf));
 	proto_register_subtree_array(ett_array, array_length(ett_array));
 	expert_pwcesopsn = expert_register_protocol(proto);
 	expert_register_field_array(expert_pwcesopsn, ei, array_length(ei));
-	register_dissector("pw_cesopsn_mpls", dissect_pw_cesopsn_mpls, proto);
+	pw_cesopsn_mpls_handle = register_dissector("pw_cesopsn_mpls", dissect_pw_cesopsn_mpls, proto);
 	pw_cesopsn_udp_handle = register_dissector("pw_cesopsn_udp", dissect_pw_cesopsn_udp, proto);
 }
 
 
 void proto_reg_handoff_pw_cesopsn(void)
 {
-	dissector_handle_t pw_cesopsn_mpls_handle;
-
 	pw_padding_handle = find_dissector_add_dependency("pw_padding", proto);
 
 	/* For Decode As */
-	pw_cesopsn_mpls_handle = create_dissector_handle( dissect_pw_cesopsn_mpls, proto );
 	dissector_add_for_decode_as("mpls.label", pw_cesopsn_mpls_handle);
-
+	dissector_add_for_decode_as("mpls.pfn", pw_cesopsn_mpls_handle);
+	dissector_add_for_decode_as("cesoeth.ecid", pw_cesopsn_mpls_handle);
 	dissector_add_for_decode_as_with_preference("udp.port", pw_cesopsn_udp_handle);
 }
 

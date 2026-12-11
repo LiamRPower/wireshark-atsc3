@@ -13,7 +13,6 @@
 #include "credentials_model.h"
 
 #include <file.h>
-#include <log.h>
 #include <ui/qt/utils/qt_ui_utils.h>
 
 CredentialsModel::CredentialsModel(QObject *parent)
@@ -21,9 +20,14 @@ CredentialsModel::CredentialsModel(QObject *parent)
 {
 }
 
+CredentialsModel::~CredentialsModel()
+{
+    clear();
+}
+
 int CredentialsModel::rowCount(const QModelIndex &) const
 {
-    return credentials_.count();
+    return static_cast<int>(credentials_.count());
 }
 
 int CredentialsModel::columnCount(const QModelIndex &) const
@@ -84,11 +88,11 @@ QVariant CredentialsModel::data(const QModelIndex &index, int role) const
             case  COL_USERNAME:
                 if (auth->username_num > 0) {
                     if (auth->username_num != auth->num)
-                        return QString(tr("Click to select the packet with username"));
+                        return tr("Click to select the packet with username");
                     else
                         return select_msg;
                 } else {
-                    return QString(tr("Username not available"));
+                    return tr("Username not available");
                 }
                 break;
             default:
@@ -99,7 +103,7 @@ QVariant CredentialsModel::data(const QModelIndex &index, int role) const
     return QVariant();
 }
 
-void CredentialsModel::addRecord(tap_credential_t* auth)
+void CredentialsModel::addRecord(const tap_credential_t* auth)
 {
     emit beginInsertRows(QModelIndex(), rowCount(), rowCount() + 1);
 
@@ -137,28 +141,15 @@ QVariant CredentialsModel::headerData(int section, Qt::Orientation orientation, 
     if (orientation == Qt::Horizontal) {
         switch (section) {
             case COL_NUM:
-                return QString(tr("Packet No."));
+                return tr("Packet No.");
             case COL_PROTO:
-                return QString(tr("Protocol"));
+                return tr("Protocol");
             case COL_USERNAME:
-                return QString(tr("Username"));
+                return tr("Username");
             case COL_INFO:
-                return QString(tr("Additional Info"));
+                return tr("Additional Info");
         }
     }
 
     return QVariant();
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

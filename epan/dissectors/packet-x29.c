@@ -11,28 +11,30 @@
 #include "config.h"
 
 #include <epan/packet.h>
-#include <epan/nlpid.h>
+#include "packet-osi.h"
 
 void proto_register_x29(void);
 void proto_reg_handoff_x29(void);
 
-static int proto_x29 = -1;
-static int hf_msg_code = -1;
-static int hf_error_type = -1;
-static int hf_inv_msg_code = -1;
+static dissector_handle_t x29_handle;
+
+static int proto_x29;
+static int hf_msg_code;
+static int hf_error_type;
+static int hf_inv_msg_code;
 
 /* Generated from convert_proto_tree_add_text.pl */
-static int hf_x29_pad_message_data = -1;
-static int hf_x29_type_reference_value = -1;
-static int hf_x29_type_reference = -1;
-static int hf_x29_data = -1;
-static int hf_x29_type_of_aspect = -1;
-static int hf_x29_reselection_message_data = -1;
-static int hf_x29_break_value = -1;
-static int hf_x29_parameter = -1;
-static int hf_x29_value = -1;
+static int hf_x29_pad_message_data;
+static int hf_x29_type_reference_value;
+static int hf_x29_type_reference;
+static int hf_x29_data;
+static int hf_x29_type_of_aspect;
+static int hf_x29_reselection_message_data;
+static int hf_x29_break_value;
+static int hf_x29_parameter;
+static int hf_x29_value;
 
-static gint ett_x29 = -1;
+static int ett_x29;
 
 /*
  * PAD messages.
@@ -80,20 +82,20 @@ static const value_string reference_type_vals[] = {
 static int
 dissect_x29(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
 {
-	int         offset = 0;
+	unsigned    offset = 0;
 	proto_tree *x29_tree;
 	proto_item *ti;
-	gboolean   *q_bit_set;
-	guint8      msg_code;
-	guint8      error_type;
-	guint8      type_ref;
-	gint        next_offset;
+	bool       *q_bit_set;
+	uint8_t     msg_code;
+	uint8_t     error_type;
+	uint8_t     type_ref;
+	unsigned    next_offset;
 	int         linelen;
 
 	/* Reject the packet if data is NULL */
 	if (data == NULL)
 		return 0;
-	q_bit_set = (gboolean *)data;
+	q_bit_set = (bool *)data;
 
 	col_set_str(pinfo->cinfo, COL_PROTOCOL, "X.29");
 	col_clear(pinfo->cinfo, COL_INFO);
@@ -105,9 +107,9 @@ dissect_x29(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
 		/*
 		 * Q bit set - this is a PAD message.
 		 */
-		msg_code = tvb_get_guint8(tvb, offset);
+		msg_code = tvb_get_uint8(tvb, offset);
 		col_add_fstr(pinfo->cinfo, COL_INFO, "%s PAD message",
-			    val_to_str(msg_code, message_code_vals,
+			    val_to_str(pinfo->pool, msg_code, message_code_vals,
 			        "Unknown (0x%02x)"));
 
 		proto_tree_add_uint(x29_tree, hf_msg_code, tvb,
@@ -138,9 +140,8 @@ dissect_x29(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
 			break;
 
 		case ERROR_MSG:
-			error_type = tvb_get_guint8(tvb, offset);
-			proto_tree_add_uint(x29_tree, hf_error_type, tvb,
-			    offset, 1, error_type);
+			proto_tree_add_item_ret_uint8(x29_tree, hf_error_type, tvb,
+				offset, 1, ENC_BIG_ENDIAN, &error_type);
 			offset++;
 			if (error_type != 0) {
 				proto_tree_add_item(x29_tree, hf_inv_msg_code,
@@ -150,8 +151,7 @@ dissect_x29(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
 
 		case BREAK_IND_MSG:
 			if (tvb_reported_length_remaining(tvb, offset) > 0) {
-				type_ref = tvb_get_guint8(tvb, offset);
-				proto_tree_add_item(x29_tree, hf_x29_type_reference, tvb, offset, 1, ENC_BIG_ENDIAN);
+				proto_tree_add_item_ret_uint8(x29_tree, hf_x29_type_reference, tvb, offset, 1, ENC_BIG_ENDIAN, &type_ref);
 				offset++;
 				switch (type_ref) {
 
@@ -205,8 +205,7 @@ dissect_x29(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
 				/*
 				 * Find the end of the line.
 				 */
-				tvb_find_line_end(tvb, offset, -1,
-				    &next_offset, FALSE);
+				tvb_find_line_end_remaining(tvb, offset, NULL, &next_offset);
 
 				/*
 				 * Now compute the length of the line
@@ -215,7 +214,7 @@ dissect_x29(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data)
 				 */
 				linelen = next_offset - offset;
 
-				proto_tree_add_item(x29_tree, hf_x29_data, tvb, offset, linelen, ENC_NA|ENC_ASCII);
+				proto_tree_add_item(x29_tree, hf_x29_data, tvb, offset, linelen, ENC_ASCII);
 				offset = next_offset;
 			}
 		}
@@ -252,11 +251,12 @@ proto_register_x29(void)
 		{ &hf_x29_parameter, { "Parameter", "x29.parameter", FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }},
 		{ &hf_x29_value, { "Value", "x29.value", FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }},
 	};
-	static gint *ett[] = {
+	static int *ett[] = {
 		&ett_x29,
 	};
 
 	proto_x29 = proto_register_protocol("X.29", "X.29", "x29");
+	x29_handle = register_dissector("x29", dissect_x29, proto_x29);
 	proto_register_field_array(proto_x29, hf, array_length(hf));
 	proto_register_subtree_array(ett, array_length(ett));
 }
@@ -264,9 +264,6 @@ proto_register_x29(void)
 void
 proto_reg_handoff_x29(void)
 {
-	dissector_handle_t x29_handle;
-
-	x29_handle = create_dissector_handle(dissect_x29, proto_x29);
 	dissector_add_uint("x.25.spi", NLPID_SPI_X_29, x29_handle);
 }
 

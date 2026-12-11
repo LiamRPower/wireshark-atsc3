@@ -11,22 +11,51 @@
  */
 
 #include "uat_model.h"
+#include "ui/qt/io_graph_dialog.h"
 #include <epan/to_str.h>
+#include <epan/uat-int.h>
+#include <ui/qt/utils/qt_ui_utils.h>
+#include <ui/qt/utils/color_utils.h>
+#include <ui/qt/widgets/include_parent_check_box.h>
+#include <app/application_flavor.h>
+#include <QFont>
+#include <QSet>
+#include <QTimer>
 #include <QBrush>
 #include <QDebug>
 
+// XXX - The model accesses the uat_t raw data, but if the raw data
+// is changed outside the model, e.g. by another model on the same UAT
+// or by changing configuration profiles, record_errors and dirty_records
+// don't have the proper length, which leads to accessing an illegal list
+// index. The preference dialog and configuration profile dialogs are modal,
+// which reduces the chance of this, but the I/O Graphs using a UAT invites
+// issues.
+
 UatModel::UatModel(QObject *parent, epan_uat *uat) :
     QAbstractTableModel(parent),
-    uat_(0)
+    uat_(0),
+    applying_(false),
+    refresh_pending_(false),
+    unannounced_rows_(0)
 {
     loadUat(uat);
+    followOverridden();
+    // The records overridden by own records are shown too
+    refreshInherited();
 }
 
 UatModel::UatModel(QObject * parent, QString tableName) :
     QAbstractTableModel(parent),
-    uat_(0)
+    uat_(0),
+    applying_(false),
+    refresh_pending_(false),
+    unannounced_rows_(0)
 {
     loadUat(uat_get_table_by_name(tableName.toStdString().c_str()));
+    followOverridden();
+    // The records overridden by own records are shown too
+    refreshInherited();
 }
 
 void UatModel::loadUat(epan_uat * uat)
@@ -46,24 +75,186 @@ void UatModel::loadUat(epan_uat * uat)
 
 void UatModel::reloadUat()
 {
+    // Avoid unnecessarily resetting the model if we're just making
+    // what's on disk match what we have.
+    if (applying_)
+        return;
+
     beginResetModel();
+    record_errors.clear();
+    dirty_records.clear();
     loadUat(uat_);
     endResetModel();
+
+    // Records copied from another profile may hide inherited records
+    refreshInherited();
+}
+
+bool UatModel::includesParent() const
+{
+    return uat_get_include_parent(uat_);
+}
+
+int UatModel::ownRowCount() const
+{
+    return static_cast<int>(uat_own_count(uat_));
+}
+
+bool UatModel::isInherited(int row) const
+{
+    return row >= 0 && uat_record_is_inherited(uat_, static_cast<unsigned>(row));
+}
+
+QString UatModel::sourceProfile(int row) const
+{
+    return row >= 0 ? QString::fromUtf8(uat_record_source(uat_, static_cast<unsigned>(row))) : QString();
+}
+
+bool UatModel::isOverridden(int row) const
+{
+    return row >= 0 && row < overridden_.count() && overridden_[row];
+}
+
+void UatModel::followOverridden()
+{
+    // The overridden records follow the rows
+    auto update = [this]() { updateOverridden(); };
+    connect(this, &QAbstractItemModel::rowsInserted, this, update);
+    connect(this, &QAbstractItemModel::rowsRemoved, this, update);
+    connect(this, &QAbstractItemModel::rowsMoved, this, update);
+    connect(this, &QAbstractItemModel::dataChanged, this, update);
+    connect(this, &QAbstractItemModel::modelReset, this, update);
+}
+
+void UatModel::updateOverridden()
+{
+    QSet<QString> keys = ownKeys();
+    int own_count = ownRowCount();
+
+    overridden_.fill(false, rowCount());
+    for (int row = own_count; row < overridden_.count(); row++) {
+        overridden_[row] = keys.contains(gchar_free_to_qstring(uat_record_key_string(uat_, static_cast<unsigned>(row))));
+    }
+}
+
+void UatModel::ownEdited()
+{
+    uat_own_records_edited(uat_);
+}
+
+bool UatModel::setIncludeParent(bool include_parent, QString &error)
+{
+    if (include_parent == includesParent())
+        return true;
+
+    char *err = NULL;
+    QVector<bool> own_dirty = dirty_records.mid(0, ownRowCount());
+
+    beginResetModel();
+    bool ok = uat_set_include_parent(uat_, include_parent, application_configuration_environment_prefix(), &err);
+    record_errors.clear();
+    dirty_records.clear();
+    loadUat(uat_);
+    if (ownRowCount() == own_dirty.count()) {
+        for (int row = 0; row < own_dirty.count() && row < dirty_records.count(); row++)
+            dirty_records[row] = own_dirty[row];
+    }
+    // The inherited records were read for the own records now
+    refreshed_for_keys_ = ownKeys();
+    endResetModel();
+
+    if (!ok) {
+        error = QStringLiteral("Error while loading %1: %2").arg(uat_->name).arg(err);
+        g_free(err);
+    }
+    return ok;
+}
+
+QSet<QString> UatModel::ownKeys() const
+{
+    QSet<QString> keys;
+    int own_count = ownRowCount();
+    for (int row = 0; row < own_count; row++)
+        keys << gchar_free_to_qstring(uat_record_key_string(uat_, static_cast<unsigned>(row)));
+    return keys;
+}
+
+void UatModel::refreshInherited()
+{
+    if (!uat_->from_profile || !includesParent())
+        return;
+
+    // Not while a view is committing an edit; the rows may be replaced
+    if (!refresh_pending_) {
+        refresh_pending_ = true;
+        QTimer::singleShot(0, this, &UatModel::doRefreshInherited);
+    }
+}
+
+void UatModel::doRefreshInherited()
+{
+    refresh_pending_ = false;
+    if (!uat_->from_profile || !includesParent())
+        return;
+
+    // Only the keys of the own records decide which records are inherited
+    QSet<QString> keys = ownKeys();
+    if (refreshed_for_keys_ && *refreshed_for_keys_ == keys)
+        return;
+    refreshed_for_keys_ = keys;
+
+    // Replace only the inherited rows after the own rows, so that the
+    // current index, the selection and an open editor on own rows stay
+    const char *prefix = application_configuration_environment_prefix();
+    int own_count = ownRowCount();
+    int shown = rowCount() - own_count;
+    if (shown > 0) {
+        beginRemoveRows(QModelIndex(), own_count, own_count + shown - 1);
+        uat_remove_inherited_records(uat_);
+        record_errors.remove(own_count, shown);
+        dirty_records.remove(own_count, shown);
+        endRemoveRows();
+    }
+
+    // Only reading the records tells how many are inherited. The model
+    // does not count them until the rows to insert are announced.
+    char *err = NULL;
+    uat_add_inherited_records(uat_, prefix, &err);
+    g_free(err);
+    int added = static_cast<int>(uat_->raw_data->len) - own_count;
+    if (added <= 0)
+        return;
+
+    unannounced_rows_ = added;
+    beginInsertRows(QModelIndex(), own_count, own_count + added - 1);
+    unannounced_rows_ = 0;
+    for (int row = own_count; row < rowCount(); row++) {
+        record_errors.push_back(QMap<int, QString>());
+        checkRow(row);
+        dirty_records.push_back(false);
+    }
+    endInsertRows();
 }
 
 bool UatModel::applyChanges(QString &error)
 {
     if (uat_->changed) {
-        gchar *err = NULL;
+        char *err = NULL;
 
-        if (!uat_save(uat_, &err)) {
-            error = QString("Error while saving %1: %2").arg(uat_->name).arg(err);
+        if (!uat_save(uat_, application_configuration_environment_prefix(), &err)) {
+            error = QStringLiteral("Error while saving %1: %2").arg(uat_->name).arg(err);
             g_free(err);
         }
 
+        applying_ = true;
+        // XXX - Why does this need to call post_update_cb? post_update_cb
+        // is for when the uat_t is updated, e.g. after loading a file.
+        // Saving makes the information on disk match the table records in
+        // memory, but it shouldn't change the uat_t.
         if (uat_->post_update_cb) {
             uat_->post_update_cb();
         }
+        applying_ = false;
         return true;
     }
 
@@ -76,10 +267,10 @@ bool UatModel::revertChanges(QString &error)
     // to avoid calling post_update_cb. Calling uat_clear + uat_load is a lazy
     // option and might fail (e.g. when the UAT file is removed).
     if (uat_->changed) {
-        gchar *err = NULL;
+        char *err = NULL;
         uat_clear(uat_);
-        if (!uat_load(uat_, NULL, &err)) {
-            error = QString("Error while loading %1: %2").arg(uat_->name).arg(err);
+        if (!uat_load(uat_, NULL, application_configuration_environment_prefix(), &err)) {
+            error = QStringLiteral("Error while loading %1: %2").arg(uat_->name).arg(err);
             g_free(err);
         }
         return true;
@@ -90,17 +281,59 @@ bool UatModel::revertChanges(QString &error)
 
 Qt::ItemFlags UatModel::flags(const QModelIndex &index) const
 {
+    Qt::ItemFlags flags = QAbstractTableModel::flags(index);
+    flags |= Qt::ItemIsDropEnabled;
+
     if (!index.isValid())
-        return 0;
+        return flags;
+
+    // Inherited records are read-only
+    if (isInherited(index.row()))
+        return flags & ~Qt::ItemIsDropEnabled;
 
     uat_field_t *field = &uat_->fields[index.column()];
 
-    Qt::ItemFlags flags = QAbstractTableModel::flags(index);
-    if (field->mode == PT_TXTMOD_BOOL)
-    {
-        flags |= Qt::ItemIsUserCheckable;
+    /* UAT being multipurpose, we want to handle this specific
+     * case for I/O Graphs here.
+     * Column indexes are defined there (io_graph_dialog precisely).
+     */
+    bool isIOGraph = g_strcmp0(uat_->name, "I/O Graphs") == 0;
+    if(isIOGraph) {
+        UatColumnsIOG ucol = colAOT;
+        if(index.column()==colAOT) {
+            ucol = colYAxis;
+            uat_field_t *field2 = &uat_->fields[ucol];
+            void *rec = UAT_INDEX_PTR(uat_, index.row());
+            char *str = NULL;
+            unsigned length;
+            field2->cb.tostr(rec, &str, &length, field2->cbdata.tostr, field2->fld_data);
+            bool allowsAOT = (str &&
+                         ( (g_strcmp0(str, "Packets") == 0) ||
+                         (g_strcmp0(str, "Bytes") == 0) ||
+                         (g_strcmp0(str, "Bits") == 0) ));
+            g_free(str);
+
+            if ((field->mode == PT_TXTMOD_BOOL) && allowsAOT ) {
+                flags |= Qt::ItemIsUserCheckable;
+            }
+        }
+        else {
+            if (field->mode == PT_TXTMOD_BOOL) {
+                flags |= Qt::ItemIsUserCheckable;
+            }
+        }
+
+        flags |= Qt::ItemIsEditable | Qt::ItemIsDragEnabled;
     }
-    flags |= Qt::ItemIsEditable;
+    else {
+        // default case (non-I/O Graph)
+        if (field->mode == PT_TXTMOD_BOOL)
+        {
+            flags |= Qt::ItemIsUserCheckable;
+        }
+        flags |= Qt::ItemIsEditable | Qt::ItemIsDragEnabled;
+    }
+
     return flags;
 }
 
@@ -114,13 +347,13 @@ QVariant UatModel::data(const QModelIndex &index, int role) const
     uat_field_t *field = &uat_->fields[index.column()];
     if (role == Qt::DisplayRole || role == Qt::EditRole) {
         char *str = NULL;
-        guint length = 0;
+        unsigned length = 0;
         field->cb.tostr(rec, &str, &length, field->cbdata.tostr, field->fld_data);
 
         switch (field->mode) {
         case PT_TXTMOD_HEXBYTES:
             {
-            char* temp_str = bytes_to_str(NULL, (const guint8 *) str, length);
+            char* temp_str = bytes_to_str(NULL, (const uint8_t *) str, length);
             g_free(str);
             QString qstr(temp_str);
             wmem_free(NULL, temp_str);
@@ -128,24 +361,28 @@ QVariant UatModel::data(const QModelIndex &index, int role) const
             }
         case PT_TXTMOD_BOOL:
         case PT_TXTMOD_COLOR:
+            g_free(str);
             return QVariant();
         default:
-            {
-            QString qstr(str);
-            g_free(str);
-            return qstr;
-            }
+            return gchar_free_to_qstring(str);
         }
     }
+
+    // An inherited record shows a lock instead of the check box enabling it
+    if (role == Qt::CheckStateRole && index.column() == uat_->enabled_field && isInherited(index.row()))
+        return QVariant();
 
     if ((role == Qt::CheckStateRole) && (field->mode == PT_TXTMOD_BOOL))
     {
         char *str = NULL;
-        guint length = 0;
+        unsigned length = 0;
         enum Qt::CheckState state = Qt::Unchecked;
         field->cb.tostr(rec, &str, &length, field->cbdata.tostr, field->fld_data);
-        if ((g_strcmp0(str, "TRUE") == 0) ||
-            (g_strcmp0(str, "Enabled") == 0))
+        // "Enabled" is for backwards compatibility with pre-UAT IO Graphs:
+        // (Commit 5b3e3ee58748ac1fd9201d2d3facbed1b9b1e800)
+        if (str &&
+           ((g_ascii_strcasecmp(str, "true") == 0) ||
+            (g_strcmp0(str, "Enabled") == 0)))
             state = Qt::Checked;
 
         g_free(str);
@@ -166,12 +403,55 @@ QVariant UatModel::data(const QModelIndex &index, int role) const
         return QVariant();
     }
 
+    bool inherited = isInherited(index.row());
+
+    bool overridden = inherited && isOverridden(index.row());
+
+    if (role == Qt::FontRole) {
+        if (inherited || !g_array_index(uat_->valid_data, bool, index.row())) {
+            QFont font;
+            // Not used: also struck out
+            font.setItalic(!font.italic());
+            font.setStrikeOut(overridden);
+            return font;
+        }
+        return QVariant();
+    }
+
+    if (role == Qt::ForegroundRole && inherited) {
+        return IncludeParentCheckBox::inheritedData(role, QString());
+    }
+
+    if ((role == Qt::ToolTipRole || role == Qt::AccessibleDescriptionRole) && overridden) {
+        return IncludeParentCheckBox::notUsedText(QString::fromUtf8(uat_record_source(uat_, index.row())));
+    }
+
+    if ((role == Qt::ToolTipRole || role == Qt::AccessibleDescriptionRole) && inherited) {
+        return IncludeParentCheckBox::inheritedData(role, QString::fromUtf8(uat_record_source(uat_, index.row())));
+    }
+
+    // A lock marks the inherited records. It replaces the check box of the
+    // field enabling a record, as an inherited record is always enabled, or
+    // else comes first in the first column. Own records get room for it only
+    // when inherited records are shown, so the first column lines up.
+    const int lock_column = uat_->enabled_field >= 0 ? uat_->enabled_field : 0;
+    if (role == Qt::DecorationRole && index.column() == lock_column && field->mode != PT_TXTMOD_COLOR) {
+        if (inherited) {
+            return overridden ? IncludeParentCheckBox::overriddenIcon() : IncludeParentCheckBox::inheritedIcon();
+        }
+        // Inherited records come last
+        if (uat_->enabled_field < 0 && isInherited(rowCount() - 1)) {
+            return IncludeParentCheckBox::inheritedPlaceholderIcon();
+        }
+        return QVariant();
+    }
+
     if ((role == Qt::DecorationRole) && (field->mode == PT_TXTMOD_COLOR)) {
         char *str = NULL;
-        guint length = 0;
+        unsigned length = 0;
         field->cb.tostr(rec, &str, &length, field->cbdata.tostr, field->fld_data);
 
-        return QColor(QString(str));
+        return QColor(gchar_free_to_qstring(str));
     }
 
     // expose error message if any.
@@ -224,7 +504,7 @@ int UatModel::rowCount(const QModelIndex &parent) const
         return 0;
     }
 
-    return uat_->raw_data->len;
+    return static_cast<int>(uat_->raw_data->len) - unannounced_rows_;
 }
 
 int UatModel::columnCount(const QModelIndex &parent) const
@@ -237,9 +517,66 @@ int UatModel::columnCount(const QModelIndex &parent) const
     return uat_->ncols;
 }
 
+QModelIndex UatModel::appendEntry(QVariantList rowData)
+{
+    // Don't add an empty row, or a row with more entries than we have columns,
+    // but a row with fewer can be added, where the remaining entries are empty
+    if (rowData.count() == 0 || rowData.count() > columnCount())
+        return QModelIndex();
+
+    QModelIndex newIndex;
+
+    // New records are own records, which come before the inherited records
+    int row = ownRowCount();
+    emit beginInsertRows(QModelIndex(), row, row);
+
+    // Initialize with given values
+    void *record = g_malloc0(uat_->record_size);
+    for (int col = 0; col < columnCount(); col++) {
+        uat_field_t *field = &uat_->fields[col];
+
+        QString data;
+        if (rowData.count() > col) {
+            if (field->mode != PT_TXTMOD_BOOL) {
+                data = rowData[col].toString();
+            } else {
+                if (rowData[col].toInt() == Qt::Checked) {
+                    data = QStringLiteral("true");
+                } else {
+                    data = QStringLiteral("false");
+                }
+            }
+        }
+
+        QByteArray bytes = field->mode == PT_TXTMOD_HEXBYTES ? QByteArray::fromHex(data.toUtf8()) : data.toUtf8();
+        field->cb.set(record, bytes.constData(), (unsigned) bytes.size(), field->cbdata.set, field->fld_data);
+    }
+    uat_insert_record_idx(uat_, row, record);
+    if (uat_->free_cb) {
+        uat_->free_cb(record);
+    }
+    g_free(record);
+
+    record_errors.insert(row, QMap<int, QString>());
+    // a new row is created. For the moment all fields are empty, so validation
+    // will likely mark everything as invalid. Ideally validation should be
+    // postponed until the row (in the view) is not selected anymore
+    checkRow(row);
+    dirty_records.insert(row, true);
+    uat_->changed = true;
+    ownEdited();
+
+    emit endInsertRows();
+
+    refreshInherited();
+    newIndex = index(row, 0, QModelIndex());
+
+    return newIndex;
+}
+
 bool UatModel::setData(const QModelIndex &index, const QVariant &value, int role)
 {
-    if (!index.isValid())
+    if (!index.isValid() || isInherited(index.row()))
         return false;
 
     uat_field_t *field = &uat_->fields[index.column()];
@@ -260,12 +597,17 @@ bool UatModel::setData(const QModelIndex &index, const QVariant &value, int role
     if (field->mode != PT_TXTMOD_BOOL) {
         const QByteArray &str = value.toString().toUtf8();
         const QByteArray &bytes = field->mode == PT_TXTMOD_HEXBYTES ? QByteArray::fromHex(str) : str;
+        // XXX - This converts from string to value before checkRow converts
+        // back to a string to check the value. For, e.g., the numeric types,
+        // that means that they aren't really checked, just converted to a
+        // number if possible. The chk function for those needs to be called
+        // earlier (possibly in UatDelegate.)
         field->cb.set(rec, bytes.constData(), (unsigned) bytes.size(), field->cbdata.set, field->fld_data);
     } else {
-        if (value == Qt::Checked) {
-            field->cb.set(rec, "TRUE", 4, field->cbdata.set, field->fld_data);
+        if (value.toInt() == Qt::Checked) {
+            field->cb.set(rec, "true", 4, field->cbdata.set, field->fld_data);
         } else {
-            field->cb.set(rec, "FALSE", 5, field->cbdata.set, field->fld_data);
+            field->cb.set(rec, "false", 5, field->cbdata.set, field->fld_data);
         }
     }
 
@@ -295,7 +637,8 @@ bool UatModel::setData(const QModelIndex &index, const QVariant &value, int role
     }
     uat_update_record(uat_, rec, record_errors[row].isEmpty());
     dirty_records[row] = true;
-    uat_->changed = TRUE;
+    uat_->changed = true;
+    ownEdited();
 
     if (updated_cols.size() > updated_cols.count(index.column())) {
         // The validation status for other columns were also affected by
@@ -306,6 +649,9 @@ bool UatModel::setData(const QModelIndex &index, const QVariant &value, int role
 
         emit dataChanged(index, index, roles);
     }
+
+    // An own record hides an inherited record with the same key
+    refreshInherited();
     return true;
 }
 
@@ -315,13 +661,21 @@ bool UatModel::insertRows(int row, int count, const QModelIndex &/*parent*/)
     if (count != 1 || row < 0 || row > rowCount())
         return false;
 
+    // New records are own records, which come before the inherited records
+    row = qMin(row, ownRowCount());
+
     beginInsertRows(QModelIndex(), row, row);
 
     // Initialize with empty values, caller should use setData to populate it.
+    // A new record is enabled.
     void *record = g_malloc0(uat_->record_size);
     for (int col = 0; col < columnCount(); col++) {
         uat_field_t *field = &uat_->fields[col];
-        field->cb.set(record, "", 0, field->cbdata.set, field->fld_data);
+        if (col == uat_->enabled_field && field->mode == PT_TXTMOD_BOOL) {
+            field->cb.set(record, "true", 4, field->cbdata.set, field->fld_data);
+        } else {
+            field->cb.set(record, "", 0, field->cbdata.set, field->fld_data);
+        }
     }
     uat_insert_record_idx(uat_, row, record);
     if (uat_->free_cb) {
@@ -335,47 +689,67 @@ bool UatModel::insertRows(int row, int count, const QModelIndex &/*parent*/)
     // postponed until the row (in the view) is not selected anymore
     checkRow(row);
     dirty_records.insert(row, true);
-    uat_->changed = TRUE;
+    uat_->changed = true;
+    ownEdited();
     endInsertRows();
     return true;
 }
 
 bool UatModel::removeRows(int row, int count, const QModelIndex &/*parent*/)
 {
-    if (count != 1 || row < 0 || row >= rowCount())
+    // Only own records can be removed
+    if (row < 0 || count < 0 || row + count > ownRowCount())
         return false;
 
-    beginRemoveRows(QModelIndex(), row, row);
-    uat_remove_record_idx(uat_, row);
-    record_errors.removeAt(row);
-    dirty_records.removeAt(row);
-    uat_->changed = TRUE;
+    if (count == 0)
+        return true;
+
+    beginRemoveRows(QModelIndex(), row, row + count - 1);
+    uat_remove_record_range(uat_, row, count);
+    record_errors.remove(row, count);
+    dirty_records.remove(row, count);
+    uat_->changed = true;
+    ownEdited();
     endRemoveRows();
+
+    // A removed own record may have hidden an inherited record
+    refreshInherited();
     return true;
 }
 
-void UatModel::clearAll()
+QModelIndex UatModel::copyRow(QModelIndex original, int row)
 {
-    if (rowCount() < 1)
-        return;
+    if (! original.isValid())
+        return QModelIndex();
 
-    beginResetModel();
-    uat_clear(uat_);
-    record_errors.clear();
-    dirty_records.clear();
-    uat_->changed = TRUE;
-    endResetModel();
-}
+    // The copy is an own record, which comes before the inherited records
+    int newRow = (row < 0) ? ownRowCount() : qMin(row, ownRowCount());
+    int srcRow = original.row() >= newRow ? original.row() + 1 : original.row();
 
+    beginInsertRows(QModelIndex(), newRow, newRow);
 
-bool UatModel::copyRow(int dst_row, int src_row)
-{
-    if (src_row < 0 || src_row >= rowCount() || dst_row < 0 || dst_row >= rowCount()) {
-        return false;
+    // Initialize with empty values, caller should use setData to populate it.
+    void *record = g_malloc0(uat_->record_size);
+    for (int col = 0; col < columnCount(); col++) {
+        uat_field_t *field = &uat_->fields[col];
+        field->cb.set(record, "", 0, field->cbdata.set, field->fld_data);
     }
+    uat_insert_record_idx(uat_, newRow, record);
+    if (uat_->free_cb) {
+        uat_->free_cb(record);
+    }
+    g_free(record);
 
-    const void *src_record = UAT_INDEX_PTR(uat_, src_row);
-    void *dst_record = UAT_INDEX_PTR(uat_, dst_row);
+    record_errors.insert(newRow, QMap<int, QString>());
+    // a new row is created. For the moment all fields are empty, so validation
+    // will likely mark everything as invalid. Ideally validation should be
+    // postponed until the row (in the view) is not selected anymore
+    checkRow(newRow);
+    dirty_records.insert(newRow, true);
+
+    // the UAT record has been created, now it is filled with the information
+    const void *src_record = UAT_INDEX_PTR(uat_, srcRow);
+    void *dst_record = UAT_INDEX_PTR(uat_, newRow);
     // insertRows always initializes the record with empty value. Before copying
     // over the new values, be sure to clear the old fields.
     if (uat_->free_cb) {
@@ -387,32 +761,70 @@ bool UatModel::copyRow(int dst_row, int src_row)
       /* According to documentation of uat_copy_cb_t memcpy should be used if uat_->copy_cb is NULL */
       memcpy(dst_record, src_record, uat_->record_size);
     }
-    gboolean src_valid = g_array_index(uat_->valid_data, gboolean, src_row);
+    bool src_valid = g_array_index(uat_->valid_data, bool, srcRow);
     uat_update_record(uat_, dst_record, src_valid);
-    record_errors[dst_row] = record_errors[src_row];
-    dirty_records[dst_row] = true;
+    record_errors[newRow] = record_errors[srcRow];
+    dirty_records[newRow] = true;
 
-    QVector<int> roles;
-    roles << Qt::EditRole << Qt::BackgroundRole;
-    emit dataChanged(index(dst_row, 0), index(dst_row, columnCount()), roles);
+    uat_->changed = true;
+    ownEdited();
+
+    endInsertRows();
+
+    // A copy of an inherited record hides that record
+    refreshInherited();
+    return index(newRow, 0, QModelIndex());
+}
+
+bool UatModel::moveRowPrivate(int src_row, int dst_row)
+{
+    if (src_row == dst_row)
+        return true;
+
+    uat_move_index(uat_, src_row, dst_row);
+    record_errors.move(src_row, dst_row);
+    dirty_records.move(src_row, dst_row);
+    uat_->changed = true;
+    ownEdited();
 
     return true;
 }
 
 bool UatModel::moveRow(int src_row, int dst_row)
 {
-    if (src_row < 0 || src_row >= rowCount() || dst_row < 0 || dst_row >= rowCount())
+    return moveRows(QModelIndex(), src_row, 1, QModelIndex(), dst_row);
+}
+
+bool UatModel::moveRows(const QModelIndex &, int sourceRow, int count, const QModelIndex &, int destinationChild)
+{
+    // Records move within the own records only
+    int own_count = ownRowCount();
+    if (sourceRow < 0 || sourceRow + count > own_count || destinationChild < 0 || destinationChild >= own_count || count < 0)
         return false;
 
-    int dst = src_row < dst_row ? dst_row + 1 : dst_row;
+    if (count == 0)
+        return true;
 
-    beginMoveRows(QModelIndex(), src_row, src_row, QModelIndex(), dst);
-    uat_move_index(uat_, src_row, dst_row);
-    record_errors.move(src_row, dst_row);
-    dirty_records.move(src_row, dst_row);
-    uat_->changed = TRUE;
+    // beginMoveRows checks this
+    if (sourceRow <= destinationChild && destinationChild <= sourceRow + count - 1)
+        return false;
+
+    if (destinationChild < sourceRow) {
+        if (!beginMoveRows(QModelIndex(), sourceRow, sourceRow + count - 1, QModelIndex(), destinationChild)) {
+            return false;
+        }
+        for (int i = 0; i < count; i++) {
+            moveRowPrivate(sourceRow + i, destinationChild + i);
+        }
+    } else {
+        if (!beginMoveRows(QModelIndex(), sourceRow, sourceRow + count - 1, QModelIndex(), destinationChild + 1)) {
+            return false;
+        }
+        for (int i = 0; i < count; i++) {
+            moveRowPrivate(sourceRow, destinationChild);
+        }
+    }
     endMoveRows();
-
     return true;
 }
 
@@ -438,7 +850,7 @@ bool UatModel::checkField(int row, int col, char **error) const
     }
 
     char *str = NULL;
-    guint length;
+    unsigned length;
     field->cb.tostr(rec, &str, &length, field->cbdata.tostr, field->fld_data);
 
     bool ok = field->cb.chk(rec, str, length, field->cbdata.chk, field->fld_data, error);
@@ -469,14 +881,19 @@ QList<int> UatModel::checkRow(int row)
     return changed;
 }
 
-/* * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */
+Qt::DropActions UatModel::supportedDropActions() const
+{
+    return Qt::MoveAction;
+}
+
+bool UatModel::dropMimeData(const QMimeData *, Qt::DropAction, int, int, const QModelIndex &)
+{
+    // We could implement MimeData using uat_fld_tostr (or a new function
+    // that just gives the entire string) although it would be nice for
+    // uat_load_str to be able to load at a specified index, or else have
+    // a function to produce a UAT record from a string. Or we could use
+    // something else. However, for now we really just want internal moves.
+    // Supporting drop actions and rejecting drops still allows our row
+    // moving view's InternalMove to work.
+    return false;
+}

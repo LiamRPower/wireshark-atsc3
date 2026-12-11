@@ -7,6 +7,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
+#include "config.h"
+
 #include "wireshark_file_dialog.h"
 
 #ifdef Q_OS_WIN
@@ -19,7 +21,7 @@
 WiresharkFileDialog::WiresharkFileDialog(QWidget *parent, const QString &caption, const QString &directory, const QString &filter) :
     QFileDialog(parent, caption, directory, filter)
 {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
     // Add /Volumes to the sidebar. We might want to call
     // setFilter(QDir::Hidden | QDir::AllEntries) in addition to or instead
     // of this as recommended in QTBUG-6805 and QTBUG-6875, but you can
@@ -41,6 +43,15 @@ WiresharkFileDialog::WiresharkFileDialog(QWidget *parent, const QString &caption
 #endif
 }
 
+QString WiresharkFileDialog::selectedNativePath() const
+{
+    if (selectedFiles().isEmpty()) {
+        // The API implies this can't happen
+        return QString();
+    }
+    return QDir::toNativeSeparators(selectedFiles().at(0));
+}
+
 QString WiresharkFileDialog::getExistingDirectory(QWidget *parent, const QString &caption, const QString &dir, Options options)
 {
 #ifdef Q_OS_WIN
@@ -50,7 +61,7 @@ QString WiresharkFileDialog::getExistingDirectory(QWidget *parent, const QString
 #ifdef Q_OS_WIN
     revert_thread_per_monitor_v2_awareness(da_ctx);
 #endif
-    return ed;
+    return QDir::toNativeSeparators(ed);
 }
 
 QString WiresharkFileDialog::getOpenFileName(QWidget *parent, const QString &caption, const QString &dir, const QString &filter, QString *selectedFilter, Options options)
@@ -62,7 +73,7 @@ QString WiresharkFileDialog::getOpenFileName(QWidget *parent, const QString &cap
 #ifdef Q_OS_WIN
     revert_thread_per_monitor_v2_awareness(da_ctx);
 #endif
-    return ofn;
+    return QDir::toNativeSeparators(ofn);
 }
 
 QString WiresharkFileDialog::getSaveFileName(QWidget *parent, const QString &caption, const QString &dir, const QString &filter, QString *selectedFilter, Options options)
@@ -74,18 +85,5 @@ QString WiresharkFileDialog::getSaveFileName(QWidget *parent, const QString &cap
 #ifdef Q_OS_WIN
     revert_thread_per_monitor_v2_awareness(da_ctx);
 #endif
-    return sfn;
+    return QDir::toNativeSeparators(sfn);
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

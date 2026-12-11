@@ -1,13 +1,9 @@
--- MAP-ExtensionDataTypes.asn
---
--- Taken from 3GPP TS 29.002 V15.5.0 (2019-06)
---
+-- 3GPP TS 29.002 V18.0.0 (2023-09)
 -- 17.7.11 Extension data types
---
 
 MAP-ExtensionDataTypes {
    itu-t identified-organization (4) etsi (0) mobileDomain (0)
-   gsm-Network (1) modules (3) map-ExtensionDataTypes (21) version18 (18)}
+   gsm-Network (1) modules (3) map-ExtensionDataTypes (21) version21 (21)}
 
 DEFINITIONS
 
@@ -28,7 +24,7 @@ EXPORTS
 
 
 MAP-EXTENSION  ::= CLASS {
-	&ExtensionType		OPTIONAL,
+	&ExtensionType	OPTIONAL,
 	&extensionId	OBJECT IDENTIFIER }
 	-- The length of the Object Identifier shall not exceed 16 octets and the
 	-- number of components of the Object Identifier shall not exceed 16
@@ -46,13 +42,13 @@ SLR-ArgExtensionContainer ::= SEQUENCE {
 	...}
 
 PrivateExtensionList ::= SEQUENCE SIZE (1..maxNumOfPrivateExtensions) OF
-		PrivateExtension
+	PrivateExtension
 
 PrivateExtension ::= SEQUENCE {
 	extId	MAP-EXTENSION.&extensionId
-		({ExtensionSet}),
+	({ExtensionSet}),
 	extType	MAP-EXTENSION.&ExtensionType
-		({ExtensionSet}{@extId})	OPTIONAL}
+	({ExtensionSet}{@extId})	OPTIONAL}
 
 maxNumOfPrivateExtensions  INTEGER ::= 10
 

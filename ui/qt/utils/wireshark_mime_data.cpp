@@ -11,8 +11,8 @@
 
 const QString WiresharkMimeData::ColoringRulesMimeType = "application/vnd.wireshark.coloringrules";
 const QString WiresharkMimeData::ColumnListMimeType = "application/vnd.wireshark.columnlist";
-const QString WiresharkMimeData::FilterListMimeType = "application/vnd.wireshark.filterlist";
 const QString WiresharkMimeData::DisplayFilterMimeType = "application/vnd.wireshark.displayfilter";
+const QString WiresharkMimeData::TaggingRulesMimeType = "application/vnd.wireshark.taggingrules";
 
 void WiresharkMimeData::allowPlainText()
 {
@@ -33,7 +33,7 @@ QString ToolbarEntryMimeData::element() const
 
 QString ToolbarEntryMimeData::labelText() const
 {
-    return QString("%1").arg(element_);
+    return QStringLiteral("%1").arg(element_);
 }
 
 int ToolbarEntryMimeData::position() const
@@ -50,17 +50,3 @@ QString ToolbarEntryMimeData::filter() const
 {
     return filter_;
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */
-

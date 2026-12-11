@@ -7,7 +7,7 @@
 #  ZLIB_LIBRARIES      - List of libraries when using zlib.
 #  ZLIB_FOUND          - True if zlib found.
 #  ZLIB_DLL_DIR        - (Windows) Path to the zlib DLL.
-#  ZLIB_DLL            - (Windows) Name of the zlib DLL.
+#  ZLIB_DLLS_RELEASE   - (Windows) Name of the zlib DLL and its possible proxy/wrapper.
 #  ZLIB_PDB            - (Windows) Name of the zlib PDB.
 #
 #  ZLIB_VERSION_STRING - The version of zlib found (x.y.z)
@@ -36,12 +36,24 @@
 #  License text for the above reference.)
 
 include( FindWSWinLibs )
+# The DLL and PDB variables used to be cache entries. Remove those so that
+# they can't be used if the package isn't found.
+foreach(_var ZLIB_DLL_DIR ZLIB_DLLS_RELEASE ZLIB_PDB)
+    unset(${_var} CACHE)
+endforeach()
 # Zlib is included with GLib2
-FindWSWinLibs( "vcpkg-export-*" "ZLIB_HINTS" )
+FindWSWinLibs( "glib-bundle-*" "ZLIB_HINTS" )
+
+if(MSVC)
+    # else we'll find Strawberry Perl's version
+    set (_zlib_sys_env_option NO_SYSTEM_ENVIRONMENT_PATH)
+endif()
 
 if (NOT ZLIB_INCLUDE_DIR OR NOT ZLIB_LIBRARY)
-    find_package(PkgConfig)
-    pkg_search_module(ZLIB zlib)
+    if (NOT USE_REPOSITORY) # else we'll find Strawberry Perl's pkgconfig
+        find_package(PkgConfig)
+        pkg_search_module(ZLIB zlib)
+    endif()
 
     FIND_PATH(ZLIB_INCLUDE_DIR
         NAMES
@@ -52,20 +64,22 @@ if (NOT ZLIB_INCLUDE_DIR OR NOT ZLIB_LIBRARY)
             ${ZLIB_HINTS}
         PATHS
             "[HKEY_LOCAL_MACHINE\\SOFTWARE\\GnuWin32\\Zlib;InstallPath]/include"
+        ${_zlib_sys_env_option}
     )
 
-    SET(ZLIB_NAMES z zlib zdll zlib1 zlibd zlibd1)
     FIND_LIBRARY(ZLIB_LIBRARY
         NAMES
-            ${ZLIB_NAMES}
+            z zlib zdll zlib1 zlibd zlibd1
         HINTS
             "${ZLIB_LIBDIR}"
             ${ZLIB_HINTS}/lib
             ${ZLIB_HINTS}
         PATHS
             "[HKEY_LOCAL_MACHINE\\SOFTWARE\\GnuWin32\\Zlib;InstallPath]/lib"
+        ${_zlib_sys_env_option}
     )
 endif()
+unset(_zlib_sys_env_option)
 MARK_AS_ADVANCED(ZLIB_LIBRARY ZLIB_INCLUDE_DIR)
 
 # handle the QUIETLY and REQUIRED arguments and set ZLIB_FOUND to TRUE if
@@ -128,13 +142,24 @@ if(ZLIB_FOUND)
         CMAKE_POP_CHECK_STATE()
     ENDIF()
 
-    AddWSWinDLL(ZLIB ZLIB_HINTS "zlib*")
+    #AddWSWinDLL(ZLIB ZLIB_HINTS "zlib*")
+    # With zlib-ng the hints does not work
+    set(ZLIB_DLL_DIR "${ZLIB_HINTS}/bin")
+    # MinGW, older zlib and vcpkg
+    set(ZLIB_DLLS_RELEASE zlib1.dll)
+    # Newer zlib and vcpkg
+    if (EXISTS "${ZLIB_DLL_DIR}/z.dll")
+        list(APPEND ZLIB_DLLS_RELEASE z.dll)
+    endif()
+    set(ZLIB_PDB z.pdb)
+    list(TRANSFORM ZLIB_DLLS_RELEASE PREPEND "${ZLIB_DLL_DIR}/" OUTPUT_VARIABLE _zlib_dlls)
+    ws_add_runtime_dlls(${_zlib_dlls})
     SET(ZLIB_INCLUDE_DIRS ${ZLIB_INCLUDE_DIR})
     SET(ZLIB_LIBRARIES ${ZLIB_LIBRARY})
 ELSE()
     SET(ZLIB_INCLUDE_DIRS )
     SET(ZLIB_LIBRARIES )
     SET(ZLIB_DLL_DIR )
-    SET(ZLIB_DLL )
+    SET(ZLIB_DLLS_RELEASE )
     SET(ZLIB_PDB )
 ENDIF()

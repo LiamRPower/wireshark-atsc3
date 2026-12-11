@@ -53,13 +53,19 @@
 #define ZBEE_APS_CMD_TUNNEL                 0x0e
 #define ZBEE_APS_CMD_VERIFY_KEY             0x0f
 #define ZBEE_APS_CMD_CONFIRM_KEY            0x10
+#define ZBEE_APS_CMD_RELAY_MSG_DOWNSTREAM   0x11
+#define ZBEE_APS_CMD_RELAY_MSG_UPSTREAM     0x12
 
-#define ZBEE_APS_CMD_KEY_TC_MASTER          0x00
-#define ZBEE_APS_CMD_KEY_STANDARD_NWK       0x01
-#define ZBEE_APS_CMD_KEY_APP_MASTER         0x02
-#define ZBEE_APS_CMD_KEY_APP_LINK           0x03
-#define ZBEE_APS_CMD_KEY_TC_LINK            0x04
-#define ZBEE_APS_CMD_KEY_HIGH_SEC_NWK       0x05
+#define ZBEE_APS_CMD_KEY_TC_MASTER                  0x00
+#define ZBEE_APS_CMD_KEY_STANDARD_NWK               0x01
+#define ZBEE_APS_CMD_KEY_APP_MASTER                 0x02
+#define ZBEE_APS_CMD_KEY_APP_LINK                   0x03
+#define ZBEE_APS_CMD_KEY_TC_LINK                    0x04
+#define ZBEE_APS_CMD_KEY_HIGH_SEC_NWK               0x05
+#define ZBEE_APS_CMD_KEY_EPHEMERAL_GLOBAL_AUTH      0xB0
+#define ZBEE_APS_CMD_KEY_EPHEMERAL_UNIQUE_AUTH      0xB1
+#define ZBEE_APS_CMD_KEY_BASIC_AUTH                 0xB2
+#define ZBEE_APS_CMD_KEY_ADMIN_AUTH                 0xB3
 
 #define ZBEE_APS_CMD_SKKE_DATA_LENGTH       16
 #define ZBEE_APS_CMD_KEY_LENGTH             16
@@ -144,6 +150,9 @@
 #define ZBEE_ZCL_CID_POWER_PROFILE                  0x001a
 #define ZBEE_ZCL_CID_APPLIANCE_CONTROL              0x001b
 
+/* ZCL Cluster IDs - Zigbee Direct (ZBD) Configuration Cluster */
+#define ZBEE_ZCL_ZBD_CONFIGURATION                  0x003d
+
 /* ZCL Cluster IDs - Closures */
 #define ZBEE_ZCL_CID_SHADE_CONFIG                   0x0100
 #define ZBEE_ZCL_CID_DOOR_LOCK                      0X0101
@@ -221,6 +230,7 @@
 #define ZBEE_ZCL_CID_METER_IDENTIFICATION           0x0b01
 #define ZBEE_ZCL_CID_APPLIANCE_EVENTS_AND_ALERT     0x0b02
 #define ZBEE_ZCL_CID_APPLIANCE_STATISTICS           0x0b03
+#define ZBEE_ZCL_CID_DIAGNOSTICS                    0x0b05
 
 #define ZBEE_ZCL_CID_ZLL                            0x1000
 
@@ -272,34 +282,34 @@
 
 /*  Structure to contain the APS frame information */
 typedef struct{
-    gboolean    indirect_mode;  /* ZigBee 2004 and Earlier  */
-    guint8      type;
-    guint8      delivery;
-    gboolean    ack_format;     /* ZigBee 2007 and Later    */
-    gboolean    security;
-    gboolean    ack_req;
-    gboolean    ext_header;     /* ZigBee 2007 and Later    */
+    bool        indirect_mode;  /* ZigBee 2004 and Earlier  */
+    uint8_t     type;
+    uint8_t     delivery;
+    bool        ack_format;     /* ZigBee 2007 and Later    */
+    bool        security;
+    bool        ack_req;
+    bool        ext_header;     /* ZigBee 2007 and Later    */
 
-    guint8      dst;
-    guint16     group;          /* ZigBee 2006 and Later    */
-    guint16     profile;
-    guint8      src;
-    guint8      counter;
+    uint8_t     dst;
+    uint16_t    group;          /* ZigBee 2006 and Later    */
+    uint16_t    profile;
+    uint8_t     src;
+    uint8_t     counter;
 
     /* Fragmentation Fields. */
-    guint8      fragmentation;  /* ZigBee 2007 and Later    */
-    guint8      block_number;   /* ZigBee 2007 and Later    */
+    uint8_t     fragmentation;  /* ZigBee 2007 and Later    */
+    uint8_t     block_number;   /* ZigBee 2007 and Later    */
 
     /* Some helpers for the upper layers. */
-    gboolean    profile_present;
-    gboolean    dst_present;
-    gboolean    src_present;
+    bool        profile_present;
+    bool        dst_present;
+    bool        src_present;
 } zbee_aps_packet;
 
 /*  Structure to contain APS node information */
 struct zbee_aps_node_info
 {
-    guint32 extended_counter;                         /**> the counter, extended to a 32-bit
+    uint32_t extended_counter;                         /**> the counter, extended to a 32-bit
                                                        * int to guarantee it increasing monotonically
                                                        */
 };
@@ -307,13 +317,13 @@ struct zbee_aps_node_info
 /*  Structure to contain APS node information for a packet */
 struct zbee_aps_node_packet_info
 {
-    guint32 extended_counter;                         /**> the counter, extended to a 32-bit
+    uint32_t extended_counter;                         /**> the counter, extended to a 32-bit
                                                        * int to guarantee it increasing monotonically
                                                        */
 };
 
 /* ZigBee Smart Energy version used for preferences */
-extern gint  gPREF_zbee_se_protocol_version;
+extern int   gPREF_zbee_se_protocol_version;
 
 enum {
     ZBEE_SE_VERSION_1_1B,

@@ -10,14 +10,18 @@
 #include <ui/qt/widgets/copy_from_profile_button.h>
 #include <ui/qt/models/profile_model.h>
 #include <wsutil/filesystem.h>
+#include <app/application_flavor.h>
 
 #include <QDir>
 #include <QFileInfo>
 #include <QMenu>
 #include <QAction>
 
-CopyFromProfileButton::CopyFromProfileButton(QWidget * parent, QString fileName, QString toolTip) :
+#include <functional>
+
+CopyFromProfileButton::CopyFromProfileButton(QWidget * parent, QString fileName, QString toolTip, QString legacyFileName) :
     QPushButton(parent),
+    legacy_filename_(legacyFileName),
     buttonMenu_(Q_NULLPTR)
 {
     setText(tr("Copy from"));
@@ -38,68 +42,113 @@ void CopyFromProfileButton::setFilename(QString filename)
     if (filename.length() <= 0)
         return;
 
-    ProfileModel model(this);
+    //Use the model object to pull the profile information
+    ProfileModel model;
+    ProfileSortModel sortModel;
+    sortModel.setSourceModel(&model);
+    sortModel.sort(0, Qt::DescendingOrder);
 
-    QList<QAction *> global;
-    QList<QAction *> user;
+    if (! buttonMenu_)
+        buttonMenu_ = new QMenu(this);
+
+    if (buttonMenu_->actions().count() > 0)
+    {
+        qDeleteAll(buttonMenu_->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
+        buttonMenu_->clear();
+    }
+
+    const ProfileItem* currentProfile = model.getCurrentProfile();
+
+    // Add the profiles of one scope having the file, using a submenu for profiles with children
+    std::function<void(QMenu *, const QModelIndex &, bool)> addProfiles;
+    // NOLINTNEXTLINE(misc-no-recursion)
+    addProfiles = [&](QMenu * menu, const QModelIndex &parent, bool global) {
+        for (int i = 0; i < sortModel.rowCount(parent); ++i)
+        {
+            //Go through the proxy model to get the profile information in the right order
+            QModelIndex proxyIndex = sortModel.index(i, 0, parent);
+            const ProfileItem* profile = model.getProfile(sortModel.mapToSource(proxyIndex));
+            if (profile == NULL || profile->isGlobal() != global)
+                continue;   //Sanity check
+
+            QString name = profile->getLeafName();
+            QMenu * subMenu = menu;
+            if (sortModel.rowCount(proxyIndex) > 0)
+            {
+                subMenu = new QMenu(name, menu);
+                QFont subMenuFont = subMenu->menuAction()->font();
+                subMenuFont.setItalic(profile->isGlobal());
+                subMenu->menuAction()->setFont(subMenuFont);
+                addProfiles(subMenu, proxyIndex, global);
+            }
+
+            QDir profileDir(profile->getProfilePath());
+            QFileInfo fi(profileDir.filePath(filename));
+            if (!fi.exists() && !legacy_filename_.isEmpty())
+            {
+                // A profile not yet converted may only have the file under its former name
+                fi.setFile(profileDir.filePath(legacy_filename_));
+            }
+            bool hasFile = true;
+
+            //Ignore current profile
+            if ((currentProfile != NULL) &&
+                (profile->getName().compare(currentProfile->getName()) == 0) &&
+                profile->isGlobal() == currentProfile->isGlobal())
+                hasFile = false;
+            else if (profile->getProfilePath().isEmpty() || ! fi.exists() ||
+                     ! config_file_exists_with_entries(fi.absoluteFilePath().toUtf8().constData(), '#'))
+                hasFile = false;
+
+            if (hasFile)
+            {
+                QAction * pa = new QAction(name, this);
+                QFont profileFont;
+                if (profile->isGlobal())
+                    profileFont.setItalic(true);
+
+                pa->setFont(profileFont);
+                pa->setProperty("profile_name", profile->getName());
+                pa->setProperty("profile_is_global", profile->isGlobal());
+                pa->setProperty("profile_filename", fi.absoluteFilePath());
+
+                // A profile with children is the first entry in its submenu
+                if (subMenu == menu || subMenu->isEmpty())
+                    subMenu->addAction(pa);
+                else
+                {
+                    subMenu->insertSeparator(subMenu->actions().first());
+                    subMenu->insertAction(subMenu->actions().first(), pa);
+                }
+            }
+
+            if (subMenu == menu)
+                continue;
+
+            if (subMenu->isEmpty())
+                delete subMenu;
+            else
+                menu->addMenu(subMenu);
+        }
+    };
+
+    addProfiles(buttonMenu_, QModelIndex(), false);
+
+    QAction * separator = buttonMenu_->actions().count() > 0 ? buttonMenu_->addSeparator() : Q_NULLPTR;
+    qsizetype count = buttonMenu_->actions().count();
 
     QAction * pa = systemDefault(filename);
     if (pa)
-        global << pa;
+        buttonMenu_->addAction(pa);
+    addProfiles(buttonMenu_, QModelIndex(), true);
 
-    if (! buttonMenu_)
-        buttonMenu_ = new QMenu();
+    if (separator && buttonMenu_->actions().count() == count)
+        delete separator;
 
-    if (buttonMenu_->actions().count() > 0)
-        buttonMenu_->clear();
-
-    for (int cnt = 0; cnt < model.rowCount(); cnt++)
-    {
-        QModelIndex idx = model.index(cnt, ProfileModel::COL_NAME);
-        QString profilePath = idx.data(ProfileModel::DATA_PATH).toString();
-        if (! idx.isValid() || profilePath.isEmpty())
-            continue;
-
-        if (! idx.data(ProfileModel::DATA_PATH_IS_NOT_DESCRIPTION).toBool() || idx.data(ProfileModel::DATA_IS_SELECTED).toBool())
-            continue;
-
-        QDir profileDir(profilePath);
-        if (! profileDir.exists())
-            continue;
-
-        QFileInfo fi = profileDir.filePath(filename);
-        if (! fi.exists())
-            continue;
-
-        if (! config_file_exists_with_entries(fi.absoluteFilePath().toUtf8().constData(), '#'))
-            continue;
-
-        QString name = idx.data().toString();
-        pa = new QAction(name, this);
-        if (idx.data(ProfileModel::DATA_IS_DEFAULT).toBool())
-            buttonMenu_->addAction(pa);
-        else if (idx.data(ProfileModel::DATA_IS_GLOBAL).toBool())
-            global << pa;
-        else
-            user << pa;
-
-        pa->setFont(idx.data(Qt::FontRole).value<QFont>());
-        pa->setProperty("profile_name", name);
-        pa->setProperty("profile_is_global", idx.data(ProfileModel::DATA_IS_GLOBAL));
-        pa->setProperty("profile_filename", fi.absoluteFilePath());
-    }
-
-    buttonMenu_->addActions(user);
-    if (global.count() > 0)
-    {
-        if (actions().count() > 0)
-            buttonMenu_->addSeparator();
-        buttonMenu_->addActions(global);
-    }
     if (buttonMenu_->actions().count() <= 0)
         return;
 
-    connect(buttonMenu_, &QMenu::triggered, this, &CopyFromProfileButton::menuActionTriggered);
+    connect(buttonMenu_, &QMenu::triggered, this, &CopyFromProfileButton::menuActionTriggered, Qt::UniqueConnection);
     setMenu(buttonMenu_);
     setEnabled(true);
 }
@@ -110,7 +159,7 @@ QAction * CopyFromProfileButton::systemDefault(QString filename)
 {
     QAction * data = Q_NULLPTR;
 
-    QDir dataDir(get_datafile_dir());
+    QDir dataDir(get_datafile_dir(application_configuration_environment_prefix()));
     QString path = dataDir.filePath(filename);
     if (QFile::exists(path))
     {
@@ -119,6 +168,7 @@ QAction * CopyFromProfileButton::systemDefault(QString filename)
         QFont font = data->font();
         font.setItalic(true);
         data->setFont(font);
+        data->setProperty("profile_filename", path);
     }
 
     return data;

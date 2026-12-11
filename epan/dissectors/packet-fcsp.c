@@ -1,4 +1,4 @@
-/* packet-fc-sp.c
+/* packet-fcsp.c
  * Routines for Fibre Channel Security Protocol (FC-SP)
  * This decoder is for FC-SP version 1.1
  * Copyright 2003, Dinesh G Dutt <ddutt@cisco.com>
@@ -44,42 +44,43 @@ void proto_register_fcsp(void);
 #define FC_AUTH_DHCHAP_PARAM_DHgIDLIST 0x2
 
 /* Initialize the protocol and registered fields */
-static int proto_fcsp = -1;
-static int hf_auth_proto_ver = -1;
-static int hf_auth_msg_code = -1;
-static int hf_auth_flags = -1;
-static int hf_auth_len = -1;
-static int hf_auth_tid = -1;
-static int hf_auth_initiator_wwn = -1;
-static int hf_auth_initiator_name = -1;
-static int hf_auth_usable_proto = -1;
-static int hf_auth_rjt_code = -1;
-static int hf_auth_rjt_codedet = -1;
-static int hf_auth_responder_wwn = -1;
-static int hf_auth_responder_name = -1;
-/* static int hf_auth_dhchap_groupid = -1; */
-/* static int hf_auth_dhchap_hashid = -1; */
-static int hf_auth_dhchap_chal_len = -1;
-static int hf_auth_dhchap_val_len = -1;
-static int hf_auth_dhchap_rsp_len  = -1;
-static int hf_auth_initiator_name_type = -1;
-static int hf_auth_initiator_name_len = -1;
-static int hf_auth_responder_name_len = -1;
-static int hf_auth_responder_name_type = -1;
-static int hf_auth_proto_type = -1;
-static int hf_auth_proto_param_len = -1;
-static int hf_auth_dhchap_param_tag = -1;
-static int hf_auth_dhchap_param_len = -1;
-static int hf_auth_dhchap_hash_type = -1;
-static int hf_auth_dhchap_group_type = -1;
-static int hf_auth_dhchap_dhvalue = -1;
-static int hf_auth_dhchap_chal_value = -1;
-static int hf_auth_dhchap_rsp_value = -1;
+static int proto_fcsp;
+static int hf_auth_proto_ver;
+static int hf_auth_msg_code;
+static int hf_auth_flags;
+static int hf_auth_len;
+static int hf_auth_tid;
+static int hf_auth_initiator_wwn;
+static int hf_auth_initiator_name;
+static int hf_auth_usable_proto;
+static int hf_auth_rjt_code;
+static int hf_auth_rjt_codedet;
+static int hf_auth_responder_wwn;
+static int hf_auth_responder_name;
+/* static int hf_auth_dhchap_groupid; */
+/* static int hf_auth_dhchap_hashid; */
+static int hf_auth_dhchap_chal_len;
+static int hf_auth_dhchap_val_len;
+static int hf_auth_dhchap_rsp_len;
+static int hf_auth_initiator_name_type;
+static int hf_auth_initiator_name_len;
+static int hf_auth_responder_name_len;
+static int hf_auth_responder_name_type;
+static int hf_auth_proto_type;
+static int hf_auth_proto_param_len;
+static int hf_auth_dhchap_param_tag;
+static int hf_auth_dhchap_param_len;
+static int hf_auth_dhchap_hash_type;
+static int hf_auth_dhchap_group_type;
+static int hf_auth_dhchap_dhvalue;
+static int hf_auth_dhchap_chal_value;
+static int hf_auth_dhchap_rsp_value;
 
 /* Initialize the subtree pointers */
-static gint ett_fcsp = -1;
+static int ett_fcsp;
 
-static expert_field ei_auth_fcap_undecoded = EI_INIT;
+static expert_field ei_auth_fcap_undecoded;
+static expert_field ei_auth_bad_param_len;
 
 static const value_string fcauth_msgcode_vals[] = {
     {FC_AUTH_MSG_AUTH_REJECT,    "AUTH_Reject"},
@@ -152,26 +153,25 @@ static const value_string fcauth_dhchap_dhgid_vals[] = {
 */
 
 static void dissect_fcsp_dhchap_auth_param(tvbuff_t *tvb, proto_tree *tree,
-                                     int offset, gint32 total_len)
+                                     unsigned offset, int32_t total_len)
 {
-    guint16 auth_param_tag;
-    guint16 param_len, i;
+    uint32_t auth_param_tag;
+    uint32_t param_len, i;
 
     if (tree) {
         total_len -= 4;
 
         while (total_len > 0) {
-            proto_tree_add_item(tree, hf_auth_dhchap_param_tag, tvb, offset,
-                                2, ENC_BIG_ENDIAN);
-            proto_tree_add_item(tree, hf_auth_dhchap_param_len, tvb, offset+2,
-                                2, ENC_BIG_ENDIAN);
-
-            auth_param_tag = tvb_get_ntohs(tvb, offset);
-            param_len = tvb_get_ntohs(tvb, offset+2)*4;
+            proto_tree_add_item_ret_uint(tree, hf_auth_dhchap_param_tag, tvb, offset,
+                                2, ENC_BIG_ENDIAN, &auth_param_tag);
+            offset += 2;
+            proto_tree_add_item_ret_uint(tree, hf_auth_dhchap_param_len, tvb, offset,
+                                2, ENC_BIG_ENDIAN, &param_len);
+            offset += 2;
+            param_len = param_len *4;
 
             switch (auth_param_tag) {
             case FC_AUTH_DHCHAP_PARAM_HASHLIST:
-                offset += 4;
                 total_len -= 4;
                 for (i = 0; i < param_len; i += 4) {
                     proto_tree_add_item(tree, hf_auth_dhchap_hash_type, tvb,
@@ -180,7 +180,6 @@ static void dissect_fcsp_dhchap_auth_param(tvbuff_t *tvb, proto_tree *tree,
                 }
                 break;
             case FC_AUTH_DHCHAP_PARAM_DHgIDLIST:
-                offset += 4;
                 total_len -= 4;
                 for (i = 0; i < param_len; i += 4) {
                     proto_tree_add_item(tree, hf_auth_dhchap_group_type, tvb,
@@ -191,11 +190,14 @@ static void dissect_fcsp_dhchap_auth_param(tvbuff_t *tvb, proto_tree *tree,
             default:
                 /* If we don't recognize the auth_param_tag and the param_len
                  * is 0 then just return to prevent an infinite loop. See
-                 * https://bugs.wireshark.org/bugzilla/show_bug.cgi?id=8359
+                 * https://gitlab.com/wireshark/wireshark/-/issues/8359
                  */
                 if (param_len == 0) {
                     return;
                 }
+                /* Skip the value of the unknown parameter */
+                total_len -= 4;
+                offset += param_len;
                 break;
             }
 
@@ -206,19 +208,16 @@ static void dissect_fcsp_dhchap_auth_param(tvbuff_t *tvb, proto_tree *tree,
 
 static void dissect_fcsp_dhchap_challenge(tvbuff_t *tvb, proto_tree *tree)
 {
-    int     offset = 12;
-    guint16 name_type;
-    guint16 param_len, name_len;
+    unsigned offset = 12;
+    uint32_t name_type;
+    uint32_t param_len, name_len;
 
     if (tree) {
-        proto_tree_add_item(tree, hf_auth_responder_name_type, tvb, offset,
-                            2, ENC_BIG_ENDIAN);
-        name_type = tvb_get_ntohs(tvb, offset);
+        proto_tree_add_item_ret_uint(tree, hf_auth_responder_name_type, tvb, offset,
+                            2, ENC_BIG_ENDIAN, &name_type);
 
-        proto_tree_add_item(tree, hf_auth_responder_name_len, tvb, offset+2,
-                            2, ENC_BIG_ENDIAN);
-
-        name_len = tvb_get_ntohs(tvb, offset+2);
+        proto_tree_add_item_ret_uint(tree, hf_auth_responder_name_len, tvb, offset+2,
+                            2, ENC_BIG_ENDIAN, &name_len);
 
         if (name_type == FC_AUTH_NAME_TYPE_WWN) {
             proto_tree_add_item(tree, hf_auth_responder_wwn, tvb, offset+4,
@@ -234,16 +233,14 @@ static void dissect_fcsp_dhchap_challenge(tvbuff_t *tvb, proto_tree *tree)
                             4, ENC_BIG_ENDIAN);
         proto_tree_add_item(tree, hf_auth_dhchap_group_type, tvb, offset+4,
                             4, ENC_BIG_ENDIAN);
-        proto_tree_add_item(tree, hf_auth_dhchap_chal_len, tvb, offset+8,
-                            4, ENC_BIG_ENDIAN);
-        param_len = tvb_get_ntohl(tvb, offset+8);
+        proto_tree_add_item_ret_uint(tree, hf_auth_dhchap_chal_len, tvb, offset+8,
+                            4, ENC_BIG_ENDIAN, &param_len);
 
         proto_tree_add_item(tree, hf_auth_dhchap_chal_value, tvb, offset+12,
                             param_len, ENC_NA);
         offset += (param_len + 12);
 
-        proto_tree_add_item(tree, hf_auth_dhchap_val_len, tvb, offset, 4, ENC_BIG_ENDIAN);
-        param_len = tvb_get_ntohl(tvb, offset);
+        proto_tree_add_item_ret_uint(tree, hf_auth_dhchap_val_len, tvb, offset, 4, ENC_BIG_ENDIAN, &param_len);
 
         proto_tree_add_item(tree, hf_auth_dhchap_dhvalue, tvb, offset+4,
                             param_len, ENC_NA);
@@ -253,26 +250,23 @@ static void dissect_fcsp_dhchap_challenge(tvbuff_t *tvb, proto_tree *tree)
 
 static void dissect_fcsp_dhchap_reply(tvbuff_t *tvb, proto_tree *tree)
 {
-    int     offset = 12;
-    guint32 param_len;
+    unsigned     offset = 12;
+    uint32_t param_len;
 
     if (tree) {
-        proto_tree_add_item(tree, hf_auth_dhchap_rsp_len, tvb, offset, 4, ENC_BIG_ENDIAN);
-        param_len = tvb_get_ntohl(tvb, offset);
+        proto_tree_add_item_ret_uint(tree, hf_auth_dhchap_rsp_len, tvb, offset, 4, ENC_BIG_ENDIAN, &param_len);
 
         proto_tree_add_item(tree, hf_auth_dhchap_rsp_value, tvb, offset+4,
                             param_len, ENC_NA);
         offset += (param_len + 4);
 
-        proto_tree_add_item(tree, hf_auth_dhchap_val_len, tvb, offset, 4, ENC_BIG_ENDIAN);
-        param_len = tvb_get_ntohl(tvb, offset);
+        proto_tree_add_item_ret_uint(tree, hf_auth_dhchap_val_len, tvb, offset, 4, ENC_BIG_ENDIAN, &param_len);
 
         proto_tree_add_item(tree, hf_auth_dhchap_dhvalue, tvb, offset+4,
                             param_len, ENC_NA);
         offset += (param_len + 4);
 
-        proto_tree_add_item(tree, hf_auth_dhchap_chal_len, tvb, offset, 4, ENC_BIG_ENDIAN);
-        param_len = tvb_get_ntohl(tvb, offset);
+        proto_tree_add_item_ret_uint(tree, hf_auth_dhchap_chal_len, tvb, offset, 4, ENC_BIG_ENDIAN, &param_len);
 
         proto_tree_add_item(tree, hf_auth_dhchap_chal_value, tvb, offset+4,
                             param_len, ENC_NA);
@@ -282,11 +276,10 @@ static void dissect_fcsp_dhchap_reply(tvbuff_t *tvb, proto_tree *tree)
 static void dissect_fcsp_dhchap_success(tvbuff_t *tvb, proto_tree *tree)
 {
     int     offset = 12;
-    guint32 param_len;
+    uint32_t param_len;
 
     if (tree) {
-        proto_tree_add_item(tree, hf_auth_dhchap_rsp_len, tvb, offset, 4, ENC_BIG_ENDIAN);
-        param_len = tvb_get_ntohl(tvb, offset);
+        proto_tree_add_item_ret_uint(tree, hf_auth_dhchap_rsp_len, tvb, offset, 4, ENC_BIG_ENDIAN, &param_len);
 
         proto_tree_add_item(tree, hf_auth_dhchap_rsp_value, tvb, offset+4,
                             param_len, ENC_NA);
@@ -294,20 +287,18 @@ static void dissect_fcsp_dhchap_success(tvbuff_t *tvb, proto_tree *tree)
 }
 
 
-static void dissect_fcsp_auth_negotiate(tvbuff_t *tvb, proto_tree *tree)
+static void dissect_fcsp_auth_negotiate(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree)
 {
-    int     offset = 12;
-    guint16 name_type, name_len, proto_type, param_len;
-    guint32 num_protos, i;
+    unsigned offset = 12;
+    uint32_t name_type, name_len, proto_type, param_len;
+    uint32_t num_protos, i;
 
     if (tree) {
-        proto_tree_add_item(tree, hf_auth_initiator_name_type, tvb, offset,
-                            2, ENC_BIG_ENDIAN);
-        name_type = tvb_get_ntohs(tvb, offset);
+        proto_tree_add_item_ret_uint(tree, hf_auth_initiator_name_type, tvb, offset,
+                            2, ENC_BIG_ENDIAN, &name_type);
 
-        proto_tree_add_item(tree, hf_auth_initiator_name_len, tvb, offset+2,
-                            2, ENC_BIG_ENDIAN);
-        name_len = tvb_get_ntohs(tvb, offset+2);
+        proto_tree_add_item_ret_uint(tree, hf_auth_initiator_name_len, tvb, offset+2,
+                            2, ENC_BIG_ENDIAN, &name_len);
 
         if (name_type == FC_AUTH_NAME_TYPE_WWN) {
             proto_tree_add_item(tree, hf_auth_initiator_wwn, tvb, offset+4, 8, ENC_NA);
@@ -319,19 +310,22 @@ static void dissect_fcsp_auth_negotiate(tvbuff_t *tvb, proto_tree *tree)
 
         offset += (4+name_len);
 
-        proto_tree_add_item(tree, hf_auth_usable_proto, tvb, offset, 4, ENC_BIG_ENDIAN);
-        num_protos = tvb_get_ntohl(tvb, offset);
+        proto_tree_add_item_ret_uint(tree, hf_auth_usable_proto, tvb, offset, 4, ENC_BIG_ENDIAN, &num_protos);
         offset += 4;
 
         for (i = 0; i < num_protos; i++) {
-            proto_tree_add_item(tree, hf_auth_proto_param_len, tvb, offset, 4, ENC_BIG_ENDIAN);
-            param_len = tvb_get_ntohl(tvb, offset);
+            proto_tree_add_item_ret_uint(tree, hf_auth_proto_param_len, tvb, offset, 4, ENC_BIG_ENDIAN, &param_len);
             offset += 4;
 
-            if (tvb_bytes_exist(tvb, offset, param_len)) {
-                proto_type = tvb_get_ntohl(tvb, offset);
+            /* A length beyond the end of the packet (which would also make
+             * the offset wrap around) ends the list. */
+            if (param_len > tvb_reported_length_remaining(tvb, offset)) {
+                proto_tree_add_expert_remaining(tree, pinfo, &ei_auth_bad_param_len, tvb, offset);
+                break;
+            }
 
-                proto_tree_add_item(tree, hf_auth_proto_type, tvb, offset, 4, ENC_BIG_ENDIAN);
+            if (tvb_bytes_exist(tvb, offset, param_len)) {
+                proto_tree_add_item_ret_uint(tree, hf_auth_proto_type, tvb, offset, 4, ENC_BIG_ENDIAN, &proto_type);
                 switch (proto_type) {
                 case FC_AUTH_PROTO_TYPE_DHCHAP:
                     dissect_fcsp_dhchap_auth_param(tvb, tree, offset+4, param_len);
@@ -353,7 +347,7 @@ static void dissect_fcsp_auth_done(tvbuff_t *tvb _U_, proto_tree *tree _U_)
 
 static void dissect_fcsp_auth_rjt(tvbuff_t *tvb, proto_tree *tree)
 {
-    int offset = 12;
+    unsigned offset = 12;
 
     if (tree) {
         proto_tree_add_item(tree, hf_auth_rjt_code, tvb, offset, 1, ENC_BIG_ENDIAN);
@@ -364,15 +358,15 @@ static void dissect_fcsp_auth_rjt(tvbuff_t *tvb, proto_tree *tree)
 static int dissect_fcsp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U_)
 {
     proto_item *ti        = NULL;
-    guint8      opcode;
+    uint8_t     opcode;
     int         offset    = 0;
     proto_tree *fcsp_tree = NULL;
 
     /* Make entry in the Info column on summary display */
-    opcode = tvb_get_guint8(tvb, 2);
+    opcode = tvb_get_uint8(tvb, 2);
 
     col_add_str(pinfo->cinfo, COL_INFO,
-                     val_to_str(opcode, fcauth_msgcode_vals, "0x%x"));
+                     val_to_str(pinfo->pool, opcode, fcauth_msgcode_vals, "0x%x"));
 
     if (tree) {
         ti = proto_tree_add_protocol_format(tree, proto_fcsp, tvb, 0,
@@ -388,22 +382,22 @@ static int dissect_fcsp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
 
         switch (opcode) {
         case FC_AUTH_MSG_AUTH_REJECT:
-            dissect_fcsp_auth_rjt(tvb, tree);
+            dissect_fcsp_auth_rjt(tvb, fcsp_tree);
             break;
         case FC_AUTH_MSG_AUTH_NEGOTIATE:
-            dissect_fcsp_auth_negotiate(tvb, tree);
+            dissect_fcsp_auth_negotiate(tvb, pinfo, fcsp_tree);
             break;
         case FC_AUTH_MSG_AUTH_DONE:
-            dissect_fcsp_auth_done(tvb, tree);
+            dissect_fcsp_auth_done(tvb, fcsp_tree);
             break;
         case FC_AUTH_DHCHAP_CHALLENGE:
-            dissect_fcsp_dhchap_challenge(tvb, tree);
+            dissect_fcsp_dhchap_challenge(tvb, fcsp_tree);
             break;
         case FC_AUTH_DHCHAP_REPLY:
-            dissect_fcsp_dhchap_reply(tvb, tree);
+            dissect_fcsp_dhchap_reply(tvb, fcsp_tree);
             break;
         case FC_AUTH_DHCHAP_SUCCESS:
-            dissect_fcsp_dhchap_success(tvb, tree);
+            dissect_fcsp_dhchap_success(tvb, fcsp_tree);
             break;
         case FC_AUTH_FCAP_REQUEST:
         case FC_AUTH_FCAP_ACKNOWLEDGE:
@@ -411,7 +405,7 @@ static int dissect_fcsp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, voi
         case FC_AUTH_FCPAP_INIT:
         case FC_AUTH_FCPAP_ACCEPT:
         case FC_AUTH_FCPAP_COMPLETE:
-            proto_tree_add_expert(fcsp_tree, pinfo, &ei_auth_fcap_undecoded, tvb, offset+12, -1);
+            proto_tree_add_expert_remaining(fcsp_tree, pinfo, &ei_auth_fcap_undecoded, tvb, offset+12);
             break;
         default:
             break;
@@ -582,11 +576,12 @@ proto_register_fcsp(void)
 
 
     /* Setup protocol subtree array */
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_fcsp,
     };
 
     static ei_register_info ei[] = {
+        { &ei_auth_bad_param_len, { "fcsp.bad_param_len", PI_MALFORMED, PI_ERROR, "Parameter length goes beyond the end of the packet", EXPFILL }},
         { &ei_auth_fcap_undecoded, { "fcsp.fcap_undecoded", PI_UNDECODED, PI_WARN, "FCAP Decoding Not Supported", EXPFILL }},
     };
 

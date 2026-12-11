@@ -20,6 +20,8 @@
 
 #include <ui/qt/utils/qt_ui_utils.h>
 #include <ui/qt/widgets/qcustomplot.h>
+#include <ui/qt/utils/plot_theme.h>
+#include <ui/qt/utils/theme_manager.h>
 #include "sctp_graph_dialog.h"
 
 SCTPGraphArwndDialog::SCTPGraphArwndDialog(QWidget *parent, const sctp_assoc_info_t *assoc,
@@ -35,12 +37,13 @@ SCTPGraphArwndDialog::SCTPGraphArwndDialog(QWidget *parent, const sctp_assoc_inf
     selected_assoc_id = assoc->assoc_id;
 
     ui->setupUi(this);
+    PlotTheme::track(ui->sctpPlot);
     Qt::WindowFlags flags = Qt::Window | Qt::WindowSystemMenuHint
             | Qt::WindowMinimizeButtonHint
             | Qt::WindowMaximizeButtonHint
             | Qt::WindowCloseButtonHint;
     this->setWindowFlags(flags);
-    this->setWindowTitle(QString(tr("SCTP Data and Adv. Rec. Window over Time: %1 Port1 %2 Port2 %3"))
+    this->setWindowTitle(tr("SCTP Data and Adv. Rec. Window over Time: %1 Port1 %2 Port2 %3")
             .arg(gchar_free_to_qstring(cf_get_display_name(cap_file_))).arg(assoc->port1).arg(assoc->port2));
     if ((direction == 1 && assoc->n_array_tsn1 == 0) || (direction == 2 && assoc->n_array_tsn2 == 0)) {
         QMessageBox msgBox;
@@ -63,8 +66,8 @@ void SCTPGraphArwndDialog::drawArwndGraph(const sctp_assoc_info_t *selected_asso
     struct sack_chunk_header *sack_header;
     struct nr_sack_chunk_header *nr_sack_header;
     tsn_t *tsn;
-    guint8 type;
-    guint32 arwnd=0;
+    uint8_t type;
+    uint32_t arwnd=0;
 
     if (direction == 1) {
         listSACK = g_list_last(selected_assoc->sack1);
@@ -107,9 +110,10 @@ void SCTPGraphArwndDialog::drawArwndGraph(const sctp_assoc_info_t *selected_asso
     // Add Arwnd graph
     if (xa.size() > 0) {
         QCPGraph *gr = ui->sctpPlot->addGraph(ui->sctpPlot->xAxis, ui->sctpPlot->yAxis);
-        gr->setName(QString(tr("Arwnd")));
-        myScatter.setPen(QPen(Qt::red));
-        myScatter.setBrush(Qt::red);
+        gr->setName(tr("Arwnd"));
+        const QColor color = ThemeManager::instance()->graphColor(4);
+        myScatter.setPen(QPen(color));
+        myScatter.setBrush(color);
         ui->sctpPlot->graph(0)->setScatterStyle(myScatter);
         ui->sctpPlot->graph(0)->setLineStyle(QCPGraph::lsNone);
         ui->sctpPlot->graph(0)->setData(xa, ya);
@@ -134,7 +138,7 @@ void SCTPGraphArwndDialog::drawGraph(const sctp_assoc_info_t *selected_assoc)
     ui->sctpPlot->setInteractions(QCP::iRangeZoom | QCP::iRangeDrag | QCP::iSelectPlottables);
     ui->sctpPlot->axisRect(0)->setRangeZoomAxes(ui->sctpPlot->xAxis, ui->sctpPlot->yAxis);
     ui->sctpPlot->axisRect(0)->setRangeZoom(Qt::Horizontal);
-    connect(ui->sctpPlot, SIGNAL(plottableClick(QCPAbstractPlottable*,QMouseEvent*)), this, SLOT(graphClicked(QCPAbstractPlottable*, QMouseEvent*)));
+    connect(ui->sctpPlot, &QCustomPlot::plottableClick, this, &SCTPGraphArwndDialog::graphClicked);
     ui->sctpPlot->replot();
 }
 
@@ -149,7 +153,7 @@ void SCTPGraphArwndDialog::on_pushButton_4_clicked()
     ui->sctpPlot->replot();
 }
 
-void SCTPGraphArwndDialog::graphClicked(QCPAbstractPlottable* plottable, QMouseEvent* event)
+void SCTPGraphArwndDialog::graphClicked(QCPAbstractPlottable* plottable, int, QMouseEvent* event)
 {
     if (plottable->name().contains("Arwnd", Qt::CaseInsensitive)) {
         double times = ui->sctpPlot->xAxis->pixelToCoord(event->pos().x());
@@ -161,10 +165,10 @@ void SCTPGraphArwndDialog::graphClicked(QCPAbstractPlottable* plottable, QMouseE
             }
         }
         if (cap_file_ && frame_num > 0) {
-            cf_goto_frame(cap_file_, frame_num);
+            cf_goto_frame(cap_file_, frame_num, false);
         }
 
-        ui->hintLabel->setText(QString(tr("<small><i>Graph %1: a_rwnd=%2 Time=%3 secs </i></small>"))
+        ui->hintLabel->setText(tr("<small><i>Graph %1: a_rwnd=%2 Time=%3 secs </i></small>")
                                .arg(plottable->name())
                                .arg(ya.value(i))
                                .arg(xa.value(i)));
@@ -176,16 +180,3 @@ void SCTPGraphArwndDialog::on_saveButton_clicked()
 {
     SCTPGraphDialog::save_graph(this, ui->sctpPlot);
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

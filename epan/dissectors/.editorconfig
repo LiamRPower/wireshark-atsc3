@@ -4,6 +4,11 @@
 # https://editorconfig.org/
 #
 
+# packet-ncp2222.inc
+[*.inc]
+indent_style = space
+indent_size = 4
+
 [file-file.[ch]]
 indent_style = tab
 indent_size = tab
@@ -295,6 +300,10 @@ indent_size = tab
 indent_style = tab
 indent_size = tab
 
+[packet-cola.[ch]]
+indent_style = tab
+indent_size = tab
+
 [packet-collectd.[ch]]
 indent_style = tab
 indent_size = tab
@@ -565,6 +574,10 @@ indent_size = tab
 indent_style = tab
 indent_size = tab
 
+[packet-discard.[ch]]
+indent_style = tab
+indent_size = tab
+
 [packet-dji-uav.[ch]]
 indent_style = tab
 indent_size = tab
@@ -717,6 +730,10 @@ indent_size = tab
 indent_style = tab
 indent_size = tab
 
+[packet-extrememesh.[ch]]
+indent_style = tab
+indent_size = tab
+
 [packet-f1ap.[ch]]
 indent_size = 2
 
@@ -739,10 +756,6 @@ indent_style = tab
 indent_size = tab
 
 [packet-foundry.[ch]]
-indent_style = tab
-indent_size = tab
-
-[packet-fpp.[ch]]
 indent_style = tab
 indent_size = tab
 
@@ -1227,6 +1240,12 @@ indent_size = tab
 indent_style = tab
 indent_size = tab
 
+[packet-knxip.[ch]]
+indent_size = 2
+
+[packet-knxip_decrypt.[ch]]
+indent_size = 2
+
 [packet-l1-events.[ch]]
 indent_style = tab
 indent_size = tab
@@ -1280,6 +1299,14 @@ indent_size = tab
 
 [packet-loop.[ch]]
 indent_size = 2
+
+[packet-loratap.[ch]]
+indent_style = tab
+indent_size = tab
+
+[packet-lorawan.[ch]]
+indent_style = tab
+indent_size = tab
 
 [packet-lpd.[ch]]
 indent_style = tab
@@ -1427,6 +1454,10 @@ indent_size = 2
 [packet-nat-pmp.[ch]]
 indent_size = 2
 
+[packet-navitrol.[ch]]
+indent_style = tab
+indent_size = tab
+
 [packet-nbd.[ch]]
 indent_style = tab
 indent_size = tab
@@ -1457,6 +1488,10 @@ indent_style = tab
 indent_size = tab
 
 [packet-netdump.[ch]]
+indent_style = tab
+indent_size = tab
+
+[packet-netlink-generic.[ch]]
 indent_style = tab
 indent_size = tab
 
@@ -1520,6 +1555,10 @@ indent_style = tab
 indent_size = tab
 
 [packet-nlsp.[ch]]
+indent_style = tab
+indent_size = tab
+
+[packet-nmf.[ch]]
 indent_style = tab
 indent_size = tab
 
@@ -1932,10 +1971,6 @@ indent_size = 2
 indent_style = tab
 indent_size = tab
 
-[packet-socketcan.[ch]]
-indent_style = tab
-indent_size = tab
-
 [packet-spdy.[ch]]
 indent_size = 2
 
@@ -2069,9 +2104,6 @@ indent_size = tab
 [packet-tuxedo.[ch]]
 indent_style = tab
 indent_size = tab
-
-[packet-udp.[ch]]
-indent_size = 2
 
 [packet-udt.[ch]]
 indent_style = tab

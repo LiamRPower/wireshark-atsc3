@@ -15,7 +15,8 @@
 
 #include <ui/qt/models/uat_model.h>
 #include <ui/qt/models/pref_models.h>
-#include <ui/qt/wireshark_application.h>
+#include <ui/qt/main_application.h>
+#include <ui/qt/utils/zoom_scaling.h>
 
 #include <QPushButton>
 #include <QKeyEvent>
@@ -28,11 +29,10 @@ FilterExpressionFrame::FilterExpressionFrame(QWidget *parent) :
     ui(new Ui::FilterExpressionFrame)
 {
     ui->setupUi(this);
+    ZoomScaling::scaleSizeLimits(ui->buttonBox);
 
-#ifdef Q_OS_MAC
-    foreach (QWidget *w, findChildren<QWidget *>()) {
-        w->setAttribute(Qt::WA_MacSmallSize, true);
-    }
+#ifdef Q_OS_MACOS
+    ZoomScaling::scaleMacControlSizes(this);
 #endif
 
     editExpression_ = -1;
@@ -144,7 +144,7 @@ void FilterExpressionFrame::on_buttonBox_accepted()
     }
     else
     {
-        filter_expression_new(label_ba.constData(), expr_ba.constData(), comment_ba.constData(), TRUE);
+        filter_expression_new(label_ba.constData(), expr_ba.constData(), comment_ba.constData(), true);
     }
 
     save_migrated_uat("Display expressions", &prefs.filter_expressions_old);
@@ -170,27 +170,14 @@ void FilterExpressionFrame::keyPressEvent(QKeyEvent *event)
             if (ui->buttonBox->button(QDialogButtonBox::Ok)->isEnabled()) {
                 on_buttonBox_accepted();
             } else if (ui->labelLineEdit->text().length() == 0) {
-                wsApp->pushStatus(WiresharkApplication::FilterSyntax, tr("Missing label."));
+                mainApp->pushStatus(MainApplication::FilterSyntax, tr("Missing label."));
             } else if (ui->displayFilterLineEdit->syntaxState() == SyntaxLineEdit::Empty) {
-                wsApp->pushStatus(WiresharkApplication::FilterSyntax, tr("Missing filter expression."));
+                mainApp->pushStatus(MainApplication::FilterSyntax, tr("Missing filter expression."));
             } else if (ui->displayFilterLineEdit->syntaxState() != SyntaxLineEdit::Valid) {
-                wsApp->pushStatus(WiresharkApplication::FilterSyntax, tr("Invalid filter expression."));
+                mainApp->pushStatus(MainApplication::FilterSyntax, tr("Invalid filter expression."));
             }
         }
     }
 
     AccordionFrame::keyPressEvent(event);
 }
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

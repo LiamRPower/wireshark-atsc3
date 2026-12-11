@@ -16,9 +16,10 @@
 #include <epan/expert.h>
 #include "packet-isis.h"
 #include "packet-isis-clv.h"
-#include <epan/nlpid.h>
+#include "packet-osi.h"
 
 static const value_string algorithm_vals[] = {
+    { 16, "hmac-md5" },
     { 20, "hmac-sha1" },
     { 28, "hmac-sha224" },
     { 32, "hmac-sha256" },
@@ -61,15 +62,15 @@ isis_dissect_area_address_clv(proto_tree *tree, packet_info* pinfo, tvbuff_t *tv
     int        arealen,area_idx;
 
     while ( length > 0 ) {
-        arealen = tvb_get_guint8(tvb, offset);
+        arealen = tvb_get_uint8(tvb, offset);
         length--;
         if (length<=0) {
-            proto_tree_add_expert_format(tree, pinfo, expert, tvb, offset, -1,
+            proto_tree_add_expert_format_remaining(tree, pinfo, expert, tvb, offset,
                 "short address (no length for payload)");
             return;
         }
         if ( arealen > length) {
-            proto_tree_add_expert_format(tree, pinfo, expert, tvb, offset, -1,
+            proto_tree_add_expert_format_remaining(tree, pinfo, expert, tvb, offset,
                 "short address, packet says %d, we have %d left",
                 arealen, length );
             return;
@@ -90,7 +91,7 @@ isis_dissect_area_address_clv(proto_tree *tree, packet_info* pinfo, tvbuff_t *tv
              */
             for (area_idx = 0; area_idx < arealen; area_idx++) {
                 proto_item_append_text(ti, "%02x",
-                    tvb_get_guint8(tvb, offset+area_idx+1));
+                    tvb_get_uint8(tvb, offset+area_idx+1));
                 if (((area_idx & 1) == 0) &&
                     (area_idx + 1 < arealen)) {
                     proto_item_append_text(ti, ".");
@@ -122,7 +123,7 @@ isis_dissect_instance_identifier_clv(proto_tree *tree, packet_info* pinfo, tvbuf
 
     length--;
     if (length<=0) {
-        proto_tree_add_expert_format(tree, pinfo, expert, tvb, offset, -1,
+        proto_tree_add_expert_format_remaining(tree, pinfo, expert, tvb, offset,
             "short address (no length for payload)");
         return;
     }
@@ -164,24 +165,24 @@ void
 isis_dissect_authentication_clv(proto_tree *tree, packet_info* pinfo, tvbuff_t *tvb,
         int hf_auth_bytes, int hf_key_id, expert_field* auth_expert, int offset, int length)
 {
-    guchar pw_type;
+    unsigned char pw_type;
     int auth_unsupported;
-    const gchar *algorithm = NULL;
+    const char *algorithm = NULL;
 
     if ( length <= 0 ) {
         return;
     }
 
-    pw_type = tvb_get_guint8(tvb, offset);
+    pw_type = tvb_get_uint8(tvb, offset);
     offset += 1;
     length--;
-    auth_unsupported = FALSE;
+    auth_unsupported = false;
 
     switch (pw_type) {
     case 1:
         if ( length > 0 ) {
             proto_tree_add_bytes_format( tree, hf_auth_bytes, tvb, offset, length,
-                NULL, "clear text (1), password (length %d) = %s", length, tvb_format_text(tvb, offset, length));
+                NULL, "clear text (1), password (length %d) = %s", length, tvb_format_text(pinfo->pool, tvb, offset, length));
         } else {
             proto_tree_add_bytes_format( tree, hf_auth_bytes, tvb, offset, length,
                 NULL, "clear text (1), no clear-text password found!!!");
@@ -190,7 +191,7 @@ isis_dissect_authentication_clv(proto_tree *tree, packet_info* pinfo, tvbuff_t *
     case 54:
         if ( length == 16 ) {
             proto_tree_add_bytes_format( tree, hf_auth_bytes, tvb, offset, length,
-                NULL, "hmac-md5 (54), message digest (length %d) = %s", length, tvb_bytes_to_str(wmem_packet_scope(), tvb, offset, length));
+                NULL, "hmac-md5 (54), message digest (length %d) = %s", length, tvb_bytes_to_str(pinfo->pool, tvb, offset, length));
         } else {
             proto_tree_add_bytes_format( tree, hf_auth_bytes, tvb, offset, length,
                 NULL, "hmac-md5 (54), illegal hmac-md5 digest format (must be 16 bytes)");
@@ -204,7 +205,7 @@ isis_dissect_authentication_clv(proto_tree *tree, packet_info* pinfo, tvbuff_t *
         if ( algorithm ) {
             proto_tree_add_bytes_format( tree, hf_auth_bytes, tvb, offset, length,
                 NULL, "CRYPTO_AUTH %s (3), message digest (length %d) = %s", algorithm,
-                length, tvb_bytes_to_str(wmem_packet_scope(), tvb, offset, length));
+                length, tvb_bytes_to_str(pinfo->pool, tvb, offset, length));
         } else {
             proto_tree_add_bytes_format( tree, hf_auth_bytes, tvb, offset, length,
                 NULL, "CRYPTO_AUTH (3) illegal message digest format");
@@ -213,12 +214,12 @@ isis_dissect_authentication_clv(proto_tree *tree, packet_info* pinfo, tvbuff_t *
     default:
         proto_tree_add_bytes_format( tree, hf_auth_bytes, tvb, offset, length,
                 NULL, "type 0x%02x (0x%02x)", pw_type, length);
-        auth_unsupported=TRUE;
+        auth_unsupported=true;
         break;
     }
 
     if ( auth_unsupported ) {
-        proto_tree_add_expert(tree, pinfo, auth_expert, tvb, offset, -1);
+        proto_tree_add_expert_remaining(tree, pinfo, auth_expert, tvb, offset);
     }
 }
 
@@ -258,7 +259,7 @@ void
 isis_dissect_mt_clv(tvbuff_t *tvb, packet_info* pinfo, proto_tree *tree, int offset, int length,
     int tree_id, expert_field* mtid_expert)
 {
-    guint16 mt_block;
+    uint16_t mt_block;
     const char *mt_desc;
 
     while (length>0) {
@@ -268,7 +269,7 @@ isis_dissect_mt_clv(tvbuff_t *tvb, packet_info* pinfo, proto_tree *tree, int off
         /* fetch two bytes */
         mt_block=tvb_get_ntohs(tvb, offset);
 
-        mt_desc = val_to_str(mt_block&0x0fff, mt_id_vals, "Unknown");
+        mt_desc = val_to_str_const(mt_block&0x0fff, mt_id_vals, "Unknown");
         proto_tree_add_uint_format ( tree, tree_id, tvb, offset, 2,
             mt_block,
             "%s Topology (0x%03x)%s%s",
@@ -315,7 +316,7 @@ isis_dissect_ip_int_clv(proto_tree *tree, packet_info* pinfo, tvbuff_t *tvb, exp
 
     while ( length > 0 ) {
         if ( length < 4 ) {
-            proto_tree_add_expert_format(tree, pinfo, expert, tvb, offset, -1,
+            proto_tree_add_expert_format_remaining(tree, pinfo, expert, tvb, offset,
                 "Short IP interface address (%d vs 4)",length );
             return;
         }
@@ -359,7 +360,7 @@ isis_dissect_ipv6_int_clv(proto_tree *tree, packet_info* pinfo, tvbuff_t *tvb, e
 
     while ( length > 0 ) {
         if ( length < 16 ) {
-            proto_tree_add_expert_format(tree, pinfo, expert, tvb, offset, -1,
+            proto_tree_add_expert_format_remaining(tree, pinfo, expert, tvb, offset,
                 "Short IPv6 interface address (%d vs 16)",length );
             return;
         }
@@ -400,7 +401,7 @@ isis_dissect_te_router_id_clv(proto_tree *tree, packet_info* pinfo, tvbuff_t *tv
     }
 
     if ( length != 4 ) {
-        proto_tree_add_expert_format(tree, pinfo, expert, tvb, offset, -1,
+        proto_tree_add_expert_format_remaining(tree, pinfo, expert, tvb, offset,
             "malformed Traffic Engineering Router ID (%d vs 4)",length );
         return;
     }
@@ -412,7 +413,7 @@ isis_dissect_te_router_id_clv(proto_tree *tree, packet_info* pinfo, tvbuff_t *tv
  * Name: isis_dissect_nlpid_clv()
  *
  * Description:
- *    Take apart a NLPID packet and display it.  The NLPID (for intergrated
+ *    Take apart a NLPID packet and display it.  The NLPID (for integrated
  *    ISIS, contains n network layer protocol IDs that the box supports.
  *    We max out at 256 entries.
  *
@@ -425,33 +426,31 @@ isis_dissect_te_router_id_clv(proto_tree *tree, packet_info* pinfo, tvbuff_t *tv
  * Output:
  *    void, but we will add to proto tree if !NULL.
  */
-void
-isis_dissect_nlpid_clv(tvbuff_t *tvb, proto_tree *tree, int hf_nlpid, int offset, int length)
-{
-    gboolean first;
-    proto_item *ti;
 
-    if ( !tree ) return;        /* nothing to do! */
+#define	PLURALIZE(n)	(((n) > 1) ? "s" : "")
+
+void
+isis_dissect_nlpid_clv(tvbuff_t *tvb, proto_tree *tree, int ett_nlpid, int hf_nlpid, int offset, int length)
+{
+    proto_tree *nlpid_tree;
+    proto_item *ti;
+    uint8_t nlpid;
 
     if (length <= 0) {
-        proto_tree_add_item(tree, hf_nlpid, tvb, offset, length, ENC_NA);
+        proto_tree_add_subtree_format(tree, tvb, offset, 0, ett_nlpid, NULL, "No NLPIDs");
     } else {
-        first = TRUE;
-        ti = proto_tree_add_bytes_format(tree, hf_nlpid, tvb, offset, length, NULL, "NLPID(s): ");
+        nlpid_tree = proto_tree_add_subtree_format(tree, tvb, offset, length, ett_nlpid, &ti, "NLPID%s: ", PLURALIZE(length));
         while (length-- > 0 ) {
-            if (!first) {
+            nlpid = tvb_get_uint8(tvb, offset);
+            proto_item_append_text(ti, "%s (0x%02x)",
+                   /* NLPID_IEEE_8021AQ conflicts with NLPID_SNDCF. In this context, we want the former. */
+                   (nlpid == NLPID_IEEE_8021AQ ? "IEEE 802.1aq (SPB)" : val_to_str_const(nlpid, nlpid_vals, "Unknown")),
+                   nlpid);
+            if (length) {
                 proto_item_append_text(ti, ", ");
             }
-            proto_item_append_text(ti, "%s (0x%02x)",
-                           /* NLPID_IEEE_8021AQ conflicts with NLPID_SNDCF.
-                        * In this context, we want the former.
-                        */
-                           (tvb_get_guint8(tvb, offset) == NLPID_IEEE_8021AQ
-                        ? "IEEE 802.1aq (SPB)"
-                        : val_to_str_const(tvb_get_guint8(tvb, offset), nlpid_vals, "Unknown")),
-                           tvb_get_guint8(tvb, offset));
+            proto_tree_add_uint(nlpid_tree, hf_nlpid, tvb, offset, 1, nlpid);
             offset++;
-            first = FALSE;
         }
     }
 }
@@ -486,27 +485,27 @@ isis_dissect_clvs(tvbuff_t *tvb, packet_info* pinfo, proto_tree *tree, int offse
     const isis_clv_handle_t *opts, expert_field *expert_short_len, isis_data_t *isis,
     int unknown_tree_id _U_, int tree_type, int tree_length, expert_field *ei_unknown)
 {
-    guint len = isis->pdu_length - isis->header_length; /* length of CLV area */
-    guint8 code;
-    guint8 length;
+    unsigned len = isis->pdu_length - isis->header_length; /* length of CLV area */
+    uint8_t code;
+    uint8_t length;
     int q;
     proto_tree    *clv_tree;
 
     while ( len != 0 ) {
-        code = tvb_get_guint8(tvb, offset);
+        code = tvb_get_uint8(tvb, offset);
         offset += 1;
         len -= 1;
         if (len == 0)
             break;
 
-        length = tvb_get_guint8(tvb, offset);
+        length = tvb_get_uint8(tvb, offset);
         offset += 1;
         len -= 1;
         if (len == 0)
             break;
 
         if ( len < length ) {
-            proto_tree_add_expert_format(tree, pinfo, expert_short_len, tvb, offset, -1,
+            proto_tree_add_expert_format_remaining(tree, pinfo, expert_short_len, tvb, offset,
                 "Short CLV header (%d vs %d)",
                 length, len );
             return;

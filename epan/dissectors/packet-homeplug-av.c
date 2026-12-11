@@ -17,800 +17,805 @@
 #include <epan/packet.h>
 #include <epan/etypes.h>
 #include <epan/ptvcursor.h>
+#include <epan/tfs.h>
+
+#include "packet-homeplug-av-vendor-vertexcom.h"  // VertexCom
 
 void proto_register_homeplug_av(void);
 void proto_reg_handoff_homeplug_av(void);
 
-static int proto_homeplug_av                     = -1;
+static dissector_handle_t homeplug_av_handle;
 
-static int hf_homeplug_av_mmhdr                  = -1;
-static int hf_homeplug_av_mmhdr_mmver            = -1;
-static int hf_homeplug_av_mmhdr_mmtype_general   = -1;
-static int hf_homeplug_av_mmhdr_mmtype_qualcomm  = -1;
-static int hf_homeplug_av_mmhdr_mmtype_st        = -1;
-static int hf_homeplug_av_mmhdr_mmtype_lsb       = -1;
-static int hf_homeplug_av_mmhdr_mmtype_msb       = -1;
-static int hf_homeplug_av_mmhdr_fmi              = -1;
-static int hf_homeplug_av_vendor                 = -1;
-static int hf_homeplug_av_vendor_oui             = -1;
-static int hf_homeplug_av_reserved               = -1;
+static int proto_homeplug_av;
+
+static int hf_homeplug_av_mmhdr;
+static int hf_homeplug_av_mmhdr_mmver;
+static int hf_homeplug_av_mmhdr_mmtype_general;
+static int hf_homeplug_av_mmhdr_mmtype_qualcomm;
+static int hf_homeplug_av_mmhdr_mmtype_st;
+static int hf_homeplug_av_mmhdr_mmtype_lsb;
+static int hf_homeplug_av_mmhdr_mmtype_msb;
+static int hf_homeplug_av_mmhdr_fmi;
+static int hf_homeplug_av_vendor;
+static int hf_homeplug_av_vendor_oui;
+static int hf_homeplug_av_reserved;
 
 /* Frame Control fields (for sniffer data) */
-static int hf_homeplug_av_fc                     = -1;
-static int hf_homeplug_av_fc_del_type            = -1;
-static int hf_homeplug_av_fc_access              = -1;
-static int hf_homeplug_av_fc_snid                = -1;
-static int hf_homeplug_av_fc_fccs_av             = -1;
+static int hf_homeplug_av_fc;
+static int hf_homeplug_av_fc_del_type;
+static int hf_homeplug_av_fc_access;
+static int hf_homeplug_av_fc_snid;
+static int hf_homeplug_av_fc_fccs_av;
 
 /* Variant fields used by multiple MPDU types */
-static int hf_homeplug_av_dtei                   = -1;
-static int hf_homeplug_av_stei                   = -1;
-static int hf_homeplug_av_lid                    = -1;
-static int hf_homeplug_av_cfs                    = -1;
-static int hf_homeplug_av_bdf                    = -1;
-static int hf_homeplug_av_hp10df                 = -1;
-static int hf_homeplug_av_hp11df                 = -1;
-static int hf_homeplug_av_svn                    = -1;
-static int hf_homeplug_av_rrtf                   = -1;
-static int hf_homeplug_av_fl_av                  = -1;
-static int hf_homeplug_av_ppb                    = -1;
-static int hf_homeplug_av_mfs_rsp_data           = -1;
-static int hf_homeplug_av_mfs_rsp_mgmt           = -1;
+static int hf_homeplug_av_dtei;
+static int hf_homeplug_av_stei;
+static int hf_homeplug_av_lid;
+static int hf_homeplug_av_cfs;
+static int hf_homeplug_av_bdf;
+static int hf_homeplug_av_hp10df;
+static int hf_homeplug_av_hp11df;
+static int hf_homeplug_av_svn;
+static int hf_homeplug_av_rrtf;
+static int hf_homeplug_av_fl_av;
+static int hf_homeplug_av_ppb;
+static int hf_homeplug_av_mfs_rsp_data;
+static int hf_homeplug_av_mfs_rsp_mgmt;
 
 /* Beacon */
-static int hf_homeplug_av_bcn                    = -1;
-static int hf_homeplug_av_bcn_bts                = -1;
-static int hf_homeplug_av_bcn_bto_0              = -1;
-static int hf_homeplug_av_bcn_bto_1              = -1;
-static int hf_homeplug_av_bcn_bto_2              = -1;
-static int hf_homeplug_av_bcn_bto_3              = -1;
+static int hf_homeplug_av_bcn;
+static int hf_homeplug_av_bcn_bts;
+static int hf_homeplug_av_bcn_bto_0;
+static int hf_homeplug_av_bcn_bto_1;
+static int hf_homeplug_av_bcn_bto_2;
+static int hf_homeplug_av_bcn_bto_3;
 
 /* Beacon MPDU Payload */
-static int hf_homeplug_av_bcn_payload            = -1;
-static int hf_homeplug_av_bcn_type               = -1;
-static int hf_homeplug_av_bcn_nid                = -1;
-static int hf_homeplug_av_bcn_stei               = -1;
-static int hf_homeplug_av_bcn_ncnr               = -1;
-static int hf_homeplug_av_bcn_num_slots          = -1;
-static int hf_homeplug_av_bcn_slot_use           = -1;
-static int hf_homeplug_av_bcn_slot_id            = -1;
-static int hf_homeplug_av_bcn_aclss              = -1;
-static int hf_homeplug_av_bcn_hm                 = -1;
-static int hf_homeplug_av_bcn_nm                 = -1;
-static int hf_homeplug_av_bcn_npsm               = -1;
-static int hf_homeplug_av_bcn_cco_cap            = -1;
-static int hf_homeplug_av_bcn_rtsbf              = -1;
-static int hf_homeplug_av_bcn_hoip               = -1;
-static int hf_homeplug_av_bcn_rsf                = -1;
-static int hf_homeplug_av_bcn_plevel             = -1;
-static int hf_homeplug_av_bcn_bentries           = -1;
-static int hf_homeplug_av_bcn_bpcs               = -1;
+static int hf_homeplug_av_bcn_payload;
+static int hf_homeplug_av_bcn_type;
+static int hf_homeplug_av_bcn_nid;
+static int hf_homeplug_av_bcn_stei;
+static int hf_homeplug_av_bcn_ncnr;
+static int hf_homeplug_av_bcn_num_slots;
+static int hf_homeplug_av_bcn_slot_use;
+static int hf_homeplug_av_bcn_slot_id;
+static int hf_homeplug_av_bcn_aclss;
+static int hf_homeplug_av_bcn_hm;
+static int hf_homeplug_av_bcn_nm;
+static int hf_homeplug_av_bcn_npsm;
+static int hf_homeplug_av_bcn_cco_cap;
+static int hf_homeplug_av_bcn_rtsbf;
+static int hf_homeplug_av_bcn_hoip;
+static int hf_homeplug_av_bcn_rsf;
+static int hf_homeplug_av_bcn_plevel;
+static int hf_homeplug_av_bcn_bentries;
+static int hf_homeplug_av_bcn_bpcs;
 
 /* Start of Frame */
-static int hf_homeplug_av_sof                    = -1;
-static int hf_homeplug_av_sof_peks               = -1;
-static int hf_homeplug_av_sof_ble                = -1;
-static int hf_homeplug_av_sof_pbsz               = -1;
-static int hf_homeplug_av_sof_num_sym            = -1;
-static int hf_homeplug_av_sof_tmi_av             = -1;
-static int hf_homeplug_av_sof_mpdu_cnt           = -1;
-static int hf_homeplug_av_sof_burst_cnt          = -1;
-static int hf_homeplug_av_sof_bbf                = -1;
-static int hf_homeplug_av_sof_mrtfl              = -1;
-static int hf_homeplug_av_sof_clst               = -1;
-static int hf_homeplug_av_sof_mfs_cmd_mgmt       = -1;
-static int hf_homeplug_av_sof_mfs_cmd_data       = -1;
-static int hf_homeplug_av_sof_rsr                = -1;
-static int hf_homeplug_av_sof_mcf                = -1;
-static int hf_homeplug_av_sof_dccpcf             = -1;
-static int hf_homeplug_av_sof_mnbf               = -1;
-static int hf_homeplug_av_sof_mfs_rsp_mgmt       = -1;
-static int hf_homeplug_av_sof_mfs_rsp_data       = -1;
-static int hf_homeplug_av_sof_bm_sack            = -1;
+static int hf_homeplug_av_sof;
+static int hf_homeplug_av_sof_peks;
+static int hf_homeplug_av_sof_ble;
+static int hf_homeplug_av_sof_pbsz;
+static int hf_homeplug_av_sof_num_sym;
+static int hf_homeplug_av_sof_tmi_av;
+static int hf_homeplug_av_sof_mpdu_cnt;
+static int hf_homeplug_av_sof_burst_cnt;
+static int hf_homeplug_av_sof_bbf;
+static int hf_homeplug_av_sof_mrtfl;
+static int hf_homeplug_av_sof_clst;
+static int hf_homeplug_av_sof_mfs_cmd_mgmt;
+static int hf_homeplug_av_sof_mfs_cmd_data;
+static int hf_homeplug_av_sof_rsr;
+static int hf_homeplug_av_sof_mcf;
+static int hf_homeplug_av_sof_dccpcf;
+static int hf_homeplug_av_sof_mnbf;
+static int hf_homeplug_av_sof_mfs_rsp_mgmt;
+static int hf_homeplug_av_sof_mfs_rsp_data;
+static int hf_homeplug_av_sof_bm_sack;
 
 /* Selective Acknowledgement */
-static int hf_homeplug_av_sack                   = -1;
+static int hf_homeplug_av_sack;
 
 /* Request to Send/Clear to Send */
-static int hf_homeplug_av_rtscts                 = -1;
-static int hf_homeplug_av_rtscts_rtsf            = -1;
-static int hf_homeplug_av_rtscts_igf             = -1;
-static int hf_homeplug_av_rtscts_mnbf            = -1;
-static int hf_homeplug_av_rtscts_mcf             = -1;
-static int hf_homeplug_av_rtscts_dur             = -1;
+static int hf_homeplug_av_rtscts;
+static int hf_homeplug_av_rtscts_rtsf;
+static int hf_homeplug_av_rtscts_igf;
+static int hf_homeplug_av_rtscts_mnbf;
+static int hf_homeplug_av_rtscts_mcf;
+static int hf_homeplug_av_rtscts_dur;
 
 /* Sound */
-static int hf_homeplug_av_sound                  = -1;
-static int hf_homeplug_av_sound_pbsz             = -1;
-static int hf_homeplug_av_sound_bdf              = -1;
-static int hf_homeplug_av_sound_saf              = -1;
-static int hf_homeplug_av_sound_scf              = -1;
-static int hf_homeplug_av_sound_req_tm           = -1;
-static int hf_homeplug_av_sound_mpdu_cnt         = -1;
-static int hf_homeplug_av_sound_src              = -1;
-static int hf_homeplug_av_sound_add_req_tm       = -1;
-static int hf_homeplug_av_sound_max_pb_sym       = -1;
-static int hf_homeplug_av_sound_ecsf             = -1;
-static int hf_homeplug_av_sound_ecuf             = -1;
-static int hf_homeplug_av_sound_ems              = -1;
-static int hf_homeplug_av_sound_esgisf           = -1;
-static int hf_homeplug_av_sound_elgisf           = -1;
-static int hf_homeplug_av_sound_efrs             = -1;
+static int hf_homeplug_av_sound;
+static int hf_homeplug_av_sound_pbsz;
+static int hf_homeplug_av_sound_bdf;
+static int hf_homeplug_av_sound_saf;
+static int hf_homeplug_av_sound_scf;
+static int hf_homeplug_av_sound_req_tm;
+static int hf_homeplug_av_sound_mpdu_cnt;
+static int hf_homeplug_av_sound_src;
+static int hf_homeplug_av_sound_add_req_tm;
+static int hf_homeplug_av_sound_max_pb_sym;
+static int hf_homeplug_av_sound_ecsf;
+static int hf_homeplug_av_sound_ecuf;
+static int hf_homeplug_av_sound_ems;
+static int hf_homeplug_av_sound_esgisf;
+static int hf_homeplug_av_sound_elgisf;
+static int hf_homeplug_av_sound_efrs;
 
 /* Reverse Start of Frame */
-static int hf_homeplug_av_rsof                   = -1;
-static int hf_homeplug_av_rsof_fl                = -1;
-static int hf_homeplug_av_rsof_tmi               = -1;
-static int hf_homeplug_av_rsof_pbsz              = -1;
-static int hf_homeplug_av_rsof_num_sym           = -1;
-static int hf_homeplug_av_rsof_mfs_cmd_mgmt      = -1;
-static int hf_homeplug_av_rsof_mfs_cmd_data      = -1;
+static int hf_homeplug_av_rsof;
+static int hf_homeplug_av_rsof_fl;
+static int hf_homeplug_av_rsof_tmi;
+static int hf_homeplug_av_rsof_pbsz;
+static int hf_homeplug_av_rsof_num_sym;
+static int hf_homeplug_av_rsof_mfs_cmd_mgmt;
+static int hf_homeplug_av_rsof_mfs_cmd_data;
 
 /* Public MMEs */
-static int hf_homeplug_av_public                 = -1;
-static int hf_homeplug_av_public_frag_count      = -1;
-static int hf_homeplug_av_public_frag_index      = -1;
-static int hf_homeplug_av_public_frag_seqnum     = -1;
+static int hf_homeplug_av_public;
+static int hf_homeplug_av_public_frag_count;
+static int hf_homeplug_av_public_frag_index;
+static int hf_homeplug_av_public_frag_seqnum;
 
-static int hf_homeplug_av_cc_disc_list_cnf       = -1;
+static int hf_homeplug_av_cc_disc_list_cnf;
 
-static int hf_homeplug_av_cc_disc_list_sta_cnt   = -1;
-static int hf_homeplug_av_cc_sta_info            = -1;
-static int hf_homeplug_av_cc_sta_info_mac        = -1;
-static int hf_homeplug_av_cc_sta_info_tei        = -1;
-static int hf_homeplug_av_cc_sta_info_same_net   = -1;
-static int hf_homeplug_av_cc_sta_info_sig_level  = -1;
-static int hf_homeplug_av_cc_sta_info_avg_ble    = -1;
+static int hf_homeplug_av_cc_disc_list_sta_cnt;
+static int hf_homeplug_av_cc_sta_info;
+static int hf_homeplug_av_cc_sta_info_mac;
+static int hf_homeplug_av_cc_sta_info_tei;
+static int hf_homeplug_av_cc_sta_info_same_net;
+static int hf_homeplug_av_cc_sta_info_sig_level;
+static int hf_homeplug_av_cc_sta_info_avg_ble;
 
-static int hf_homeplug_av_cc_disc_list_net_cnt   = -1;
-static int hf_homeplug_av_cc_net_info            = -1;
-static int hf_homeplug_av_cc_net_info_hyb_mode   = -1;
-static int hf_homeplug_av_cc_net_info_bcn_slots  = -1;
-static int hf_homeplug_av_cc_net_info_cco_sts    = -1;
-static int hf_homeplug_av_cc_net_info_bcn_ofs    = -1;
+static int hf_homeplug_av_cc_disc_list_net_cnt;
+static int hf_homeplug_av_cc_net_info;
+static int hf_homeplug_av_cc_net_info_hyb_mode;
+static int hf_homeplug_av_cc_net_info_bcn_slots;
+static int hf_homeplug_av_cc_net_info_cco_sts;
+static int hf_homeplug_av_cc_net_info_bcn_ofs;
 
-static int hf_homeplug_av_brg_infos_cnf          = -1;
-static int hf_homeplug_av_brg_infos_cnf_brd      = -1;
-static int hf_homeplug_av_brg_infos_cnf_btei     = -1;
-static int hf_homeplug_av_brg_infos_cnf_num_stas = -1;
-static int hf_homeplug_av_brg_infos_cnf_mac      = -1;
+static int hf_homeplug_av_brg_infos_cnf;
+static int hf_homeplug_av_brg_infos_cnf_brd;
+static int hf_homeplug_av_brg_infos_cnf_btei;
+static int hf_homeplug_av_brg_infos_cnf_num_stas;
+static int hf_homeplug_av_brg_infos_cnf_mac;
 
-static int hf_homeplug_av_cm_nw_infos_cnf        = -1;
+static int hf_homeplug_av_cm_nw_infos_cnf;
 
-static int hf_homeplug_av_nw_stats_cnf           = -1;
+static int hf_homeplug_av_nw_stats_cnf;
 
 /* Shared network informations fields */
-static int hf_homeplug_av_nw_info_peks           = -1;
-static int hf_homeplug_av_nw_info_pid            = -1;
-static int hf_homeplug_av_nw_info_prn            = -1;
-static int hf_homeplug_av_nw_info_pmn            = -1;
-static int hf_homeplug_av_nw_info_my_nonce       = -1;
-static int hf_homeplug_av_nw_info_your_nonce     = -1;
-static int hf_homeplug_av_nw_info_key_type       = -1;
-static int hf_homeplug_av_nw_info_cco_cap        = -1;
-static int hf_homeplug_av_nw_info_num_avlns      = -1;
-static int hf_homeplug_av_nw_info_nid            = -1;
-static int hf_homeplug_av_nw_info_snid           = -1;
-static int hf_homeplug_av_nw_info_tei            = -1;
-static int hf_homeplug_av_nw_info_sta_role       = -1;
-static int hf_homeplug_av_nw_info_cco_mac        = -1;
-static int hf_homeplug_av_nw_info_cco_tei        = -1;
-static int hf_homeplug_av_nw_info_num_stas       = -1;
-static int hf_homeplug_av_nw_info_access         = -1;
-static int hf_homeplug_av_nw_info_num_coord      = -1;
+static int hf_homeplug_av_nw_info_peks;
+static int hf_homeplug_av_nw_info_pid;
+static int hf_homeplug_av_nw_info_prn;
+static int hf_homeplug_av_nw_info_pmn;
+static int hf_homeplug_av_nw_info_my_nonce;
+static int hf_homeplug_av_nw_info_your_nonce;
+static int hf_homeplug_av_nw_info_key_type;
+static int hf_homeplug_av_nw_info_cco_cap;
+static int hf_homeplug_av_nw_info_num_avlns;
+static int hf_homeplug_av_nw_info_nid;
+static int hf_homeplug_av_nw_info_snid;
+static int hf_homeplug_av_nw_info_tei;
+static int hf_homeplug_av_nw_info_sta_role;
+static int hf_homeplug_av_nw_info_cco_mac;
+static int hf_homeplug_av_nw_info_cco_tei;
+static int hf_homeplug_av_nw_info_num_stas;
+static int hf_homeplug_av_nw_info_access;
+static int hf_homeplug_av_nw_info_num_coord;
 
 
-static int hf_homeplug_av_cm_enc_pld_ind         = -1;
-static int hf_homeplug_av_cm_enc_pld_ind_avlns   = -1;
-static int hf_homeplug_av_cm_enc_pld_ind_iv      = -1;
-static int hf_homeplug_av_cm_enc_pld_ind_uuid    = -1;
-static int hf_homeplug_av_cm_enc_pld_ind_len     = -1;
-static int hf_homeplug_av_cm_enc_pld_ind_pld     = -1;
+static int hf_homeplug_av_cm_enc_pld_ind;
+static int hf_homeplug_av_cm_enc_pld_ind_avlns;
+static int hf_homeplug_av_cm_enc_pld_ind_iv;
+static int hf_homeplug_av_cm_enc_pld_ind_uuid;
+static int hf_homeplug_av_cm_enc_pld_ind_len;
+static int hf_homeplug_av_cm_enc_pld_ind_pld;
 
-static int hf_homeplug_av_cm_enc_pld_rsp         = -1;
-static int hf_homeplug_av_cm_enc_pld_rsp_result  = -1;
+static int hf_homeplug_av_cm_enc_pld_rsp;
+static int hf_homeplug_av_cm_enc_pld_rsp_result;
 
-static int hf_homeplug_av_cm_set_key_req         = -1;
-static int hf_homeplug_av_cm_set_key_req_nw_key  = -1;
+static int hf_homeplug_av_cm_set_key_req;
+static int hf_homeplug_av_cm_set_key_req_nw_key;
 
-static int hf_homeplug_av_cm_set_key_cnf         = -1;
-static int hf_homeplug_av_cm_set_key_cnf_result  = -1;
+static int hf_homeplug_av_cm_set_key_cnf;
+static int hf_homeplug_av_cm_set_key_cnf_result;
 
-static int hf_homeplug_av_cm_get_key_req         = -1;
-static int hf_homeplug_av_cm_get_key_req_type    = -1;
-static int hf_homeplug_av_cm_get_key_req_has_key = -1;
+static int hf_homeplug_av_cm_get_key_req;
+static int hf_homeplug_av_cm_get_key_req_type;
+static int hf_homeplug_av_cm_get_key_req_has_key;
 
-static int hf_homeplug_av_cm_get_key_cnf         = -1;
-static int hf_homeplug_av_cm_get_key_cnf_result  = -1;
-static int hf_homeplug_av_cm_get_key_cnf_rtype   = -1;
-static int hf_homeplug_av_cm_get_key_cnf_key     = -1;
+static int hf_homeplug_av_cm_get_key_cnf;
+static int hf_homeplug_av_cm_get_key_cnf_result;
+static int hf_homeplug_av_cm_get_key_cnf_rtype;
+static int hf_homeplug_av_cm_get_key_cnf_key;
 
 
 /* Intellon specific vendor MMEs */
-static int hf_homeplug_av_get_sw_cnf             = -1;
-static int hf_homeplug_av_get_sw_cnf_status      = -1;
-static int hf_homeplug_av_get_sw_cnf_dev_id      = -1;
-static int hf_homeplug_av_get_sw_cnf_ver_len     = -1;
-static int hf_homeplug_av_get_sw_cnf_ver_str     = -1;
-static int hf_homeplug_av_get_sw_cnf_upg         = -1;
+static int hf_homeplug_av_get_sw_cnf;
+static int hf_homeplug_av_get_sw_cnf_status;
+static int hf_homeplug_av_get_sw_cnf_dev_id;
+static int hf_homeplug_av_get_sw_cnf_ver_len;
+static int hf_homeplug_av_get_sw_cnf_ver_str;
+static int hf_homeplug_av_get_sw_cnf_upg;
 
 /* Shared memory related fields */
-static int hf_homeplug_av_mem_len_16bits         = -1;
-static int hf_homeplug_av_mem_len_32bits         = -1;
-static int hf_homeplug_av_mem_offset             = -1;
-static int hf_homeplug_av_mem_checksum           = -1;
-static int hf_homeplug_av_mem_data               = -1;
-static int hf_homeplug_av_mem_addr               = -1;
-static int hf_homeplug_av_mem_status             = -1;
+static int hf_homeplug_av_mem_len_16bits;
+static int hf_homeplug_av_mem_len_32bits;
+static int hf_homeplug_av_mem_offset;
+static int hf_homeplug_av_mem_checksum;
+static int hf_homeplug_av_mem_data;
+static int hf_homeplug_av_mem_addr;
+static int hf_homeplug_av_mem_status;
 
-static int hf_homeplug_av_wr_mem_req             = -1;
-static int hf_homeplug_av_wr_mem_cnf             = -1;
+static int hf_homeplug_av_wr_mem_req;
+static int hf_homeplug_av_wr_mem_cnf;
 
-static int hf_homeplug_av_rd_mem_req             = -1;
-static int hf_homeplug_av_rd_mem_cnf             = -1;
+static int hf_homeplug_av_rd_mem_req;
+static int hf_homeplug_av_rd_mem_cnf;
 
-static int hf_homeplug_av_mac_module_id          = -1;
+static int hf_homeplug_av_mac_module_id;
 
-static int hf_homeplug_av_st_mac_req             = -1;
-static int hf_homeplug_av_st_mac_req_img_load    = -1;
-static int hf_homeplug_av_st_mac_req_img_len     = -1;
-static int hf_homeplug_av_st_mac_req_img_chksum  = -1;
-static int hf_homeplug_av_st_mac_req_img_start   = -1;
+static int hf_homeplug_av_st_mac_req;
+static int hf_homeplug_av_st_mac_req_img_load;
+static int hf_homeplug_av_st_mac_req_img_len;
+static int hf_homeplug_av_st_mac_req_img_chksum;
+static int hf_homeplug_av_st_mac_req_img_start;
 
-static int hf_homeplug_av_st_mac_cnf             = -1;
-static int hf_homeplug_av_st_mac_cnf_status      = -1;
+static int hf_homeplug_av_st_mac_cnf;
+static int hf_homeplug_av_st_mac_cnf_status;
 
-static int hf_homeplug_av_get_nvm_cnf            = -1;
-static int hf_homeplug_av_get_nvm_cnf_status     = -1;
-static int hf_homeplug_av_get_nvm_cnf_nvm_type   = -1;
-static int hf_homeplug_av_get_nvm_cnf_nvm_page   = -1;
-static int hf_homeplug_av_get_nvm_cnf_nvm_block  = -1;
-static int hf_homeplug_av_get_nvm_cnf_nvm_size   = -1;
+static int hf_homeplug_av_get_nvm_cnf;
+static int hf_homeplug_av_get_nvm_cnf_status;
+static int hf_homeplug_av_get_nvm_cnf_nvm_type;
+static int hf_homeplug_av_get_nvm_cnf_nvm_page;
+static int hf_homeplug_av_get_nvm_cnf_nvm_block;
+static int hf_homeplug_av_get_nvm_cnf_nvm_size;
 
-static int hf_homeplug_av_rs_dev_cnf             = -1;
-static int hf_homeplug_av_rs_dev_cnf_status      = -1;
+static int hf_homeplug_av_rs_dev_cnf;
+static int hf_homeplug_av_rs_dev_cnf_status;
 
-static int hf_homeplug_av_wr_mod_req             = -1;
+static int hf_homeplug_av_wr_mod_req;
 
-static int hf_homeplug_av_wr_mod_cnf             = -1;
-static int hf_homeplug_av_wr_mod_cnf_status      = -1;
+static int hf_homeplug_av_wr_mod_cnf;
+static int hf_homeplug_av_wr_mod_cnf_status;
 
-static int hf_homeplug_av_wr_mod_ind             = -1;
-static int hf_homeplug_av_wr_mod_ind_status      = -1;
+static int hf_homeplug_av_wr_mod_ind;
+static int hf_homeplug_av_wr_mod_ind_status;
 
-static int hf_homeplug_av_rd_mod_req             = -1;
+static int hf_homeplug_av_rd_mod_req;
 
-static int hf_homeplug_av_rd_mod_cnf             = -1;
-static int hf_homeplug_av_rd_mod_cnf_status      = -1;
+static int hf_homeplug_av_rd_mod_cnf;
+static int hf_homeplug_av_rd_mod_cnf_status;
 
-static int hf_homeplug_av_mod_nvm_req            = -1;
+static int hf_homeplug_av_mod_nvm_req;
 
-static int hf_homeplug_av_mod_nvm_cnf            = -1;
-static int hf_homeplug_av_mod_nvm_cnf_status     = -1;
+static int hf_homeplug_av_mod_nvm_cnf;
+static int hf_homeplug_av_mod_nvm_cnf_status;
 
-static int hf_homeplug_av_wd_rpt_req             = -1;
-static int hf_homeplug_av_wd_rpt_req_session_id  = -1;
-static int hf_homeplug_av_wd_rpt_req_clr         = -1;
+static int hf_homeplug_av_wd_rpt_req;
+static int hf_homeplug_av_wd_rpt_req_session_id;
+static int hf_homeplug_av_wd_rpt_req_clr;
 
-static int hf_homeplug_av_wd_rpt_ind             = -1;
-static int hf_homeplug_av_wd_rpt_ind_status      = -1;
-static int hf_homeplug_av_wd_rpt_ind_session_id  = -1;
-static int hf_homeplug_av_wd_rpt_ind_num_parts   = -1;
-static int hf_homeplug_av_wd_rpt_ind_curr_part   = -1;
-static int hf_homeplug_av_wd_rpt_ind_rdata_len   = -1;
-static int hf_homeplug_av_wd_rpt_ind_rdata_ofs   = -1;
-static int hf_homeplug_av_wd_rpt_ind_rdata       = -1;
+static int hf_homeplug_av_wd_rpt_ind;
+static int hf_homeplug_av_wd_rpt_ind_status;
+static int hf_homeplug_av_wd_rpt_ind_session_id;
+static int hf_homeplug_av_wd_rpt_ind_num_parts;
+static int hf_homeplug_av_wd_rpt_ind_curr_part;
+static int hf_homeplug_av_wd_rpt_ind_rdata_len;
+static int hf_homeplug_av_wd_rpt_ind_rdata_ofs;
+static int hf_homeplug_av_wd_rpt_ind_rdata;
 
-static int hf_homeplug_av_lnk_stats_req          = -1;
-static int hf_homeplug_av_lnk_stats_req_mcontrol = -1;
-static int hf_homeplug_av_lnk_stats_req_dir      = -1;
-static int hf_homeplug_av_lnk_stats_req_lid      = -1;
-static int hf_homeplug_av_lnk_stats_req_macaddr  = -1;
+static int hf_homeplug_av_lnk_stats_req;
+static int hf_homeplug_av_lnk_stats_req_mcontrol;
+static int hf_homeplug_av_lnk_stats_req_dir;
+static int hf_homeplug_av_lnk_stats_req_lid;
+static int hf_homeplug_av_lnk_stats_req_macaddr;
 
-static int hf_homeplug_av_lnk_stats_cnf          = -1;
-static int hf_homeplug_av_lnk_stats_cnf_status   = -1;
-static int hf_homeplug_av_lnk_stats_cnf_dir      = -1;
-static int hf_homeplug_av_lnk_stats_cnf_lid      = -1;
-static int hf_homeplug_av_lnk_stats_cnf_tei      = -1;
-static int hf_homeplug_av_lnk_stats_cnf_lstats   = -1;
+static int hf_homeplug_av_lnk_stats_cnf;
+static int hf_homeplug_av_lnk_stats_cnf_status;
+static int hf_homeplug_av_lnk_stats_cnf_dir;
+static int hf_homeplug_av_lnk_stats_cnf_lid;
+static int hf_homeplug_av_lnk_stats_cnf_tei;
+static int hf_homeplug_av_lnk_stats_cnf_lstats;
 
-static int hf_homeplug_av_lnk_stats_tx           = -1;
-static int hf_homeplug_av_lnk_stats_tx_mpdu_ack  = -1;
-static int hf_homeplug_av_lnk_stats_tx_mpdu_col  = -1;
-static int hf_homeplug_av_lnk_stats_tx_mpdu_fai  = -1;
-static int hf_homeplug_av_lnk_stats_tx_pbs_pass  = -1;
-static int hf_homeplug_av_lnk_stats_tx_pbs_fail  = -1;
+static int hf_homeplug_av_lnk_stats_tx;
+static int hf_homeplug_av_lnk_stats_tx_mpdu_ack;
+static int hf_homeplug_av_lnk_stats_tx_mpdu_col;
+static int hf_homeplug_av_lnk_stats_tx_mpdu_fai;
+static int hf_homeplug_av_lnk_stats_tx_pbs_pass;
+static int hf_homeplug_av_lnk_stats_tx_pbs_fail;
 
-static int hf_homeplug_av_lnk_stats_rx           = -1;
-static int hf_homeplug_av_lnk_stats_rx_mpdu_ack  = -1;
-static int hf_homeplug_av_lnk_stats_rx_mpdu_fai  = -1;
-static int hf_homeplug_av_lnk_stats_rx_pbs_pass  = -1;
-static int hf_homeplug_av_lnk_stats_rx_pbs_fail  = -1;
-static int hf_homeplug_av_lnk_stats_rx_tb_pass   = -1;
-static int hf_homeplug_av_lnk_stats_rx_tb_fail   = -1;
-static int hf_homeplug_av_lnk_stats_rx_num_int   = -1;
+static int hf_homeplug_av_lnk_stats_rx;
+static int hf_homeplug_av_lnk_stats_rx_mpdu_ack;
+static int hf_homeplug_av_lnk_stats_rx_mpdu_fai;
+static int hf_homeplug_av_lnk_stats_rx_pbs_pass;
+static int hf_homeplug_av_lnk_stats_rx_pbs_fail;
+static int hf_homeplug_av_lnk_stats_rx_tb_pass;
+static int hf_homeplug_av_lnk_stats_rx_tb_fail;
+static int hf_homeplug_av_lnk_stats_rx_num_int;
 
-static int hf_homeplug_av_rx_inv_stats           = -1;
-static int hf_homeplug_av_rx_inv_phy_rate        = -1;
-static int hf_homeplug_av_rx_inv_pbs_pass        = -1;
-static int hf_homeplug_av_rx_inv_pbs_fail        = -1;
-static int hf_homeplug_av_rx_inv_tb_pass         = -1;
-static int hf_homeplug_av_rx_inv_tb_fail         = -1;
+static int hf_homeplug_av_rx_inv_stats;
+static int hf_homeplug_av_rx_inv_phy_rate;
+static int hf_homeplug_av_rx_inv_pbs_pass;
+static int hf_homeplug_av_rx_inv_pbs_fail;
+static int hf_homeplug_av_rx_inv_tb_pass;
+static int hf_homeplug_av_rx_inv_tb_fail;
 
-static int hf_homeplug_av_sniffer_req            = -1;
-static int hf_homeplug_av_sniffer_req_ctrl       = -1;
+static int hf_homeplug_av_sniffer_req;
+static int hf_homeplug_av_sniffer_req_ctrl;
 
-static int hf_homeplug_av_sniffer_cnf            = -1;
-static int hf_homeplug_av_sniffer_cnf_status     = -1;
-static int hf_homeplug_av_sniffer_cnf_state      = -1;
-static int hf_homeplug_av_sniffer_cnf_da         = -1;
+static int hf_homeplug_av_sniffer_cnf;
+static int hf_homeplug_av_sniffer_cnf_status;
+static int hf_homeplug_av_sniffer_cnf_state;
+static int hf_homeplug_av_sniffer_cnf_da;
 
-static int hf_homeplug_av_sniffer_ind            = -1;
-static int hf_homeplug_av_sniffer_ind_type       = -1;
-static int hf_homeplug_av_sniffer_ind_data       = -1;
-static int hf_homeplug_av_sniffer_data_dir       = -1;
-static int hf_homeplug_av_sniffer_data_systime   = -1;
-static int hf_homeplug_av_sniffer_data_bc_time   = -1;
+static int hf_homeplug_av_sniffer_ind;
+static int hf_homeplug_av_sniffer_ind_type;
+static int hf_homeplug_av_sniffer_ind_data;
+static int hf_homeplug_av_sniffer_data_dir;
+static int hf_homeplug_av_sniffer_data_systime;
+static int hf_homeplug_av_sniffer_data_bc_time;
 
-static int hf_homeplug_av_nw_info_cnf            = -1;
+static int hf_homeplug_av_nw_info_cnf;
 
-static int hf_homeplug_av_nw_info_sta_info       = -1;
-static int hf_homeplug_av_nw_info_net_info       = -1;
+static int hf_homeplug_av_nw_info_sta_info;
+static int hf_homeplug_av_nw_info_net_info;
 
-static int hf_homeplug_av_nw_info_sta_da         = -1;
-static int hf_homeplug_av_nw_info_sta_tei        = -1;
-static int hf_homeplug_av_nw_info_sta_bda        = -1;
-static int hf_homeplug_av10_nw_info_sta_phy_dr_tx= -1;
-static int hf_homeplug_av10_nw_info_sta_phy_dr_rx= -1;
-static int hf_homeplug_av11_nw_info_sta_phy_dr_tx= -1;
-static int hf_homeplug_av11_nw_info_sta_cpling_tx = -1;
-static int hf_homeplug_av11_nw_info_sta_phy_dr_rx= -1;
-static int hf_homeplug_av11_nw_info_sta_cpling_rx = -1;
+static int hf_homeplug_av_nw_info_sta_da;
+static int hf_homeplug_av_nw_info_sta_tei;
+static int hf_homeplug_av_nw_info_sta_bda;
+static int hf_homeplug_av10_nw_info_sta_phy_dr_tx;
+static int hf_homeplug_av10_nw_info_sta_phy_dr_rx;
+static int hf_homeplug_av11_nw_info_sta_phy_dr_tx;
+static int hf_homeplug_av11_nw_info_sta_cpling_tx;
+static int hf_homeplug_av11_nw_info_sta_phy_dr_rx;
+static int hf_homeplug_av11_nw_info_sta_cpling_rx;
 
-static int hf_homeplug_av_cp_rpt_req             = -1;
-static int hf_homeplug_av_cp_rpt_req_session_id  = -1;
-static int hf_homeplug_av_cp_rpt_req_clr         = -1;
+static int hf_homeplug_av_cp_rpt_req;
+static int hf_homeplug_av_cp_rpt_req_session_id;
+static int hf_homeplug_av_cp_rpt_req_clr;
 
-static int hf_homeplug_av_cp_rpt_ind             = -1;
-static int hf_homeplug_av_cp_rpt_ind_status      = -1;
-static int hf_homeplug_av_cp_rpt_ind_major_ver   = -1;
-static int hf_homeplug_av_cp_rpt_ind_minor_ver   = -1;
-static int hf_homeplug_av_cp_rpt_ind_session_id  = -1;
-static int hf_homeplug_av_cp_rpt_ind_total_size  = -1;
-static int hf_homeplug_av_cp_rpt_ind_blk_offset  = -1;
-static int hf_homeplug_av_cp_rpt_ind_byte_index  = -1;
-static int hf_homeplug_av_cp_rpt_ind_num_parts   = -1;
-static int hf_homeplug_av_cp_rpt_ind_curr_part   = -1;
-static int hf_homeplug_av_cp_rpt_ind_data_len    = -1;
-static int hf_homeplug_av_cp_rpt_ind_data_ofs    = -1;
-static int hf_homeplug_av_cp_rpt_ind_data        = -1;
+static int hf_homeplug_av_cp_rpt_ind;
+static int hf_homeplug_av_cp_rpt_ind_status;
+static int hf_homeplug_av_cp_rpt_ind_major_ver;
+static int hf_homeplug_av_cp_rpt_ind_minor_ver;
+static int hf_homeplug_av_cp_rpt_ind_session_id;
+static int hf_homeplug_av_cp_rpt_ind_total_size;
+static int hf_homeplug_av_cp_rpt_ind_blk_offset;
+static int hf_homeplug_av_cp_rpt_ind_byte_index;
+static int hf_homeplug_av_cp_rpt_ind_num_parts;
+static int hf_homeplug_av_cp_rpt_ind_curr_part;
+static int hf_homeplug_av_cp_rpt_ind_data_len;
+static int hf_homeplug_av_cp_rpt_ind_data_ofs;
+static int hf_homeplug_av_cp_rpt_ind_data;
 
-static int hf_homeplug_av_fr_lbk_duration        = -1;
-static int hf_homeplug_av_fr_lbk_len             = -1;
+static int hf_homeplug_av_fr_lbk_duration;
+static int hf_homeplug_av_fr_lbk_len;
 
-static int hf_homeplug_av_fr_lbk_req             = -1;
-static int hf_homeplug_av_fr_lbk_req_data        = -1;
+static int hf_homeplug_av_fr_lbk_req;
+static int hf_homeplug_av_fr_lbk_req_data;
 
-static int hf_homeplug_av_fr_lbk_cnf             = -1;
-static int hf_homeplug_av_fr_lbk_cnf_status      = -1;
+static int hf_homeplug_av_fr_lbk_cnf;
+static int hf_homeplug_av_fr_lbk_cnf_status;
 
-static int hf_homeplug_av_lbk_stat_cnf           = -1;
-static int hf_homeplug_av_lbk_stat_cnf_status    = -1;
-static int hf_homeplug_av_lbk_stat_cnf_lbk_stat  = -1;
+static int hf_homeplug_av_lbk_stat_cnf;
+static int hf_homeplug_av_lbk_stat_cnf_status;
+static int hf_homeplug_av_lbk_stat_cnf_lbk_stat;
 
-static int hf_homeplug_av_set_key_req            = -1;
-static int hf_homeplug_av_set_key_req_eks        = -1;
-static int hf_homeplug_av_set_key_req_nmk        = -1;
-static int hf_homeplug_av_set_key_req_rda        = -1;
-static int hf_homeplug_av_set_key_req_dak        = -1;
+static int hf_homeplug_av_set_key_req;
+static int hf_homeplug_av_set_key_req_eks;
+static int hf_homeplug_av_set_key_req_nmk;
+static int hf_homeplug_av_set_key_req_rda;
+static int hf_homeplug_av_set_key_req_dak;
 
-static int hf_homeplug_av_set_key_cnf            = -1;
-static int hf_homeplug_av_set_key_cnf_status     = -1;
+static int hf_homeplug_av_set_key_cnf;
+static int hf_homeplug_av_set_key_cnf_status;
 
-static int hf_homeplug_av_mfg_string_cnf         = -1;
-static int hf_homeplug_av_mfg_string_cnf_status  = -1;
-static int hf_homeplug_av_mfg_string_cnf_len     = -1;
-static int hf_homeplug_av_mfg_string_cnf_string  = -1;
+static int hf_homeplug_av_mfg_string_cnf;
+static int hf_homeplug_av_mfg_string_cnf_status;
+static int hf_homeplug_av_mfg_string_cnf_len;
+static int hf_homeplug_av_mfg_string_cnf_string;
 
-static int hf_homeplug_av_rd_cblock_cnf          = -1;
-static int hf_homeplug_av_rd_cblock_cnf_status   = -1;
-static int hf_homeplug_av_rd_cblock_cnf_len      = -1;
+static int hf_homeplug_av_rd_cblock_cnf;
+static int hf_homeplug_av_rd_cblock_cnf_status;
+static int hf_homeplug_av_rd_cblock_cnf_len;
 
-static int hf_homeplug_av_cblock_hdr             = -1;
-static int hf_homeplug_av_cblock_hdr_ver         = -1;
-static int hf_homeplug_av_cblock_img_rom_addr    = -1;
-static int hf_homeplug_av_cblock_img_addr        = -1;
-static int hf_homeplug_av_cblock_img_len         = -1;
-static int hf_homeplug_av_cblock_img_chksum      = -1;
-static int hf_homeplug_av_cblock_entry_point     = -1;
-static int hf_homeplug_av_cblock_hdr_minor       = -1;
-static int hf_homeplug_av_cblock_hdr_img_type    = -1;
-static int hf_homeplug_av_cblock_hdr_ignore_mask = -1;
-static int hf_homeplug_av_cblock_hdr_module_id   = -1;
-static int hf_homeplug_av_cblock_hdr_module_subid= -1;
-static int hf_homeplug_av_cblock_next_hdr        = -1;
-static int hf_homeplug_av_cblock_hdr_chksum      = -1;
+static int hf_homeplug_av_cblock_hdr;
+static int hf_homeplug_av_cblock_hdr_ver;
+static int hf_homeplug_av_cblock_img_rom_addr;
+static int hf_homeplug_av_cblock_img_addr;
+static int hf_homeplug_av_cblock_img_len;
+static int hf_homeplug_av_cblock_img_chksum;
+static int hf_homeplug_av_cblock_entry_point;
+static int hf_homeplug_av_cblock_hdr_minor;
+static int hf_homeplug_av_cblock_hdr_img_type;
+static int hf_homeplug_av_cblock_hdr_ignore_mask;
+static int hf_homeplug_av_cblock_hdr_module_id;
+static int hf_homeplug_av_cblock_hdr_module_subid;
+static int hf_homeplug_av_cblock_next_hdr;
+static int hf_homeplug_av_cblock_hdr_chksum;
 
-static int hf_homeplug_av_cblock                 = -1;
-static int hf_homeplug_av_cblock_sdram_size      = -1;
-static int hf_homeplug_av_cblock_sdram_conf      = -1;
-static int hf_homeplug_av_cblock_sdram_tim0      = -1;
-static int hf_homeplug_av_cblock_sdram_tim1      = -1;
-static int hf_homeplug_av_cblock_sdram_cntrl     = -1;
-static int hf_homeplug_av_cblock_sdram_refresh   = -1;
-static int hf_homeplug_av_cblock_mac_clock       = -1;
+static int hf_homeplug_av_cblock;
+static int hf_homeplug_av_cblock_sdram_size;
+static int hf_homeplug_av_cblock_sdram_conf;
+static int hf_homeplug_av_cblock_sdram_tim0;
+static int hf_homeplug_av_cblock_sdram_tim1;
+static int hf_homeplug_av_cblock_sdram_cntrl;
+static int hf_homeplug_av_cblock_sdram_refresh;
+static int hf_homeplug_av_cblock_mac_clock;
 
-static int hf_homeplug_av_set_sdram_req          = -1;
-static int hf_homeplug_av_set_sdram_req_chksum   = -1;
+static int hf_homeplug_av_set_sdram_req;
+static int hf_homeplug_av_set_sdram_req_chksum;
 
-static int hf_homeplug_av_set_sdram_cnf          = -1;
-static int hf_homeplug_av_set_sdram_cnf_status   = -1;
+static int hf_homeplug_av_set_sdram_cnf;
+static int hf_homeplug_av_set_sdram_cnf_status;
 
-static int hf_homeplug_av_host_action_ind        = -1;
-static int hf_homeplug_av_host_action_ind_act    = -1;
+static int hf_homeplug_av_host_action_ind;
+static int hf_homeplug_av_host_action_ind_act;
 
-static int hf_homeplug_av_host_action_rsp        = -1;
-static int hf_homeplug_av_host_action_rsp_sts    = -1;
+static int hf_homeplug_av_host_action_rsp;
+static int hf_homeplug_av_host_action_rsp_sts;
 
-static int hf_homeplug_av_op_attr_cookie         = -1;
-static int hf_homeplug_av_op_attr_rep_type       = -1;
+static int hf_homeplug_av_op_attr_cookie;
+static int hf_homeplug_av_op_attr_rep_type;
 
-static int hf_homeplug_av_op_attr_req            = -1;
+static int hf_homeplug_av_op_attr_req;
 
-static int hf_homeplug_av_op_attr_cnf            = -1;
-static int hf_homeplug_av_op_attr_cnf_status     = -1;
-static int hf_homeplug_av_op_attr_cnf_size       = -1;
-static int hf_homeplug_av_op_attr_cnf_data       = -1;
+static int hf_homeplug_av_op_attr_cnf;
+static int hf_homeplug_av_op_attr_cnf_status;
+static int hf_homeplug_av_op_attr_cnf_size;
+static int hf_homeplug_av_op_attr_cnf_data;
 
-static int hf_homeplug_av_op_attr_data_hw        = -1;
-static int hf_homeplug_av_op_attr_data_sw        = -1;
-static int hf_homeplug_av_op_attr_data_sw_major  = -1;
-static int hf_homeplug_av_op_attr_data_sw_minor  = -1;
-static int hf_homeplug_av_op_attr_data_sw_sub    = -1;
-static int hf_homeplug_av_op_attr_data_sw_num    = -1;
-static int hf_homeplug_av_op_attr_data_sw_date   = -1;
-static int hf_homeplug_av_op_attr_data_sw_rel    = -1;
-static int hf_homeplug_av_op_attr_data_sw_sdram_type = -1;
-static int hf_homeplug_av_op_attr_data_sw_linefreq = -1;
-static int hf_homeplug_av_op_attr_data_sw_zerocross = -1;
-static int hf_homeplug_av_op_attr_data_sw_sdram_size = -1;
-static int hf_homeplug_av_op_attr_data_sw_auth_mode = -1;
+static int hf_homeplug_av_op_attr_data_hw;
+static int hf_homeplug_av_op_attr_data_sw;
+static int hf_homeplug_av_op_attr_data_sw_major;
+static int hf_homeplug_av_op_attr_data_sw_minor;
+static int hf_homeplug_av_op_attr_data_sw_sub;
+static int hf_homeplug_av_op_attr_data_sw_num;
+static int hf_homeplug_av_op_attr_data_sw_date;
+static int hf_homeplug_av_op_attr_data_sw_rel;
+static int hf_homeplug_av_op_attr_data_sw_sdram_type;
+static int hf_homeplug_av_op_attr_data_sw_linefreq;
+static int hf_homeplug_av_op_attr_data_sw_zerocross;
+static int hf_homeplug_av_op_attr_data_sw_sdram_size;
+static int hf_homeplug_av_op_attr_data_sw_auth_mode;
 
-static int hf_homeplug_av_enet_phy_req           = -1;
-static int hf_homeplug_av_enet_phy_req_mcontrol  = -1;
-static int hf_homeplug_av_enet_phy_req_addcaps   = -1;
+static int hf_homeplug_av_enet_phy_req;
+static int hf_homeplug_av_enet_phy_req_mcontrol;
+static int hf_homeplug_av_enet_phy_req_addcaps;
 
-static int hf_homeplug_av_enet_phy_cnf           = -1;
-static int hf_homeplug_av_enet_phy_cnf_status    = -1;
-static int hf_homeplug_av_enet_phy_cnf_speed     = -1;
-static int hf_homeplug_av_enet_phy_cnf_duplex    = -1;
+static int hf_homeplug_av_enet_phy_cnf;
+static int hf_homeplug_av_enet_phy_cnf_status;
+static int hf_homeplug_av_enet_phy_cnf_speed;
+static int hf_homeplug_av_enet_phy_cnf_duplex;
 
-static int hf_homeplug_av_tone_map_tx_req          = -1;
-static int hf_homeplug_av_tone_map_tx_req_mac      = -1;
-static int hf_homeplug_av_tone_map_tx_req_slot     = -1;
-static int hf_homeplug_av_tone_map_tx_req_coupling = -1;
+static int hf_homeplug_av_tone_map_tx_req;
+static int hf_homeplug_av_tone_map_tx_req_mac;
+static int hf_homeplug_av_tone_map_tx_req_slot;
+static int hf_homeplug_av_tone_map_tx_req_coupling;
 
-static int hf_homeplug_av_tone_map_rx_req          = -1;
-static int hf_homeplug_av_tone_map_rx_req_mac      = -1;
-static int hf_homeplug_av_tone_map_rx_req_slot     = -1;
-static int hf_homeplug_av_tone_map_rx_req_coupling = -1;
+static int hf_homeplug_av_tone_map_rx_req;
+static int hf_homeplug_av_tone_map_rx_req_mac;
+static int hf_homeplug_av_tone_map_rx_req_slot;
+static int hf_homeplug_av_tone_map_rx_req_coupling;
 
-static int hf_homeplug_av_tone_map_tx_cnf          = -1;
-static int hf_homeplug_av_tone_map_tx_cnf_status   = -1;
-static int hf_homeplug_av_tone_map_tx_cnf_len      = -1;
-static int hf_homeplug_av_tone_map_tx_cnf_mac      = -1;
-static int hf_homeplug_av_tone_map_tx_cnf_slot     = -1;
-static int hf_homeplug_av_tone_map_tx_cnf_num_tms  = -1;
-static int hf_homeplug_av_tone_map_tx_cnf_num_act  = -1;
+static int hf_homeplug_av_tone_map_tx_cnf;
+static int hf_homeplug_av_tone_map_tx_cnf_status;
+static int hf_homeplug_av_tone_map_tx_cnf_len;
+static int hf_homeplug_av_tone_map_tx_cnf_mac;
+static int hf_homeplug_av_tone_map_tx_cnf_slot;
+static int hf_homeplug_av_tone_map_tx_cnf_num_tms;
+static int hf_homeplug_av_tone_map_tx_cnf_num_act;
 
-static int hf_homeplug_av_tone_map_rx_cnf          = -1;
-static int hf_homeplug_av_tone_map_rx_cnf_status   = -1;
-static int hf_homeplug_av_tone_map_rx_cnf_len      = -1;
-static int hf_homeplug_av_tone_map_rx_cnf_subver   = -1;
-static int hf_homeplug_av_tone_map_rx_cnf_coupling = -1;
-static int hf_homeplug_av_tone_map_rx_cnf_mac      = -1;
-static int hf_homeplug_av_tone_map_rx_cnf_slot     = -1;
-static int hf_homeplug_av_tone_map_rx_cnf_num_tms  = -1;
-static int hf_homeplug_av_tone_map_rx_cnf_num_act  = -1;
-static int hf_homeplug_av_tone_map_rx_cnf_agc      = -1;
-static int hf_homeplug_av_tone_map_rx_cnf_gil      = -1;
+static int hf_homeplug_av_tone_map_rx_cnf;
+static int hf_homeplug_av_tone_map_rx_cnf_status;
+static int hf_homeplug_av_tone_map_rx_cnf_len;
+static int hf_homeplug_av_tone_map_rx_cnf_subver;
+static int hf_homeplug_av_tone_map_rx_cnf_coupling;
+static int hf_homeplug_av_tone_map_rx_cnf_mac;
+static int hf_homeplug_av_tone_map_rx_cnf_slot;
+static int hf_homeplug_av_tone_map_rx_cnf_num_tms;
+static int hf_homeplug_av_tone_map_rx_cnf_num_act;
+static int hf_homeplug_av_tone_map_rx_cnf_agc;
+static int hf_homeplug_av_tone_map_rx_cnf_gil;
 
-static int hf_homeplug_av_tone_map_carriers        = -1;
-static int hf_homeplug_av_tone_map_carrier       = -1;
-static int hf_homeplug_av_tone_map_carrier_lo    = -1;
-static int hf_homeplug_av_tone_map_carrier_hi    = -1;
+static int hf_homeplug_av_tone_map_carriers;
+static int hf_homeplug_av_tone_map_carrier;
+static int hf_homeplug_av_tone_map_carrier_lo;
+static int hf_homeplug_av_tone_map_carrier_hi;
 
-static int hf_homeplug_av_cc_assoc_reqtype       = -1;
-static int hf_homeplug_av_cc_assoc_cco_cap       = -1;
-static int hf_homeplug_av_cc_assoc_proxy_net_cap = -1;
-static int hf_homeplug_av_cc_assoc_result        = -1;
-static int hf_homeplug_av_cc_assoc_nid           = -1;
-static int hf_homeplug_av_cc_assoc_snid          = -1;
-static int hf_homeplug_av_cc_assoc_tei           = -1;
-static int hf_homeplug_av_cc_assoc_lease_time    = -1;
+static int hf_homeplug_av_cc_assoc_reqtype;
+static int hf_homeplug_av_cc_assoc_cco_cap;
+static int hf_homeplug_av_cc_assoc_proxy_net_cap;
+static int hf_homeplug_av_cc_assoc_result;
+static int hf_homeplug_av_cc_assoc_nid;
+static int hf_homeplug_av_cc_assoc_snid;
+static int hf_homeplug_av_cc_assoc_tei;
+static int hf_homeplug_av_cc_assoc_lease_time;
 
-static int hf_homeplug_av_cc_set_tei_map_ind_mode    = -1;
-static int hf_homeplug_av_cc_set_tei_map_ind_num     = -1;
-static int hf_homeplug_av_cc_set_tei_map_ind_tei     = -1;
-static int hf_homeplug_av_cc_set_tei_map_ind_mac     = -1;
-static int hf_homeplug_av_cc_set_tei_map_ind_status  = -1;
+static int hf_homeplug_av_cc_set_tei_map_ind_mode;
+static int hf_homeplug_av_cc_set_tei_map_ind_num;
+static int hf_homeplug_av_cc_set_tei_map_ind_tei;
+static int hf_homeplug_av_cc_set_tei_map_ind_mac;
+static int hf_homeplug_av_cc_set_tei_map_ind_status;
 
-static int hf_homeplug_av_cm_unassoc_sta_nid     = -1;
-static int hf_homeplug_av_cm_unassoc_sta_cco_cap = -1;
+static int hf_homeplug_av_cm_unassoc_sta_nid;
+static int hf_homeplug_av_cm_unassoc_sta_cco_cap;
 
 /* HPAV/GP fields*/
-static int hf_homeplug_av_gp_cm_slac_parm_apptype       = -1;
-static int hf_homeplug_av_gp_cm_slac_parm_sectype       = -1;
-static int hf_homeplug_av_gp_cm_slac_parm_runid         = -1;
-static int hf_homeplug_av_gp_cm_slac_parm_cipher_size   = -1;
-static int hf_homeplug_av_gp_cm_slac_parm_cipher        = -1;
-static int hf_homeplug_av_gp_cm_slac_parm_sound_target  = -1;
-static int hf_homeplug_av_gp_cm_slac_parm_sound_count   = -1;
-static int hf_homeplug_av_gp_cm_slac_parm_time_out      = -1;
-static int hf_homeplug_av_gp_cm_slac_parm_resptype      = -1;
-static int hf_homeplug_av_gp_cm_slac_parm_forwarding_sta= -1;
+static int hf_homeplug_av_gp_cm_slac_parm_apptype;
+static int hf_homeplug_av_gp_cm_slac_parm_sectype;
+static int hf_homeplug_av_gp_cm_slac_parm_runid;
+static int hf_homeplug_av_gp_cm_slac_parm_cipher_size;
+static int hf_homeplug_av_gp_cm_slac_parm_cipher;
+static int hf_homeplug_av_gp_cm_slac_parm_sound_target;
+static int hf_homeplug_av_gp_cm_slac_parm_sound_count;
+static int hf_homeplug_av_gp_cm_slac_parm_time_out;
+static int hf_homeplug_av_gp_cm_slac_parm_resptype;
+static int hf_homeplug_av_gp_cm_slac_parm_forwarding_sta;
 
-static int hf_homeplug_av_gp_cm_atten_profile_ind_pev_mac    = -1;
-static int hf_homeplug_av_gp_cm_atten_profile_ind_num_groups = -1;
-static int hf_homeplug_av_gp_cm_atten_profile_ind_aag        = -1;
+static int hf_homeplug_av_gp_cm_atten_profile_ind_pev_mac;
+static int hf_homeplug_av_gp_cm_atten_profile_ind_num_groups;
+static int hf_homeplug_av_gp_cm_atten_profile_ind_aag;
 
-static int hf_homeplug_av_gp_cm_atten_char_apptype       = -1;
-static int hf_homeplug_av_gp_cm_atten_char_sectype       = -1;
-static int hf_homeplug_av_gp_cm_atten_char_source_mac    = -1;
-static int hf_homeplug_av_gp_cm_atten_char_runid         = -1;
-static int hf_homeplug_av_gp_cm_atten_char_source_id     = -1;
-static int hf_homeplug_av_gp_cm_atten_char_resp_id       = -1;
-static int hf_homeplug_av_gp_cm_atten_char_numsounds     = -1;
-static int hf_homeplug_av_gp_cm_atten_char_numgroups     = -1;
-static int hf_homeplug_av_gp_cm_atten_char_aag           = -1;
-static int hf_homeplug_av_gp_cm_atten_char_profile       = -1;
-static int hf_homeplug_av_gp_cm_atten_char_cms_data      = -1;
-static int hf_homeplug_av_gp_cm_atten_char_result        = -1;
+static int hf_homeplug_av_gp_cm_atten_char_apptype;
+static int hf_homeplug_av_gp_cm_atten_char_sectype;
+static int hf_homeplug_av_gp_cm_atten_char_source_mac;
+static int hf_homeplug_av_gp_cm_atten_char_runid;
+static int hf_homeplug_av_gp_cm_atten_char_source_id;
+static int hf_homeplug_av_gp_cm_atten_char_resp_id;
+static int hf_homeplug_av_gp_cm_atten_char_numsounds;
+static int hf_homeplug_av_gp_cm_atten_char_numgroups;
+static int hf_homeplug_av_gp_cm_atten_char_aag;
+static int hf_homeplug_av_gp_cm_atten_char_profile;
+static int hf_homeplug_av_gp_cm_atten_char_cms_data;
+static int hf_homeplug_av_gp_cm_atten_char_result;
 
-static int hf_homeplug_av_gp_cm_start_atten_char_time_out      = -1;
-static int hf_homeplug_av_gp_cm_start_atten_char_resptype      = -1;
-static int hf_homeplug_av_gp_cm_start_atten_char_forwarding_sta= -1;
-static int hf_homeplug_av_gp_cm_start_atten_char_runid         = -1;
-static int hf_homeplug_av_gp_cm_start_atten_char_numsounds     = -1;
+static int hf_homeplug_av_gp_cm_start_atten_char_time_out;
+static int hf_homeplug_av_gp_cm_start_atten_char_resptype;
+static int hf_homeplug_av_gp_cm_start_atten_char_forwarding_sta;
+static int hf_homeplug_av_gp_cm_start_atten_char_runid;
+static int hf_homeplug_av_gp_cm_start_atten_char_numsounds;
 
-static int hf_homeplug_av_gp_cm_mnbc_sound_apptype       = -1;
-static int hf_homeplug_av_gp_cm_mnbc_sound_sectype       = -1;
-static int hf_homeplug_av_gp_cm_mnbc_sound_sender_id     = -1;
-static int hf_homeplug_av_gp_cm_mnbc_sound_countdown     = -1;
-static int hf_homeplug_av_gp_cm_mnbc_sound_runid         = -1;
-static int hf_homeplug_av_gp_cm_mnbc_sound_rsvd          = -1;
-static int hf_homeplug_av_gp_cm_mnbc_sound_rnd           = -1;
+static int hf_homeplug_av_gp_cm_mnbc_sound_apptype;
+static int hf_homeplug_av_gp_cm_mnbc_sound_sectype;
+static int hf_homeplug_av_gp_cm_mnbc_sound_sender_id;
+static int hf_homeplug_av_gp_cm_mnbc_sound_countdown;
+static int hf_homeplug_av_gp_cm_mnbc_sound_runid;
+static int hf_homeplug_av_gp_cm_mnbc_sound_rsvd;
+static int hf_homeplug_av_gp_cm_mnbc_sound_rnd;
 
-static int hf_homeplug_av_gp_cm_validate_signaltype       = -1;
-static int hf_homeplug_av_gp_cm_validate_timer            = -1;
-static int hf_homeplug_av_gp_cm_validate_result           = -1;
-static int hf_homeplug_av_gp_cm_validate_togglenum        = -1;
+static int hf_homeplug_av_gp_cm_validate_signaltype;
+static int hf_homeplug_av_gp_cm_validate_timer;
+static int hf_homeplug_av_gp_cm_validate_result;
+static int hf_homeplug_av_gp_cm_validate_togglenum;
 
-static int hf_homeplug_av_gp_cm_slac_match_apptype       = -1;
-static int hf_homeplug_av_gp_cm_slac_match_sectype       = -1;
-static int hf_homeplug_av_gp_cm_slac_match_length        = -1;
-static int hf_homeplug_av_gp_cm_slac_match_pev_id        = -1;
-static int hf_homeplug_av_gp_cm_slac_match_pev_mac       = -1;
-static int hf_homeplug_av_gp_cm_slac_match_evse_id       = -1;
-static int hf_homeplug_av_gp_cm_slac_match_evse_mac      = -1;
-static int hf_homeplug_av_gp_cm_slac_match_runid         = -1;
-static int hf_homeplug_av_gp_cm_slac_match_rsvd          = -1;
-static int hf_homeplug_av_gp_cm_slac_match_nid           = -1;
-static int hf_homeplug_av_gp_cm_slac_match_nmk           = -1;
+static int hf_homeplug_av_gp_cm_slac_match_apptype;
+static int hf_homeplug_av_gp_cm_slac_match_sectype;
+static int hf_homeplug_av_gp_cm_slac_match_length;
+static int hf_homeplug_av_gp_cm_slac_match_pev_id;
+static int hf_homeplug_av_gp_cm_slac_match_pev_mac;
+static int hf_homeplug_av_gp_cm_slac_match_evse_id;
+static int hf_homeplug_av_gp_cm_slac_match_evse_mac;
+static int hf_homeplug_av_gp_cm_slac_match_runid;
+static int hf_homeplug_av_gp_cm_slac_match_rsvd;
+static int hf_homeplug_av_gp_cm_slac_match_nid;
+static int hf_homeplug_av_gp_cm_slac_match_nmk;
 
-static int hf_homeplug_av_gp_cm_slac_user_data_broadcast_tlv_type  = -1;
-static int hf_homeplug_av_gp_cm_slac_user_data_tlv                 = -1;
-static int hf_homeplug_av_gp_cm_slac_user_data_tlv_type            = -1;
-static int hf_homeplug_av_gp_cm_slac_user_data_tlv_length          = -1;
-static int hf_homeplug_av_gp_cm_slac_user_data_tlv_str_bytes       = -1;
-static int hf_homeplug_av_gp_cm_slac_user_data_tlv_oui             = -1;
-static int hf_homeplug_av_gp_cm_slac_user_data_tlv_subtype         = -1;
-static int hf_homeplug_av_gp_cm_slac_user_data_tlv_info_str        = -1;
+static int hf_homeplug_av_gp_cm_slac_user_data_broadcast_tlv_type;
+static int hf_homeplug_av_gp_cm_slac_user_data_tlv;
+static int hf_homeplug_av_gp_cm_slac_user_data_tlv_type;
+static int hf_homeplug_av_gp_cm_slac_user_data_tlv_length;
+static int hf_homeplug_av_gp_cm_slac_user_data_tlv_str_bytes;
+static int hf_homeplug_av_gp_cm_slac_user_data_tlv_oui;
+static int hf_homeplug_av_gp_cm_slac_user_data_tlv_subtype;
+static int hf_homeplug_av_gp_cm_slac_user_data_tlv_info_str;
 /* End of HPAV/GP fields*/
 
 /* ST/IoTecha fields */
-static int hf_homeplug_av_st_iotecha_header_rsvd       = -1;
-static int hf_homeplug_av_st_iotecha_header_mmever     = -1;
-static int hf_homeplug_av_st_iotecha_header_mver       = -1;
+static int hf_homeplug_av_st_iotecha_header_rsvd;
+static int hf_homeplug_av_st_iotecha_header_mmever;
+static int hf_homeplug_av_st_iotecha_header_mver;
 
-static int hf_homeplug_av_st_iotecha_auth_nmk          = -1;
-static int hf_homeplug_av_st_iotecha_status_byte       = -1;
+static int hf_homeplug_av_st_iotecha_auth_nmk;
+static int hf_homeplug_av_st_iotecha_status_byte;
 
-static int hf_homeplug_av_st_iotecha_linkstatus_status  = -1;
-static int hf_homeplug_av_st_iotecha_linkstatus_devmode = -1;
+static int hf_homeplug_av_st_iotecha_linkstatus_status;
+static int hf_homeplug_av_st_iotecha_linkstatus_devmode;
 
-static int hf_homeplug_av_st_iotecha_stp_discover_tlv                = -1;
-static int hf_homeplug_av_st_iotecha_stp_discover_tlv_type           = -1;
-static int hf_homeplug_av_st_iotecha_stp_discover_tlv_length         = -1;
-static int hf_homeplug_av_st_iotecha_stp_discover_tlv_value_bytes    = -1;
-static int hf_homeplug_av_st_iotecha_stp_discover_tlv_value_string   = -1;
+static int hf_homeplug_av_st_iotecha_stp_discover_tlv;
+static int hf_homeplug_av_st_iotecha_stp_discover_tlv_type;
+static int hf_homeplug_av_st_iotecha_stp_discover_tlv_length;
+static int hf_homeplug_av_st_iotecha_stp_discover_tlv_value_bytes;
+static int hf_homeplug_av_st_iotecha_stp_discover_tlv_value_string;
 
-static int hf_homeplug_av_st_iotecha_gain_ask           = -1;
-static int hf_homeplug_av_st_iotecha_gain_new           = -1;
-static int hf_homeplug_av_st_iotecha_gain_prev          = -1;
+static int hf_homeplug_av_st_iotecha_gain_ask;
+static int hf_homeplug_av_st_iotecha_gain_new;
+static int hf_homeplug_av_st_iotecha_gain_prev;
 
-static int hf_homeplug_av_st_iotecha_mac_address        = -1;
+static int hf_homeplug_av_st_iotecha_mac_address;
 
-static int hf_homeplug_av_st_iotecha_tei_count          = -1;
-static int hf_homeplug_av_st_iotecha_tei                = -1;
+static int hf_homeplug_av_st_iotecha_tei_count;
+static int hf_homeplug_av_st_iotecha_tei;
 
-static int hf_homeplug_av_st_iotecha_tei_snap_tei                = -1;
-static int hf_homeplug_av_st_iotecha_tei_snap_addr_count         = -1;
-static int hf_homeplug_av_st_iotecha_tei_snap_mac_address_flag   = -1;
+static int hf_homeplug_av_st_iotecha_tei_snap_tei;
+static int hf_homeplug_av_st_iotecha_tei_snap_addr_count;
+static int hf_homeplug_av_st_iotecha_tei_snap_mac_address_flag;
 
-static int hf_homeplug_av_st_iotecha_bss_list_count      = -1;
-static int hf_homeplug_av_st_iotecha_bss_entry           = -1;
-static int hf_homeplug_av_st_iotecha_bss_type            = -1;
-static int hf_homeplug_av_st_iotecha_bss_value_bytes     = -1;
+static int hf_homeplug_av_st_iotecha_bss_list_count;
+static int hf_homeplug_av_st_iotecha_bss_entry;
+static int hf_homeplug_av_st_iotecha_bss_type;
+static int hf_homeplug_av_st_iotecha_bss_value_bytes;
 
-static int hf_homeplug_av_st_iotecha_chanqual_req_type            = -1;
-static int hf_homeplug_av_st_iotecha_chanqual_substatus           = -1;
-static int hf_homeplug_av_st_iotecha_chanqual_mac_local           = -1;
-static int hf_homeplug_av_st_iotecha_chanqual_mac_remote          = -1;
-static int hf_homeplug_av_st_iotecha_chanqual_source              = -1;
-static int hf_homeplug_av_st_iotecha_chanqual_response_type       = -1;
-static int hf_homeplug_av_st_iotecha_chanqual_tmi_count           = -1;
-static int hf_homeplug_av_st_iotecha_chanqual_tmi                 = -1;
-static int hf_homeplug_av_st_iotecha_chanqual_int                 = -1;
-static int hf_homeplug_av_st_iotecha_chanqual_int_count           = -1;
-static int hf_homeplug_av_st_iotecha_chanqual_int_et              = -1;
-static int hf_homeplug_av_st_iotecha_chanqual_int_tmi             = -1;
-static int hf_homeplug_av_st_iotecha_chanqual_tmi_attached        = -1;
-static int hf_homeplug_av_st_iotecha_chanqual_fec_type            = -1;
-static int hf_homeplug_av_st_iotecha_chanqual_cbld                = -1;
-static int hf_homeplug_av_st_iotecha_chanqual_cbld_data_low       = -1;
-static int hf_homeplug_av_st_iotecha_chanqual_cbld_data_high      = -1;
+static int hf_homeplug_av_st_iotecha_chanqual_req_type;
+static int hf_homeplug_av_st_iotecha_chanqual_substatus;
+static int hf_homeplug_av_st_iotecha_chanqual_mac_local;
+static int hf_homeplug_av_st_iotecha_chanqual_mac_remote;
+static int hf_homeplug_av_st_iotecha_chanqual_source;
+static int hf_homeplug_av_st_iotecha_chanqual_response_type;
+static int hf_homeplug_av_st_iotecha_chanqual_tmi_count;
+static int hf_homeplug_av_st_iotecha_chanqual_tmi;
+static int hf_homeplug_av_st_iotecha_chanqual_int;
+static int hf_homeplug_av_st_iotecha_chanqual_int_count;
+static int hf_homeplug_av_st_iotecha_chanqual_int_et;
+static int hf_homeplug_av_st_iotecha_chanqual_int_tmi;
+static int hf_homeplug_av_st_iotecha_chanqual_tmi_attached;
+static int hf_homeplug_av_st_iotecha_chanqual_fec_type;
+static int hf_homeplug_av_st_iotecha_chanqual_cbld;
+static int hf_homeplug_av_st_iotecha_chanqual_cbld_data_low;
+static int hf_homeplug_av_st_iotecha_chanqual_cbld_data_high;
 
-static int hf_homeplug_av_st_iotecha_mfct_crc                 = -1;
-static int hf_homeplug_av_st_iotecha_mfct_total_length        = -1;
-static int hf_homeplug_av_st_iotecha_mfct_offset              = -1;
-static int hf_homeplug_av_st_iotecha_mfct_length              = -1;
-static int hf_homeplug_av_st_iotecha_mfct_data                = -1;
-static int hf_homeplug_av_st_iotecha_mfct_timeout             = -1;
-static int hf_homeplug_av_st_iotecha_mfct_request_type        = -1;
-static int hf_homeplug_av_st_iotecha_mfct_reboot              = -1;
-static int hf_homeplug_av_st_iotecha_mfct_item_offset         = -1;
-static int hf_homeplug_av_st_iotecha_mfct_item_total_length   = -1;
-static int hf_homeplug_av_st_iotecha_mfct_name                = -1;
-static int hf_homeplug_av_st_iotecha_mfct_value               = -1;
-static int hf_homeplug_av_st_iotecha_mfct_result              = -1;
+static int hf_homeplug_av_st_iotecha_mfct_crc;
+static int hf_homeplug_av_st_iotecha_mfct_total_length;
+static int hf_homeplug_av_st_iotecha_mfct_offset;
+static int hf_homeplug_av_st_iotecha_mfct_length;
+static int hf_homeplug_av_st_iotecha_mfct_data;
+static int hf_homeplug_av_st_iotecha_mfct_timeout;
+static int hf_homeplug_av_st_iotecha_mfct_request_type;
+static int hf_homeplug_av_st_iotecha_mfct_reboot;
+static int hf_homeplug_av_st_iotecha_mfct_item_offset;
+static int hf_homeplug_av_st_iotecha_mfct_item_total_length;
+static int hf_homeplug_av_st_iotecha_mfct_name;
+static int hf_homeplug_av_st_iotecha_mfct_value;
+static int hf_homeplug_av_st_iotecha_mfct_result;
 
-static int hf_homeplug_av_st_iotecha_stp_fup_mac_da = -1;
-static int hf_homeplug_av_st_iotecha_stp_fup_mac_sa = -1;
-static int hf_homeplug_av_st_iotecha_stp_fup_mtype  = -1;
+static int hf_homeplug_av_st_iotecha_stp_fup_mac_da;
+static int hf_homeplug_av_st_iotecha_stp_fup_mac_sa;
+static int hf_homeplug_av_st_iotecha_stp_fup_mtype;
 
-static int hf_homeplug_av_st_iotecha_cpstate_state         = -1;
-static int hf_homeplug_av_st_iotecha_cpstate_pwm_duty      = -1;
-static int hf_homeplug_av_st_iotecha_cpstate_pwm_freq      = -1;
-static int hf_homeplug_av_st_iotecha_cpstate_volatge       = -1;
-static int hf_homeplug_av_st_iotecha_cpstate_adc_bitmask   = -1;
-static int hf_homeplug_av_st_iotecha_cpstate_adc_voltage_1 = -1;
-static int hf_homeplug_av_st_iotecha_cpstate_adc_voltage_2 = -1;
-static int hf_homeplug_av_st_iotecha_cpstate_adc_voltage_3 = -1;
+static int hf_homeplug_av_st_iotecha_cpstate_state;
+static int hf_homeplug_av_st_iotecha_cpstate_pwm_duty;
+static int hf_homeplug_av_st_iotecha_cpstate_pwm_freq;
+static int hf_homeplug_av_st_iotecha_cpstate_voltage;
+static int hf_homeplug_av_st_iotecha_cpstate_adc_bitmask;
+static int hf_homeplug_av_st_iotecha_cpstate_adc_voltage_1;
+static int hf_homeplug_av_st_iotecha_cpstate_adc_voltage_2;
+static int hf_homeplug_av_st_iotecha_cpstate_adc_voltage_3;
 
-static int hf_homeplug_av_st_iotecha_user_message_info     = -1;
-static int hf_homeplug_av_st_iotecha_user_message_details  = -1;
+static int hf_homeplug_av_st_iotecha_user_message_info;
+static int hf_homeplug_av_st_iotecha_user_message_details;
 
-static int hf_homeplug_av_st_iotecha_test_type      = -1;
-static int hf_homeplug_av_st_iotecha_num_sound      = -1;
-static int hf_homeplug_av_st_iotecha_data_ind_addr  = -1;
-static int hf_homeplug_av_st_iotecha_agc_lock       = -1;
-static int hf_homeplug_av_st_iotecha_db_agc_val     = -1;
+static int hf_homeplug_av_st_iotecha_test_type;
+static int hf_homeplug_av_st_iotecha_num_sound;
+static int hf_homeplug_av_st_iotecha_data_ind_addr;
+static int hf_homeplug_av_st_iotecha_agc_lock;
+static int hf_homeplug_av_st_iotecha_db_agc_val;
 
-static int hf_homeplug_av_st_iotecha_test_status    = -1;
-static int hf_homeplug_av_st_iotecha_suppress_data  = -1;
+static int hf_homeplug_av_st_iotecha_test_status;
+static int hf_homeplug_av_st_iotecha_suppress_data;
 
 // STP_TEST_CHAN_ATTEN_DATA
-static int hf_homeplug_av_st_iotecha_sound_remain  = -1;
-static int hf_homeplug_av_st_iotecha_ntb_time      = -1;
-static int hf_homeplug_av_st_iotecha_rsvd1         = -1;
-static int hf_homeplug_av_st_iotecha_rsvd2         = -1;
-static int hf_homeplug_av_st_iotecha_num_segments  = -1;
-static int hf_homeplug_av_st_iotecha_segment       = -1;
-static int hf_homeplug_av_st_iotecha_num_chan      = -1;
-static int hf_homeplug_av_st_iotecha_chan_start    = -1;
+static int hf_homeplug_av_st_iotecha_sound_remain;
+static int hf_homeplug_av_st_iotecha_ntb_time;
+static int hf_homeplug_av_st_iotecha_rsvd1;
+static int hf_homeplug_av_st_iotecha_rsvd2;
+static int hf_homeplug_av_st_iotecha_num_segments;
+static int hf_homeplug_av_st_iotecha_segment;
+static int hf_homeplug_av_st_iotecha_num_chan;
+static int hf_homeplug_av_st_iotecha_chan_start;
 
 /* End of ST/IoTecha fields */
 
 /* Subtrees ett */
-static gint ett_homeplug_av                      = -1;
-static gint ett_homeplug_av_mmhdr                = -1;
-static gint ett_homeplug_av_mmtype               = -1;
-static gint ett_homeplug_av_fmi                  = -1;
-static gint ett_homeplug_av_vendor               = -1;
-static gint ett_homeplug_av_public               = -1;
+static int ett_homeplug_av;
+static int ett_homeplug_av_mmhdr;
+static int ett_homeplug_av_mmtype;
+static int ett_homeplug_av_fmi;
+static int ett_homeplug_av_vendor;
+static int ett_homeplug_av_public;
 
-static gint ett_homeplug_av_fc                   = -1;
-static gint ett_homeplug_av_sof                  = -1;
-static gint ett_homeplug_av_sack                 = -1;
-static gint ett_homeplug_av_rtscts               = -1;
-static gint ett_homeplug_av_sound                = -1;
-static gint ett_homeplug_av_rsof                 = -1;
-static gint ett_homeplug_av_bcn                  = -1;
-static gint ett_homeplug_av_bcn_payload          = -1;
-static gint ett_homeplug_av_cc_disc_list_cnf     = -1;
-static gint ett_homeplug_av_cc_sta_info          = -1;
-static gint ett_homeplug_av_cc_net_info          = -1;
-static gint ett_homeplug_av_cm_enc_pld_ind       = -1;
-static gint ett_homeplug_av_cm_enc_pld_rsp       = -1;
-static gint ett_homeplug_av_cm_set_key_req       = -1;
-static gint ett_homeplug_av_cm_set_key_cnf       = -1;
-static gint ett_homeplug_av_cm_get_key_req       = -1;
-static gint ett_homeplug_av_cm_get_key_cnf       = -1;
-static gint ett_homeplug_av_brg_infos_cnf        = -1;
-static gint ett_homeplug_av_cm_nw_infos_cnf      = -1;
-static gint ett_homeplug_av_nw_stats_cnf         = -1;
+static int ett_homeplug_av_fc;
+static int ett_homeplug_av_sof;
+static int ett_homeplug_av_sack;
+static int ett_homeplug_av_rtscts;
+static int ett_homeplug_av_sound;
+static int ett_homeplug_av_rsof;
+static int ett_homeplug_av_bcn;
+static int ett_homeplug_av_bcn_payload;
+static int ett_homeplug_av_cc_disc_list_cnf;
+static int ett_homeplug_av_cc_sta_info;
+static int ett_homeplug_av_cc_net_info;
+static int ett_homeplug_av_cm_enc_pld_ind;
+static int ett_homeplug_av_cm_enc_pld_rsp;
+static int ett_homeplug_av_cm_set_key_req;
+static int ett_homeplug_av_cm_set_key_cnf;
+static int ett_homeplug_av_cm_get_key_req;
+static int ett_homeplug_av_cm_get_key_cnf;
+static int ett_homeplug_av_brg_infos_cnf;
+static int ett_homeplug_av_cm_nw_infos_cnf;
+static int ett_homeplug_av_nw_stats_cnf;
 
-static gint ett_homeplug_av_get_sw_cnf           = -1;
-static gint ett_homeplug_av_wr_mem_req           = -1;
-static gint ett_homeplug_av_wr_mem_cnf           = -1;
-static gint ett_homeplug_av_rd_mem_req           = -1;
-static gint ett_homeplug_av_st_mac_req           = -1;
-static gint ett_homeplug_av_st_mac_cnf           = -1;
-static gint ett_homeplug_av_rd_mem_cnf           = -1;
-static gint ett_homeplug_av_get_nvm_cnf          = -1;
-static gint ett_homeplug_av_rs_dev_cnf           = -1;
-static gint ett_homeplug_av_wr_mod_req           = -1;
-static gint ett_homeplug_av_wr_mod_cnf           = -1;
-static gint ett_homeplug_av_wr_mod_ind           = -1;
-static gint ett_homeplug_av_rd_mod_req           = -1;
-static gint ett_homeplug_av_rd_mod_cnf           = -1;
-static gint ett_homeplug_av_mod_nvm_req          = -1;
-static gint ett_homeplug_av_mod_nvm_cnf          = -1;
-static gint ett_homeplug_av_wd_rpt_req           = -1;
-static gint ett_homeplug_av_wd_rpt_ind           = -1;
-static gint ett_homeplug_av_lnk_stats_req        = -1;
-static gint ett_homeplug_av_lnk_stats_cnf        = -1;
-static gint ett_homeplug_av_lnk_stats_tx         = -1;
-static gint ett_homeplug_av_lnk_stats_rx         = -1;
-static gint ett_homeplug_av_lnk_stats_rx_inv     = -1;
-static gint ett_homeplug_av_sniffer_req          = -1;
-static gint ett_homeplug_av_sniffer_cnf          = -1;
-static gint ett_homeplug_av_sniffer_ind          = -1;
-static gint ett_homeplug_av_sniffer_ind_data     = -1;
-static gint ett_homeplug_av_nw_info_cnf          = -1;
-static gint ett_homeplug_av_nw_info_sta_info     = -1;
-static gint ett_homeplug_av_nw_info_net_info     = -1;
-static gint ett_homeplug_av_cp_rpt_req           = -1;
-static gint ett_homeplug_av_cp_rpt_ind           = -1;
-static gint ett_homeplug_av_fr_lbk_req           = -1;
-static gint ett_homeplug_av_fr_lbk_cnf           = -1;
-static gint ett_homeplug_av_lbk_stat_cnf         = -1;
-static gint ett_homeplug_av_set_key_req          = -1;
-static gint ett_homeplug_av_set_key_cnf          = -1;
-static gint ett_homeplug_av_mfg_string_cnf       = -1;
-static gint ett_homeplug_av_rd_cblock_cnf        = -1;
-static gint ett_homeplug_av_cblock_hdr           = -1;
-static gint ett_homeplug_av_cblock               = -1;
-static gint ett_homeplug_av_set_sdram_req        = -1;
-static gint ett_homeplug_av_set_sdram_cnf        = -1;
-static gint ett_homeplug_av_host_action_ind      = -1;
-static gint ett_homeplug_av_host_action_rsp      = -1;
-static gint ett_homeplug_av_op_attr_req          = -1;
-static gint ett_homeplug_av_op_attr_cnf          = -1;
-static gint ett_homeplug_av_op_attr_data         = -1;
-static gint ett_homeplug_av_enet_phy_req         = -1;
-static gint ett_homeplug_av_enet_phy_cnf         = -1;
-static gint ett_homeplug_av_tone_map_tx_req      = -1;
-static gint ett_homeplug_av_tone_map_rx_req      = -1;
-static gint ett_homeplug_av_tone_map_tx_cnf      = -1;
-static gint ett_homeplug_av_tone_map_rx_cnf      = -1;
-static gint ett_homeplug_av_tone_map_carriers    = -1;
-static gint ett_homeplug_av_tone_map_carrier     = -1;
+static int ett_homeplug_av_get_sw_cnf;
+static int ett_homeplug_av_wr_mem_req;
+static int ett_homeplug_av_wr_mem_cnf;
+static int ett_homeplug_av_rd_mem_req;
+static int ett_homeplug_av_st_mac_req;
+static int ett_homeplug_av_st_mac_cnf;
+static int ett_homeplug_av_rd_mem_cnf;
+static int ett_homeplug_av_get_nvm_cnf;
+static int ett_homeplug_av_rs_dev_cnf;
+static int ett_homeplug_av_wr_mod_req;
+static int ett_homeplug_av_wr_mod_cnf;
+static int ett_homeplug_av_wr_mod_ind;
+static int ett_homeplug_av_rd_mod_req;
+static int ett_homeplug_av_rd_mod_cnf;
+static int ett_homeplug_av_mod_nvm_req;
+static int ett_homeplug_av_mod_nvm_cnf;
+static int ett_homeplug_av_wd_rpt_req;
+static int ett_homeplug_av_wd_rpt_ind;
+static int ett_homeplug_av_lnk_stats_req;
+static int ett_homeplug_av_lnk_stats_cnf;
+static int ett_homeplug_av_lnk_stats_tx;
+static int ett_homeplug_av_lnk_stats_rx;
+static int ett_homeplug_av_lnk_stats_rx_inv;
+static int ett_homeplug_av_sniffer_req;
+static int ett_homeplug_av_sniffer_cnf;
+static int ett_homeplug_av_sniffer_ind;
+static int ett_homeplug_av_sniffer_ind_data;
+static int ett_homeplug_av_nw_info_cnf;
+static int ett_homeplug_av_nw_info_sta_info;
+static int ett_homeplug_av_nw_info_net_info;
+static int ett_homeplug_av_cp_rpt_req;
+static int ett_homeplug_av_cp_rpt_ind;
+static int ett_homeplug_av_fr_lbk_req;
+static int ett_homeplug_av_fr_lbk_cnf;
+static int ett_homeplug_av_lbk_stat_cnf;
+static int ett_homeplug_av_set_key_req;
+static int ett_homeplug_av_set_key_cnf;
+static int ett_homeplug_av_mfg_string_cnf;
+static int ett_homeplug_av_rd_cblock_cnf;
+static int ett_homeplug_av_cblock_hdr;
+static int ett_homeplug_av_cblock;
+static int ett_homeplug_av_set_sdram_req;
+static int ett_homeplug_av_set_sdram_cnf;
+static int ett_homeplug_av_host_action_ind;
+static int ett_homeplug_av_host_action_rsp;
+static int ett_homeplug_av_op_attr_req;
+static int ett_homeplug_av_op_attr_cnf;
+static int ett_homeplug_av_op_attr_data;
+static int ett_homeplug_av_enet_phy_req;
+static int ett_homeplug_av_enet_phy_cnf;
+static int ett_homeplug_av_tone_map_tx_req;
+static int ett_homeplug_av_tone_map_rx_req;
+static int ett_homeplug_av_tone_map_tx_cnf;
+static int ett_homeplug_av_tone_map_rx_cnf;
+static int ett_homeplug_av_tone_map_carriers;
+static int ett_homeplug_av_tone_map_carrier;
 /* HPGP */
-static gint ett_homeplug_av_gp_cm_atten_char_profile = -1;
-static gint ett_homeplug_av_gp_cm_slac_user_data_tlv = -1;
+static int ett_homeplug_av_gp_cm_atten_char_profile;
+static int ett_homeplug_av_gp_cm_slac_user_data_tlv;
 
 /* ST/IoTecha specific subtrees */
-static gint ett_homeplug_av_st_iotecha_header            = -1;
-static gint ett_homeplug_av_st_iotecha_type_length_value = -1;
-static gint ett_homeplug_av_st_iotecha_chanqual_int      = -1;
-static gint ett_homeplug_av_st_iotecha_chanqual_cbld     = -1;
-static gint ett_homeplug_av_st_iotecha_bss_entry         = -1;
+static int ett_homeplug_av_st_iotecha_header;
+static int ett_homeplug_av_st_iotecha_type_length_value;
+static int ett_homeplug_av_st_iotecha_chanqual_int;
+static int ett_homeplug_av_st_iotecha_chanqual_cbld;
+static int ett_homeplug_av_st_iotecha_bss_entry;
 /* End of ST/IoTecha specific subtrees */
 
 /* Saving vendor specific subtree */
-static proto_tree *ti_vendor = 0;
+static proto_tree *ti_vendor;
 
 #define HOMEPLUG_AV_MMHDR_LEN                   3 /* MM version (1) + MM type (2) */
 
@@ -954,10 +959,10 @@ typedef enum {
     HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_MH_CONN_NEW_CNF            = 0x6059,
     HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_EXTENDED_TONEMASK_REQ      = 0x605C,
     HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_EXTENDED_TONEMASK_CNF      = 0x605D,
-    HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_STA_INDENTIFY_REQ          = 0x6060,
-    HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_STA_INDENTIFY_CNF          = 0x6061,
-    HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_STA_INDENTIFY_IND          = 0x6062,
-    HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_STA_INDENTIFY_RSP          = 0x6063,
+    HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_STA_IDENTIFY_REQ           = 0x6060,
+    HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_STA_IDENTIFY_CNF           = 0x6061,
+    HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_STA_IDENTIFY_IND           = 0x6062,
+    HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_STA_IDENTIFY_RSP           = 0x6063,
     HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_SLAC_PARM_REQ              = 0x6064,
     HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_SLAC_PARM_CNF              = 0x6065,
     HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_START_ATTEN_CHAR_IND       = 0x606A,
@@ -1081,10 +1086,13 @@ typedef enum {
 #define HOMEPLUG_AV_OUI_NONE               0
 #define HOMEPLUG_AV_OUI_QCA                0x00B052
 #define HOMEPLUG_AV_OUI_ST_IOTECHA         0x0080E1
+#define HOMEPLUG_AV_OUI_DSPACE             0x644D70
 
 static const value_string homeplug_av_vendors_oui_vals[] = {
     { HOMEPLUG_AV_OUI_QCA,              "Qualcomm Atheros" },
     { HOMEPLUG_AV_OUI_ST_IOTECHA,       "ST/IoTecha" },
+    { HOMEPLUG_AV_OUI_DSPACE,           "dSPACE GmbH" },
+    { HOMEPLUG_AV_OUI_VERTEXCOM,        "VertexCom" },
     { 0, NULL }
 };
 
@@ -1182,7 +1190,7 @@ static const value_string homeplug_av_mmtype_general_vals[] = {
     /* Station - Station */
     { HOMEPLUG_AV_MMTYPE_GENERAL_CM_UNASSOCIATED_STA_IND           , "CM_UNASSOCIATED_STA.IND" },
     { HOMEPLUG_AV_MMTYPE_GENERAL_CM_ENCRYPTED_PAYLOAD_IND          , "CM_ENCRYPTED_PAYLOAD.IND (Encrypted Payload Indicate)" },
-    { HOMEPLUG_AV_MMTYPE_GENERAL_CM_ENCRYPTED_PAYLOAD_RSP          , "CM_ENCRYPTED_PAYLOAD.RSP (Encrypted Payload Respons)" },
+    { HOMEPLUG_AV_MMTYPE_GENERAL_CM_ENCRYPTED_PAYLOAD_RSP          , "CM_ENCRYPTED_PAYLOAD.RSP (Encrypted Payload Response)" },
     { HOMEPLUG_AV_MMTYPE_GENERAL_CM_SET_KEY_REQ                    , "CM_SET_KEY.REQ (Set Key Request)" },
     { HOMEPLUG_AV_MMTYPE_GENERAL_CM_SET_KEY_CNF                    , "CM_SET_KEY.CNF (Set Key Confirmation)" },
     { HOMEPLUG_AV_MMTYPE_GENERAL_CM_GET_KEY_REQ                    , "CM_GET_KEY.REQ (Get Key Request)" },
@@ -1225,10 +1233,10 @@ static const value_string homeplug_av_mmtype_general_vals[] = {
     { HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_MH_CONN_NEW_CNF             , "CM_MH_CONN_NEW.CNF" },
     { HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_EXTENDED_TONEMASK_REQ       , "CM_EXTENDED_TONEMASK.REQ" },
     { HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_EXTENDED_TONEMASK_CNF       , "CM_EXTENDED_TONEMASK.CNF" },
-    { HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_STA_INDENTIFY_REQ           , "CM_STA_INDENTIFY.REQ" },
-    { HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_STA_INDENTIFY_CNF           , "CM_STA_INDENTIFY_CNF" },
-    { HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_STA_INDENTIFY_IND           , "CM_STA_INDENTIFY.IND" },
-    { HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_STA_INDENTIFY_RSP           , "CM_STA_INDENTIFY.RSP" },
+    { HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_STA_IDENTIFY_REQ            , "CM_STA_IDENTIFY.REQ" },
+    { HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_STA_IDENTIFY_CNF            , "CM_STA_IDENTIFY_CNF" },
+    { HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_STA_IDENTIFY_IND            , "CM_STA_IDENTIFY.IND" },
+    { HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_STA_IDENTIFY_RSP            , "CM_STA_IDENTIFY.RSP" },
     { HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_SLAC_PARM_REQ               , "CM_SLAC_PARM.REQ" },
     { HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_SLAC_PARM_CNF               , "CM_SLAC_PARM.CNF" },
     { HOMEPLUG_AV_GP_MMTYPE_GENERAL_CM_START_ATTEN_CHAR_IND        , "CM_START_ATTEN_CHAR.IND" },
@@ -1294,7 +1302,7 @@ static const value_string homeplug_av_mmtype_qualcomm_vals[] = {
     { HOMEPLUG_AV_MMTYPE_QUALCOMM_SET_SDRAM_REQ,     "SET_SDRAM.REQ (Set SDRAM Configuration Request)" },
     { HOMEPLUG_AV_MMTYPE_QUALCOMM_SET_SDRAM_CNF,     "SET_SDRAM.CNF (Set SDRAM Configuration Confirmation)" },
     { HOMEPLUG_AV_MMTYPE_QUALCOMM_HOST_ACTION_IND,   "HOST_ACTION.IND (Embedded Host Action Required Indication)" },
-    { HOMEPLUG_AV_MMTYPE_QUALCOMM_HOST_ACTION_RSP,   "HOST_ACTION.RSP (Embedded Host Action Required Respons)" },
+    { HOMEPLUG_AV_MMTYPE_QUALCOMM_HOST_ACTION_RSP,   "HOST_ACTION.RSP (Embedded Host Action Required Response)" },
     { HOMEPLUG_AV_MMTYPE_QUALCOMM_OP_ATTR_REQ,       "OP_ATTR.REQ (Get Device Attributes Request)" },
     { HOMEPLUG_AV_MMTYPE_QUALCOMM_OP_ATTR_CNF,       "OP_ATTR.CNF (Get Device Attributes Confirmation)" },
     { HOMEPLUG_AV_MMTYPE_QUALCOMM_GET_ENET_PHY_REQ,  "GET_ENET_PHY.REQ (Get Ethernet PHY Settings Request)" },
@@ -1486,7 +1494,7 @@ static value_string_ext homeplug_av_peks_vals_ext = VALUE_STRING_EXT_INIT(homepl
 static const value_string homeplug_av_bcn_cco_cap_vals[] = {
     { 0x0, "CSMA-only (no QoS/TDMA)" },
     { 0x1, "Uncoordinated mode QoS/TDMA" },
-    { 0x2, "Coordianted mode QoS/TDMA" },
+    { 0x2, "Coordinated mode QoS/TDMA" },
     { 0x3, "Reserved" },
     { 0, NULL }
 };
@@ -1542,7 +1550,7 @@ static const value_string homeplug_av_key_type_vals[] = {
     { 0, NULL }
 };
 
-#define HOMEPLUG_AV_DEV_ID_MASK 0xff
+#define HOMEPLUG_AV_DEV_ID_MASK 0x0
 
 static const value_string homeplug_av_dev_id_vals[] = {
     { 0x00, "Unknown" },
@@ -1795,7 +1803,7 @@ static const value_string homeplug_av_fc_del_type_vals[] = {
 #define HOMEPLUG_AV_RSP_DATA_MASK  0x03
 #define HOMEPLUG_AV_RSP_MGMT_MASK  0x0C
 
-static const int *rsof_sack_fields[] = {
+static int * const rsof_sack_fields[] = {
     &hf_homeplug_av_cfs,
     &hf_homeplug_av_bdf,
     &hf_homeplug_av_svn,
@@ -1996,7 +2004,7 @@ static const value_string homeplug_av_nvm_img_type_vals[] = {
     { 0, NULL }
 };
 
-#define HOMEPLUG_AV_NVM_IGNORE_MASK_MASK 0x1FF
+#define HOMEPLUG_AV_NVM_IGNORE_MASK_MASK 0x01FF
 
 static const value_string homeplug_av_nvm_ignore_mask_vals[] = {
     { 0x00, "INT6000" },
@@ -2063,8 +2071,8 @@ static const value_string homeplug_av_coupling_vals[] = {
 
 static const value_string homeplug_av_cc_assoc_result_vals[] = {
     { 0x00, "Success" },
-    { 0x01, "Failure due to temporary resourse exhaustion, try again later" },
-    { 0x02, "Failure due to permanent resourse exhaustion" },
+    { 0x01, "Failure due to temporary resource exhaustion, try again later" },
+    { 0x02, "Failure due to permanent resource exhaustion" },
     { 0x03, "Failure" },
     { 0, NULL }
 };
@@ -2095,8 +2103,8 @@ static const value_string homeplug_av_gp_cm_slac_parm_sectype_vals[] = {
 };
 
 static const value_string homeplug_av_gp_cm_slac_parm_resptype_vals[] = {
-    { 0x00, "Not Transmited to other GP STA's HLE" },
-    { 0x01, "Transmited to another GP STA's HLE" },
+    { 0x00, "Not Transmitted to other GP STA's HLE" },
+    { 0x01, "Transmitted to another GP STA's HLE" },
     { 0, NULL }
 };
 
@@ -2117,7 +2125,7 @@ static const value_string homeplug_av_gp_cm_validate_result_vals[] = {
 };
 
 /* We need third octet */
-#define HOMEPLUG_AV_GP_CM_SLAC_USER_DATA_BROADCAST_MASK (((guint32)0xFF) << 16)
+#define HOMEPLUG_AV_GP_CM_SLAC_USER_DATA_BROADCAST_MASK (((uint32_t)0xFF) << 16)
 
 static const value_string homeplug_av_gp_cm_slac_user_data_broadcast_vals[] = {
     { 0x00, "Unicast" },
@@ -2133,7 +2141,7 @@ static const value_string homeplug_av_gp_cm_slac_user_data_broadcast_vals[] = {
 #define HOMEPLUG_AV_GP_CM_SLAC_USER_DATA_TLV_TYPE_VENDOR_RESERVED 0x1F
 
 static const value_string homeplug_av_gp_cm_slac_user_data_tlv_types_vals[] = {
-    { HOMEPLUG_AV_GP_CM_SLAC_USER_DATA_TLV_TYPE_VENDOR_RESERVED, "Vender Reserved" },
+    { HOMEPLUG_AV_GP_CM_SLAC_USER_DATA_TLV_TYPE_VENDOR_RESERVED, "Vendor Reserved" },
     { 0, NULL }
 };
 
@@ -2167,7 +2175,7 @@ static const value_string homeplug_av_cc_set_tei_map_ind_status_vals[] = {
 
 static const value_string homeplug_av_st_iotecha_linkstatus_status_vals[] = {
     { 0x00, "No Link" },
-    { 0x01, "Link with atleast 1 device" },
+    { 0x01, "Link with at least 1 device" },
     { 0, NULL }
 };
 
@@ -2386,8 +2394,8 @@ static const value_string homeplug_av_st_iotecha_suppress_data_vals[] = {
 };
 
 static void
-adc_bitmask_base(gchar *buf, guint8 value) {
-    g_snprintf(buf, ITEM_LABEL_LENGTH, "%s, %s, %s (%d)",
+adc_bitmask_base(char *buf, uint8_t value) {
+    snprintf(buf, ITEM_LABEL_LENGTH, "%s, %s, %s (%d)",
                (value & 0x01) ? "true" : "false",
                (value & 0x02) ? "true" : "false",
                (value & 0x04) ? "true" : "false",
@@ -2399,7 +2407,7 @@ adc_bitmask_base(gchar *buf, guint8 value) {
 #define TVB_LEN_GREATEST  1
 #define TVB_LEN_UNDEF     0
 #define TVB_LEN_SHORTEST -1
-static int check_tvb_length(ptvcursor_t *cursor, const gint length)
+static int check_tvb_length(ptvcursor_t *cursor, const unsigned length)
 {
     if (!cursor)
         return TVB_LEN_UNDEF;
@@ -2411,42 +2419,42 @@ static int check_tvb_length(ptvcursor_t *cursor, const gint length)
     return TVB_LEN_GREATEST;
 }
 
-static inline unsigned int homeplug_av_mmtype_msb_is_vendor(guint8 msb)
+static inline unsigned int homeplug_av_mmtype_msb_is_vendor(uint8_t msb)
 {
     return ((msb & (HOMEPLUG_AV_MMTYPE_MSB_VENDOR << HOMEPLUG_AV_MMTYPE_MSB_SHIFT)) ==
             (HOMEPLUG_AV_MMTYPE_MSB_VENDOR << HOMEPLUG_AV_MMTYPE_MSB_SHIFT));
 }
 
-static inline unsigned int homeplug_av_mmtype_msb_is_manufacturer(guint8 msb)
+static inline unsigned int homeplug_av_mmtype_msb_is_manufacturer(uint8_t msb)
 {
     return ((msb & (HOMEPLUG_AV_MMTYPE_MSB_MANUF << HOMEPLUG_AV_MMTYPE_MSB_SHIFT)) ==
             (HOMEPLUG_AV_MMTYPE_MSB_MANUF << HOMEPLUG_AV_MMTYPE_MSB_SHIFT));
 }
 
-static inline guint8 homeplug_av_get_mmhdr_size(guint8 mmv) {
+static inline uint8_t homeplug_av_get_mmhdr_size(uint8_t mmv) {
     /* Header in HomePlug AV 1.1 is 2 bytes larger (Fragmentation information) */
     return (mmv ? 5 : 3);
 }
 
 /* Dissection of MMHDR */
 static void
-dissect_homeplug_av_mmhdr(ptvcursor_t *cursor, guint8 *homeplug_av_mmver, guint16 *homeplug_av_mmtype, guint32 *homeplug_av_oui)
+dissect_homeplug_av_mmhdr(ptvcursor_t *cursor, uint8_t *homeplug_av_mmver, uint16_t *homeplug_av_mmtype, uint32_t *homeplug_av_oui)
 {
     proto_item *ti;
     proto_tree *ti_mmtype;
     /* Save in static variable */
     /* proto_tree *ti_vendor; */
     proto_tree *ti_public;
-    guint8 lsb, msb, mmv;
-    guint32 offset;
+    uint8_t lsb, msb, mmv;
+    uint32_t offset;
 
     offset = 0;
 
-    mmv = tvb_get_guint8(ptvcursor_tvbuff(cursor),
+    mmv = tvb_get_uint8(ptvcursor_tvbuff(cursor),
                          ptvcursor_current_offset(cursor));
-    lsb = tvb_get_guint8(ptvcursor_tvbuff(cursor),
+    lsb = tvb_get_uint8(ptvcursor_tvbuff(cursor),
                          ptvcursor_current_offset(cursor) + 1);
-    msb = tvb_get_guint8(ptvcursor_tvbuff(cursor),
+    msb = tvb_get_uint8(ptvcursor_tvbuff(cursor),
                          ptvcursor_current_offset(cursor) + 2);
 
     *homeplug_av_mmver = mmv;
@@ -2456,7 +2464,7 @@ dissect_homeplug_av_mmhdr(ptvcursor_t *cursor, guint8 *homeplug_av_mmver, guint1
         || homeplug_av_mmtype_msb_is_manufacturer(msb))
     {
         /* read three bytes of OUI */
-        *homeplug_av_oui = tvb_get_guint24(ptvcursor_tvbuff(cursor),
+        *homeplug_av_oui = tvb_get_uint24(ptvcursor_tvbuff(cursor),
                                            ptvcursor_current_offset(cursor)+homeplug_av_get_mmhdr_size(mmv),
                                            ENC_NA);
     }
@@ -2485,6 +2493,9 @@ dissect_homeplug_av_mmhdr(ptvcursor_t *cursor, guint8 *homeplug_av_mmver, guint1
             break;
         case HOMEPLUG_AV_OUI_ST_IOTECHA:
             ti_mmtype = ptvcursor_add_no_advance(cursor, hf_homeplug_av_mmhdr_mmtype_st,       2, ENC_LITTLE_ENDIAN);
+            break;
+        case HOMEPLUG_AV_OUI_VERTEXCOM:
+            ti_mmtype = dissect_homeplug_av_mmhdr_mmtype_vertexcom(cursor);
             break;
         default:
             ti_mmtype = ptvcursor_add_no_advance(cursor, hf_homeplug_av_mmhdr_mmtype_general,  2, ENC_LITTLE_ENDIAN);
@@ -2560,7 +2571,7 @@ dissect_homeplug_av_beacon_payload(ptvcursor_t *cursor)
         tree = ptvcursor_tree(cursor);
         tvb = ptvcursor_tvbuff(cursor);
 
-        static const int *bcn1_fields[] = {
+        static int * const bcn1_fields[] = {
             &hf_homeplug_av_bcn_nid,
             &hf_homeplug_av_bcn_hm,
             NULL
@@ -2571,7 +2582,7 @@ dissect_homeplug_av_beacon_payload(ptvcursor_t *cursor)
 
         ptvcursor_add(cursor, hf_homeplug_av_bcn_stei, 1, ENC_BIG_ENDIAN);
 
-        static const int *bcn2_fields[] = {
+        static int * const bcn2_fields[] = {
             &hf_homeplug_av_bcn_type,
             &hf_homeplug_av_bcn_ncnr,
             &hf_homeplug_av_bcn_npsm,
@@ -2584,7 +2595,7 @@ dissect_homeplug_av_beacon_payload(ptvcursor_t *cursor)
 
         ptvcursor_add(cursor, hf_homeplug_av_bcn_slot_use, 1, ENC_BIG_ENDIAN);
 
-        static const int *bcn3_fields[] = {
+        static int * const bcn3_fields[] = {
             &hf_homeplug_av_bcn_slot_id,
             &hf_homeplug_av_bcn_aclss,
             &hf_homeplug_av_bcn_hoip,
@@ -2595,7 +2606,7 @@ dissect_homeplug_av_beacon_payload(ptvcursor_t *cursor)
         proto_tree_add_bitmask_list(tree, tvb, ptvcursor_current_offset(cursor), 1, bcn3_fields, ENC_BIG_ENDIAN);
         ptvcursor_advance(cursor, 1);
 
-        static const int *bcn4_fields[] = {
+        static int * const bcn4_fields[] = {
             &hf_homeplug_av_bcn_nm,
             &hf_homeplug_av_bcn_cco_cap,
             &hf_homeplug_av_bcn_rsf,
@@ -2658,7 +2669,7 @@ dissect_homeplug_av_start_of_frame(ptvcursor_t *cursor)
         ptvcursor_add(cursor, hf_homeplug_av_dtei, 1, ENC_BIG_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_lid, 1, ENC_BIG_ENDIAN);
 
-        static const int *sof1_fields[] = {
+        static int * const sof1_fields[] = {
             &hf_homeplug_av_cfs,
             &hf_homeplug_av_bdf,
             &hf_homeplug_av_hp10df,
@@ -2673,7 +2684,7 @@ dissect_homeplug_av_start_of_frame(ptvcursor_t *cursor)
         ptvcursor_add(cursor, hf_homeplug_av_ppb, 1, ENC_BIG_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_sof_ble, 1, ENC_BIG_ENDIAN);
 
-        static const int *sof2_fields[] = {
+        static int * const sof2_fields[] = {
             &hf_homeplug_av_sof_pbsz,
             &hf_homeplug_av_sof_num_sym,
             &hf_homeplug_av_sof_tmi_av,
@@ -2683,7 +2694,7 @@ dissect_homeplug_av_start_of_frame(ptvcursor_t *cursor)
         proto_tree_add_bitmask_list(tree, tvb, ptvcursor_current_offset(cursor), 1, sof2_fields, ENC_BIG_ENDIAN);
         ptvcursor_advance(cursor, 1);
 
-        static const int *sof3_fields[] = {
+        static int * const sof3_fields[] = {
             &hf_homeplug_av_fl_av,
             &hf_homeplug_av_sof_mpdu_cnt,
             &hf_homeplug_av_sof_burst_cnt,
@@ -2693,7 +2704,7 @@ dissect_homeplug_av_start_of_frame(ptvcursor_t *cursor)
         proto_tree_add_bitmask_list(tree, tvb, ptvcursor_current_offset(cursor), 2, sof3_fields, ENC_LITTLE_ENDIAN);
         ptvcursor_advance(cursor, 2);
 
-        static const int *sof4_fields[] = {
+        static int * const sof4_fields[] = {
             &hf_homeplug_av_sof_bbf,
             &hf_homeplug_av_sof_mrtfl,
             &hf_homeplug_av_sof_dccpcf,
@@ -2705,7 +2716,7 @@ dissect_homeplug_av_start_of_frame(ptvcursor_t *cursor)
         proto_tree_add_bitmask_list(tree, tvb, ptvcursor_current_offset(cursor), 1, sof4_fields, ENC_BIG_ENDIAN);
         ptvcursor_advance(cursor, 1);
 
-        static const int *sof5_fields[] = {
+        static int * const sof5_fields[] = {
             &hf_homeplug_av_sof_rsr,
             &hf_homeplug_av_sof_clst,
             &hf_homeplug_av_sof_mfs_cmd_mgmt,
@@ -2716,7 +2727,7 @@ dissect_homeplug_av_start_of_frame(ptvcursor_t *cursor)
         proto_tree_add_bitmask_list(tree, tvb, ptvcursor_current_offset(cursor), 1, sof5_fields, ENC_BIG_ENDIAN);
         ptvcursor_advance(cursor, 1);
 
-        static const int *sof6_fields[] = {
+        static int * const sof6_fields[] = {
             &hf_homeplug_av_sof_mfs_rsp_mgmt,
             &hf_homeplug_av_sof_mfs_rsp_data,
             &hf_homeplug_av_sof_bm_sack,
@@ -2783,7 +2794,7 @@ dissect_homeplug_av_rtscts(ptvcursor_t *cursor)
         ptvcursor_add(cursor, hf_homeplug_av_dtei, 1, ENC_BIG_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_lid, 1, ENC_BIG_ENDIAN);
 
-        static const int *rtscts_fields[] = {
+        static int * const rtscts_fields[] = {
             &hf_homeplug_av_cfs,
             &hf_homeplug_av_bdf,
             &hf_homeplug_av_hp10df,
@@ -2827,7 +2838,7 @@ dissect_homeplug_av_sound(ptvcursor_t *cursor)
         ptvcursor_add(cursor, hf_homeplug_av_dtei, 1, ENC_BIG_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_lid, 1, ENC_BIG_ENDIAN);
 
-        static const int *sound1_fields[] = {
+        static int * const sound1_fields[] = {
             &hf_homeplug_av_cfs,
             &hf_homeplug_av_sound_pbsz,
             &hf_homeplug_av_sound_bdf,
@@ -2840,7 +2851,7 @@ dissect_homeplug_av_sound(ptvcursor_t *cursor)
         proto_tree_add_bitmask_list(tree, tvb, ptvcursor_current_offset(cursor), 1, sound1_fields, ENC_BIG_ENDIAN);
         ptvcursor_advance(cursor, 1);
 
-        static const int *sound2_fields[] = {
+        static int * const sound2_fields[] = {
             &hf_homeplug_av_fl_av,
             &hf_homeplug_av_sound_mpdu_cnt,
             NULL
@@ -2852,7 +2863,7 @@ dissect_homeplug_av_sound(ptvcursor_t *cursor)
         ptvcursor_add(cursor, hf_homeplug_av_ppb, 1, ENC_BIG_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_sound_src, 1, ENC_BIG_ENDIAN);
 
-        static const int *sound3_fields[] = {
+        static int * const sound3_fields[] = {
             &hf_homeplug_av_sound_add_req_tm,
             &hf_homeplug_av_sound_max_pb_sym,
             &hf_homeplug_av_sound_ecsf,
@@ -2863,7 +2874,7 @@ dissect_homeplug_av_sound(ptvcursor_t *cursor)
         proto_tree_add_bitmask_list(tree, tvb, ptvcursor_current_offset(cursor), 1, sound3_fields, ENC_BIG_ENDIAN);
         ptvcursor_advance(cursor, 1);
 
-        static const int *sound4_fields[] = {
+        static int * const sound4_fields[] = {
             &hf_homeplug_av_sound_ems,
             &hf_homeplug_av_sound_esgisf,
             &hf_homeplug_av_sound_elgisf,
@@ -2903,7 +2914,7 @@ dissect_homeplug_av_rsof(ptvcursor_t *cursor)
         ptvcursor_advance(cursor, 8); /* 1 byte for bitmask field, plus 7 bytes of variable data */
         /* TODO: fill in variable fields */
 
-        static const int *rsof2_fields[] = {
+        static int * const rsof2_fields[] = {
             &hf_homeplug_av_rsof_fl,
             &hf_homeplug_av_rsof_tmi,
             &hf_homeplug_av_rsof_pbsz,
@@ -2913,7 +2924,7 @@ dissect_homeplug_av_rsof(ptvcursor_t *cursor)
         proto_tree_add_bitmask_list(tree, tvb, ptvcursor_current_offset(cursor), 2, rsof2_fields, ENC_LITTLE_ENDIAN);
         ptvcursor_advance(cursor, 2);
 
-        static const int *rsof3_fields[] = {
+        static int * const rsof3_fields[] = {
             &hf_homeplug_av_rsof_num_sym,
             &hf_homeplug_av_rsof_mfs_cmd_mgmt,
             &hf_homeplug_av_rsof_mfs_cmd_data,
@@ -2929,7 +2940,7 @@ dissect_homeplug_av_rsof(ptvcursor_t *cursor)
 }
 
 static void
-dissect_homeplug_av_nw_info_sta(ptvcursor_t *cursor, gboolean vendor, guint homeplug_av_mmver)
+dissect_homeplug_av_nw_info_sta(ptvcursor_t *cursor, bool vendor, unsigned homeplug_av_mmver)
 {
     proto_item *it;
 
@@ -2968,7 +2979,7 @@ dissect_homeplug_av_nw_info_sta(ptvcursor_t *cursor, gboolean vendor, guint home
 }
 
 static void
-dissect_homeplug_av_nw_info_net(ptvcursor_t *cursor, gboolean vendor, guint8 homeplug_av_mmver)
+dissect_homeplug_av_nw_info_net(ptvcursor_t *cursor, bool vendor, uint8_t homeplug_av_mmver)
 {
     proto_item *it;
 
@@ -3057,10 +3068,10 @@ static void
 dissect_homeplug_av_cc_disc_list_cnf(ptvcursor_t *cursor)
 {
     proto_item *it;
-    guint8      num_stas;
-    guint8      sta;
-    guint8      num_nets;
-    guint8      net;
+    uint8_t     num_stas;
+    uint8_t     sta;
+    uint8_t     num_nets;
+    uint8_t     net;
 
     if (!ptvcursor_tree(cursor))
         return;
@@ -3069,7 +3080,7 @@ dissect_homeplug_av_cc_disc_list_cnf(ptvcursor_t *cursor)
 
     ptvcursor_push_subtree(cursor, it, ett_homeplug_av_cc_disc_list_cnf);
     {
-        num_stas = tvb_get_guint8(ptvcursor_tvbuff(cursor),
+        num_stas = tvb_get_uint8(ptvcursor_tvbuff(cursor),
                                   ptvcursor_current_offset(cursor));
         ptvcursor_add(cursor, hf_homeplug_av_cc_disc_list_sta_cnt, 1, ENC_BIG_ENDIAN);
 
@@ -3077,7 +3088,7 @@ dissect_homeplug_av_cc_disc_list_cnf(ptvcursor_t *cursor)
             dissect_homeplug_av_cc_sta_info(cursor);
         }
 
-        num_nets = tvb_get_guint8(ptvcursor_tvbuff(cursor),
+        num_nets = tvb_get_uint8(ptvcursor_tvbuff(cursor),
                                   ptvcursor_current_offset(cursor));
         ptvcursor_add(cursor, hf_homeplug_av_cc_disc_list_net_cnt, 1, ENC_BIG_ENDIAN);
 
@@ -3092,7 +3103,7 @@ static void
 dissect_homeplug_av_cm_enc_pld_ind(ptvcursor_t *cursor)
 {
     proto_item *it;
-    guint8      pid;
+    uint8_t     pid;
 
     if (!ptvcursor_tree(cursor))
         return;
@@ -3103,7 +3114,7 @@ dissect_homeplug_av_cm_enc_pld_ind(ptvcursor_t *cursor)
     {
         ptvcursor_add(cursor, hf_homeplug_av_nw_info_peks, 1, ENC_BIG_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_cm_enc_pld_ind_avlns, 1, ENC_BIG_ENDIAN);
-        pid = tvb_get_guint8(ptvcursor_tvbuff(cursor),
+        pid = tvb_get_uint8(ptvcursor_tvbuff(cursor),
                              ptvcursor_current_offset(cursor));
         ptvcursor_add(cursor, hf_homeplug_av_nw_info_pid, 1, ENC_BIG_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_nw_info_prn, 2, ENC_LITTLE_ENDIAN);
@@ -3195,7 +3206,7 @@ static void
 dissect_homeplug_av_cm_get_key_req(ptvcursor_t *cursor)
 {
     proto_item *it;
-    guint8      key_type;
+    uint8_t     key_type;
 
     if (!ptvcursor_tree(cursor))
         return;
@@ -3206,7 +3217,7 @@ dissect_homeplug_av_cm_get_key_req(ptvcursor_t *cursor)
     {
 
         ptvcursor_add(cursor, hf_homeplug_av_cm_get_key_req_type, 1, ENC_BIG_ENDIAN);
-        key_type = tvb_get_guint8(ptvcursor_tvbuff(cursor),
+        key_type = tvb_get_uint8(ptvcursor_tvbuff(cursor),
                                   ptvcursor_current_offset(cursor));
         ptvcursor_add(cursor, hf_homeplug_av_nw_info_key_type, 1, ENC_BIG_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_nw_info_nid, 7, ENC_NA);
@@ -3251,9 +3262,9 @@ static void
 dissect_homeplug_av_get_brg_infos_cnf(ptvcursor_t *cursor)
 {
     proto_item *it;
-    guint8      bridging;
-    guint8      num_stas;
-    guint8      sta;
+    uint8_t     bridging;
+    uint8_t     num_stas;
+    uint8_t     sta;
 
     if (!ptvcursor_tree(cursor))
         return;
@@ -3262,14 +3273,14 @@ dissect_homeplug_av_get_brg_infos_cnf(ptvcursor_t *cursor)
 
     ptvcursor_push_subtree(cursor, it, ett_homeplug_av_brg_infos_cnf);
     {
-        bridging = tvb_get_guint8(ptvcursor_tvbuff(cursor),
+        bridging = tvb_get_uint8(ptvcursor_tvbuff(cursor),
                                   ptvcursor_current_offset(cursor));
         ptvcursor_add(cursor, hf_homeplug_av_brg_infos_cnf_brd, 1, ENC_BIG_ENDIAN);
 
         if (bridging) {
             ptvcursor_add(cursor, hf_homeplug_av_brg_infos_cnf_btei, 1, ENC_BIG_ENDIAN);
 
-            num_stas = tvb_get_guint8(ptvcursor_tvbuff(cursor),
+            num_stas = tvb_get_uint8(ptvcursor_tvbuff(cursor),
                                       ptvcursor_current_offset(cursor));
             ptvcursor_add(cursor, hf_homeplug_av_brg_infos_cnf_num_stas, 1, ENC_BIG_ENDIAN);
 
@@ -3285,8 +3296,8 @@ static void
 dissect_homeplug_av_nw_infos_cnf(ptvcursor_t *cursor)
 {
     proto_item *it;
-    guint8      num_avlns;
-    guint8      net;
+    uint8_t     num_avlns;
+    uint8_t     net;
 
     if (!ptvcursor_tree(cursor))
         return;
@@ -3295,13 +3306,13 @@ dissect_homeplug_av_nw_infos_cnf(ptvcursor_t *cursor)
 
     ptvcursor_push_subtree(cursor, it, ett_homeplug_av_cm_nw_infos_cnf);
     {
-        num_avlns = tvb_get_guint8(ptvcursor_tvbuff(cursor),
+        num_avlns = tvb_get_uint8(ptvcursor_tvbuff(cursor),
                                    ptvcursor_current_offset(cursor));
         ptvcursor_add(cursor, hf_homeplug_av_nw_info_num_avlns, 1, ENC_BIG_ENDIAN);
 
         for (net = 0; net < num_avlns; net++) {
             /* Force HomePlug AV 1.0 layout here */
-            dissect_homeplug_av_nw_info_net(cursor, FALSE, 0);
+            dissect_homeplug_av_nw_info_net(cursor, false, 0);
         }
     }
     ptvcursor_pop_subtree(cursor);
@@ -3311,8 +3322,8 @@ static void
 dissect_homeplug_av_nw_stats_cnf(ptvcursor_t *cursor)
 {
     proto_item *it;
-    guint8      num_stas;
-    guint8      sta;
+    uint8_t     num_stas;
+    uint8_t     sta;
 
     if (!ptvcursor_tree(cursor))
         return;
@@ -3321,13 +3332,13 @@ dissect_homeplug_av_nw_stats_cnf(ptvcursor_t *cursor)
 
     ptvcursor_push_subtree(cursor, it, ett_homeplug_av_nw_stats_cnf);
     {
-        num_stas = tvb_get_guint8(ptvcursor_tvbuff(cursor),
+        num_stas = tvb_get_uint8(ptvcursor_tvbuff(cursor),
                                   ptvcursor_current_offset(cursor));
         ptvcursor_add(cursor, hf_homeplug_av_nw_info_num_stas, 1, ENC_BIG_ENDIAN);
 
         for (sta = 0; sta < num_stas; sta++) {
             /* Force HomePlug AV 1.0 layout here */
-            dissect_homeplug_av_nw_info_sta(cursor, FALSE, 0);
+            dissect_homeplug_av_nw_info_sta(cursor, false, 0);
         }
     }
     ptvcursor_pop_subtree(cursor);
@@ -3349,7 +3360,7 @@ dissect_homeplug_av_get_sw_cnf(ptvcursor_t *cursor)
         ptvcursor_add(cursor, hf_homeplug_av_get_sw_cnf_status, 1, ENC_BIG_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_get_sw_cnf_dev_id, 1, ENC_BIG_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_get_sw_cnf_ver_len, 1, ENC_BIG_ENDIAN);
-        ptvcursor_add(cursor, hf_homeplug_av_get_sw_cnf_ver_str, 64, ENC_ASCII|ENC_NA);
+        ptvcursor_add(cursor, hf_homeplug_av_get_sw_cnf_ver_str, 64, ENC_ASCII);
         ptvcursor_add(cursor, hf_homeplug_av_get_sw_cnf_upg, 1, ENC_BIG_ENDIAN);
     }
     ptvcursor_pop_subtree(cursor);
@@ -3754,8 +3765,8 @@ static void
 dissect_homeplug_av_lnk_stats_rx(ptvcursor_t *cursor)
 {
     proto_item *it;
-    guint8      num_rx_interval;
-    guint8      interval;
+    uint8_t     num_rx_interval;
+    uint8_t     interval;
 
     if (!ptvcursor_tree(cursor))
         return;
@@ -3770,7 +3781,7 @@ dissect_homeplug_av_lnk_stats_rx(ptvcursor_t *cursor)
         ptvcursor_add(cursor, hf_homeplug_av_lnk_stats_rx_pbs_fail, 8, ENC_LITTLE_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_lnk_stats_rx_tb_pass, 8, ENC_LITTLE_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_lnk_stats_rx_tb_fail, 8, ENC_LITTLE_ENDIAN);
-        num_rx_interval = tvb_get_guint8(ptvcursor_tvbuff(cursor),
+        num_rx_interval = tvb_get_uint8(ptvcursor_tvbuff(cursor),
                                          ptvcursor_current_offset(cursor));
         ptvcursor_add(cursor, hf_homeplug_av_lnk_stats_rx_num_int, 1, ENC_BIG_ENDIAN);
 
@@ -3785,8 +3796,8 @@ static void
 dissect_homeplug_av_lnk_stats_cnf(ptvcursor_t *cursor)
 {
     proto_item *it;
-    guint8      status;
-    guint8      direction;
+    uint8_t     status;
+    uint8_t     direction;
 
     if (!ptvcursor_tree(cursor))
         return;
@@ -3795,11 +3806,11 @@ dissect_homeplug_av_lnk_stats_cnf(ptvcursor_t *cursor)
 
     ptvcursor_push_subtree(cursor, it, ett_homeplug_av_lnk_stats_cnf);
     {
-        status = tvb_get_guint8(ptvcursor_tvbuff(cursor),
+        status = tvb_get_uint8(ptvcursor_tvbuff(cursor),
                                 ptvcursor_current_offset(cursor));
         ptvcursor_add(cursor, hf_homeplug_av_lnk_stats_cnf_status, 1, ENC_BIG_ENDIAN);
 
-        direction = tvb_get_guint8(ptvcursor_tvbuff(cursor),
+        direction = tvb_get_uint8(ptvcursor_tvbuff(cursor),
                                    ptvcursor_current_offset(cursor));
         ptvcursor_add(cursor, hf_homeplug_av_lnk_stats_cnf_dir, 1, ENC_BIG_ENDIAN);
 
@@ -3870,9 +3881,9 @@ dissect_homeplug_av_sniffer_ind(ptvcursor_t *cursor)
     proto_item *it;
     proto_item *it_data;
     tvbuff_t   *tvb;
-    guint       offset;
+    unsigned    offset;
 
-    guint8 del_type;
+    uint8_t del_type;
 
     if (!ptvcursor_tree(cursor))
         return;
@@ -3894,14 +3905,14 @@ dissect_homeplug_av_sniffer_ind(ptvcursor_t *cursor)
             offset = ptvcursor_current_offset(cursor);
             tvb = ptvcursor_tvbuff(cursor);
 
-            del_type = tvb_get_guint8(tvb, offset);
+            del_type = tvb_get_uint8(tvb, offset);
 
             /* bitmask - we only want 3 bits of del_type */
-            guint8 bitmask = 0x07;
+            uint8_t bitmask = 0x07;
 
             del_type &= bitmask;
 
-            static const int *frame_control_fields[] = {
+            static int * const frame_control_fields[] = {
                 &hf_homeplug_av_fc_del_type,
                 &hf_homeplug_av_fc_access,
                 &hf_homeplug_av_fc_snid,
@@ -3942,12 +3953,12 @@ dissect_homeplug_av_sniffer_ind(ptvcursor_t *cursor)
 }
 
 static void
-dissect_homeplug_av_nw_info_cnf(ptvcursor_t *cursor, guint8 homeplug_av_mmver)
+dissect_homeplug_av_nw_info_cnf(ptvcursor_t *cursor, uint8_t homeplug_av_mmver)
 {
     proto_item *it;
-    guint8      num_avlns;
-    guint8      num_stas;
-    guint8      sta;
+    uint8_t     num_avlns;
+    uint8_t     num_stas;
+    uint8_t     sta;
 
     if (!ptvcursor_tree(cursor))
         return;
@@ -3959,13 +3970,13 @@ dissect_homeplug_av_nw_info_cnf(ptvcursor_t *cursor, guint8 homeplug_av_mmver)
         if (homeplug_av_mmver == HOMEPLUG_AV_MMVER_1_1)
             ptvcursor_add(cursor, hf_homeplug_av_reserved, 5, ENC_NA);
 
-        num_avlns = tvb_get_guint8(ptvcursor_tvbuff(cursor),
+        num_avlns = tvb_get_uint8(ptvcursor_tvbuff(cursor),
                                    ptvcursor_current_offset(cursor));
         ptvcursor_add(cursor, hf_homeplug_av_nw_info_num_avlns, 1, ENC_BIG_ENDIAN);
 
         if (num_avlns) {
-            dissect_homeplug_av_nw_info_net(cursor, TRUE, homeplug_av_mmver);
-            num_stas = tvb_get_guint8(ptvcursor_tvbuff(cursor),
+            dissect_homeplug_av_nw_info_net(cursor, true, homeplug_av_mmver);
+            num_stas = tvb_get_uint8(ptvcursor_tvbuff(cursor),
                                       ptvcursor_current_offset(cursor));
             ptvcursor_add(cursor, hf_homeplug_av_nw_info_num_stas, 1, ENC_BIG_ENDIAN);
 
@@ -3973,7 +3984,7 @@ dissect_homeplug_av_nw_info_cnf(ptvcursor_t *cursor, guint8 homeplug_av_mmver)
                 ptvcursor_add(cursor, hf_homeplug_av_reserved, 5, ENC_NA);
 
             for (sta = 0; sta < num_stas; sta++) {
-                dissect_homeplug_av_nw_info_sta(cursor, TRUE, homeplug_av_mmver);
+                dissect_homeplug_av_nw_info_sta(cursor, true, homeplug_av_mmver);
             }
         }
     }
@@ -4136,7 +4147,7 @@ dissect_homeplug_av_mfg_string_cnf(ptvcursor_t *cursor)
     {
         ptvcursor_add(cursor, hf_homeplug_av_mfg_string_cnf_status, 1, ENC_BIG_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_mfg_string_cnf_len, 1, ENC_BIG_ENDIAN);
-        ptvcursor_add(cursor, hf_homeplug_av_mfg_string_cnf_string, 64, ENC_ASCII|ENC_NA);
+        ptvcursor_add(cursor, hf_homeplug_av_mfg_string_cnf_string, 64, ENC_ASCII);
     }
     ptvcursor_pop_subtree(cursor);
 }
@@ -4313,15 +4324,15 @@ dissect_homeplug_av_op_attr_bin_report(ptvcursor_t *cursor)
 
     ptvcursor_push_subtree(cursor, it, ett_homeplug_av_op_attr_data);
     {
-        ptvcursor_add(cursor, hf_homeplug_av_op_attr_data_hw, 16, ENC_ASCII|ENC_NA);
-        ptvcursor_add(cursor, hf_homeplug_av_op_attr_data_sw, 16, ENC_ASCII|ENC_NA);
+        ptvcursor_add(cursor, hf_homeplug_av_op_attr_data_hw, 16, ENC_ASCII);
+        ptvcursor_add(cursor, hf_homeplug_av_op_attr_data_sw, 16, ENC_ASCII);
         ptvcursor_add(cursor, hf_homeplug_av_op_attr_data_sw_major, 4, ENC_LITTLE_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_op_attr_data_sw_minor, 4, ENC_LITTLE_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_op_attr_data_sw_sub, 4, ENC_LITTLE_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_op_attr_data_sw_num, 4, ENC_LITTLE_ENDIAN);
         ptvcursor_add(cursor, hf_homeplug_av_reserved, 4, ENC_NA);
-        ptvcursor_add(cursor, hf_homeplug_av_op_attr_data_sw_date, 8, ENC_ASCII|ENC_NA);
-        ptvcursor_add(cursor, hf_homeplug_av_op_attr_data_sw_rel, 12, ENC_ASCII|ENC_NA);
+        ptvcursor_add(cursor, hf_homeplug_av_op_attr_data_sw_date, 8, ENC_ASCII);
+        ptvcursor_add(cursor, hf_homeplug_av_op_attr_data_sw_rel, 12, ENC_ASCII);
         ptvcursor_add(cursor, hf_homeplug_av_op_attr_data_sw_sdram_type, 1, ENC_NA);
         ptvcursor_add(cursor, hf_homeplug_av_reserved, 1, ENC_NA);
         ptvcursor_add_no_advance(cursor, hf_homeplug_av_op_attr_data_sw_linefreq, 1, ENC_NA);
@@ -4392,7 +4403,7 @@ dissect_homeplug_av_get_enet_phy_cnf(ptvcursor_t *cursor)
 }
 
 static void
-dissect_homeplug_av_tone_map_tx_req(ptvcursor_t *cursor, guint8 homeplug_av_mmver)
+dissect_homeplug_av_tone_map_tx_req(ptvcursor_t *cursor, uint8_t homeplug_av_mmver)
 {
     proto_item *it;
 
@@ -4419,7 +4430,7 @@ dissect_homeplug_av_tone_map_tx_req(ptvcursor_t *cursor, guint8 homeplug_av_mmve
 }
 
 static void
-dissect_homeplug_av_tone_map_rx_req(ptvcursor_t *cursor, guint8 homeplug_av_mmver)
+dissect_homeplug_av_tone_map_rx_req(ptvcursor_t *cursor, uint8_t homeplug_av_mmver)
 {
     proto_item *it;
 
@@ -4446,15 +4457,15 @@ dissect_homeplug_av_tone_map_rx_req(ptvcursor_t *cursor, guint8 homeplug_av_mmve
 }
 
 static void
-dissect_homeplug_av_tone_map_carrier(ptvcursor_t *cursor, guint16 num_carriers)
+dissect_homeplug_av_tone_map_carrier(ptvcursor_t *cursor, uint16_t num_carriers)
 {
     proto_item *it, *ittm;
-    guint8 hilo, hi_bits, lo_bits, hi_snr, lo_snr;
-    guint16 num_carrier_bytes, cb, cid;
-    guint16 num_act_carriers=0, total_bits=0, total_snr=0;
+    uint8_t hilo, hi_bits, lo_bits, hi_snr, lo_snr;
+    uint16_t num_carrier_bytes, cb, cid;
+    uint16_t num_act_carriers=0, total_bits=0, total_snr=0;
 
-    static const guint8 map_carrier2modbits[]    = { 0, 1, 2, 3,  4,  6,  8, 10, 12, 0, 0, 0, 0, 0, 0, 0 }; /* Carrier-Nibble to #Modulated-Bits Mapping */
-    static const guint8 map_carrier2modbitsSnr[] = { 0, 2, 4, 7, 10, 16, 22, 28, 36, 0, 0, 0, 0, 0, 0, 0 }; /* Carrier-Nibble to #Modulated-Bits-SNR Mapping */
+    static const uint8_t map_carrier2modbits[]    = { 0, 1, 2, 3,  4,  6,  8, 10, 12, 0, 0, 0, 0, 0, 0, 0 }; /* Carrier-Nibble to #Modulated-Bits Mapping */
+    static const uint8_t map_carrier2modbitsSnr[] = { 0, 2, 4, 7, 10, 16, 22, 28, 36, 0, 0, 0, 0, 0, 0, 0 }; /* Carrier-Nibble to #Modulated-Bits-SNR Mapping */
 
     if (!ptvcursor_tree(cursor))
         return;
@@ -4475,7 +4486,7 @@ dissect_homeplug_av_tone_map_carrier(ptvcursor_t *cursor, guint16 num_carriers)
 
         ptvcursor_push_subtree(cursor, it, ett_homeplug_av_tone_map_carrier);
         {
-            hilo = tvb_get_guint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
+            hilo = tvb_get_uint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
             lo_bits = map_carrier2modbits[ (hilo & 0x0f) ];
             hi_bits = map_carrier2modbits[ (hilo & 0xf0) >> 4 ];
             if(lo_bits) num_act_carriers++;
@@ -4503,10 +4514,10 @@ dissect_homeplug_av_tone_map_carrier(ptvcursor_t *cursor, guint16 num_carriers)
 }
 
 static void
-dissect_homeplug_av_tone_map_tx_cnf(ptvcursor_t *cursor, guint8 homeplug_av_mmver)
+dissect_homeplug_av_tone_map_tx_cnf(ptvcursor_t *cursor, uint8_t homeplug_av_mmver)
 {
     proto_item *it;
-    guint16     num_act_carriers;
+    uint16_t    num_act_carriers;
 
     if (!ptvcursor_tree(cursor))
         return;
@@ -4551,10 +4562,10 @@ dissect_homeplug_av_tone_map_tx_cnf(ptvcursor_t *cursor, guint8 homeplug_av_mmve
 }
 
 static void
-dissect_homeplug_av_tone_map_rx_cnf(ptvcursor_t *cursor, guint8 homeplug_av_mmver)
+dissect_homeplug_av_tone_map_rx_cnf(ptvcursor_t *cursor, uint8_t homeplug_av_mmver)
 {
     proto_item *it;
-    guint16     num_act_carriers;
+    uint16_t    num_act_carriers;
 
     if (!ptvcursor_tree(cursor))
         return;
@@ -4643,15 +4654,15 @@ dissect_homeplug_av_cc_assoc_cnf(ptvcursor_t *cursor) {
 
 static void
 dissect_homeplug_av_cc_set_tei_map_ind(ptvcursor_t *cursor) {
-    guint8 numberOfSTA = 0;
-    guint iter = 0;
+    uint8_t numberOfSTA = 0;
+    unsigned iter = 0;
 
     if (!ptvcursor_tree(cursor))
         return;
 
     ptvcursor_add(cursor, hf_homeplug_av_cc_set_tei_map_ind_mode, 1, ENC_NA);
 
-    numberOfSTA = tvb_get_guint8( ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
+    numberOfSTA = tvb_get_uint8( ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
     ptvcursor_add(cursor, hf_homeplug_av_cc_set_tei_map_ind_num, 1, ENC_NA);
 
     for ( iter = 0; iter < numberOfSTA; ++iter ) {
@@ -4675,18 +4686,18 @@ dissect_homeplug_av_cm_unassociated_sta_ind(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_gp_cm_slac_parm_req(ptvcursor_t *cursor) {
 
-    guint8 sectype,cipher_size;
-    guint16 Counter;
+    uint8_t sectype,cipher_size;
+    uint16_t Counter;
 
     if (!ptvcursor_tree(cursor))
         return;
 
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_slac_parm_apptype, 1, ENC_NA);
-    sectype = tvb_get_guint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
+    sectype = tvb_get_uint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_slac_parm_sectype, 1, ENC_NA);
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_slac_parm_runid, 8, ENC_NA);
     if (sectype == HOMEPLUG_AV_GP_SECURITY_TYPE_PUBLIC_KEY) {
-        cipher_size = tvb_get_guint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
+        cipher_size = tvb_get_uint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
         ptvcursor_add(cursor, hf_homeplug_av_gp_cm_slac_parm_cipher_size, 1, ENC_NA);
         for (Counter = 0; Counter < cipher_size; ++Counter) {
             ptvcursor_add(cursor, hf_homeplug_av_gp_cm_slac_parm_cipher, 2, ENC_LITTLE_ENDIAN);
@@ -4697,7 +4708,7 @@ dissect_homeplug_av_gp_cm_slac_parm_req(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_gp_cm_slac_parm_cnf(ptvcursor_t *cursor) {
 
-    guint8 sectype;
+    uint8_t sectype;
 
     if (!ptvcursor_tree(cursor))
         return;
@@ -4708,7 +4719,7 @@ dissect_homeplug_av_gp_cm_slac_parm_cnf(ptvcursor_t *cursor) {
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_slac_parm_resptype, 1, ENC_NA);
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_slac_parm_forwarding_sta, 6, ENC_NA);
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_slac_parm_apptype, 1, ENC_NA);
-    sectype = tvb_get_guint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
+    sectype = tvb_get_uint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_slac_parm_sectype, 1, ENC_NA);
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_slac_parm_runid, 8, ENC_NA);
     if (sectype == HOMEPLUG_AV_GP_SECURITY_TYPE_PUBLIC_KEY) {
@@ -4719,14 +4730,14 @@ dissect_homeplug_av_gp_cm_slac_parm_cnf(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_gp_cm_atten_profile_ind(ptvcursor_t *cursor) {
 
-    guint8 group_size;
-    guint16 Counter;
+    uint8_t group_size;
+    uint16_t Counter;
 
     if (!ptvcursor_tree(cursor))
         return;
 
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_atten_profile_ind_pev_mac, 6, ENC_NA);
-    group_size = tvb_get_guint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
+    group_size = tvb_get_uint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_atten_profile_ind_num_groups, 1, ENC_NA);
     /* Skip reserved */
     ptvcursor_advance(cursor, 1);
@@ -4738,34 +4749,15 @@ dissect_homeplug_av_gp_cm_atten_profile_ind(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_gp_cm_atten_char_ind(ptvcursor_t *cursor, packet_info *pinfo) {
 
-    guint8 sectype, numgroups, val;
-    guint16 Counter_groups;
+    uint8_t sectype, numgroups, val;
+    uint16_t Counter_groups;
     proto_item *it;
-    gfloat avg;
+    float avg;
 
     avg = 0.0f;
 
-    if (!ptvcursor_tree(cursor)) {
-        ptvcursor_advance(cursor, 1);
-        sectype = tvb_get_guint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
-        ptvcursor_advance(cursor, 1);
-        if (sectype != HOMEPLUG_AV_GP_SECURITY_TYPE_PUBLIC_KEY) {
-            ptvcursor_advance(cursor, 6+8+17+17+1);
-            numgroups = tvb_get_guint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
-            ptvcursor_advance(cursor, 1);
-            for (Counter_groups = 0; Counter_groups < numgroups; ++Counter_groups) {
-                val = tvb_get_guint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
-                avg += val;
-                ptvcursor_advance(cursor,1);
-            }
-            avg /= numgroups;
-            col_append_fstr(pinfo->cinfo, COL_INFO, " (Groups = %d, Avg. Attenuation = %.2f dB)", numgroups, avg);
-        }
-        return;
-    }
-
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_atten_char_apptype, 1, ENC_NA);
-    sectype = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+    sectype = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
 
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_atten_char_sectype, 1, ENC_NA);
 
@@ -4779,7 +4771,7 @@ dissect_homeplug_av_gp_cm_atten_char_ind(ptvcursor_t *cursor, packet_info *pinfo
 
         ptvcursor_add(cursor, hf_homeplug_av_gp_cm_atten_char_numsounds, 1, ENC_NA);
 
-        numgroups = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+        numgroups = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
 
         it = ptvcursor_add_no_advance(cursor, hf_homeplug_av_gp_cm_atten_char_profile, numgroups+1 , ENC_NA);
 
@@ -4787,14 +4779,17 @@ dissect_homeplug_av_gp_cm_atten_char_ind(ptvcursor_t *cursor, packet_info *pinfo
         {
             ptvcursor_add(cursor, hf_homeplug_av_gp_cm_atten_char_numgroups, 1, ENC_NA);
             for (Counter_groups = 0; Counter_groups < numgroups; ++Counter_groups) {
-                val = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+                val = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
                 proto_tree_add_uint_format( ptvcursor_tree(cursor),
                                             hf_homeplug_av_gp_cm_atten_char_aag,
                                             ptvcursor_tvbuff(cursor),
                                             ptvcursor_current_offset(cursor), 1, val,
                                             HOMEPLUG_AV_GP_CM_ATTEN_CHAR_AAG_FORMAT, Counter_groups + 1, val );
+                avg += val;
                 ptvcursor_advance(cursor, 1);
             }
+            avg /= numgroups;
+            col_append_fstr(pinfo->cinfo, COL_INFO, " (Groups = %d, Avg. Attenuation = %.2f dB)", numgroups, avg);
         }
         ptvcursor_pop_subtree(cursor);
     }
@@ -4804,13 +4799,13 @@ dissect_homeplug_av_gp_cm_atten_char_ind(ptvcursor_t *cursor, packet_info *pinfo
 static void
 dissect_homeplug_av_gp_cm_atten_char_rsp(ptvcursor_t *cursor) {
 
-    guint8 sectype;
+    uint8_t sectype;
 
     if (!ptvcursor_tree(cursor))
         return;
 
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_atten_char_apptype, 1, ENC_NA);
-    sectype = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+    sectype = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
 
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_atten_char_sectype, 1, ENC_NA);
 
@@ -4828,13 +4823,13 @@ dissect_homeplug_av_gp_cm_atten_char_rsp(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_gp_cm_start_atten_char_ind(ptvcursor_t *cursor) {
 
-    guint8 sectype;
+    uint8_t sectype;
 
     if (!ptvcursor_tree(cursor))
         return;
 
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_atten_char_apptype, 1, ENC_NA);
-    sectype = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+    sectype = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
 
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_atten_char_sectype, 1, ENC_NA);
 
@@ -4852,15 +4847,15 @@ dissect_homeplug_av_gp_cm_start_atten_char_ind(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_gp_cm_mnbc_sound_ind(ptvcursor_t *cursor) {
 
-    guint8 apptype,sectype;
+    uint8_t apptype,sectype;
 
     if (!ptvcursor_tree(cursor))
         return;
 
-    apptype = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+    apptype = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_mnbc_sound_apptype, 1, ENC_NA);
 
-    sectype = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+    sectype = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_mnbc_sound_sectype, 1, ENC_NA);
 
     if (sectype == HOMEPLUG_AV_GP_SECURITY_TYPE_PUBLIC_KEY) {
@@ -4881,12 +4876,12 @@ dissect_homeplug_av_gp_cm_mnbc_sound_ind(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_gp_cm_validate_req(ptvcursor_t *cursor) {
 
-    guint8 signaltype;
+    uint8_t signaltype;
 
     if (!ptvcursor_tree(cursor))
         return;
 
-    signaltype = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+    signaltype = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_validate_signaltype, 1, ENC_NA);
     switch (signaltype) {
     case HOMEPLUG_AV_GP_SIGNAL_TYPE_PEV_S2_TOGGLES:
@@ -4899,12 +4894,12 @@ dissect_homeplug_av_gp_cm_validate_req(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_gp_cm_validate_cnf(ptvcursor_t *cursor) {
 
-    guint8 signaltype;
+    uint8_t signaltype;
 
     if (!ptvcursor_tree(cursor))
         return;
 
-    signaltype = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+    signaltype = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_validate_signaltype, 1, ENC_NA);
     switch (signaltype) {
     case HOMEPLUG_AV_GP_SIGNAL_TYPE_PEV_S2_TOGGLES:
@@ -4917,20 +4912,20 @@ dissect_homeplug_av_gp_cm_validate_cnf(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_gp_cm_slac_match_req(ptvcursor_t *cursor) {
 
-    /* guint8 apptype;
-       guint16 length; */
-    guint8 sectype;
+    /* uint8_t apptype;
+       uint16_t length; */
+    uint8_t sectype;
 
     if (!ptvcursor_tree(cursor))
         return;
 
-    /* apptype = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor)); */
+    /* apptype = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor)); */
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_slac_match_apptype, 1, ENC_NA);
 
-    sectype = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+    sectype = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_slac_match_sectype, 1, ENC_NA);
 
-    /* length = tvb_get_guint16(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor), ENC_LITTLE_ENDIAN); */
+    /* length = tvb_get_uint16(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor), ENC_LITTLE_ENDIAN); */
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_slac_match_length, 2, ENC_LITTLE_ENDIAN);
 
     if (sectype == HOMEPLUG_AV_GP_SECURITY_TYPE_PUBLIC_KEY) {
@@ -4948,20 +4943,20 @@ dissect_homeplug_av_gp_cm_slac_match_req(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_gp_cm_slac_match_cnf(ptvcursor_t *cursor) {
 
-    /* guint8 apptype;
-       guint16 length; */
-    guint8 sectype;
+    /* uint8_t apptype;
+       uint16_t length; */
+    uint8_t sectype;
 
     if (!ptvcursor_tree(cursor))
         return;
 
-    //apptype = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+    //apptype = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_slac_match_apptype, 1, ENC_NA);
 
-    sectype = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+    sectype = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_slac_match_sectype, 1, ENC_NA);
 
-    //length = tvb_get_guint16(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor), ENC_LITTLE_ENDIAN);
+    //length = tvb_get_uint16(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor), ENC_LITTLE_ENDIAN);
     ptvcursor_add(cursor, hf_homeplug_av_gp_cm_slac_match_length, 2, ENC_LITTLE_ENDIAN);
 
     if (sectype == HOMEPLUG_AV_GP_SECURITY_TYPE_PUBLIC_KEY) {
@@ -4981,7 +4976,7 @@ dissect_homeplug_av_gp_cm_slac_match_cnf(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_gp_cm_slac_user_data(ptvcursor_t *cursor) {
 
-    guint16 Type, Length,TypeLen;
+    uint16_t Type, Length,TypeLen;
     proto_item *it;
 
     if (!ptvcursor_tree(cursor))
@@ -4991,7 +4986,7 @@ dissect_homeplug_av_gp_cm_slac_user_data(ptvcursor_t *cursor) {
 
     for (;;) {
         /* Get Length and Type from TLV Header */
-        TypeLen = tvb_get_guint16(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor),ENC_LITTLE_ENDIAN);
+        TypeLen = tvb_get_uint16(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor),ENC_LITTLE_ENDIAN);
         Length = TypeLen & HOMEPLUG_AV_GP_CM_SLAC_USER_DATA_TLV_LENGTH_MASK;
         Type = TypeLen & HOMEPLUG_AV_GP_CM_SLAC_USER_DATA_TLV_TYPE_MASK;
         /* If type and length is null_type - don't add anything and exit */
@@ -5064,7 +5059,7 @@ dissect_homeplug_av_st_iotecha_status_standard(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_st_iotecha_stp_discover_tlv(ptvcursor_t *cursor) {
 
-    guint16 Type, Length,TypeLen;
+    uint16_t Type, Length,TypeLen;
     proto_item *it;
 
     if (!ptvcursor_tree(cursor))
@@ -5072,7 +5067,7 @@ dissect_homeplug_av_st_iotecha_stp_discover_tlv(ptvcursor_t *cursor) {
 
     for (;;) {
         /* Get Length and Type from TLV Header */
-        TypeLen = tvb_get_guint16(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor),ENC_LITTLE_ENDIAN);
+        TypeLen = tvb_get_uint16(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor),ENC_LITTLE_ENDIAN);
         Length = TypeLen & HOMEPLUG_AV_ST_IOTECHA_STP_DISCOVER_TLV_LENGTH_MASK;
         Type = TypeLen & HOMEPLUG_AV_ST_IOTECHA_STP_DISCOVER_TLV_TYPE_MASK;
         /* If type is null_type - don't add anything and exit */
@@ -5086,7 +5081,7 @@ dissect_homeplug_av_st_iotecha_stp_discover_tlv(ptvcursor_t *cursor) {
             if (Type == HOMEPLUG_AV_ST_IOTECHA_STP_DISCOVER_TLV_TYPE_DEVICE_TYPE) {
                 ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_stp_discover_tlv_value_bytes, Length, ENC_NA);
             } else {
-                ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_stp_discover_tlv_value_string, Length, ENC_ASCII|ENC_NA);
+                ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_stp_discover_tlv_value_string, Length, ENC_ASCII);
             }
         }
         ptvcursor_pop_subtree(cursor);
@@ -5094,25 +5089,25 @@ dissect_homeplug_av_st_iotecha_stp_discover_tlv(ptvcursor_t *cursor) {
 }
 
 static void
-dissect_homeplug_av_st_iotecha_stp_get_bss_tlv(ptvcursor_t *cursor, guint8 count) {
+dissect_homeplug_av_st_iotecha_stp_get_bss_tlv(ptvcursor_t *cursor, uint8_t count) {
 
-    guint8 Type;
-    guint16 Counter, Length;
+    uint8_t Type;
+    uint16_t Counter, Length;
     proto_item *it;
 
     if (!ptvcursor_tree(cursor))
         return;
 
     for (Counter = 0; Counter < count; ++Counter) {
-        Type = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+        Type = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
         if (Type == HOMEPLUG_AV_ST_IOTECHA_STP_GET_BSS_TYPE_BEGIN_BSS) {
             it = ptvcursor_add_no_advance(cursor, hf_homeplug_av_st_iotecha_bss_entry, 0, ENC_NA);
             ptvcursor_push_subtree(cursor, it, ett_homeplug_av_st_iotecha_bss_entry);
             {
                 while (Type != HOMEPLUG_AV_ST_IOTECHA_STP_GET_BSS_TYPE_END_BSS) {
-                    Type = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+                    Type = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
                     it = ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_bss_type, 1, ENC_NA);
-                    Length = tvb_get_guint16(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor), ENC_LITTLE_ENDIAN);
+                    Length = tvb_get_uint16(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor), ENC_LITTLE_ENDIAN);
                     /* If no data - skip fields */
                     if (Length) {
                         proto_item_append_text(it," Length: %d",Length);
@@ -5184,13 +5179,13 @@ dissect_homeplug_av_st_iotecha_discover(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_st_iotecha_stp_get_tei_list_cnf(ptvcursor_t *cursor) {
 
-    guint8 TeiCount;
-    guint8 Counter;
+    uint8_t TeiCount;
+    uint8_t Counter;
 
     if (!ptvcursor_tree(cursor))
         return;
 
-    TeiCount = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+    TeiCount = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_tei_count, 1, ENC_NA);
     for (Counter = 0; Counter < TeiCount; ++Counter) {
         ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_tei, 1, ENC_NA);
@@ -5209,13 +5204,13 @@ dissect_homeplug_av_st_iotecha_stp_get_tei_snapshot_req(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_st_iotecha_stp_get_tei_snapshot_cnf(ptvcursor_t *cursor) {
 
-    guint8 AddrCount;
-    guint8 Counter;
+    uint8_t AddrCount;
+    uint8_t Counter;
 
     if (!ptvcursor_tree(cursor))
         return;
 
-    AddrCount = tvb_get_guint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+    AddrCount = tvb_get_uint8(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_tei_snap_addr_count, 1, ENC_NA);
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_tei_snap_tei, 1, ENC_NA);
     for (Counter = 0; Counter < AddrCount; ++Counter) {
@@ -5227,12 +5222,12 @@ dissect_homeplug_av_st_iotecha_stp_get_tei_snapshot_cnf(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_st_iotecha_stp_get_bss_list_cnf(ptvcursor_t *cursor) {
 
-    guint8 Count;
+    uint8_t Count;
 
     if (!ptvcursor_tree(cursor))
         return;
 
-    Count  = tvb_get_guint8( ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
+    Count  = tvb_get_uint8( ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_bss_list_count, 1, ENC_NA);
     dissect_homeplug_av_st_iotecha_stp_get_bss_tlv(cursor, Count);
 }
@@ -5261,8 +5256,8 @@ static void
 dissect_homeplug_av_st_iotecha_stp_get_chanqual_report_ind(ptvcursor_t *cursor) {
 
     proto_item *it;
-    guint8 tmi_count, int_count;
-    guint16 Counter;
+    uint8_t tmi_count, int_count;
+    uint16_t Counter;
 
     if (!ptvcursor_tree(cursor))
         return;
@@ -5273,11 +5268,11 @@ dissect_homeplug_av_st_iotecha_stp_get_chanqual_report_ind(ptvcursor_t *cursor) 
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_chanqual_source, 1, ENC_NA);
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_chanqual_response_type, 1, ENC_NA);
     /* TMI */
-    tmi_count  = tvb_get_guint8( ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
+    tmi_count  = tvb_get_uint8( ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_chanqual_tmi_count, 1, ENC_NA);
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_chanqual_tmi, tmi_count, ENC_NA);
     /* Intervals */
-    int_count = tvb_get_guint8( ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
+    int_count = tvb_get_uint8( ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_chanqual_int_count, 1, ENC_NA);
 
     it = ptvcursor_add_no_advance(cursor, hf_homeplug_av_st_iotecha_chanqual_int,
@@ -5315,7 +5310,7 @@ dissect_homeplug_av_st_iotecha_stp_get_chanqual_report_ind(ptvcursor_t *cursor) 
 static void
 dissect_homeplug_av_st_iotecha_stp_mfct_update_stage_req(ptvcursor_t *cursor) {
 
-    guint16 Length;
+    uint16_t Length;
 
     if (!ptvcursor_tree(cursor))
         return;
@@ -5324,7 +5319,7 @@ dissect_homeplug_av_st_iotecha_stp_mfct_update_stage_req(ptvcursor_t *cursor) {
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_mfct_total_length, 2, ENC_LITTLE_ENDIAN);
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_mfct_offset, 2, ENC_LITTLE_ENDIAN);
 
-    Length = tvb_get_guint16(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor),ENC_LITTLE_ENDIAN);
+    Length = tvb_get_uint16(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor),ENC_LITTLE_ENDIAN);
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_mfct_length, 2, ENC_LITTLE_ENDIAN);
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_mfct_data, Length, ENC_NA);
 }
@@ -5354,15 +5349,15 @@ dissect_homeplug_av_st_iotecha_stp_mfct_update_finish_req(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_st_iotecha_stp_mfct_get_item_req(ptvcursor_t *cursor) {
 
-    gint name_size;
+    int name_size;
 
     if (!ptvcursor_tree(cursor))
         return;
 
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_mfct_item_offset, 4, ENC_LITTLE_ENDIAN);
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_mfct_item_total_length, 4, ENC_LITTLE_ENDIAN);
-    tvb_get_const_stringz(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor), &name_size);
-    ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_mfct_name, name_size-1, ENC_ASCII|ENC_NA);
+    name_size = tvb_strsize(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+    ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_mfct_name, name_size-1, ENC_ASCII);
     /* Skip terminator */
     ptvcursor_advance(cursor, 1);
 }
@@ -5370,15 +5365,15 @@ dissect_homeplug_av_st_iotecha_stp_mfct_get_item_req(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_st_iotecha_stp_mfct_get_item_cnf(ptvcursor_t *cursor) {
 
-    gint name_size;
+    int name_size;
 
     if (!ptvcursor_tree(cursor))
         return;
 
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_mfct_item_offset, 4, ENC_LITTLE_ENDIAN);
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_mfct_item_total_length, 4, ENC_LITTLE_ENDIAN);
-    tvb_get_const_stringz(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor), &name_size);
-    ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_mfct_name, name_size - 1, ENC_ASCII|ENC_NA);
+    name_size = tvb_strsize(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+    ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_mfct_name, name_size - 1, ENC_ASCII);
     /* Skip terminator */
     ptvcursor_advance(cursor,1);
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_mfct_value, -1, ENC_NA);
@@ -5387,18 +5382,18 @@ dissect_homeplug_av_st_iotecha_stp_mfct_get_item_cnf(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_st_iotecha_stp_mfct_get_keylist_cnf(ptvcursor_t *cursor) {
 
-    gint name_size;
+    int name_size;
 
     if (!ptvcursor_tree(cursor))
         return;
 
     while (tvb_reported_length_remaining(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor)) > 1 )
     {
-        if ((tvb_get_guint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor)) == '\0')
-            && (tvb_get_guint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor) + 1) == '\0'))
+        if ((tvb_get_uint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor)) == '\0')
+            && (tvb_get_uint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor) + 1) == '\0'))
             break;
-        tvb_get_const_stringz(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor), &name_size);
-        ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_mfct_name, name_size - 1, ENC_ASCII|ENC_NA);
+        name_size = tvb_strsize(ptvcursor_tvbuff(cursor),ptvcursor_current_offset(cursor));
+        ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_mfct_name, name_size - 1, ENC_ASCII);
         /* Skip terminator */
         ptvcursor_advance(cursor,1);
     }
@@ -5418,12 +5413,12 @@ dissect_homeplug_av_st_iotecha_stp_fup_req(ptvcursor_t *cursor) {
 static void
 dissect_homeplug_av_st_iotecha_stp_cpstate_ind(ptvcursor_t *cursor, packet_info *pinfo) {
 
-    guint8 bitmask;
-    guint8 cp_state;
-    guint8 pwm_duty;
+    uint8_t bitmask;
+    uint8_t cp_state;
+    uint8_t pwm_duty;
 
-    cp_state = tvb_get_guint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
-    pwm_duty = tvb_get_guint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor)+1);
+    cp_state = tvb_get_uint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
+    pwm_duty = tvb_get_uint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor)+1);
     col_add_fstr(pinfo->cinfo, COL_INFO, "CP State Change: %s, %d%%", val_to_str_const(cp_state, homeplug_av_st_iotecha_stp_cpstate_state_vals, "Unknown"), pwm_duty);
 
     if (!ptvcursor_tree(cursor))
@@ -5432,8 +5427,8 @@ dissect_homeplug_av_st_iotecha_stp_cpstate_ind(ptvcursor_t *cursor, packet_info 
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_cpstate_state, 1, ENC_NA);
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_cpstate_pwm_duty, 1, ENC_NA);
     ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_cpstate_pwm_freq, 2, ENC_LITTLE_ENDIAN);
-    ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_cpstate_volatge, 2, ENC_LITTLE_ENDIAN);
-    bitmask = tvb_get_guint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
+    ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_cpstate_voltage, 2, ENC_LITTLE_ENDIAN);
+    bitmask = tvb_get_uint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor));
     if (bitmask)
         ptvcursor_add(cursor, hf_homeplug_av_st_iotecha_cpstate_adc_bitmask, 1, ENC_NA);
     else
@@ -5460,40 +5455,28 @@ dissect_homeplug_av_st_iotecha_stp_cpstate_ind(ptvcursor_t *cursor, packet_info 
 static void
 dissect_homeplug_av_st_iotecha_stp_user_message_ind(ptvcursor_t *cursor, packet_info *pinfo) {
 
-    gint null_offset;
-
+    unsigned null_offset;
 
     ptvcursor_advance(cursor, 4); // not used fields
     ptvcursor_advance(cursor, 4); // not used fields
 
-    null_offset = tvb_find_guint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor) + 1, -1, 0);
-
-    if (null_offset > -1) {
+    if (tvb_find_uint8_remaining(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor) + 1, 0, &null_offset)) {
         col_append_fstr(pinfo->cinfo, COL_INFO, ": %s",
-                        tvb_get_const_stringz(ptvcursor_tvbuff(cursor),
+                        tvb_get_stringz_enc(pinfo->pool, ptvcursor_tvbuff(cursor),
                                               ptvcursor_current_offset(cursor),
-                                              NULL));
-    }
-
-    if (!ptvcursor_tree(cursor))
-        return;
-
-    if (null_offset > -1) {
+                                              NULL, ENC_ASCII));
         ptvcursor_add(cursor,
                       hf_homeplug_av_st_iotecha_user_message_info,
                       null_offset - ptvcursor_current_offset(cursor),
-                      ENC_ASCII|ENC_NA);
+                      ENC_ASCII);
     }
 
-    null_offset = tvb_find_guint8(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor) + 1, -1, 0);
-
-    if (null_offset > -1) {
+    if (tvb_find_uint8_remaining(ptvcursor_tvbuff(cursor), ptvcursor_current_offset(cursor) + 1, 0, &null_offset)) {
         ptvcursor_add(cursor,
                       hf_homeplug_av_st_iotecha_user_message_details,
                       null_offset - ptvcursor_current_offset(cursor),
-                      ENC_ASCII|ENC_NA);
+                      ENC_ASCII);
     }
-
 }
 
 static void
@@ -5556,8 +5539,8 @@ dissect_homeplug_av_st_iotecha_stp_test_chan_atten_data_ind(ptvcursor_t *cursor)
 
 static void
 dissect_homeplug_av_mme_general(ptvcursor_t *cursor,
-                                guint8 homeplug_av_mmver,
-                                guint16 homeplug_av_mmtype,
+                                uint8_t homeplug_av_mmver,
+                                uint16_t homeplug_av_mmtype,
                                 packet_info *pinfo) {
     (void)homeplug_av_mmver;
     /* Public MMEs */
@@ -5649,7 +5632,7 @@ dissect_homeplug_av_mme_general(ptvcursor_t *cursor,
 }
 
 static void
-dissect_homeplug_av_mme_qualcomm(ptvcursor_t *cursor, guint8 homeplug_av_mmver, guint16 homeplug_av_mmtype) {
+dissect_homeplug_av_mme_qualcomm(ptvcursor_t *cursor, uint8_t homeplug_av_mmver, uint16_t homeplug_av_mmtype) {
     switch ((homeplug_av_mmetypes_qualcomm_type)homeplug_av_mmtype) {
     case HOMEPLUG_AV_MMTYPE_QUALCOMM_GET_SW_CNF:
         dissect_homeplug_av_get_sw_cnf(cursor);
@@ -5793,8 +5776,8 @@ dissect_homeplug_av_mme_qualcomm(ptvcursor_t *cursor, guint8 homeplug_av_mmver, 
 
 static void
 dissect_homeplug_av_mme_st_iotecha(ptvcursor_t *cursor,
-                                   guint8 homeplug_av_mmver,
-                                   guint16 homeplug_av_mmtype,
+                                   uint8_t homeplug_av_mmver,
+                                   uint16_t homeplug_av_mmtype,
                                    packet_info *pinfo) {
     (void)homeplug_av_mmver;
     /* Parse head of the message */
@@ -5902,9 +5885,9 @@ dissect_homeplug_av_mme_st_iotecha(ptvcursor_t *cursor,
 
 static void
 dissect_homeplug_av_mme(ptvcursor_t *cursor,
-                        guint8 homeplug_av_mmver,
-                        guint16 homeplug_av_mmtype,
-                        guint32 homeplug_av_oui,
+                        uint8_t homeplug_av_mmver,
+                        uint16_t homeplug_av_mmtype,
+                        uint32_t homeplug_av_oui,
                         packet_info *pinfo)
 {
     if (!homeplug_av_oui) {
@@ -5917,21 +5900,24 @@ dissect_homeplug_av_mme(ptvcursor_t *cursor,
         case HOMEPLUG_AV_OUI_ST_IOTECHA:
             dissect_homeplug_av_mme_st_iotecha(cursor, homeplug_av_mmver, homeplug_av_mmtype, pinfo);
             break;
+        case HOMEPLUG_AV_OUI_VERTEXCOM:
+            dissect_homeplug_av_mme_vertexcom(cursor, homeplug_av_mmver, homeplug_av_mmtype, pinfo, ti_vendor);
+            break;
         }
     }
 }
 
 static void
-info_column_filler_initial(guint8 homeplug_av_mmver,
-                           guint16 homeplug_av_mmtype,
-                           guint32 homeplug_av_oui,
+info_column_filler_initial(uint8_t homeplug_av_mmver,
+                           uint16_t homeplug_av_mmtype,
+                           uint32_t homeplug_av_oui,
                            packet_info *pinfo) {
     (void)homeplug_av_mmver;
 
     /* if packet is vendor specific - display vendor OUI */
     if (homeplug_av_oui) {
         col_append_sep_str(pinfo->cinfo, COL_INFO, ", ",
-                           val_to_str(homeplug_av_oui, homeplug_av_vendors_oui_vals, "OUI:0x%x"));
+                           val_to_str(pinfo->pool, homeplug_av_oui, homeplug_av_vendors_oui_vals, "OUI:0x%x"));
     }
 
     /* Info depends on type and oui */
@@ -5939,21 +5925,23 @@ info_column_filler_initial(guint8 homeplug_av_mmver,
     {
     case HOMEPLUG_AV_OUI_ST_IOTECHA:
         col_append_sep_str(pinfo->cinfo, COL_INFO, ", ",
-                           val_to_str_ext(homeplug_av_mmtype,
+                           val_to_str_ext(pinfo->pool, homeplug_av_mmtype,
                                           &homeplug_av_mmtype_st_iotecha_vals_ext,
                                           "Unknown 0x%x"));
         break;
     case HOMEPLUG_AV_OUI_QCA:
         col_append_sep_str(pinfo->cinfo, COL_INFO, ", ",
-                           val_to_str_ext(homeplug_av_mmtype,
+                           val_to_str_ext(pinfo->pool, homeplug_av_mmtype,
                                           &homeplug_av_mmtype_qualcomm_vals_ext,
                                           "Unknown 0x%x"));
         break;
-
+    case HOMEPLUG_AV_OUI_VERTEXCOM:
+        homeplug_av_mmtype_column_vertexcom(pinfo, homeplug_av_mmtype);
+        break;
     case HOMEPLUG_AV_OUI_NONE:
         /* if oui is unknown, trying to describe as general MME */
         col_append_sep_str(pinfo->cinfo, COL_INFO, ", ",
-                           val_to_str_ext(homeplug_av_mmtype,
+                           val_to_str_ext(pinfo->pool, homeplug_av_mmtype,
                                           &homeplug_av_mmtype_general_vals_ext,
                                           "Unknown 0x%x"));
         break;
@@ -5969,20 +5957,20 @@ dissect_homeplug_av(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* d
     proto_item  *ti;
     proto_tree  *homeplug_av_tree;
     ptvcursor_t *cursor;
-    guint8       homeplug_av_mmver;
-    guint16      homeplug_av_mmtype;
-    guint32      homeplug_av_oui;
+    uint8_t      homeplug_av_mmver;
+    uint16_t     homeplug_av_mmtype;
+    uint32_t     homeplug_av_oui;
 
     homeplug_av_oui = 0;
     ti_vendor = 0;
 
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "HomePlug AV");
-    col_set_str(pinfo->cinfo, COL_INFO, "");
+    col_clear(pinfo->cinfo, COL_INFO);
 
     ti = proto_tree_add_item(tree, proto_homeplug_av, tvb, 0, -1, ENC_NA);
     homeplug_av_tree = proto_item_add_subtree(ti, ett_homeplug_av);
 
-    cursor = ptvcursor_new(homeplug_av_tree, tvb, 0);
+    cursor = ptvcursor_new(pinfo->pool, homeplug_av_tree, tvb, 0);
 
     /* Check if we have enough data to process the header */
     if (check_tvb_length(cursor, HOMEPLUG_AV_MMHDR_LEN) != TVB_LEN_SHORTEST) {
@@ -6006,12 +5994,12 @@ proto_register_homeplug_av(void)
     static hf_register_info hf[] = {
         { &hf_homeplug_av_reserved,
           { "Reserved", "homeplug_av.reserved",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* MM Header */
         { &hf_homeplug_av_mmhdr,
           { "MAC Management Header", "homeplug_av.mmhdr",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_mmhdr_mmver,
           { "Version", "homeplug_av.mmhdr.mmver",
@@ -6019,15 +6007,15 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_mmhdr_mmtype_general,
           { "Type", "homeplug_av.mmhdr.mmtype",
-            FT_UINT16, BASE_HEX | BASE_EXT_STRING, &homeplug_av_mmtype_general_vals_ext, 0x0000, NULL, HFILL }
+            FT_UINT16, BASE_HEX | BASE_EXT_STRING, &homeplug_av_mmtype_general_vals_ext, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_mmhdr_mmtype_qualcomm,
           { "Type", "homeplug_av.mmhdr.mmtype.qualcomm",
-            FT_UINT16, BASE_HEX | BASE_EXT_STRING, &homeplug_av_mmtype_qualcomm_vals_ext, 0x0000, NULL, HFILL }
+            FT_UINT16, BASE_HEX | BASE_EXT_STRING, &homeplug_av_mmtype_qualcomm_vals_ext, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_mmhdr_mmtype_st,
           { "Type", "homeplug_av.mmhdr.mmtype.st",
-            FT_UINT16, BASE_HEX | BASE_EXT_STRING, &homeplug_av_mmtype_st_iotecha_vals_ext, 0x0000, NULL, HFILL }
+            FT_UINT16, BASE_HEX | BASE_EXT_STRING, &homeplug_av_mmtype_st_iotecha_vals_ext, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_mmhdr_mmtype_lsb,
           { "LSB", "homeplug_av.mmhdr.mmtype.lsb",
@@ -6039,12 +6027,12 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_mmhdr_fmi,
           { "Fragmentation Info", "homeplug_av.mmhdr.fmi",
-            FT_UINT16, BASE_HEX, NULL, 0x0000, "Reserved", HFILL },
+            FT_UINT16, BASE_HEX, NULL, 0x0, "Reserved", HFILL },
         },
         /* Public MME */
         { &hf_homeplug_av_public,
           { "Public MME", "homeplug_av.public",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_public_frag_count,
           { "Fragment count", "homeplug_av.public.frag_count",
@@ -6056,12 +6044,12 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_public_frag_seqnum,
           { "Fragment Sequence number", "homeplug_av.public.frag_seqnum",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         /* Frame control fields */
         { &hf_homeplug_av_fc,
           { "Frame Control", "homeplug_av.fc",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_fc_del_type,
           { "Delimiter type", "homeplug_av.fc.del_type",
@@ -6077,20 +6065,20 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_fc_fccs_av,
           { "Frame control check sequence", "homeplug_av.fc.fccs_av",
-            FT_BYTES, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Common MPDU variant fields */
         { &hf_homeplug_av_dtei,
           { "Destination Terminal Equipment Identifier", "homeplug_av.dtei",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_stei,
           { "Source Terminal Equipment Identifier", "homeplug_av.stei",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lid,
           { "Link ID", "homeplug_av.lid",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cfs,
           { "Contention free session", "homeplug_av.cfs",
@@ -6122,7 +6110,7 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_ppb,
           { "Pending PHY blocks", "homeplug_av.ppb",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_mfs_rsp_data,
           { "Data MAC Frame Stream Response", "homeplug_av.sack.mfs_rsp_data",
@@ -6135,7 +6123,7 @@ proto_register_homeplug_av(void)
         /* Frame Control */
         { &hf_homeplug_av_sof,
           { "Start of Frame Variant Fields", "homeplug_av.sof",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_sof_peks,
           { "Payload Encryption Key Select", "homeplug_av.sof.peks",
@@ -6143,7 +6131,7 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_sof_ble,
           { "Bit loading estimate", "homeplug_av.sof.ble",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_sof_pbsz,
           { "PHY block size", "homeplug_av.sof.pbsz",
@@ -6216,12 +6204,12 @@ proto_register_homeplug_av(void)
         /* Selective Acknowledgement */
         { &hf_homeplug_av_sack,
           { "Selective Acknowledgment Variant Fields", "homeplug_av.sack",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL}
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL}
         },
         /* Request to Send/Clear to Send */
         { &hf_homeplug_av_rtscts,
           { "Request to Send/Clear to Send Variant Fields", "homeplug_av.rtscts",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_rtscts_rtsf,
           { "RTS Flag", "homeplug_av.rtscts.rtsf",
@@ -6246,7 +6234,7 @@ proto_register_homeplug_av(void)
         /* Sound */
         { &hf_homeplug_av_sound,
           { "Sound Variant Fields", "homeplug_av.sound",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_sound_pbsz,
           { "PHY Block Size", "homeplug_av.sound.pbsz",
@@ -6274,7 +6262,7 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_sound_src,
           { "Sound Reason Code", "homeplug_av.sound.src",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_sound_add_req_tm,
           { "Additional Tone Maps Requested", "homeplug_av.sound.add_req_tm",
@@ -6311,7 +6299,7 @@ proto_register_homeplug_av(void)
         /* Reverse Start of Frame */
         { &hf_homeplug_av_rsof,
           { "Reverse Start of Frame Variant Fields", "homeplug_av.rsof",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_rsof_fl,
           { "Reverse SOF Frame Length", "homeplug_av.rsof.fl",
@@ -6340,31 +6328,31 @@ proto_register_homeplug_av(void)
         /* Beacon body */
         { &hf_homeplug_av_bcn,
           { "Beacon Variant Fields", "homeplug_av.bcn",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_bcn_bts,
           { "Beacon timestamp", "homeplug_av.bcn.bts",
-            FT_UINT32, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_bcn_bto_0,
           { "Beacon transmission offset 0", "homeplug_av.bcn.bto_0",
-            FT_UINT16, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_bcn_bto_1,
           { "Beacon transmission offset 1", "homeplug_av.bcn.bto_1",
-            FT_UINT16, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_bcn_bto_2,
           { "Beacon transmission offset 2", "homeplug_av.bcn.bto_2",
-            FT_UINT16, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_bcn_bto_3,
           { "Beacon transmission offset 3", "homeplug_av.bcn.bto_3",
-            FT_UINT16, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_bcn_payload,
           { "Beacon MPDU payload", "homeplug_av.bcn.payload",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_bcn_nid,
           { "Network ID", "homeplug_av.bcn.nid",
@@ -6376,7 +6364,7 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_bcn_stei,
           { "Source Terminal Equipment ID", "homeplug_av.bcn.stei",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_bcn_type,
           { "Beacon type", "homeplug_av.bcn.type",
@@ -6423,7 +6411,7 @@ proto_register_homeplug_av(void)
             FT_UINT8, BASE_DEC, VALS(homeplug_av_bcn_cco_cap_vals), HOMEPLUG_AV_CCO_CAP_MASK, NULL, HFILL }
         },
         { &hf_homeplug_av_bcn_rsf,
-          { "Resuable SNID?", "homeplug_av.bcn.rsf",
+          { "Reusable SNID?", "homeplug_av.bcn.rsf",
             FT_BOOLEAN, 8, NULL, HOMEPLUG_AV_RSF_MASK, NULL, HFILL }
         },
         { &hf_homeplug_av_bcn_plevel,
@@ -6432,33 +6420,33 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_bcn_bentries,
           { "Beacon entries and padding", "homeplug_av.bcn.bentries",
-            FT_BYTES, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_bcn_bpcs,
           { "Beacon payload check sequence", "homeplug_av.bcn.bpcs",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         /* Central Coordination Discovery List Confirmation */
         { &hf_homeplug_av_cc_disc_list_cnf,
           { "Central Coordination Discovery List Confirmation", "homeplug_av.cc_disc_list_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Station informations */
         { &hf_homeplug_av_cc_disc_list_sta_cnt,
           { "Station count", "homeplug_av.cc_disc_list_cnf.sta_cnt",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_sta_info,
           { "Station information", "homeplug_av.cc_disc_list_cnf.sta_info",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_sta_info_mac,
           { "MAC address", "homeplug_av.cc_disc_list_cnf.sta_info.mac",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_sta_info_tei,
           { "Terminal Equipment Identifier", "homeplug_av.cc_disc_list_cnf.sta_info.tei",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_sta_info_same_net,
           { "Network type", "homeplug_av.cc_disc_list_cnf.sta_info.same_net",
@@ -6470,20 +6458,20 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_cc_sta_info_avg_ble,
           { "Average BLE", "homeplug_av.cc_disc_list_cnf.sta_info.avg_ble",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         /* Network infos */
         { &hf_homeplug_av_cc_disc_list_net_cnt,
           { "Network count", "homeplug_av.cc_disc_list_cnf.net_cnt",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_net_info,
           { "Network information", "homeplug_av.cc_disc_list_cnf.net_info",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_net_info_hyb_mode,
           { "Hybrid mode", "homeplug_av.cc_disc_list_cnf.net_info.hyb_mode",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_net_info_bcn_slots,
           { "Beacon slots", "homeplug_av.cc_disc_list_cnf.net_info.bcn_slots",
@@ -6491,11 +6479,11 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_cc_net_info_cco_sts,
           { "Coordinating status", "homeplug_av.cc_disc_list_cnf.net_info.cco_status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_cco_status_vals), HOMEPLUG_AV_CCO_STATUS_MASK, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_cco_status_vals), HOMEPLUG_AV_CCO_STATUS_MASK, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_net_info_bcn_ofs,
           { "Beacon offset", "homeplug_av.cc_disc_list_cnf.net_info.bcn_ofs",
-            FT_UINT16, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         /* Shared encrypted related fields */
         { &hf_homeplug_av_nw_info_peks,
@@ -6508,19 +6496,19 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_nw_info_prn,
           { "Protocol run number", "homeplug_av.nw_info.prn",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_nw_info_pmn,
           { "Protocol message number", "homeplug_av.nw_info.pmn",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_nw_info_my_nonce,
           { "My nonce", "homeplug_av.nw_info.my_nonce",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_nw_info_your_nonce,
           { "Your nonce", "homeplug_av.nw_info.your_nonce",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_nw_info_cco_cap,
           { "CCo capabilities", "homeplug_av.nw_info.cco_cap",
@@ -6533,7 +6521,7 @@ proto_register_homeplug_av(void)
         /* Encrypted Payload Indicate */
         { &hf_homeplug_av_cm_enc_pld_ind,
           { "Encrypted Payload Indicate", "homeplug_av.cm_enc_pld_ind",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cm_enc_pld_ind_avlns,
           { "AVLN status", "homeplug_av.cm_enc_pld_ind.avlns",
@@ -6541,24 +6529,24 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_cm_enc_pld_ind_iv,
           { "Initialization vector", "homeplug_av.cm_enc_pld_ind.iv",
-            FT_BYTES, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cm_enc_pld_ind_uuid,
           { "UUID", "homeplug_av.cm_enc_pld_ind.uuid",
-            FT_GUID, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_GUID, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cm_enc_pld_ind_len,
           { "Length", "homeplug_av.cm_enc_pld_ind.len",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cm_enc_pld_ind_pld,
           { "Encrypted payload", "homeplug_av.cm_enc_pld_ind.pld",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Encrypted Payload Response */
         { &hf_homeplug_av_cm_enc_pld_rsp,
           { "Encrypted Payload Response", "homeplug_av.cm_enc_pld_rsp",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cm_enc_pld_rsp_result,
           { "Result", "homeplug_av.cm_enc_pld_rsp.result",
@@ -6567,16 +6555,16 @@ proto_register_homeplug_av(void)
         /* Set Key Request */
         { &hf_homeplug_av_cm_set_key_req,
           { "Set Key Request", "homeplug_av.cm_set_key_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cm_set_key_req_nw_key,
           { "New Key", "homeplug_av.cm_set_key_req.nw_key",
-            FT_BYTES, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Set Key Confirmation */
         { &hf_homeplug_av_cm_set_key_cnf,
           { "Set Key Confirmation", "homeplug_av.cm_set_key_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cm_set_key_cnf_result,
           { "Result", "homeplug_av.cm_set_key_cnf.result",
@@ -6585,7 +6573,7 @@ proto_register_homeplug_av(void)
         /* Get Key Request */
         { &hf_homeplug_av_cm_get_key_req,
           { "Get Key request", "homeplug_av.cm_get_key_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cm_get_key_req_type,
           { "Request type", "homeplug_av.cm_get_key_req.type",
@@ -6593,12 +6581,12 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_cm_get_key_req_has_key,
           { "Hash key", "homeplug_av.cm_get_key_req.hash_key",
-            FT_BYTES, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Get Key Confirmation */
         { &hf_homeplug_av_cm_get_key_cnf,
           { "Get Key Confirmation", "homeplug_av.cm_get_key_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cm_get_key_cnf_result,
           { "Result", "homeplug_av.cm_get_key_cnf.result",
@@ -6610,56 +6598,56 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_cm_get_key_cnf_key,
           { "Encryption/Hash key", "homeplug_av.cm_get_key_cnf.key",
-            FT_BYTES, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Get Bridge Informations Confirmation */
         { &hf_homeplug_av_brg_infos_cnf,
           { "Get Bridge Informations Confirmation", "homeplug_av.brg_infos_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_brg_infos_cnf_brd,
           { "Bridging", "homeplug_av.brg_infos_cnf.brd",
-            FT_BOOLEAN, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_BOOLEAN, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_brg_infos_cnf_btei,
-          { "Bridge Terminal Equipement Identifier", "homeplug_av.brg_infos_cnf.btei",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+          { "Bridge Terminal Equipment Identifier", "homeplug_av.brg_infos_cnf.btei",
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_brg_infos_cnf_num_stas,
           { "Number of stations", "homeplug_av.brg_infos_cnf.num_stas",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_brg_infos_cnf_mac,
           { "Bridged Destination Address", "homeplug_av.brg_infos_cnf.mac",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Get Network Informations Confirmation */
         { &hf_homeplug_av_cm_nw_infos_cnf,
           { "Get Network Informations Confirmation", "homeplug_av.nw_infos_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Get Network Statistics Confirmation */
         { &hf_homeplug_av_nw_stats_cnf,
           { "Get Network Statistics Confirmation", "homeplug_av.nw_stats_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Vendor Specific */
         { &hf_homeplug_av_vendor,
           { "Vendor MME", "homeplug_av.vendor",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_vendor_oui,
           { "OUI", "homeplug_av.vendor.oui",
-            FT_UINT24, BASE_HEX, VALS(homeplug_av_vendors_oui_vals), 0x00, NULL, HFILL }
+            FT_UINT24, BASE_HEX, VALS(homeplug_av_vendors_oui_vals), 0x0, NULL, HFILL }
         },
         /* Get Device/SW Version */
         { &hf_homeplug_av_get_sw_cnf,
           { "Get Device/SW Version", "homeplug_av.get_sw_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_get_sw_cnf_status,
           { "Status", "homeplug_av.get_sw_cnf.status",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_get_sw_cnf_dev_id,
           { "Device ID", "homeplug_av.get_sw_cnf.dev_id",
@@ -6667,191 +6655,191 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_get_sw_cnf_ver_len,
           { "Version length", "homeplug_av.get_sw_cnf.ver_len",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_get_sw_cnf_ver_str,
           { "Version", "homeplug_av.get_sw_cnf.ver_str",
-            FT_STRING, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_get_sw_cnf_upg,
           { "Upgradable", "homeplug_av.get_sw_cnf.upg",
-            FT_BOOLEAN, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_BOOLEAN, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Write MAC Memory Request */
         { &hf_homeplug_av_wr_mem_req,
           { "Write MAC Memory Request", "homeplug_av.wr_mem_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_mem_addr,
           { "Address", "homeplug_av.mem.addr",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_mem_len_32bits,
           { "Length", "homeplug_av.mem.len_32bits",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         /* Write MAC Memory Confirmation */
         { &hf_homeplug_av_wr_mem_cnf,
           { "Write MAC Memory Confirmation", "homeplug_av.wr_mem_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Read MAC Memory Request */
         { &hf_homeplug_av_rd_mem_req,
           { "Read MAC Memory Request", "homeplug_av.rd_mem_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_rd_mem_cnf,
           { "Read MAC Memory Confirmation", "homeplug_av.rd_mem_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Start MAC Request */
         { &hf_homeplug_av_st_mac_req,
           { "Start MAC Request", "homeplug_av.st_mac_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_mac_req_img_load,
           { "Image Load Starting Address", "homeplug_av.st_mac_req.img_load",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_mac_req_img_len,
           { "Image Length", "homeplug_av.st_mac_req.img_len",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_mac_req_img_chksum,
           { "Image Checksum", "homeplug_av.st_mac_req.img_chksum",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_mac_req_img_start,
           { "Image Starting Address", "homeplug_av.st_mac_req.img_start",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         /* Start MAC Confirmation */
         { &hf_homeplug_av_st_mac_cnf,
           { "Start MAC Confirmation", "homeplug_av.st_mac_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_mac_cnf_status,
           { "Module ID", "homeplug_av.st_mac_cnf.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_mac_status_vals), 0x00, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_mac_status_vals), 0x0, NULL, HFILL }
         },
         /* Get NVM Parameters Confirmation */
         { &hf_homeplug_av_get_nvm_cnf,
           { "Get NVM Parameters Confirmation", "homeplug_av.get_nvm_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_get_nvm_cnf_status,
           { "Status", "homeplug_av.get_nvm_cnf.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_get_nvm_status_vals), 0x00, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_get_nvm_status_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_get_nvm_cnf_nvm_type,
           { "NVM Type", "homeplug_av.get_nvm_cnf.nvm_type",
-            FT_UINT32, BASE_HEX, NULL, 0x00, "Unknown", HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_get_nvm_cnf_nvm_page,
           { "NVM Page Size", "homeplug_av.get_nvm_cnf.nvm_page",
-            FT_UINT32, BASE_HEX, NULL, 0x00, "Unknown", HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_get_nvm_cnf_nvm_block,
           { "NVM Block Size", "homeplug_av.get_nvm_cnf.nvm_block",
-            FT_UINT32, BASE_HEX, NULL, 0x00, "Unknown", HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_get_nvm_cnf_nvm_size,
           { "NVM Memory Size", "homeplug_av.get_nvm_cnf.nvm_size",
-            FT_UINT32, BASE_HEX, NULL, 0x00, "Unknown", HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         /* Reset Device Confirmation */
         { &hf_homeplug_av_rs_dev_cnf,
           { "Reset Device Confirmation", "homeplug_av.rs_dev_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_rs_dev_cnf_status,
           { "Status", "homeplug_av.rs_dev_cnf.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_rs_dev_status_vals), 0x00, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_rs_dev_status_vals), 0x0, NULL, HFILL }
         },
         /* Shared memory related fields */
         { &hf_homeplug_av_mem_len_16bits,
           { "Length", "homeplug_av.mem.len_16bits",
-            FT_UINT16, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_mem_offset,
           { "Offset", "homeplug_av.mem.offset",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_mem_checksum,
           { "Checksum", "homeplug_av.mem.checksum",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_mem_data,
           { "Data", "homeplug_av.mem.data",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_mem_status,
           { "Status", "homeplug_av.mem.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_wr_rd_mem_status_vals), 0x00, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_wr_rd_mem_status_vals), 0x0, NULL, HFILL }
         },
         /* Write Module Data Request */
         { &hf_homeplug_av_wr_mod_req,
           { "Write Module Data Request", "homeplug_av.wr_mod_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Write Module Data Confirmation */
         { &hf_homeplug_av_wr_mod_cnf,
           { "Write Module Data Confirmation", "homeplug_av.wr_mod_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_wr_mod_cnf_status,
           { "Status", "homeplug_av.wr_mod_cnf.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_wr_rd_mod_cnf_status_vals), 0x00, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_wr_rd_mod_cnf_status_vals), 0x0, NULL, HFILL }
         },
         /* Write Module Data Indicate */
         { &hf_homeplug_av_wr_mod_ind,
           { "Write Module Data Indicate", "homeplug_av.wr_mod_ind",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_wr_mod_ind_status,
           { "Status", "homeplug_av.wr_mod_ind.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_wr_mod_ind_status_vals), 0x00, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_wr_mod_ind_status_vals), 0x0, NULL, HFILL }
         },
         /* Read Module Data Request */
         { &hf_homeplug_av_rd_mod_req,
           { "Read Module Data Request", "homeplug_av.rd_mod_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Read Module Data Confirmation */
         { &hf_homeplug_av_rd_mod_cnf,
           { "Read Module Data Confirmation", "homeplug_av.rd_mod_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_rd_mod_cnf_status,
           { "Status", "homeplug_av.rd_mod_cnf.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_wr_rd_mod_cnf_status_vals), 0x00, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_wr_rd_mod_cnf_status_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_mac_module_id,
           { "Module ID", "homeplug_av.module_id",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_mac_module_id_vals), 0x00, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_mac_module_id_vals), 0x0, NULL, HFILL }
         },
         /* Write Module Data to NVM Request */
         { &hf_homeplug_av_mod_nvm_req,
           { "Write Module Data to NVM Request", "homeplug_av.mod_nvm_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Write Module Data to NVM Confirmation */
         { &hf_homeplug_av_mod_nvm_cnf,
           { "Write Module Data to NVM Confirmation", "homeplug_av.mod_nvm_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_mod_nvm_cnf_status,
           { "Status", "homeplug_av.mod_nvm_cnf.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_mod_nvm_status_vals), 0x00, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_mod_nvm_status_vals), 0x0, NULL, HFILL }
         },
         /* Get Watchdog Report Request */
         { &hf_homeplug_av_wd_rpt_req,
           { "Get Watchdog Report Request", "homeplug_av.wd_rpt_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_wd_rpt_req_session_id,
           { "Session ID", "homeplug_av.wd_rpt_req.session_id",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_wd_rpt_req_clr,
           { "Clear flag", "homeplug_av.wd_rpt_req.clr",
@@ -6860,7 +6848,7 @@ proto_register_homeplug_av(void)
         /* Get Watchdog Report Indicate */
         { &hf_homeplug_av_wd_rpt_ind,
           { "Get Watchdog Report Indicate", "homeplug_av.wd_rpt_ind",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_wd_rpt_ind_status,
           { "Status", "homeplug_av.wd_rpt_ind.status",
@@ -6868,32 +6856,32 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_wd_rpt_ind_session_id,
           { "Session ID", "homeplug_av.wd_rpt_ind.session_id",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_wd_rpt_ind_num_parts,
           { "Number of parts", "homeplug_av.wd_rpt_ind.num_parts",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_wd_rpt_ind_curr_part,
           { "Current Part", "homeplug_av.wd_rpt_ind.curr_part",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_wd_rpt_ind_rdata_len,
           { "Report Data Length", "homeplug_av.wd_rpt_ind.rdata_len",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_wd_rpt_ind_rdata_ofs,
           { "Report Data Offset", "homeplug_av.wd_rpt_ind.rdata_offset",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_wd_rpt_ind_rdata,
           { "Report Data", "homeplug_av.wd_rpt_ind.rdata",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Link Statistics Request */
         { &hf_homeplug_av_lnk_stats_req,
           { "Link Statistics Request", "homeplug_av.lnk_stats_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_req_mcontrol,
           { "Control", "homeplug_av.lnk_stats_req.mcontrol",
@@ -6905,20 +6893,20 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_lnk_stats_req_lid,
           { "Link ID", "homeplug_av.lnk_stats_req.lid",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_lnk_stats_lid_vals), 0x00, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_lnk_stats_lid_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_req_macaddr,
           { "Peer Node", "homeplug_av.lnk_stats_req.macaddr",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Link Statistics Confirmation */
         { &hf_homeplug_av_lnk_stats_cnf,
           { "Link Statistics Confirmation", "homeplug_av.lnk_stats_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_cnf_status,
           { "Status", "homeplug_av.lnk_stats_cnf.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_lnk_status_vals), 0x00, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_lnk_status_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_cnf_dir,
           { "Direction", "homeplug_av.lnk_stats_cnf.dir",
@@ -6926,101 +6914,101 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_lnk_stats_cnf_lid,
           { "Link ID", "homeplug_av.lnk_stats_cnf.lid",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_lnk_stats_lid_vals), 0x00, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_lnk_stats_lid_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_cnf_tei,
           { "TEI", "homeplug_av.lnk_stats_cnf.tei",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_cnf_lstats,
           { "Link statistics", "homeplug_av.lnk_stats_cnf.lstats",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Link statistics members */
         { &hf_homeplug_av_lnk_stats_tx,
           { "Tx link statistics", "homeplug_av.lnk_stats.tx",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_tx_mpdu_ack,
           { "Number of MPDUs Transmitted and Acknowledged", "homeplug_av.lnk_stats.tx.mpdu_ack",
-            FT_UINT64, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT64, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_tx_mpdu_col,
           { "Number of MPDUs Transmitted and Collided", "homeplug_av.lnk_stats.tx.mpdu_col",
-            FT_UINT64, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT64, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_tx_mpdu_fai,
           { "Number of MPDUs Transmitted and Failed", "homeplug_av.lnk_stats.tx.mpdu_fail",
-            FT_UINT64, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT64, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_tx_pbs_pass,
           { "Number of PB Transmitted Successfully", "homeplug_av.lnk_stats.tx.pbs_pass",
-            FT_UINT64, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT64, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_tx_pbs_fail,
           { "Number of PB Transmitted Unsuccessfully", "homeplug_av.lnk_stats.tx.pbs_fail",
-            FT_UINT64, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT64, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_rx,
           { "Rx link statistics", "homeplug_av.lnk_stats.rx",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_rx_mpdu_ack,
           { "Number of MPDUs Received and Acknowledged", "homeplug_av.lnk_stats.rx.mdpu_ack",
-            FT_UINT64, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT64, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_rx_mpdu_fai,
           { "Number of MPDUs Received and Failed", "homeplug_av.lnk_stats.rx.mdpu_fail",
-            FT_UINT64, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT64, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_rx_pbs_pass,
           { "Number of PB Received Successfully", "homeplug_av.lnk_stats.rx.pbs_pass",
-            FT_UINT64, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT64, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_rx_pbs_fail,
           { "Number of PB Received Unsuccessfully", "homeplug_av.lnk_stats.rx.pbs_fail",
-            FT_UINT64, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT64, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_rx_tb_pass,
           { "Sum of Turbo Bit Error over successfully received PBs", "homeplug_av.lnk_stats.rx.tb_pass",
-            FT_UINT64, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT64, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_rx_tb_fail,
           { "Sum of Turbo Bit Error over unsuccessfully received PBs", "homeplug_av.lnk_stats.rx.tb_fail",
-            FT_UINT64, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT64, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lnk_stats_rx_num_int,
           { "Number of Tone Map Intervals", "homeplug_av.lnk_stats.rx.num_int",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_rx_inv_stats,
           { "Rx Interval Statistics", "homeplug_av.lnk_stats.rx.inv",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_rx_inv_phy_rate,
           { "Rx Phy Rate for Tone Map Interval 0", "homeplug_av.lnk_stats.rx.inv.phy_rate",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_rx_inv_pbs_pass,
           { "Number of PB Received Successfully", "homeplug_av.lnk_stats.rx.inv.pbs_pass",
-            FT_UINT64, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT64, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_rx_inv_pbs_fail,
           { "Number of PB Received Unsuccessfully", "homeplug_av.lnk_stats.rx.inv.pbs_fail",
-            FT_UINT64, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT64, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_rx_inv_tb_pass,
           { "Sum of the Turbo Bit Error over all PBs received successfully", "homeplug_av.lnk_stats.rx.inv.tb_pass",
-            FT_UINT64, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT64, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_rx_inv_tb_fail,
           { "Sum of the Turbo Bit Error over all PBs received unsuccessfully", "homeplug_av.lnk_stats.rx.inv.tb_fail",
-            FT_UINT64, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT64, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         /* Sniffer Request */
         { &hf_homeplug_av_sniffer_req,
           { "Sniffer Request", "homeplug_av.sniffer_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_sniffer_req_ctrl,
           { "Sniffer Control", "homeplug_av.sniffer_req.ctrl",
@@ -7028,33 +7016,33 @@ proto_register_homeplug_av(void)
         },
         /* Sniffer Confirmation */
         { &hf_homeplug_av_sniffer_cnf,
-          { "Sniffer Confirmation" , "homeplug_av.sniffer_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+          { "Sniffer Confirmation", "homeplug_av.sniffer_cnf",
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_sniffer_cnf_status,
           { "Status", "homeplug_av.sniffer_cnf.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_sniffer_status_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_sniffer_status_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_sniffer_cnf_state,
           { "State", "homeplug_av.sniffer_cnf.state",
-            FT_BOOLEAN, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_BOOLEAN, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_sniffer_cnf_da,
           { "Destination address", "homeplug_av.sniffer_cnf.da",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Sniffer Indicate */
         { &hf_homeplug_av_sniffer_ind,
           { "Sniffer Indicate", "homeplug_av.sniffer_ind",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_sniffer_ind_type,
           { "Sniffer Type", "homeplug_av.sniffer_ind.type",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_sniffer_type_vals), 0x00, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_sniffer_type_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_sniffer_ind_data,
           { "Sniffer Data", "homeplug_av.sniffer_ind.data",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_sniffer_data_dir,
           { "Direction", "homeplug_av.sniffer_ind.data.dir",
@@ -7062,36 +7050,36 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_sniffer_data_systime,
           { "System time", "homeplug_av.sniffer_ind.data.systime",
-            FT_UINT64, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT64, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_sniffer_data_bc_time,
           { "Beacon time", "homeplug_av.sniffer_ind.data.bc_time",
-            FT_UINT32, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         /* Network Info Confirmation */
         { &hf_homeplug_av_nw_info_cnf,
           { "Network Info Confirmation", "homeplug_av.nw_info_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_nw_info_net_info,
           { "Networks informations", "homeplug_av.nw_info_cnf.net_info",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_nw_info_num_avlns,
           { "Number of AV Logical Networks", "homeplug_av.nw_info.num_avlns",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_nw_info_nid,
           { "Network ID", "homeplug_av.nw_info.nid",
-            FT_BYTES, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_nw_info_snid,
           { "Short Network ID", "homeplug_av.nw_info.snid",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_nw_info_tei,
-          { "Terminal Equipement Identifier", "homeplug_av.nw_info.tei",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+          { "Terminal Equipment Identifier", "homeplug_av.nw_info.tei",
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_nw_info_sta_role,
           { "Station Role", "homeplug_av.nw_info.sta_role",
@@ -7099,15 +7087,15 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_nw_info_cco_mac,
           { "CCo MAC Address", "homeplug_av.nw_info_cnf.cco_mac",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_nw_info_cco_tei,
-          { "CCo Terminal Equipement Identifier", "homeplug_av.nw_info_cnf.cco_tei",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+          { "CCo Terminal Equipment Identifier", "homeplug_av.nw_info_cnf.cco_tei",
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_nw_info_num_stas,
           { "Number of AV Stations", "homeplug_av.nw_info_cnf.num_stas",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_nw_info_access,
           { "Access network", "homeplug_av.nw_info_cnf.access",
@@ -7115,40 +7103,40 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_nw_info_num_coord,
           { "Number of neighbor networks coordinating", "homeplug_av.nw_info_cnf.num_coord",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         /* Network Info per station */
         { &hf_homeplug_av_nw_info_sta_info,
           { "Stations Informations", "homeplug_av.nw_info_cnf.sta_info",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_nw_info_sta_da,
           { "Station MAC Address", "homeplug_av.nw_info_cnf.sta_info.da",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_nw_info_sta_tei,
-          { "Station Terminal Equipement Identifier", "homeplug_av.nw_info_cnf.sta_indo.tei",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+          { "Station Terminal Equipment Identifier", "homeplug_av.nw_info_cnf.sta_indo.tei",
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_nw_info_sta_bda,
           { "MAC Address of first Node Bridged by Station", "homeplug_av.nw_info_cnf.sta_indo.bda",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av10_nw_info_sta_phy_dr_tx,
           { "Average PHY Tx data Rate (Mbits/sec)", "homeplug_av.nw_info_cnf.sta_indo.phy_dr_tx",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av10_nw_info_sta_phy_dr_rx,
           { "Average PHY Rx data Rate (Mbits/sec)", "homeplug_av.nw_info_cnf.sta_indo.phy_dr_rx",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av11_nw_info_sta_phy_dr_tx,
           { "Average PHY Tx data Rate (Mbits/sec)", "homeplug_av.nw_info_cnf.sta_indo.phy_dr_tx",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av11_nw_info_sta_phy_dr_rx,
           { "Average PHY Rx data Rate (Mbits/sec)", "homeplug_av.nw_info_cnf.sta_indo.phy_dr_rx",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av11_nw_info_sta_cpling_tx,
           { "PHY Tx Coupling", "homeplug_av.nw_info_cnf.sta_info.phy_coupling_tx",
@@ -7161,11 +7149,11 @@ proto_register_homeplug_av(void)
         /* Check Points Request */
         { &hf_homeplug_av_cp_rpt_req,
           { "Check Points Request", "homeplug_av.cp_rpt_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cp_rpt_req_session_id,
           { "Session ID", "homeplug_av.cp_rpt_req.session_id",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cp_rpt_req_clr,
           { "Clear flag", "homeplug_av.cp_rpt_req.clr",
@@ -7174,7 +7162,7 @@ proto_register_homeplug_av(void)
         /* Check Points Confirmation */
         { &hf_homeplug_av_cp_rpt_ind,
           { "Check Points Confirmation", "homeplug_av.cp_rpt_ind",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cp_rpt_ind_status,
           { "Status", "homeplug_av.cp_rpt_ind.status",
@@ -7182,69 +7170,69 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_cp_rpt_ind_major_ver,
           { "Major version", "homeplug_av.cp_rpt_ind.major_ver",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cp_rpt_ind_minor_ver,
           { "Minor version", "homeplug_av.cp_rpt_ind.minor_ver",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cp_rpt_ind_session_id,
           { "Session ID", "homeplug_av.cp_rpt_ind.session_id",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cp_rpt_ind_total_size,
           { "Total size", "homeplug_av.cp_rpt_ind.total_size",
-            FT_UINT32, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cp_rpt_ind_blk_offset,
           { "Offset", "homeplug_av.cp_rpt_ind.blk_offset",
-            FT_UINT32, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cp_rpt_ind_byte_index,
           { "Byte Index", "homeplug_av.cp_rpt_ind.byte_index",
-            FT_UINT32, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cp_rpt_ind_num_parts,
           { "Number of parts", "homeplug_av.cp_rpt_ind.num_parts",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cp_rpt_ind_curr_part,
           { "Current part", "homeplug_av.cp_rpt_ind.curr_part",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cp_rpt_ind_data_len,
           { "Data length", "homeplug_av.cp_rpt_ind.data_len",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cp_rpt_ind_data_ofs,
           { "Data offset", "homeplug_av.cp_rpt_ind.data_ofs",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cp_rpt_ind_data,
           { "Report Data", "homeplug_av.cp_rpt_ind.data",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Loopback Request */
         { &hf_homeplug_av_fr_lbk_req,
           { "Loopback Request", "homeplug_av.fr_lbk.req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_fr_lbk_duration,
           { "Duration", "homeplug_av.lbk.duration",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_fr_lbk_len,
           { "Length", "homeplug_av.lbk.len",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_fr_lbk_req_data,
           { "Data", "homeplug_av.fr_lbj_req.data",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Loopback Confirmation */
         { &hf_homeplug_av_fr_lbk_cnf,
           { "Loopback Confirmation", "homeplug_av.fr_lbk_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_fr_lbk_cnf_status,
           { "Status", "homeplug_av.fr_lbk_cnf.status",
@@ -7252,7 +7240,7 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_lbk_stat_cnf,
           { "Loopback Status Confirmation", "homeplug_av.lnk_stat_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_lbk_stat_cnf_status,
           { "Status", "homeplug_av.lnk_stat_cnf.status",
@@ -7265,37 +7253,37 @@ proto_register_homeplug_av(void)
         /* Set Encryption Key Request */
         { &hf_homeplug_av_set_key_req,
           { "Set Encryption Key Request", "homeplug_av.set_key_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_set_key_req_eks,
           { "EKS", "homeplug_av.set_key_req.eks",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_set_key_peks_vals), 0x00, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_set_key_peks_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_set_key_req_nmk,
           { "NMK", "homeplug_av.set_key_req.nmk",
-            FT_BYTES, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_set_key_req_rda,
           { "Destination Address", "homeplug_av.set_key_req.rda",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_set_key_req_dak,
           { "DAK", "homeplug_av.set_key_req.dak",
-            FT_BYTES, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Set Encryption Key Confirmation */
         { &hf_homeplug_av_set_key_cnf,
           { "Set Encryption Key Confirmation", "homeplug_av.set_key_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_set_key_cnf_status,
           { "Status", "homeplug_av.set_key_cnf.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_set_key_status_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_set_key_status_vals), 0x0, NULL, HFILL }
         },
         /* Get Manufacturer String Confirmation */
         { &hf_homeplug_av_mfg_string_cnf,
           { "Get Manufacturer String Confirmation", "homeplug_av.mfg_string_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_mfg_string_cnf_status,
           { "Status", "homeplug_av.mfg_string_cnf.status",
@@ -7303,168 +7291,168 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_mfg_string_cnf_len,
           { "Length", "homeplug_av.mfg_string_cnf.len",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_mfg_string_cnf_string,
           { "Manufacturing String", "homeplug_av.mfg_string_cnf.string",
-            FT_STRING, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Read Configuration Block Confirmation */
         { &hf_homeplug_av_rd_cblock_cnf,
           { "Read Configuration Block Confirmation", "homeplug_av.rd_block_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_rd_cblock_cnf_status,
           { "Status", "homeplug_av.rd_block_cnf.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_cblock_status_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_cblock_status_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_rd_cblock_cnf_len,
           { "Length", "homeplug_av.rd_block_cnf.len",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         /* Configuration Block Header */
         { &hf_homeplug_av_cblock_hdr,
           { "Configuration Block Header", "homeplug_av.cblock_hdr",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_hdr_ver,
           { "Header Version Number", "homeplug_av.cblock_hdr.ver",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_img_rom_addr,
           { "Image address in NVM", "homeplug_av.cblock_hdr.img_rom_addr",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_img_addr,
           { "Image address in SDRAM", "homeplug_av.cblock_hdr.img_addr",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_img_len,
           { "Image length", "homeplug_av.cblock_hdr.img_len",
-            FT_UINT32, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_img_chksum,
           { "Image Checksum", "homeplug_av.cblock_hdr.img_chksum",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_entry_point,
           { "Entry Point", "homeplug_av.cblock_hdr.entry_point",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_hdr_minor,
           { "Header minor version", "homeplug_av.cblock_hdr.minor",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_hdr_img_type,
           { "Header image type", "homeplug_av.cblock_hdr.img_type",
-            FT_UINT8, BASE_DEC, VALS(homeplug_av_nvm_img_type_vals), HOMEPLUG_AV_NVM_IMG_TYPE_MASK, "Unknown", HFILL }
+            FT_UINT8, BASE_DEC, VALS(homeplug_av_nvm_img_type_vals), HOMEPLUG_AV_NVM_IMG_TYPE_MASK, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_hdr_ignore_mask,
           { "Header ignore mask", "homeplug_av.cblock_hdr.ignore_mask",
-            FT_UINT16, BASE_HEX, VALS(homeplug_av_nvm_ignore_mask_vals), HOMEPLUG_AV_NVM_IGNORE_MASK_MASK, "Unknown", HFILL }
+            FT_UINT16, BASE_HEX, VALS(homeplug_av_nvm_ignore_mask_vals), HOMEPLUG_AV_NVM_IGNORE_MASK_MASK, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_hdr_module_id,
           { "Header module ID", "homeplug_av.cblock_hdr.module_id",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_hdr_module_subid,
           { "Header module sub ID", "homeplug_av.cblock_hdr.module_subid",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_next_hdr,
           { "Address of next header in NVM", "homeplug_av.cblock_hdr.next_hdr",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_hdr_chksum,
           { "Header checksum", "homeplug_av.cblock_hdr.hdr_chksum",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         /* Configuration Block */
         { &hf_homeplug_av_cblock,
           { "Configuration Block", "homeplug_av.cblock",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_sdram_size,
           { "SDRAM size", "homeplug_av.cblock.sdram_size",
-            FT_UINT32, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_sdram_conf,
           { "SDRAM Configuration Register", "homeplug_av.cblock.sdram_conf",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_sdram_tim0,
           { "SDRAM Timing Register 0", "homeplug_av.cblock.sdram_tim0",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_sdram_tim1,
           { "SDRAM Timing Register 1", "homeplug_av.cblock.sdram_tim1",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_sdram_cntrl,
           { "SDRAM Control Register", "homeplug_av.cblock.sdram_cntrl",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_sdram_refresh,
           { "SDRAM Refresh Register", "homeplug_av.cblock.sdram_refresh",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cblock_mac_clock,
           { "MAC Clock Register", "homeplug_av.cblock.mac_clock",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         /* Set SDRAM Configuration Request */
         { &hf_homeplug_av_set_sdram_req,
           { "Set SDRAM Configuration Request", "homeplug_av.set_sdram_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_set_sdram_req_chksum,
           { "Checksum", "homeplug_av.set_sdram_req.chksum",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         /* Set SDRAM Configuration Confirmation */
         { &hf_homeplug_av_set_sdram_cnf,
           { "Set SDRAM Configuration Confirmation", "homeplug_av.set_sdram_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_set_sdram_cnf_status,
           { "Status", "homeplug_av.set_sdram_cnf.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_cblock_status_vals), 0x00, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_cblock_status_vals), 0x0, NULL, HFILL }
         },
         /* Embedded Host Action Required Indicate */
         { &hf_homeplug_av_host_action_ind,
           { "Embedded Host Action Required Indicate", "homeplug_av.host_action_ind",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_host_action_ind_act,
           { "Action required", "homeplug_av.host_action_ind.action",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_host_action_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_host_action_vals), 0x0, NULL, HFILL }
         },
         /* Embedded Host Action Required Response */
         { &hf_homeplug_av_host_action_rsp,
           { "Embedded Host Action Required Response", "homeplug_av.host_action_rsp",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_host_action_rsp_sts,
           { "Status", "homeplug_av.host_action_rsp.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_generic_status_vals), HOMEPLUG_AV_GEN_STATUS_MASK, "Unknown", HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_generic_status_vals), HOMEPLUG_AV_GEN_STATUS_MASK, NULL, HFILL }
         },
         /* Get Device Attributes Request */
         { &hf_homeplug_av_op_attr_req,
           { "Get Device Attributes Request", "homeplug_av.op_attr_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_op_attr_cookie,
           { "Cookie", "homeplug_av.op_attr.cookie",
-            FT_UINT32, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_op_attr_rep_type,
           { "Report Type", "homeplug_av.op_attr.rep_type",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_op_attr_report_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_op_attr_report_vals), 0x0, NULL, HFILL }
         },
         /* Get Device Attributes Confirmation */
         { &hf_homeplug_av_op_attr_cnf,
           { "Get Device Attributes Confirmation", "homeplug_av.op_attr_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_op_attr_cnf_status,
           { "Status", "homeplug_av.op_attr_cnf.status",
@@ -7472,48 +7460,48 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_op_attr_cnf_size,
           { "Size", "homeplug_av.op_attr_cnf.size",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_op_attr_cnf_data,
           { "Data", "homeplug_av.op_attr_cnf.data",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* Device Attributes binary report */
         { &hf_homeplug_av_op_attr_data_hw,
           { "Hardware platform", "homeplug_av.op_attr_cnf.data.hw",
-            FT_STRING, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_op_attr_data_sw,
           { "Software platform", "homeplug_av.op_attr_cnf.data.sw",
-            FT_STRING, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_op_attr_data_sw_major,
           { "Major version", "homeplug_av.op_attr_cnf.data.sw_major",
-            FT_UINT32, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_op_attr_data_sw_minor,
           { "Minor version", "homeplug_av.op_attr_cnf.data.sw_minor",
-            FT_UINT32, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_op_attr_data_sw_sub,
           { "Software/PIB version", "homeplug_av.op_attr_cnf.data.sw_sub",
-            FT_UINT32, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_op_attr_data_sw_num,
           { "Software build number", "homeplug_av.op_attr_cnf.data.sw_sub",
-            FT_UINT32, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_op_attr_data_sw_date,
           { "Build date", "homeplug_av.op_attr_cnf.data.sw_date",
-            FT_STRING, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_op_attr_data_sw_rel,
           { "Release type", "homeplug_av.op_attr_cnf.data.sw_rel",
-            FT_STRING, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_op_attr_data_sw_sdram_type,
           { "SDRAM type", "homeplug_av.op_attr_cnf.data.sw_sdram_type",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_op_attr_data_sw_linefreq,
           { "Line frequency (Hz)", "homeplug_av.op_attr_cnf.data.sw_linefreq",
@@ -7525,16 +7513,16 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_op_attr_data_sw_sdram_size,
           { "SDRAM size (Mbytes)", "homeplug_av.op_attr_cnf.data.sw_sdram_size",
-            FT_UINT32, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_op_attr_data_sw_auth_mode,
           { "Authorization mode", "homeplug_av.op_attr_cnf.data.sw_auth_mode",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         /* Get Ethernet PHY Settings Request */
         { &hf_homeplug_av_enet_phy_req,
           { "Get Ethernet PHY Settings Request", "homeplug_av.enet_phy_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_enet_phy_req_mcontrol,
           { "Message Control", "homeplug_av.enet_phy_req.mcontrol",
@@ -7542,12 +7530,12 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_enet_phy_req_addcaps,
           { "Advertisement Capabilities", "homeplug_av.enet_phy_req.addcaps",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         /* Get Ethernet PHY Settings Confirmation */
         { &hf_homeplug_av_enet_phy_cnf,
           { "Get Ethernet PHY Settings Confirmation", "homeplug_av.enet_phy_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_enet_phy_cnf_status,
           { "Status", "homeplug_av.enet_phy_cnf.status",
@@ -7555,128 +7543,128 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_enet_phy_cnf_speed,
           { "Speed", "homeplug_av.enet_phy.speed",
-            FT_UINT8, BASE_DEC, VALS(homeplug_av_enet_phy_speed_vals), HOMEPLUG_AV_ENET_PHY_SPEED_MASK, "Unknown", HFILL },
+            FT_UINT8, BASE_DEC, VALS(homeplug_av_enet_phy_speed_vals), HOMEPLUG_AV_ENET_PHY_SPEED_MASK, NULL, HFILL },
         },
         { &hf_homeplug_av_enet_phy_cnf_duplex,
           { "Duplex", "homeplug_av.enet_phy.duplex",
-            FT_UINT8, BASE_DEC, VALS(homeplug_av_enet_phy_duplex_vals), HOMEPLUG_AV_ENET_PHY_DUPLEX_MASK, "Unknown", HFILL },
+            FT_UINT8, BASE_DEC, VALS(homeplug_av_enet_phy_duplex_vals), HOMEPLUG_AV_ENET_PHY_DUPLEX_MASK, NULL, HFILL },
         },
         /* Tone Map Tx Characteristics Request */
         { &hf_homeplug_av_tone_map_tx_req,
           { "Tone Map Tx Characteristics Request", "homeplug_av.tone_map_tx_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_tx_req_mac,
           { "Peer address", "homeplug_av.tone_map_tx_req.mac",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_tx_req_slot,
           { "Tone Map slot", "homeplug_av.tone_map_tx_req.slot",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_tx_req_coupling,
           { "Coupling", "homeplug_av.tone_map_tx_req.coupling",
-            FT_UINT8, BASE_DEC, VALS(homeplug_av_coupling_vals), HOMEPLUG_AV_COUPLING_MASK, "Unknown", HFILL }
+            FT_UINT8, BASE_DEC, VALS(homeplug_av_coupling_vals), HOMEPLUG_AV_COUPLING_MASK, NULL, HFILL }
         },
         /* Tone Map Rx Characteristics Request */
         { &hf_homeplug_av_tone_map_rx_req,
           { "Tone Map Rx Characteristics Request", "homeplug_av.tone_map_rx_req",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_rx_req_mac,
           { "Peer address", "homeplug_av.tone_map_rx_req.mac",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_rx_req_slot,
           { "Tone Map slot", "homeplug_av.tone_map_rx_req.slot",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_rx_req_coupling,
           { "Coupling", "homeplug_av.tone_map_rx_req.coupling",
-            FT_UINT8, BASE_DEC, VALS(homeplug_av_coupling_vals), HOMEPLUG_AV_COUPLING_MASK, "Unknown", HFILL }
+            FT_UINT8, BASE_DEC, VALS(homeplug_av_coupling_vals), HOMEPLUG_AV_COUPLING_MASK, NULL, HFILL }
         },
         /* Tone Map Tx Characteristics  Confirmation */
         { &hf_homeplug_av_tone_map_tx_cnf,
           { "Tone Map Tx Characteristics Confirmation", "homeplug_av.tone_map_tx_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_tx_cnf_status,
           { "Status", "homeplug_av.tone_map_tx_cnf.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_tone_map_status_vals), 0x00, NULL, HFILL }
+            FT_UINT16, BASE_HEX, VALS(homeplug_av_tone_map_status_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_tx_cnf_len,
           { "Length", "homeplug_av.tone_map_tx_cnf.len",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_tx_cnf_mac,
           { "Peer address", "homeplug_av.tone_map_tx_cnf.mac",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_tx_cnf_slot,
           { "Slot", "homeplug_av.tone_map_tx_cnf.slot",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_tx_cnf_num_tms,
           { "Number of Tone Maps in use", "homeplug_av.tone_map_tx_cnf.num_tms",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_tx_cnf_num_act,
           { "Tone map number of active carriers", "homeplug_av.tone_map_tx_cnf.num_act",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         /* Tone Map Rx Characteristics Confirmation */
         { &hf_homeplug_av_tone_map_rx_cnf,
           { "Tone Map Rx Characteristics Confirmation", "homeplug_av.tone_map_rx_cnf",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_rx_cnf_status,
           { "Status", "homeplug_av.tone_map_rx_cnf.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_tone_map_status_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_tone_map_status_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_rx_cnf_len,
           { "Length", "homeplug_av.tone_map_rx_cnf.len",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_rx_cnf_subver,
           { "MME Subversion", "homeplug_av.tone_map_rx_cnf.mmesubversion",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_rx_cnf_mac,
           { "Peer address", "homeplug_av.tone_map_rx_cnf.mac",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_rx_cnf_slot,
           { "Slot", "homeplug_av.tone_map_rx_cnf.slot",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_rx_cnf_coupling,
           { "Coupling", "homeplug_av.tone_map_rx_cnf.coupling",
-            FT_UINT8, BASE_DEC, VALS(homeplug_av_coupling_vals), HOMEPLUG_AV_COUPLING_MASK, "Unknown", HFILL }
+            FT_UINT8, BASE_DEC, VALS(homeplug_av_coupling_vals), HOMEPLUG_AV_COUPLING_MASK, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_rx_cnf_num_tms,
           { "Number of Tone Maps in use", "homeplug_av.tone_map_rx_cnf.num_tms",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_rx_cnf_num_act,
           { "Tone map number of active carriers", "homeplug_av.tone_map_rx_cnf.num_act",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_rx_cnf_agc,
           { "Automatic Gain Control (AGC)", "homeplug_av.tone_map_rx_cnf.agc",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_rx_cnf_gil,
           { "Guard Interval Length (GIL)", "homeplug_av.tone_map_rx_cnf.gil",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         /* Tone Map Carrier informations */
         { &hf_homeplug_av_tone_map_carriers,
           { "Tone Map carriers", "homeplug_av.tone_map_cnf.carriers",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_carrier,
           { "Modulation per carrier", "homeplug_av.tone_map_cnf.carrier",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_tone_map_carrier_lo,
           { "Modulation (Low carrier)", "homeplug_av.tone_map_cnf.carrier.lo",
@@ -7689,11 +7677,11 @@ proto_register_homeplug_av(void)
         /* CC_ASSOC.* */
         { &hf_homeplug_av_cc_assoc_reqtype,
           { "Request Type", "homeplug_av.cc_assoc.reqtype",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_cc_assoc_reqtype_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_cc_assoc_reqtype_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_assoc_nid,
           { "Network ID", "homeplug_av.cc_assoc.nid",
-            FT_BYTES, SEP_COLON, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_COLON, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_assoc_cco_cap,
           { "CCo Capability", "homeplug_av.cc_assoc.cco_cap",
@@ -7701,28 +7689,28 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_cc_assoc_proxy_net_cap,
           { "Proxy Network Capability", "homeplug_av.cc_assoc.proxy_cap",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_cc_assoc_proxy_net_cap_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_cc_assoc_proxy_net_cap_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_assoc_result,
           { "Result", "homeplug_av.cc_assoc.result",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_cc_assoc_result_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_cc_assoc_result_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_assoc_snid,
           { "Short Network ID", "homeplug_av.cc_assoc.snid",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_assoc_tei,
           { "TEI", "homeplug_av.cc_assoc.tei",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_assoc_lease_time ,
           { "Lease time (min)", "homeplug_av.cc_assoc.lease_time",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         /* CM_UNASSOCIATED_STA_IND */
         { &hf_homeplug_av_cm_unassoc_sta_nid,
           { "Network ID", "homeplug_av.cm_unassoc_sta.nid",
-            FT_BYTES, SEP_COLON, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_COLON, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cm_unassoc_sta_cco_cap,
           { "CCo Capability", "homeplug_av.cm_unassoc_sta.cco_cap",
@@ -7731,239 +7719,239 @@ proto_register_homeplug_av(void)
         /* CC_SET_TEI_MAP_IND */
         { &hf_homeplug_av_cc_set_tei_map_ind_mode,
           { "Mode", "homeplug_av.cc_set_tei_map_ind.mode",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_cc_set_tei_map_ind_mode_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_cc_set_tei_map_ind_mode_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_set_tei_map_ind_num,
           { "Number of entries", "homeplug_av.cc_set_tei_map_ind.num",
-            FT_UINT8, BASE_DEC_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_set_tei_map_ind_tei,
           { "TEI", "homeplug_av.cc_set_tei_map_ind.tei",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_set_tei_map_ind_mac,
           { "MAC Address", "homeplug_av.cc_set_tei_map_ind.mac",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_cc_set_tei_map_ind_status,
           { "Status", "homeplug_av.cc_set_tei_map_ind.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_cc_set_tei_map_ind_status_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_cc_set_tei_map_ind_status_vals), 0x0, NULL, HFILL }
         },
         /* HPGP */
         /* CM_SLAC_PARM.* */
         { &hf_homeplug_av_gp_cm_slac_parm_apptype,
           { "Application type", "homeplug_av.gp.cm_slac_parm.apptype",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_parm_sectype,
           { "Security in M-Sound Message", "homeplug_av.gp.cm_slac_parm.sectype",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_gp_cm_slac_parm_sectype_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_gp_cm_slac_parm_sectype_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_parm_runid,
           { "Run ID", "homeplug_av.gp.cm_slac_parm.runid",
-            FT_BYTES, SEP_COLON, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_COLON, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_parm_cipher_size,
           { "Cipher Suite Set Size", "homeplug_av.gp.cm_slac_parm.cipher_size",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_parm_cipher,
           { "Cipher Suite", "homeplug_av.gp.cm_slac_parm.cipher",
-            FT_UINT16, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_parm_sound_target,
           { "M-Sound Target", "homeplug_av.gp.cm_slac_parm.sound_target",
-            FT_BYTES, SEP_COLON, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_COLON, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_parm_sound_count,
           { "M-Sound Count", "homeplug_av.gp.cm_slac_parm.sound_count",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_parm_time_out,
           { "M-Sound MPDU Time Out (N*100 msec)", "homeplug_av.gp.cm_slac_parm.time_out",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_parm_resptype,
           { "Response type", "homeplug_av.gp.cm_slac_parm.resptype",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_gp_cm_slac_parm_resptype_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_gp_cm_slac_parm_resptype_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_parm_forwarding_sta,
           { "Forwarded to MAC", "homeplug_av.gp.cm_slac_parm.forwarding_sta",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* CM_ATTEN_PROFILE_IND */
         { &hf_homeplug_av_gp_cm_atten_profile_ind_pev_mac,
           { "PEV MAC Address", "homeplug_av.gp.cm_atten_profile_ind.pev_mac",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_atten_profile_ind_num_groups,
           { "Number of Groups", "homeplug_av.gp.cm_atten_profile_ind.groups_count",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_atten_profile_ind_aag,
           { "Average Attenuation of group (dB)", "homeplug_av.gp.cm_atten_profile_ind.aag",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         /* CM_ATTEN_CHAR */
         { &hf_homeplug_av_gp_cm_atten_char_result,
           { "Result", "homeplug_av.gp.cm_atten_char.result",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_generic_status_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_generic_status_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_atten_char_apptype,
           { "Application type", "homeplug_av.gp.cm_atten_char.apptype",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_atten_char_sectype,
           { "Security", "homeplug_av.gp.cm_atten_char.sectype",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_gp_cm_slac_parm_sectype_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_gp_cm_slac_parm_sectype_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_atten_char_source_mac,
           { "Source MAC", "homeplug_av.gp.cm_atten_char.source_mac",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_atten_char_runid,
           { "Run ID", "homeplug_av.gp.cm_atten_char.runid",
-            FT_BYTES, SEP_COLON, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_COLON, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_atten_char_source_id,
           { "Source ID", "homeplug_av.gp.cm_atten_char.source_id",
-            FT_BYTES, SEP_COLON, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_COLON, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_atten_char_resp_id,
           { "Response ID", "homeplug_av.gp.cm_atten_char.resp_id",
-            FT_BYTES, SEP_COLON, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_COLON, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_atten_char_numgroups,
           { "Number of Groups", "homeplug_av.gp.cm_atten_char.groups_count",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_atten_char_numsounds,
           { "Number of Sounds", "homeplug_av.gp.cm_atten_char.sounds_count",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_atten_char_aag,
           { "Average Attenuation of group (dB)", "homeplug_av.gp.cm_atten_char.aag",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_atten_char_profile,
           { "Signal level attenuation profile", "homeplug_av.gp.cm_atten_char.profile",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_atten_char_cms_data,
           { "CMS Data", "homeplug_av.gp.cm_atten_char.cms_data",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* CM_START_ATTEN_CHAR */
         { &hf_homeplug_av_gp_cm_start_atten_char_time_out,
           { "M-Sound MPDU Time Out (N*100 msec)", "homeplug_av.gp.cm_start_atten_char.time_out",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_start_atten_char_resptype,
           { "Response type", "homeplug_av.gp.cm_start_atten_char.resptype",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_gp_cm_slac_parm_resptype_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_gp_cm_slac_parm_resptype_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_start_atten_char_forwarding_sta,
           { "Forwarded to MAC", "homeplug_av.gp.cm_start_atten_char.sound_forwarding_sta",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_start_atten_char_runid,
           { "Run ID", "homeplug_av.gp.cm_start_atten_char.runid",
-            FT_BYTES, SEP_COLON, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_COLON, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_start_atten_char_numsounds,
           { "Number of Sounds", "homeplug_av.gp.cm_start_atten_char.sounds_count",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         /* CM_MNBC_SOUND */
         { &hf_homeplug_av_gp_cm_mnbc_sound_apptype,
           { "Application type", "homeplug_av.gp.cm_mnbc_sound.apptype",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_mnbc_sound_sectype,
           { "Security", "homeplug_av.gp.cm_mnbc_sound.sectype",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_gp_cm_slac_parm_sectype_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_gp_cm_slac_parm_sectype_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_mnbc_sound_sender_id,
           { "Sender ID", "homeplug_av.gp.cm_mnbc_sound.sender_id",
-            FT_BYTES, SEP_COLON, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_COLON, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_mnbc_sound_countdown,
           { "Remaining Number of Sounds", "homeplug_av.gp.cm_mnbc_sound.countdown",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_mnbc_sound_runid,
           { "Run ID", "homeplug_av.gp.cm_mnbc_sound.runid",
-            FT_BYTES, SEP_COLON, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_COLON, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_mnbc_sound_rsvd,
           { "Reserved", "homeplug_av.gp.cm_mnbc_sound.reserved",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_mnbc_sound_rnd,
           { "Random number", "homeplug_av.gp.cm_mnbc_sound.rnd",
-            FT_BYTES, SEP_SPACE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_SPACE, NULL, 0x0, NULL, HFILL }
         },
         /* CM_VALIDATE */
         { &hf_homeplug_av_gp_cm_validate_signaltype,
           { "Signal type", "homeplug_av.gp.cm_validate.signaltype",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_gp_cm_validate_signaltype_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_gp_cm_validate_signaltype_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_validate_timer,
           { "Timer (N*100 ms)", "homeplug_av.gp.cm_validate.timer",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_validate_result,
           { "Result", "homeplug_av.gp.cm_validate.result",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_gp_cm_validate_result_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_gp_cm_validate_result_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_validate_togglenum,
           { "Number of detected toggles", "homeplug_av.gp.cm_validate.togglenum",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         /* CM_SLAC_MATCH */
         { &hf_homeplug_av_gp_cm_slac_match_apptype,
           { "Application type", "homeplug_av.gp.cm_slac_match.apptype",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_match_sectype,
           { "Security", "homeplug_av.gp.cm_slac_match.sectype",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_gp_cm_slac_parm_sectype_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_gp_cm_slac_parm_sectype_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_match_length,
           { "Length", "homeplug_av.gp.cm_slac_match.length",
-            FT_UINT16, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_match_pev_id,
           { "PEV ID", "homeplug_av.gp.cm_slac_match.pev_id",
-            FT_BYTES, SEP_COLON, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_COLON, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_match_pev_mac,
           { "PEV MAC", "homeplug_av.gp.cm_slac_match.pev_mac",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_match_evse_id,
           { "EVSE ID", "homeplug_av.gp.cm_slac_match.evse_id",
-            FT_BYTES, SEP_COLON, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_COLON, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_match_evse_mac,
           { "EVSE MAC", "homeplug_av.gp.cm_slac_match.evse_mac",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_match_runid,
           { "Run ID", "homeplug_av.gp.cm_slac_match.runid",
-            FT_BYTES, SEP_COLON, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_COLON, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_match_rsvd,
           { "Reserved", "homeplug_av.gp.cm_slac_match.rsvd",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_match_nid,
           { "Network ID", "homeplug_av.gp.cm_slac_match.nid",
-            FT_BYTES, SEP_COLON, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_COLON, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_match_nmk,
           { "Network Membership Key (NMK)", "homeplug_av.gp.cm_slac_match.nmk",
-            FT_BYTES, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         /* CM_SLAC_USER_DATA */
         { &hf_homeplug_av_gp_cm_slac_user_data_broadcast_tlv_type,
@@ -7984,48 +7972,48 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_gp_cm_slac_user_data_tlv_str_bytes,
           { "Data", "homeplug_av.gp.cm_slac_user_data.tlv.str",
-            FT_BYTES, SEP_SPACE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_SPACE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_user_data_tlv_oui,
           { "OUI", "homeplug_av.gp.cm_slac_user_data.tlv.oui",
-            FT_UINT24, BASE_HEX, VALS(homeplug_av_vendors_oui_vals), 0x00, NULL, HFILL }
+            FT_UINT24, BASE_HEX, VALS(homeplug_av_vendors_oui_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_user_data_tlv_subtype,
           { "Subtype", "homeplug_av.gp.cm_slac_user_data.tlv.subtype",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_gp_cm_slac_user_data_tlv_info_str,
           { "Data", "homeplug_av.gp.cm_slac_user_data.tlv.info_str",
-            FT_BYTES, SEP_SPACE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_SPACE, NULL, 0x0, NULL, HFILL }
         },
         /* ST/IoTecha specific fields */
         { &hf_homeplug_av_st_iotecha_header_rsvd,
           { "Reserved", "homeplug_av.st_iotecha.rsvd",
-            FT_BYTES, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_header_mmever,
           { "MME version", "homeplug_av.st_iotecha.mmever",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_header_mver,
           { "Message version", "homeplug_av.st_iotecha.mver",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_auth_nmk,
           { "NMK", "homeplug_av.st_iotecha.auth.nmk",
-            FT_BYTES, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_status_byte,
           { "Status", "homeplug_av.st_iotecha.auth.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_generic_status_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_generic_status_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_linkstatus_status,
           { "Link status", "homeplug_av.st_iotecha.linkstatus.status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_linkstatus_status_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_linkstatus_status_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_linkstatus_devmode,
           { "DevMode", "homeplug_av.st_iotecha.linkstatus.devmode",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_linkstatus_devmode_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_linkstatus_devmode_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_stp_discover_tlv,
           { "ST/IoTecha TLV", "homeplug_av.st_iotecha.stp_discover.tlv",
@@ -8041,43 +8029,43 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_st_iotecha_stp_discover_tlv_value_bytes,
           { "Value", "homeplug_av.st_iotecha.stp_discover.tlv.value",
-            FT_BYTES, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_stp_discover_tlv_value_string,
           { "Value", "homeplug_av.st_iotecha.stp_discover.tlv.value_string",
-            FT_STRING, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_gain_ask,
           { "Requested Max Gain", "homeplug_av.st_iotecha.gainmax.ask",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_gain_new,
           { "New (Current) Max Gain", "homeplug_av.st_iotecha.gainmax.new",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_gain_prev,
           { "Previous Max Gain", "homeplug_av.st_iotecha.gainmax.prev",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_tei_count,
           { "Count of TEI", "homeplug_av.st_iotecha.tei.count",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_tei,
           { "TEI", "homeplug_av.st_iotecha.tei",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_tei_snap_addr_count,
           { "Number of remote address entities", "homeplug_av.st_iotecha.tei.snapshot.count",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_tei_snap_tei,
           { "Associated TEI", "homeplug_av.st_iotecha.tei.snapshot.tei",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_mac_address,
           { "MAC Address", "homeplug_av.st_iotecha.macaddress",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_tei_snap_mac_address_flag,
           { "Flags", "homeplug_av.st_iotecha.tei.snapshot.flags",
@@ -8085,79 +8073,79 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_st_iotecha_bss_list_count,
           { "BSS Entries Count", "homeplug_av.st_iotecha.bss.count",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_bss_entry,
           { "BSS Entry", "homeplug_av.st_iotecha.bss.entry",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_bss_type,
           { "Type", "homeplug_av.st_iotecha.bss.entry.type",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_stp_get_bss_tlv_type_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_stp_get_bss_tlv_type_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_bss_value_bytes,
           { "Value", "homeplug_av.st_iotecha.bss.entry.value",
-            FT_BYTES, SEP_COLON | BASE_ALLOW_ZERO, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_COLON | BASE_ALLOW_ZERO, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chanqual_req_type,
           { "Request Type", "homeplug_av.st_iotecha.chanqual.reqtype",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_chanqual_reqtype_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_chanqual_reqtype_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chanqual_substatus,
           { "Subscription Status", "homeplug_av.st_iotecha.chanqual.substatus",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_chanqual_substatus_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_chanqual_substatus_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chanqual_mac_local,
           { "MAC of local node", "homeplug_av.st_iotecha.chanqual.mac.local",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chanqual_mac_remote,
           { "MAC of remote node", "homeplug_av.st_iotecha.chanqual.mac.remote",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chanqual_source,
           { "Source of this report", "homeplug_av.st_iotecha.chanqual.source",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_chanqual_tei_source_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_chanqual_tei_source_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chanqual_response_type,
           { "Response Type", "homeplug_av.st_iotecha.chanqual.responsetype",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_chanqual_responsetype_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_chanqual_responsetype_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chanqual_tmi_count,
           { "Size of TMI List", "homeplug_av.st_iotecha.chanqual.tmi.count",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chanqual_tmi,
           { "TMI List", "homeplug_av.st_iotecha.chanqual.chanqual.tmi",
-            FT_BYTES, SEP_SPACE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_SPACE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chanqual_int,
           { "Intervals List", "homeplug_av.st_iotecha.int",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chanqual_int_count,
           { "Size of Interval List", "homeplug_av.st_iotecha.chanqual.int.count",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chanqual_int_et,
           { "End Time of interval", "homeplug_av.st_iotecha.chanqual.int.et",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chanqual_int_tmi,
           { "Interval", "homeplug_av.st_iotecha.chanqual.int.tmi",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_chanqual_tmi_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_chanqual_tmi_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chanqual_tmi_attached,
-          { "TMI of the attached Tone Map", "homeplug_av.st_iotecha.chanqual.tmi_atteched",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+          { "TMI of the attached Tone Map", "homeplug_av.st_iotecha.chanqual.tmi_attached",
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chanqual_fec_type,
           { "FEC Type/Code Rate", "homeplug_av.st_iotecha.chanqual.fec",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chanqual_cbld,
           { "Carrier Bid Loading Data Nibbles", "homeplug_av.st_iotecha.chanqual.cbld",
-            FT_NONE, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_NONE, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chanqual_cbld_data_low,
           { "CBLD Low", "homeplug_av.st_iotecha.chanqual.cbld.data.low",
@@ -8169,172 +8157,172 @@ proto_register_homeplug_av(void)
         },
         { &hf_homeplug_av_st_iotecha_mfct_crc,
           { "CRC plus last CRC", "homeplug_av.st_iotecha.mfct.crc",
-            FT_UINT16, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_mfct_total_length,
           { "Total length", "homeplug_av.st_iotecha.mfct.total_length",
-            FT_UINT16, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_mfct_offset,
           { "Offset", "homeplug_av.st_iotecha.mfct.offset",
-            FT_UINT16, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_mfct_length,
           { "Length", "homeplug_av.st_iotecha.mfct.length",
-            FT_UINT16, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_mfct_data,
           { "Update Data", "homeplug_av.st_iotecha.mfct.data",
-            FT_BYTES, SEP_SPACE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_SPACE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_mfct_timeout,
           { "Time duration before abort", "homeplug_av.st_iotecha.mfct.timeout",
-            FT_UINT32, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_mfct_request_type,
           { "Request Type", "homeplug_av.st_iotecha.mfct.request_type",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_mfct_request_type_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_mfct_request_type_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_mfct_result,
           { "Result", "homeplug_av.st_iotecha.mfct.result",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_mfct_result_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_mfct_result_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_mfct_reboot,
           { "Reboot when complete", "homeplug_av.st_iotecha.mfct.reboot",
-            FT_UINT8, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_mfct_name,
           { "Parameter name", "homeplug_av.st_iotecha.mfct.name",
-            FT_STRING, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_mfct_value,
           { "Value", "homeplug_av.st_iotecha.mfct.value",
-            FT_BYTES, SEP_SPACE, NULL, 0x00, NULL, HFILL }
+            FT_BYTES, SEP_SPACE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_mfct_item_offset,
           { "Offset", "homeplug_av.st_iotecha.mfct.item.offset",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_mfct_item_total_length,
           { "Total length", "homeplug_av.st_iotecha.mfct.item.total_length",
-            FT_UINT32, BASE_HEX, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_HEX, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_stp_fup_mac_da,
           { "MAC DA", "homeplug_av.st_iotecha.stp_fup.mac_da",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_stp_fup_mac_sa,
           { "MAC SA", "homeplug_av.st_iotecha.stp_fup.mac_sa",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_stp_fup_mtype,
           { "Message Type", "homeplug_av.st_iotecha.stp_fup.mtype",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_stp_fwup_mtype_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_stp_fwup_mtype_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_cpstate_state,
           { "CP State", "homeplug_av.st_iotecha.cpstate.state",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_stp_cpstate_state_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_stp_cpstate_state_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_cpstate_pwm_duty,
           { "PWM Duty Cycle", "homeplug_av.st_iotecha.cpstate.pwm_duty",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_cpstate_pwm_freq,
           { "PWM Frequency", "homeplug_av.st_iotecha.cpstate.pwm_freq",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
-        { &hf_homeplug_av_st_iotecha_cpstate_volatge,
-          { "CP Voltage", "homeplug_av.st_iotecha.cpstate.cp_volatge",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+        { &hf_homeplug_av_st_iotecha_cpstate_voltage,
+          { "CP Voltage", "homeplug_av.st_iotecha.cpstate.cp_voltage",
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_cpstate_adc_bitmask,
           { "ADC Channels", "homeplug_av.st_iotecha.cpstate.adc_bitmask",
-            FT_UINT8, BASE_CUSTOM, CF_FUNC(adc_bitmask_base), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_CUSTOM, CF_FUNC(adc_bitmask_base), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_cpstate_adc_voltage_1,
           { "ADC Channel 1 (mV)", "homeplug_av.st_iotecha.cpstate.adc_channel_1",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_cpstate_adc_voltage_2,
           { "ADC Channel 2 (mV)", "homeplug_av.st_iotecha.cpstate.adc_channel_2",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_cpstate_adc_voltage_3,
           { "ADC Channel 3 (mV)", "homeplug_av.st_iotecha.cpstate.adc_channel_3",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_user_message_info,
           { "Message", "homeplug_av.st_iotecha.user_message",
-            FT_STRING, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_user_message_details,
           { "Details", "homeplug_av.st_iotecha.user_message_details",
-            FT_STRING, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_STRING, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_test_type,
           { "Test Type", "homeplug_av.st_iotecha.test_type",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_test_type_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_test_type_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_num_sound,
           { "Number of soundings", "homeplug_av.st_iotecha.num_sound",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_data_ind_addr,
           { "MAC addr", "homeplug_av.st_iotecha.data_ind_addr",
-            FT_ETHER, BASE_NONE, NULL, 0x00, NULL, HFILL }
+            FT_ETHER, BASE_NONE, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_agc_lock,
           { "AgcLock", "homeplug_av.st_iotecha.agc_lock",
-            FT_UINT8, BASE_DEC, VALS(homeplug_av_st_iotecha_agc_lock_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, VALS(homeplug_av_st_iotecha_agc_lock_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_db_agc_val,
           { "DbAgcVal", "homeplug_av.st_iotecha.db_agc_val",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_test_status,
           { "Status", "homeplug_av.st_iotecha.test_status",
-            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_test_status_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_HEX, VALS(homeplug_av_st_iotecha_test_status_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_suppress_data,
           { "Suppress data", "homeplug_av.st_iotecha.suppress_data",
-            FT_UINT8, BASE_DEC, VALS(homeplug_av_st_iotecha_suppress_data_vals), 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, VALS(homeplug_av_st_iotecha_suppress_data_vals), 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_sound_remain,
           { "Counter of sound remain", "homeplug_av.st_iotecha.sound_remain",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_ntb_time,
           { "NTB time", "homeplug_av.st_iotecha.ntb_time",
-            FT_UINT32, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_rsvd1,
           { "Reserved", "homeplug_av.st_iotecha.rsvd1",
-            FT_UINT24, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT24, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_rsvd2,
           { "Reserved", "homeplug_av.st_iotecha.rsvd2",
-            FT_UINT32, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT32, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_num_segments,
           { "Number of msg segments", "homeplug_av.st_iotecha.num_segments",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_segment,
           { "Index of curr segment", "homeplug_av.st_iotecha.segment",
-            FT_UINT8, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT8, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_num_chan,
           { "Number of channels", "homeplug_av.st_iotecha.num_chan",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         },
         { &hf_homeplug_av_st_iotecha_chan_start,
           { "Carrier map index of ChanData", "homeplug_av.st_iotecha.chan_start",
-            FT_UINT16, BASE_DEC, NULL, 0x00, NULL, HFILL }
+            FT_UINT16, BASE_DEC, NULL, 0x0, NULL, HFILL }
         }
         /* End of ST/IoTecha specific fields */
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_homeplug_av,
         &ett_homeplug_av_mmhdr,
         &ett_homeplug_av_mmtype,
@@ -8436,14 +8424,13 @@ proto_register_homeplug_av(void)
     proto_register_field_array(proto_homeplug_av, hf, array_length(hf));
 
     proto_register_subtree_array(ett, array_length(ett));
+
+    homeplug_av_handle = register_dissector("homeplug-av", dissect_homeplug_av, proto_homeplug_av);
 }
 
 void
 proto_reg_handoff_homeplug_av(void)
 {
-    dissector_handle_t homeplug_av_handle;
-
-    homeplug_av_handle = create_dissector_handle(dissect_homeplug_av, proto_homeplug_av);
     dissector_add_uint("ethertype", ETHERTYPE_HOMEPLUG_AV, homeplug_av_handle);
 }
 

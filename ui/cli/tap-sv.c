@@ -22,12 +22,12 @@
 #include <epan/stat_tap_ui.h>
 #include <epan/dissectors/packet-sv.h>
 
-#include <ui/cmdarg_err.h>
+#include <wsutil/cmdarg_err.h>
 
 void register_tap_listener_sv(void);
 
 static tap_packet_status
-sv_packet(void *prs _U_, packet_info *pinfo, epan_dissect_t *edt _U_, const void *pri)
+sv_packet(void *prs _U_, packet_info *pinfo, epan_dissect_t *edt _U_, const void *pri, tap_flags_t flags _U_)
 {
 	int i;
 	const sv_frame_data * sv_data = (const sv_frame_data *)pri;
@@ -43,7 +43,7 @@ sv_packet(void *prs _U_, packet_info *pinfo, epan_dissect_t *edt _U_, const void
 	return TAP_PACKET_DONT_REDRAW;
 }
 
-static void
+static bool
 svstat_init(const char *opt_arg _U_, void *userdata _U_)
 {
 	GString	*error_string;
@@ -62,8 +62,9 @@ svstat_init(const char *opt_arg _U_, void *userdata _U_)
 		cmdarg_err("Couldn't register sv,stat tap: %s",
 				error_string->str);
 		g_string_free(error_string, TRUE);
-		exit(1);
+		return false;
 	}
+	return true;
 }
 
 static stat_tap_ui svstat_ui = {

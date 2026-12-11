@@ -9,42 +9,40 @@
  */
 
 #include "config.h"
+#define WS_LOG_DOMAIN LOG_DOMAIN_PLUGINS
+#include "plugins.h"
 
 #include <time.h>
 
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include <errno.h>
 
-#include <glib.h>
 #include <gmodule.h>
 
 #include <wsutil/filesystem.h>
 #include <wsutil/privileges.h>
 #include <wsutil/file_util.h>
 #include <wsutil/report_message.h>
+#include <wsutil/wslog.h>
 
-#include <wsutil/plugins.h>
-#include <wsutil/ws_printf.h> /* ws_debug_printf */
+#ifdef HAVE_VALGRIND_H
+#include <valgrind/valgrind.h>
+#endif
 
 typedef struct _plugin {
     GModule        *handle;       /* handle returned by g_module_open */
-    gchar          *name;         /* plugin name */
-    const gchar    *version;      /* plugin version */
-    const gchar    *type_name;    /* user-facing name (what it does). Should these be capitalized? */
+    char           *name;         /* plugin name */
+    const char     *version;      /* plugin version */
+    uint32_t        flags;        /* plugin flags */
 } plugin;
 
 #define TYPE_DIR_EPAN       "epan"
 #define TYPE_DIR_WIRETAP    "wiretap"
 #define TYPE_DIR_CODECS     "codecs"
+#define TYPE_DIR_UI         "ui"
 
-#define TYPE_NAME_DISSECTOR "dissector"
-#define TYPE_NAME_FILE_TYPE "file type"
-#define TYPE_NAME_CODEC     "codec"
-
-
-static GSList *plugins_module_list = NULL;
+static GSList *plugins_module_list;
 
 
 static inline const char *
@@ -57,32 +55,40 @@ type_to_dir(plugin_type_e type)
         return TYPE_DIR_WIRETAP;
     case WS_PLUGIN_CODEC:
         return TYPE_DIR_CODECS;
+    case WS_PLUGIN_UI:
+        return TYPE_DIR_UI;
     default:
-        g_error("Unknown plugin type: %u. Aborting.", (unsigned) type);
+        ws_error("Unknown plugin type: %u. Aborting.", (unsigned) type);
         break;
     }
-    g_assert_not_reached();
+    ws_assert_not_reached();
 }
 
 static inline const char *
-type_to_name(plugin_type_e type)
+flags_to_str(uint32_t flags)
 {
-    switch (type) {
-    case WS_PLUGIN_EPAN:
-        return TYPE_NAME_DISSECTOR;
-    case WS_PLUGIN_WIRETAP:
-        return TYPE_NAME_FILE_TYPE;
-    case WS_PLUGIN_CODEC:
-        return TYPE_NAME_CODEC;
-    default:
-        g_error("Unknown plugin type: %u. Aborting.", (unsigned) type);
-        break;
-    }
-    g_assert_not_reached();
+    /* XXX: Allow joining multiple types? Our plugins only implement a
+     * single type but out in the wild this may not be true. */
+    if (flags & WS_PLUGIN_DESC_DISSECTOR)
+        return "dissector";
+    else if (flags & WS_PLUGIN_DESC_FILE_TYPE)
+        return "file type";
+    else if (flags & WS_PLUGIN_DESC_CODEC)
+        return "codec";
+    else if (flags & WS_PLUGIN_DESC_EPAN)
+        return "epan";
+    else if (flags & WS_PLUGIN_DESC_TAP_LISTENER)
+        return "tap listener";
+    else if (flags & WS_PLUGIN_DESC_DFILTER)
+        return "dfilter";
+    else if (flags & WS_PLUGIN_DESC_UI)
+        return "ui";
+    else
+        return "unknown";
 }
 
 static void
-free_plugin(gpointer data)
+free_plugin(void * data)
 {
     plugin *p = (plugin *)data;
     g_module_close(p->handle);
@@ -90,53 +96,67 @@ free_plugin(gpointer data)
     g_free(p);
 }
 
-static gint
-compare_plugins(gconstpointer a, gconstpointer b)
+static int
+compare_plugins(const void *a, const void *b)
 {
     return g_strcmp0((*(plugin *const *)a)->name, (*(plugin *const *)b)->name);
 }
 
-static gboolean
+static bool
 pass_plugin_version_compatibility(GModule *handle, const char *name)
 {
-    gpointer symb;
+    void * symb;
     int major, minor;
 
     if(!g_module_symbol(handle, "plugin_want_major", &symb)) {
         report_failure("The plugin '%s' has no \"plugin_want_major\" symbol", name);
-        return FALSE;
+        return false;
     }
     major = *(int *)symb;
 
     if(!g_module_symbol(handle, "plugin_want_minor", &symb)) {
         report_failure("The plugin '%s' has no \"plugin_want_minor\" symbol", name);
-        return FALSE;
+        return false;
     }
     minor = *(int *)symb;
 
     if (major != VERSION_MAJOR || minor != VERSION_MINOR) {
         report_failure("The plugin '%s' was compiled for Wireshark version %d.%d",
                             name, major, minor);
-        return FALSE;
+        return false;
     }
 
-    return TRUE;
+    return true;
+}
+
+// GLib and Qt allow ".dylib" and ".so" on macOS. Should we do the same?
+#ifdef _WIN32
+#define MODULE_SUFFIX ".dll"
+#else
+#define MODULE_SUFFIX ".so"
+#endif
+
+bool
+is_plugin_filename(const char *filename) {
+    // Should this be case-insensitive, at least on Windows?
+    return g_str_has_suffix(filename, MODULE_SUFFIX);
 }
 
 static void
-scan_plugins_dir(GHashTable *plugins_module, const char *dirpath, plugin_type_e type, gboolean append_type)
+scan_plugins_dir(GHashTable *plugins_module, const char *dirpath, plugin_type_e type, bool append_type)
 {
     GDir          *dir;
     const char    *name;            /* current file name */
-    gchar         *plugin_folder;
-    gchar         *plugin_file;     /* current file full path */
+    char          *plugin_folder;
+    char          *plugin_file;     /* current file full path */
     GModule       *handle;          /* handle returned by g_module_open */
-    gpointer       symbol;
+    void *         symbol;
     const char    *plug_version;
+    uint32_t       flags;
     plugin        *new_plug;
 
     if (append_type)
-        plugin_folder = g_build_filename(dirpath, type_to_dir(type), (gchar *)NULL);
+        plugin_folder = g_build_filename(dirpath, type_to_dir(type), (char *)NULL);
     else
         plugin_folder = g_strdup(dirpath);
 
@@ -146,9 +166,11 @@ scan_plugins_dir(GHashTable *plugins_module, const char *dirpath, plugin_type_e 
         return;
     }
 
+    ws_debug("Scanning plugins folder \"%s\"", plugin_folder);
+
     while ((name = g_dir_read_name(dir)) != NULL) {
-        /* Skip anything but files with G_MODULE_SUFFIX. */
-        if (!g_str_has_suffix(name, "." G_MODULE_SUFFIX))
+        /* Skip anything but files with .dll or .so. */
+        if (!is_plugin_filename(name))
             continue;
 
         /*
@@ -161,13 +183,13 @@ scan_plugins_dir(GHashTable *plugins_module, const char *dirpath, plugin_type_e 
             continue;
         }
 
-        plugin_file = g_build_filename(plugin_folder, name, (gchar *)NULL);
+        plugin_file = g_build_filename(plugin_folder, name, (char *)NULL);
         handle = g_module_open(plugin_file, G_MODULE_BIND_LOCAL);
-        g_free(plugin_file);
         if (handle == NULL) {
             /* g_module_error() provides file path. */
             report_failure("Couldn't load plugin '%s': %s", name,
                             g_module_error());
+            g_free(plugin_file);
             continue;
         }
 
@@ -175,12 +197,14 @@ scan_plugins_dir(GHashTable *plugins_module, const char *dirpath, plugin_type_e 
         {
             report_failure("The plugin '%s' has no \"plugin_version\" symbol", name);
             g_module_close(handle);
+            g_free(plugin_file);
             continue;
         }
         plug_version = (const char *)symbol;
 
         if (!pass_plugin_version_compatibility(handle, name)) {
             g_module_close(handle);
+            g_free(plugin_file);
             continue;
         }
 
@@ -188,6 +212,7 @@ scan_plugins_dir(GHashTable *plugins_module, const char *dirpath, plugin_type_e 
         if (!g_module_symbol(handle, "plugin_register", &symbol)) {
             report_failure("The plugin '%s' has no \"plugin_register\" symbol", name);
             g_module_close(handle);
+            g_free(plugin_file);
             continue;
         }
 
@@ -196,14 +221,29 @@ DIAG_OFF_PEDANTIC
         ((plugin_register_func)symbol)();
 DIAG_ON_PEDANTIC
 
-        new_plug = (plugin *)g_malloc(sizeof(plugin));
+        /* Search for the (optional) description flag registration function */
+        if (g_module_symbol(handle, "plugin_describe", &symbol))
+            flags = ((plugin_describe_func)symbol)();
+        else
+            flags = 0;
+
+        new_plug = g_new(plugin, 1);
         new_plug->handle = handle;
         new_plug->name = g_strdup(name);
         new_plug->version = plug_version;
-        new_plug->type_name = type_to_name(type);
+        new_plug->flags = flags;
 
         /* Add it to the list of plugins. */
         g_hash_table_replace(plugins_module, new_plug->name, new_plug);
+        ws_info("Registered plugin: %s (%s)", new_plug->name, plugin_file);
+        g_free(plugin_file);
+#if defined (ENABLE_ASAN) || defined (ENABLE_LSAN)
+        g_module_make_resident(handle);
+#elif defined(HAVE_VALGRIND_H)
+        // https://valgrind.org/docs/manual/manual-core-adv.html
+        if (RUNNING_ON_VALGRIND)
+            g_module_make_resident(handle);
+#endif
     }
     ws_dir_close(dir);
     g_free(plugin_folder);
@@ -213,7 +253,7 @@ DIAG_ON_PEDANTIC
  * Scan for plugins.
  */
 plugins_t *
-plugins_init(plugin_type_e type)
+plugins_init(plugin_type_e type, const char* app_env_var_prefix)
 {
     if (!g_module_supported())
         return NULL; /* nothing to do */
@@ -223,7 +263,7 @@ plugins_init(plugin_type_e type)
     /*
      * Scan the global plugin directory.
      */
-    scan_plugins_dir(plugins_module, get_plugins_dir_with_version(), type, TRUE);
+    scan_plugins_dir(plugins_module, get_plugins_dir_with_version(app_env_var_prefix), type, true);
 
     /*
      * If the program wasn't started with special privileges,
@@ -233,8 +273,8 @@ plugins_init(plugin_type_e type)
      * if we need privileges to start capturing, we'd need to
      * reclaim them before each time we start capturing.)
      */
-    if (!started_with_special_privs()) {
-        scan_plugins_dir(plugins_module, get_plugins_pers_dir_with_version(), type, TRUE);
+    if (!started_with_special_privs() && !files_identical(get_plugins_dir_with_version(app_env_var_prefix), get_plugins_pers_dir_with_version(app_env_var_prefix))) {
+        scan_plugins_dir(plugins_module, get_plugins_pers_dir_with_version(app_env_var_prefix), type, true);
     }
 
     plugins_module_list = g_slist_prepend(plugins_module_list, plugins_module);
@@ -247,7 +287,7 @@ plugins_get_descriptions(plugin_description_callback callback, void *callback_da
 {
     GPtrArray *plugins_array = g_ptr_array_new();
     GHashTableIter iter;
-    gpointer value;
+    void * value;
 
     for (GSList *l = plugins_module_list; l != NULL; l = l->next) {
         g_hash_table_iter_init (&iter, (GHashTable *)l->data);
@@ -258,20 +298,20 @@ plugins_get_descriptions(plugin_description_callback callback, void *callback_da
 
     g_ptr_array_sort(plugins_array, compare_plugins);
 
-    for (guint i = 0; i < plugins_array->len; i++) {
+    for (unsigned i = 0; i < plugins_array->len; i++) {
         plugin *plug = (plugin *)plugins_array->pdata[i];
-        callback(plug->name, plug->version, plug->type_name, g_module_name(plug->handle), callback_data);
+        callback(plug->name, plug->version, plug->flags, g_module_name(plug->handle), callback_data);
     }
 
-    g_ptr_array_free(plugins_array, TRUE);
+    g_ptr_array_free(plugins_array, true);
 }
 
 static void
 print_plugin_description(const char *name, const char *version,
-                         const char *description, const char *filename,
+                         uint32_t flags, const char *filename,
                          void *user_data _U_)
 {
-    ws_debug_printf("%-16s\t%s\t%s\t%s\n", name, version, description, filename);
+    printf("%-16s\t%s\t%s\t%s\n", name, version, flags_to_str(flags), filename);
 }
 
 void
@@ -283,7 +323,7 @@ plugins_dump_all(void)
 int
 plugins_get_count(void)
 {
-    guint count = 0;
+    unsigned count = 0;
 
     for (GSList *l = plugins_module_list; l != NULL; l = l->next) {
         count += g_hash_table_size((GHashTable *)l->data);
@@ -299,6 +339,12 @@ plugins_cleanup(plugins_t *plugins)
 
     plugins_module_list = g_slist_remove(plugins_module_list, plugins);
     g_hash_table_destroy((GHashTable *)plugins);
+}
+
+bool
+plugins_supported(void)
+{
+    return g_module_supported();
 }
 
 /*

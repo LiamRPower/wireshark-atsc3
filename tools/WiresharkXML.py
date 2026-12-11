@@ -9,21 +9,22 @@ SPDX-License-Identifier: GPL-2.0-or-later
 import sys
 import xml.sax
 from xml.sax.saxutils import quoteattr
+
 import cStringIO as StringIO
+
 
 class CaptureFile:
     pass
 
 class FoundItException(Exception):
     """Used internally for exiting a tree search"""
-    pass
 
 class PacketList:
     """Holds Packet objects, and has methods for finding
     items within it."""
 
     def __init__(self, children=None):
-        if children == None:
+        if children is None:
             self.children = []
         else:
             self.children = children
@@ -61,7 +62,7 @@ class PacketList:
     def get_items(self, name, items=None):
         """Return all items that match the name 'name'.
         They are returned in order of a depth-first-search."""
-        if items == None:
+        if items is None:
             top_level = 1
             items = []
         else:
@@ -83,7 +84,7 @@ class PacketList:
         before other protocols. For example, if you have an HTTP
         protocol, you can find all tcp.dstport fields *before* that HTTP
         protocol. This helps analyze in the presence of tunneled protocols."""
-        if items == None:
+        if items is None:
             top_level = 1
             items = []
         else:
@@ -140,66 +141,66 @@ class ProtoTreeItem(PacketList):
 
     def dump(self, fh=sys.stdout):
         if self.name:
-            print >> fh, " name=%s" % (quoteattr(self.name),),
+            print(f'name={quoteattr(self.name)}', file=fh)
 
         if self.showname:
-            print >> fh, "showname=%s" % (quoteattr(self.showname),),
+            print(f'showname={quoteattr(self.showname)}', file=fh)
 
         if self.pos:
-            print >> fh, "pos=%s" % (quoteattr(self.pos),),
+            print(f'pos={quoteattr(self.pos)}', file=fh)
 
         if self.size:
-            print >> fh, "size=%s" % (quoteattr(self.size),),
+            print(f'size={quoteattr(self.size)}', file=fh)
 
         if self.value:
-            print >> fh, "value=%s" % (quoteattr(self.value),),
+            print(f'value={quoteattr(self.value)}', file=fh)
 
         if self.show:
-            print >> fh, "show=%s" % (quoteattr(self.show),),
+            print(f'show={quoteattr(self.show)}', file=fh)
 
         if self.hide:
-            print >> fh, "hide=%s" % (quoteattr(self.hide),),
+            print(f'hide={quoteattr(self.hide)}', file=fh)
 
 class Packet(ProtoTreeItem, PacketList):
     def dump(self, fh=sys.stdout, indent=0):
-        print >> fh, "  " * indent, "<packet>"
+        print("  " * indent, "<packet>", file=fh)
         indent += 1
         for child in self.children:
             child.dump(fh, indent)
-        print >> fh, "  " * indent, "</packet>"
+        print("  " * indent, "</packet>", file=fh)
 
 
 class Protocol(ProtoTreeItem):
 
     def dump(self, fh=sys.stdout, indent=0):
-        print >> fh, "%s<proto " %  ("  " * indent,),
-       
+        print("  " * indent, "<proto ", file=fh)
+
         ProtoTreeItem.dump(self, fh)
 
-        print >> fh, '>'
+        print('>', file=fh)
 
         indent += 1
         for child in self.children:
             child.dump(fh, indent)
-        print >> fh, "  " * indent, "</proto>"
+        print("  " * indent, "</proto>", file=fh)
 
 
 class Field(ProtoTreeItem):
 
     def dump(self, fh=sys.stdout, indent=0):
-        print >> fh, "%s<field " % ("  " * indent,),
+        print("  " * indent, "<field ", file=fh)
 
         ProtoTreeItem.dump(self, fh)
 
         if self.children:
-            print >> fh, ">"
+            print(">", file=fh)
             indent += 1
             for child in self.children:
                 child.dump(fh, indent)
-            print >> fh, "  " * indent, "</field>"
+            print("  " * indent, "</field>", file=fh)
 
         else:
-            print >> fh, "/>"
+            print("/>", file=fh)
 
 
 class ParseXML(xml.sax.handler.ContentHandler):
@@ -245,14 +246,14 @@ class ParseXML(xml.sax.handler.ContentHandler):
 
         # Add element as child to previous element as long
         # as there is more than 1 element in the stack. Only
-        # one element in the stack means that the the element in
+        # one element in the stack means that the element in
         # the stack is the single CaptureFile element, and we don't
         # want to add this element to that, as we only want one
         # Packet element in memory at a time.
         if len(self.element_stack) > 1:
             parent_elem = self.element_stack[-1]
             parent_elem.add_child(elem)
-        
+
         self.chars = ""
 
         # If we just finished a Packet element, hand it to the

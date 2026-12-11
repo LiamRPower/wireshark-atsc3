@@ -16,40 +16,7 @@ set(DISSECTOR_SRC
 	packet-wimaxmacphy.c
 )
 
-set(PLUGIN_FILES
-	plugin.c
-	${DISSECTOR_SRC}
-)
-
-set_source_files_properties(
-	${PLUGIN_FILES}
-	PROPERTIES
-	COMPILE_FLAGS "${WERROR_COMMON_FLAGS}"
-)
-
-include_directories(${CMAKE_CURRENT_SOURCE_DIR})
-
-register_plugin_files(plugin.c
-	plugin
-	${DISSECTOR_SRC}
-)
-
-add_plugin_library(wimaxmacphy epan)
-
-target_link_libraries(wimaxmacphy epan)
-
-install_plugin(wimaxmacphy epan)
-
-file(GLOB DISSECTOR_HEADERS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "*.h")
-CHECKAPI(
-	NAME
-	  wimaxmacphy
-	SWITCHES
-	  -g abort -g termoutput -build
-	SOURCES
-	  ${DISSECTOR_SRC}
-	  ${DISSECTOR_HEADERS}
-)
+add_wireshark_epan_plugin_library(wimaxmacphy)
 
 #
 # Editor modelines  -  https://www.wireshark.org/tools/modelines.html

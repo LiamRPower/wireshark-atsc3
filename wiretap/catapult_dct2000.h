@@ -1,4 +1,4 @@
-/* catapult_dct2000.h
+/** @file
  *
  * Wiretap Library
  * Copyright (c) 1998 by Gilbert Ramirez <gram@alumni.rice.edu>
@@ -9,12 +9,17 @@
 #ifndef __W_CAT_DCT2K_H__
 #define __W_CAT_DCT2K_H__
 
-#include <glib.h>
-#include "ws_symbol_export.h"
+#include "wtap.h"
 
-wtap_open_return_val catapult_dct2000_open(wtap *wth, int *err, gchar **err_info);
-gboolean catapult_dct2000_dump_open(wtap_dumper *wdh, int *err);
-int catapult_dct2000_dump_can_write_encap(int encap);
+/**
+ * @brief Open a Catapult DCT2000 file for reading.
+ *
+ * @param wth Pointer to the wtap structure.
+ * @param err Error code if an error occurs.
+ * @param err_info Error information if an error occurs.
+ * @return wtap_open_return_val Return value indicating success or failure.
+ */
+wtap_open_return_val catapult_dct2000_open(wtap *wth, int *err, char **err_info);
 
 #define DCT2000_ENCAP_UNHANDLED 0
 #define DCT2000_ENCAP_SSCOP     101

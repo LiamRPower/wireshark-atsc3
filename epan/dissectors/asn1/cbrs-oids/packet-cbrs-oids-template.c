@@ -20,20 +20,17 @@
 #include <epan/packet.h>
 #include <epan/oids.h>
 #include <epan/asn1.h>
+#include <wsutil/array.h>
 
 #include "packet-ber.h"
-
-#define PNAME  "Citizen Broadband Radio Service - Object Identifiers"
-#define PSNAME "CBRS_OIDS"
-#define PFNAME "cbrs_oids"
 
 void proto_register_cbrs_oids(void);
 void proto_reg_handoff_cbrs_oids(void);
 
 /* Initialize the protocol and registered fields */
-static int proto_cbrs_oids = -1;
+static int proto_cbrs_oids;
 #include "packet-cbrs-oids-hf.c"
-static int hf_cbrs_oids_UTF8String_PDU = -1;
+static int hf_cbrs_oids_UTF8String_PDU;
 
 /* Initialize the subtree pointers */
 #include "packet-cbrs-oids-fn.c"
@@ -51,7 +48,7 @@ void proto_register_cbrs_oids(void) {
   };
 
   /* Register protocol */
-  proto_cbrs_oids = proto_register_protocol(PNAME, PSNAME, PFNAME);
+  proto_cbrs_oids = proto_register_protocol("Citizen Broadband Radio Service - Object Identifiers", "CBRS_OIDS", "cbrs_oids");
 
   /* Register fields and subtrees */
   proto_register_field_array(proto_cbrs_oids, hf, array_length(hf));

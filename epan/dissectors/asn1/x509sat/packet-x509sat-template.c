@@ -14,25 +14,29 @@
 #include <epan/packet.h>
 #include <epan/oids.h>
 #include <epan/asn1.h>
+#include <epan/proto_data.h>
+#include <epan/strutil.h>
+#include <epan/expert.h>
+#include <epan/exceptions.h>
+#include <epan/prefs.h>
+#include <wsutil/array.h>
 
 #include "packet-ber.h"
 #include "packet-p1.h"
 #include "packet-x509sat.h"
 #include "packet-x509if.h"
 
-#define PNAME  "X.509 Selected Attribute Types"
-#define PSNAME "X509SAT"
-#define PFNAME "x509sat"
-
 void proto_register_x509sat(void);
 void proto_reg_handoff_x509sat(void);
 
 /* Initialize the protocol and registered fields */
-static int proto_x509sat = -1;
+static int proto_x509sat;
 #include "packet-x509sat-hf.c"
 
 /* Initialize the subtree pointers */
 #include "packet-x509sat-ett.c"
+
+static expert_field ei_x509sat_nested_too_deep;
 
 #include "packet-x509sat-fn.c"
 
@@ -45,17 +49,24 @@ void proto_register_x509sat(void) {
 #include "packet-x509sat-hfarr.c"
   };
 
+  static ei_register_info ei[] = {
+    { &ei_x509sat_nested_too_deep, { "x509sat.nested_too_deep", PI_UNDECODED, PI_ERROR, "Nested too deeply. Giving up.", EXPFILL }},
+  };
+  expert_module_t *expert_x509sat;
+
   /* List of subtrees */
-  static gint *ett[] = {
+  static int *ett[] = {
 #include "packet-x509sat-ettarr.c"
   };
 
   /* Register protocol */
-  proto_x509sat = proto_register_protocol(PNAME, PSNAME, PFNAME);
+  proto_x509sat = proto_register_protocol("X.509 Selected Attribute Types", "X509SAT", "x509sat");
 
   /* Register fields and subtrees */
   proto_register_field_array(proto_x509sat, hf, array_length(hf));
   proto_register_subtree_array(ett, array_length(ett));
+  expert_x509sat = expert_register_protocol(proto_x509sat);
+  expert_register_field_array(expert_x509sat, ei, array_length(ei));
 
 #include "packet-x509sat-syn-reg.c"
 

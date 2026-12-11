@@ -12,9 +12,12 @@
  */
 
 #include "config.h"
+#define WS_LOG_DOMAIN "busmaster"
+#include <wireshark.h>
 #include <assert.h>
 #include <string.h>
 #include <wiretap/file_wrappers.h>
+#include <wsutil/array.h>
 #include "busmaster_priv.h"
 
 extern void *BusmasterParserAlloc(void *(*mallocProc)(size_t));
@@ -26,15 +29,18 @@ extern void BusmasterParserTrace(FILE *TraceFILE, char *zTracePrompt);
 #undef NDEBUG
 #endif
 
-static void merge_msg_data(msg_data_t *dst, const msg_data_t *a, const msg_data_t *b)
+static void merge_msg_data(wtap_can_msg_data_t *dst, const wtap_can_msg_data_t *a, const wtap_can_msg_data_t *b)
 {
     dst->length = a->length + b->length;
     memcpy(&dst->data[0], &a->data[0], a->length);
     memcpy(&dst->data[a->length], &b->data[0], b->length);
 }
 
-DIAG_OFF(unreachable-code)
+DIAG_OFF_LEMON()
+} /* end of %include */
 
+%code {
+DIAG_ON_LEMON()
 }
 
 %name BusmasterParser
@@ -58,20 +64,20 @@ DIAG_OFF(unreachable-code)
     (void)yyminor;
 
 #ifdef BUSMASTER_DEBUG
-    const int n = sizeof(yyTokenName) / sizeof(yyTokenName[0]);
-    busmaster_debug_printf("%s: got token: %s\n", G_STRFUNC, yyTokenName[yymajor]);
+    const int n = array_length(yyTokenName);
+    ws_debug("%s: got token: %s\n", G_STRFUNC, yyTokenName[yymajor]);
     for (int i = 0; i < n; ++i) {
         int a = yy_find_shift_action((YYCODETYPE)i, yypParser->yytos->stateno);
         if (a < YYNSTATE + YYNRULE) {
-            busmaster_debug_printf("%s: possible token: %s\n", G_STRFUNC, yyTokenName[i]);
+            ws_debug("%s: possible token: %s\n", G_STRFUNC, yyTokenName[i]);
         }
     }
 #endif
 
     g_free(state->parse_error);
     state->entry_type  = LOG_ENTRY_ERROR;
-    state->parse_error = g_strdup_printf("Syntax Error");
-    busmaster_debug_printf("%s: Syntax Error\n", G_STRFUNC);
+    state->parse_error = ws_strdup_printf("Syntax Error");
+    ws_debug("%s: Syntax Error\n", G_STRFUNC);
 }
 
 %parse_failure
@@ -79,7 +85,7 @@ DIAG_OFF(unreachable-code)
     g_free(state->parse_error);
     state->entry_type  = LOG_ENTRY_ERROR;
     state->parse_error = g_strdup("Parse Error");
-    busmaster_debug_printf("%s: Parse Error\n", G_STRFUNC);
+    ws_debug("%s: Parse Error\n", G_STRFUNC);
 }
 
 %stack_overflow
@@ -87,38 +93,38 @@ DIAG_OFF(unreachable-code)
     g_free(state->parse_error);
     state->entry_type  = LOG_ENTRY_ERROR;
     state->parse_error = g_strdup("Parser stack overflow");
-    busmaster_debug_printf("%s: Parser stack overflow\n", G_STRFUNC);
+    ws_debug("%s: Parser stack overflow\n", G_STRFUNC);
 }
 
 %type msg_time { msg_time_t }
-%type msg_type { msg_type_t }
-%type err_msg_type { msg_type_t }
-%type msg_length { guint }
-%type msg_id { guint32 }
+%type msg_type { wtap_can_msg_type_t }
+%type err_msg_type { wtap_can_msg_type_t }
+%type msg_length { unsigned }
+%type msg_id { uint32_t }
 
 %type ref_date { msg_date_t }
 %type ref_time { msg_time_t }
 
 %type start_time { msg_date_time_t }
 
-%type byte { guint8 }
-%type data { msg_data_t }
-%type data0 { msg_data_t }
-%type data1 { msg_data_t }
-%type data2 { msg_data_t }
-%type data3 { msg_data_t }
-%type data4 { msg_data_t }
-%type data5 { msg_data_t }
-%type data6 { msg_data_t }
-%type data7 { msg_data_t }
-%type data8 { msg_data_t }
-%type data12 { msg_data_t }
-%type data16 { msg_data_t }
-%type data20 { msg_data_t }
-%type data24 { msg_data_t }
-%type data32 { msg_data_t }
-%type data48 { msg_data_t }
-%type data64 { msg_data_t }
+%type byte { uint8_t }
+%type data { wtap_can_msg_data_t }
+%type data0 { wtap_can_msg_data_t }
+%type data1 { wtap_can_msg_data_t }
+%type data2 { wtap_can_msg_data_t }
+%type data3 { wtap_can_msg_data_t }
+%type data4 { wtap_can_msg_data_t }
+%type data5 { wtap_can_msg_data_t }
+%type data6 { wtap_can_msg_data_t }
+%type data7 { wtap_can_msg_data_t }
+%type data8 { wtap_can_msg_data_t }
+%type data12 { wtap_can_msg_data_t }
+%type data16 { wtap_can_msg_data_t }
+%type data20 { wtap_can_msg_data_t }
+%type data24 { wtap_can_msg_data_t }
+%type data32 { wtap_can_msg_data_t }
+%type data48 { wtap_can_msg_data_t }
+%type data64 { wtap_can_msg_data_t }
 
 %nonassoc INVALID_CHAR .
 %nonassoc INVALID_NUMBER .
@@ -135,13 +141,13 @@ entry ::= j1939_msg .
 
 empty_line ::= .
 {
-    busmaster_debug_printf("%s: EMPTY\n", G_STRFUNC);
+    ws_debug("%s: EMPTY\n", G_STRFUNC);
     state->entry_type = LOG_ENTRY_EMPTY;
 }
 
 footer_and_header ::= footer ENDL header .
 {
-    busmaster_debug_printf("%s: FOOTER AND HEADER\n", G_STRFUNC);
+    ws_debug("%s: FOOTER AND HEADER\n", G_STRFUNC);
     state->entry_type = LOG_ENTRY_FOOTER_AND_HEADER;
 }
 
@@ -152,12 +158,11 @@ header ::= version ENDL maybe_lines
            DATA_MODE(D) ENDL maybe_lines
            TIME_MODE(T) ENDL anything .
 {
-    busmaster_debug_printf("%s: HEADER\n", G_STRFUNC);
+    ws_debug("%s: HEADER\n", G_STRFUNC);
 
     state->entry_type        = LOG_ENTRY_HEADER;
-    state->header.start_date = S.date;
-    state->header.start_time = S.time;
-    state->header.protocol   = (protocol_t)P.v0;
+    state->header.start      = S;
+    state->header.protocol   = (protocol_type_t)P.v0;
     state->header.data_mode  = (data_mode_t)D.v0;
     state->header.time_mode  = (time_mode_t)T.v0;
 }
@@ -176,13 +181,13 @@ anything ::= anything ENDL .
 
 start_time(R) ::= START_TIME ref_date(D) ref_time(T) .
 {
-    R.date = D;
-    R.time = T;
+    R.d = D;
+    R.t = T;
 }
 
 footer ::= end_time ENDL STOP_SESSION .
 {
-    busmaster_debug_printf("%s: FOOTER\n", G_STRFUNC);
+    ws_debug("%s: FOOTER\n", G_STRFUNC);
     state->entry_type = LOG_ENTRY_FOOTER;
 }
 
@@ -214,7 +219,7 @@ msg ::= msg_time(msg_time) MSG_DIR INT msg_id(msg_id) msg_type(msg_type) msg_len
     msg.type      = msg_type;
     msg.data      = msg_data;
 
-    busmaster_debug_printf("%s: MSG\n", G_STRFUNC);
+    ws_debug("%s: MSG\n", G_STRFUNC);
 
     state->msg = msg;
     state->entry_type = LOG_ENTRY_MSG;
@@ -232,7 +237,7 @@ err_msg ::= msg_time(msg_time) MSG_DIR INT INT err_msg_type(msg_type) .
 
     memset(msg.data.data, 0, sizeof(msg.data.data));
 
-    busmaster_debug_printf("%s: ERR MSG\n", G_STRFUNC);
+    ws_debug("%s: ERR MSG\n", G_STRFUNC);
 
     state->msg = msg;
     state->entry_type = LOG_ENTRY_MSG;
@@ -248,7 +253,7 @@ j1939_msg ::= msg_time(msg_time) INT msg_id(msg_id) INT J1939_MSG_TYPE INT INT I
     msg.type      = MSG_TYPE_EXT;
     msg.data      = msg_data;
 
-    busmaster_debug_printf("%s: J1939 MSG\n", G_STRFUNC);
+    ws_debug("%s: J1939 MSG\n", G_STRFUNC);
 
     state->msg = msg;
     state->entry_type = LOG_ENTRY_MSG;
@@ -256,45 +261,45 @@ j1939_msg ::= msg_time(msg_time) INT msg_id(msg_id) INT J1939_MSG_TYPE INT INT I
 
 ref_date(R) ::= INT(D) COLON INT(M) COLON INT(Y) .
 {
-    R.year  = (guint)Y.v0;
-    R.month = (guint)M.v0;
-    R.day   = (guint)D.v0;
+    R.year  = (unsigned)Y.v0;
+    R.month = (unsigned)M.v0;
+    R.day   = (unsigned)D.v0;
 }
 
 ref_time(R) ::= INT(H) COLON INT(M) COLON INT(S) COLON INT(U) .
 {
-    R.hours   = (guint)H.v0;
-    R.minutes = (guint)M.v0;
-    R.seconds = (guint)S.v0;
-    R.micros  = (guint)U.v0 * 1000;
+    R.hours   = (unsigned)H.v0;
+    R.minutes = (unsigned)M.v0;
+    R.seconds = (unsigned)S.v0;
+    R.micros  = (unsigned)U.v0 * 1000;
 }
 
 msg_time(R) ::= MSG_TIME(M) .
 {
-    R.hours   = (guint)M.v0;
-    R.minutes = (guint)M.v1;
-    R.seconds = (guint)M.v2;
-    R.micros  = (guint)M.v3 * 100;
+    R.hours   = (unsigned)M.v0;
+    R.minutes = (unsigned)M.v1;
+    R.seconds = (unsigned)M.v2;
+    R.micros  = (unsigned)M.v3 * 100;
 }
 
 msg_id(R) ::= INT(V) .
 {
-    R = (guint)V.v0;
+    R = (unsigned)V.v0;
 }
 
 msg_length(R) ::= INT(V) .
 {
-    R = (guint)V.v0;
+    R = (unsigned)V.v0;
 }
 
 msg_type(R) ::= MSG_TYPE(V) .
 {
-    R = (msg_type_t)V.v0;
+    R = (wtap_can_msg_type_t)V.v0;
 }
 
 err_msg_type(R) ::= ERR_MSG_TYPE(V) .
 {
-    R = (msg_type_t)V.v0;
+    R = (wtap_can_msg_type_t)V.v0;
 }
 
 data(R) ::= data0(A) .  { R = A; }
@@ -316,7 +321,7 @@ data(R) ::= data64(A) . { R = A; }
 
 byte(R) ::= INT(A) .
 {
-    R = (guint8)A.v0;
+    R = (uint8_t)A.v0;
 }
 
 data0(R) ::= .
@@ -368,14 +373,12 @@ data64(R) ::= data32(A) data32(B) . { merge_msg_data(&R, &A, &B); }
 
 %code {
 
-DIAG_ON(unreachable-code)
-
 #include "busmaster_scanner_lex.h"
 #include "busmaster_parser.h"
 
-gboolean
+bool
 run_busmaster_parser(busmaster_state_t *state,
-                     int               *err, gchar **err_info)
+                     int               *err, char **err_info)
 {
     int       lex_code;
     yyscan_t  scanner;
@@ -390,16 +393,16 @@ run_busmaster_parser(busmaster_state_t *state,
     {
         *err      = errno;
         *err_info = g_strdup(g_strerror(errno));
-        return FALSE;
+        return false;
     }
 
-    parser = BusmasterParserAlloc(g_malloc);
+    parser = BusmasterParserAlloc(g_malloc0);
 
 #ifdef BUSMASTER_PARSER_TRACE
     BusmasterParserTrace(stdout, "BusmasterParser >> ");
 #endif
 
-    busmaster_debug_printf("%s: Starting parsing of the line\n", G_STRFUNC);
+    ws_debug("%s: Starting parsing of the line\n", G_STRFUNC);
 
     do
     {
@@ -407,11 +410,11 @@ run_busmaster_parser(busmaster_state_t *state,
 
 #ifdef BUSMASTER_DEBUG
         if (lex_code)
-            busmaster_debug_printf("%s: Feeding %s '%s'\n",
+            ws_debug("%s: Feeding %s '%s'\n",
                                    G_STRFUNC, yyTokenName[lex_code],
                                    busmaster_get_text(scanner));
         else
-            busmaster_debug_printf("%s: Feeding %s\n",
+            ws_debug("%s: Feeding %s\n",
                                    G_STRFUNC, yyTokenName[lex_code]);
 #endif
 
@@ -422,7 +425,7 @@ run_busmaster_parser(busmaster_state_t *state,
     }
     while (lex_code);
 
-    busmaster_debug_printf("%s: Done (%d)\n", G_STRFUNC, lex_code);
+    ws_debug("%s: Done (%d)\n", G_STRFUNC, lex_code);
 
     BusmasterParserFree(parser, g_free);
     busmaster_lex_destroy(scanner);
@@ -444,10 +447,10 @@ run_busmaster_parser(busmaster_state_t *state,
         else
             *err = WTAP_ERR_BAD_FILE;
 
-        return FALSE;
+        return false;
     }
 
-    return TRUE;
+    return true;
 }
 
 }

@@ -31,6 +31,7 @@
 #include <math.h>
 
 #include <epan/packet.h>
+#include <epan/tfs.h>
 
 #include "packet-atsc3-common.h"
 
@@ -91,21 +92,6 @@ static int ett_flags = -1;
 static int ett_ext = -1;
 static int ett_ext_ext = -1;
 
-/* Enumerated data types for LCT preferences */
-const enum_val_t enum_atsc3_lct_ext_192[] =
-{
-    { "none",  "Don't decode", LCT_PREFS_EXT_192_NONE },
-    { "flute", "Decode as FLUTE extension (EXT_FDT)", LCT_PREFS_EXT_192_FLUTE },
-    { NULL, NULL, 0 }
-};
-
-const enum_val_t enum_atsc3_lct_ext_193[] =
-{
-    { "none", "Don't decode", LCT_PREFS_EXT_193_NONE },
-    { "flute", "Decode as FLUTE extension (EXT_CENC)", LCT_PREFS_EXT_193_FLUTE },
-    { NULL, NULL, 0 }
-};
-
 static const value_string hec_type_vals[] = {
     {   0,  "EXT_NOP, No-Operation" },
     {   1,  "EXT_AUTH, Packet authentication" },
@@ -154,10 +140,10 @@ int atsc3_lct_ext_decode(proto_tree *tree, tvbuff_t *tvb, packet_info *pinfo, gu
     /* Figure out the extention count */
     while (tmp_offset < offset_max)
     {
-        het = tvb_get_guint8(tvb, tmp_offset);
+        het = tvb_get_uint8(tvb, tmp_offset);
         if (het <= 127)
         {
-            length = tvb_get_guint8(tvb, tmp_offset+1)*4;
+            length = tvb_get_uint8(tvb, tmp_offset+1)*4;
         }
         else
         {
@@ -180,10 +166,10 @@ int atsc3_lct_ext_decode(proto_tree *tree, tvbuff_t *tvb, packet_info *pinfo, gu
 
     for (i = 0; i < count; i++)
     {
-        het = tvb_get_guint8(tvb, offset);
+        het = tvb_get_uint8(tvb, offset);
         if (het <= 127)
         {
-            length = tvb_get_guint8(tvb, offset+1)*4;
+            length = tvb_get_uint8(tvb, offset+1)*4;
         }
         else
         {
@@ -217,8 +203,14 @@ int atsc3_lct_ext_decode(proto_tree *tree, tvbuff_t *tvb, packet_info *pinfo, gu
                 break;
 
             case 64: /* EXT_FTI */
-                atsc3_fec_decode_ext_fti(tvb, pinfo, ext_tree, offset,
-                                   (data_exchange == NULL) ? 0 : data_exchange->codepoint);
+                /*
+                 * In ROUTE (A/331) the LCT codepoint gives the payload
+                 * format, not an FEC Encoding ID, and source flows carry no
+                 * FEC Encoding ID at all: decode the FTI with the Compact
+                 * No-Code layout (FEC Encoding ID 0, RFC 5445). Repair flow
+                 * FEC schemes are signalled in the S-TSID.
+                 */
+                atsc3_fec_decode_ext_fti(tvb, pinfo, ext_tree, offset, 0);
                 break;
 
             case 128: /* EXT_RATE */
@@ -242,10 +234,26 @@ int atsc3_lct_ext_decode(proto_tree *tree, tvbuff_t *tvb, packet_info *pinfo, gu
                 }
                 break;
 
-            case 194: /* EXT_TOL_24 */
+                //jjustman-2022-12-19 - A/331:2022-11 - pp. 154
+            case 194: /* HET = 194, EXT_TOL_24 */
+            {
+            	guint32 ext_tol_24_value = 0;
+            	/* HET >= 128: fixed 32-bit extension, 24-bit TOL follows the HET byte */
+            	proto_tree_add_item_ret_uint(ext_tree, hf_tol24, tvb, offset+1, 3, ENC_BIG_ENDIAN, &ext_tol_24_value);
+            	data_exchange->tol = ext_tol_24_value;
+				data_exchange->has_ext_tol_24 = TRUE;
+				break;
+            }
+            case 67: /* HET = 67, EXT_TOL_48 */
+            {
+				guint64 ext_tol_48_value = 0;
+				/* HET < 128: HET, HEL, then the 48-bit TOL */
+				proto_tree_add_item_ret_uint64(ext_tree, hf_tol48, tvb, offset+2, 6, ENC_BIG_ENDIAN, &ext_tol_48_value);
+				data_exchange->tol = ext_tol_48_value;
+				data_exchange->has_ext_tol_48 = TRUE;
 
-					 proto_tree_add_item(ext_tree, hf_tol24, tvb, offset+2, length-2, ENC_BIG_ENDIAN);
-			break;
+				break;
+            }
         }
 
         offset += length;
@@ -304,7 +312,7 @@ dissect_lct(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
     guint8   cci_size;
     guint8   tsi_size;
     guint8   toi_size;
-    guint64  tsi;
+    guint64  tsi = 0;
     guint64  toi    = 0;
     guint16  hlen;
     nstime_t tmp_time;
@@ -323,11 +331,11 @@ dissect_lct(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
     tsi_size = ((buffer16 & 0x0080) >> 7) * 4 + ((buffer16 & 0x0010) >> 4) * 2;
     toi_size = ((buffer16 & 0x0060) >> 5) * 4 + ((buffer16 & 0x0010) >> 4) * 2;
 
-    hlen = tvb_get_guint8(tvb, offset+2) * 4;
+    hlen = tvb_get_uint8(tvb, offset+2) * 4;
 
     if (data_exchange != NULL)
     {
-        data_exchange->codepoint = tvb_get_guint8(tvb, offset+3);
+        data_exchange->codepoint = tvb_get_uint8(tvb, offset+3);
         data_exchange->is_flute = FALSE;
     }
 
@@ -355,7 +363,10 @@ dissect_lct(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
         proto_tree_add_item(lct_flags_tree, hf_flags_sct_present, tvb, offset, 2, ENC_BIG_ENDIAN);
         proto_tree_add_item(lct_flags_tree, hf_flags_ert_present, tvb, offset, 2, ENC_BIG_ENDIAN);
         proto_tree_add_item(lct_flags_tree, hf_flags_close_session, tvb, offset, 2, ENC_BIG_ENDIAN);
+        //jjustman-2022-10-21 - we may not have our tree here, so only set the close_flag below...
         proto_tree_add_item(lct_flags_tree, hf_flags_close_object, tvb, offset, 2, ENC_BIG_ENDIAN);
+
+        //proto_tree_add_item_ret_boolean(lct_flags_tree, hf_flags_close_object, tvb, offset, 2, ENC_BIG_ENDIAN, &data_exchange->close_object_flag);
 
         proto_tree_add_uint(lct_tree, hf_hlen, tvb, offset+2, 1, hlen);
         proto_tree_add_item(lct_tree, hf_codepoint, tvb, offset+3, 1, ENC_BIG_ENDIAN);
@@ -447,16 +458,20 @@ dissect_lct(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
         if (toi_size <= 8)
             col_append_sep_fstr(pinfo->cinfo, COL_INFO, " ", "TOI: %" G_GINT64_MODIFIER "u", toi);
         else
-            col_append_sep_fstr(pinfo->cinfo, COL_INFO, " ", "TOI: 0x%s", tvb_bytes_to_str(wmem_packet_scope(), tvb, offset, toi_size));
+            col_append_sep_fstr(pinfo->cinfo, COL_INFO, " ", "TOI: 0x%s", tvb_bytes_to_str(pinfo->pool, tvb, offset, toi_size));
         offset += toi_size;
     }
 
     if (buffer16 & LCT_CLOSE_SESSION_FLAG)
         col_append_sep_str(pinfo->cinfo, COL_INFO, " ", "Close session");
 
-    if (buffer16 & LCT_CLOSE_OBJECT_FLAG)
+    //jjustman-2022-10-21 - hack!
+    if (buffer16 & LCT_CLOSE_OBJECT_FLAG) {
         col_append_sep_str(pinfo->cinfo, COL_INFO, " ", "Close object");
-
+        data_exchange->close_object_flag = TRUE;
+    } else {
+    	data_exchange->close_object_flag = FALSE;
+    }
     /* Sender Current Time (SCT) */
     if (buffer16 & LCT_SCT_FLAG) {
         lct_timestamp_parse(tvb_get_ntohl(tvb, offset), &tmp_time);
@@ -475,8 +490,8 @@ dissect_lct(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
     /* ------------------------------------ */
     atsc3_lct_ext_decode(lct_tree, tvb, pinfo, offset, hlen, data_exchange, hf_ext, ett_ext);
 
-    data_exchange->tsi = tsi;
-    data_exchange->toi = toi;
+    data_exchange->tsi = (guint32)tsi;   /* ATSC 3.0 ROUTE TSIs are 32-bit */
+    data_exchange->toi = (guint32)toi;   /* ROUTE TOIs used here are 32-bit */
 
     return hlen;
 }
@@ -673,7 +688,7 @@ proto_register_atsc3_lct(void)
 
 		{ &hf_tol48,
 		  { "Transport Object Length (48 bits)", "atsc3-lct.tol48",
-			FT_UINT64, BASE_DEC, NULL, 0x0,
+			FT_UINT48, BASE_DEC, NULL, 0x0,
 			NULL, HFILL }
 		},
     };

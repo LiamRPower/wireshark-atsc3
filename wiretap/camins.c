@@ -52,13 +52,13 @@
 */
 
 #include "config.h"
+#include "camins.h"
 
 #include <glib.h>
 #include <string.h>
-#include "wtap-int.h"
+#include <wsutil/pint.h>
+#include "wtap_module.h"
 #include "file_wrappers.h"
-
-#include "camins.h"
 
 
 #define TRANS_CAM_HOST        0x20
@@ -78,7 +78,7 @@
 /* a timestamp consists of a 2-bit position, followed by an 11-bit value. */
 #define TS_VALUE_SHIFT  11
 #define TS_POS_MASK     (0x3 << TS_VALUE_SHIFT)
-#define TS_VALUE_MASK   G_GUINT64_CONSTANT((1 << TS_VALUE_SHIFT) - 1)
+#define TS_VALUE_MASK   (UINT64_C((1 << TS_VALUE_SHIFT) - 1))
 
 typedef enum {
     SIZE_HAVE_NONE,
@@ -106,66 +106,90 @@ typedef enum {
 #define DVB_CI_PSEUDO_HDR_CAM_TO_HOST 0xFF
 #define DVB_CI_PSEUDO_HDR_HOST_TO_CAM 0xFE
 
+/* Maximum number of bytes to read before making a heuristic decision
+ * of whether this is our file type or not. Arbitrary. */
+#define CAMINS_BYTES_TO_CHECK 0x40000000U
+/* Must be even and divide CAMINS_BYTES_TO_CHECK */
+#define CAMINS_CHUNK_SIZE (64 * 1024)
+
+static int camins_file_type_subtype = -1;
+
+void register_camins(void);
 
 /* Detect a camins file by looking at the blocks that access the 16bit
    size register. The matching blocks to access the upper and lower 8bit
    must be no further than 5 blocks apart.
    A file may have errors that affect the size blocks. Therefore, we
-   read the entire file and require that we have much more valid pairs
-   than errors. */
-static wtap_open_return_val detect_camins_file(FILE_T fh)
+   read CAMINS_BYTES_TO_CHECK bytes and require that we have many more
+   valid pairs than errors. */
+static wtap_open_return_val detect_camins_file(FILE_T fh, int *err, char **err_info)
 {
-    int      err;
-    gchar   *err_info;
-    guint8   block[2];
-    guint8   search_block = 0;
-    guint8   gap_count = 0;
-    guint32  valid_pairs = 0, invalid_pairs = 0;
+    uint8_t *buf;
+    int      nread;
+    uint8_t  search_block = 0;
+    uint8_t  gap_count = 0;
+    uint32_t valid_pairs = 0, invalid_pairs = 0;
+    uint64_t read_bytes = 0;
 
-    while (wtap_read_bytes(fh, block, sizeof(block), &err, &err_info)) {
-       if (search_block != 0) {
-           /* We're searching for a matching block to complete the pair. */
+    /* Read in chunks, not one block at a time; this can read a lot. */
+    buf = (uint8_t *)g_malloc(CAMINS_CHUNK_SIZE);
+    while (read_bytes < CAMINS_BYTES_TO_CHECK &&
+           (nread = file_read(buf, CAMINS_CHUNK_SIZE, fh)) > 0) {
+        /* Any odd byte at the end of the file is ignored. */
+        for (int i = 0; i + 1 < nread; i += 2) {
+            const uint8_t *block = &buf[i];
 
-            if (block[1] == search_block) {
-                /* We found it */
-                valid_pairs++;
-                search_block = 0;
+            if (search_block != 0) {
+                /* We're searching for a matching block to complete the pair. */
+
+                if (block[1] == search_block) {
+                    /* We found it */
+                    valid_pairs++;
+                    search_block = 0;
+                }
+                else {
+                    /* We didn't find it. */
+                    gap_count++;
+                    if (gap_count > 5) {
+                        /* Give up the search, we have no pair. */
+                        invalid_pairs++;
+                        search_block = 0;
+                    }
+                }
             }
             else {
-                /* We didn't find it. */
-                gap_count++;
-                if (gap_count > 5) {
-                    /* Give up the search, we have no pair. */
-                    invalid_pairs++;
-                    search_block = 0;
+                /* We're not searching for a matching block at the moment.
+                   If we see a size read/write block of one type, the matching
+                   block is the other type and we can start searching. */
+
+                if (block[1] == TRANS_READ_SIZE_LOW) {
+                    search_block = TRANS_READ_SIZE_HIGH;
+                    gap_count = 0;
+                }
+                else if (block[1] == TRANS_READ_SIZE_HIGH) {
+                    search_block = TRANS_READ_SIZE_LOW;
+                    gap_count = 0;
+                }
+                else if (block[1] == TRANS_WRITE_SIZE_LOW) {
+                    search_block = TRANS_WRITE_SIZE_HIGH;
+                    gap_count = 0;
+                }
+                else if (block[1] == TRANS_WRITE_SIZE_HIGH) {
+                    search_block = TRANS_WRITE_SIZE_LOW;
+                    gap_count = 0;
                 }
             }
         }
-        else {
-            /* We're not searching for a matching block at the moment.
-               If we see a size read/write block of one type, the matching
-               block is the the other type and we can start searching. */
-
-            if (block[1] == TRANS_READ_SIZE_LOW) {
-                search_block = TRANS_READ_SIZE_HIGH;
-                gap_count = 0;
-            }
-            else if (block[1] == TRANS_READ_SIZE_HIGH) {
-                search_block = TRANS_READ_SIZE_LOW;
-                gap_count = 0;
-            }
-            else if (block[1] == TRANS_WRITE_SIZE_LOW) {
-                search_block = TRANS_WRITE_SIZE_HIGH;
-                gap_count = 0;
-            }
-            else if (block[1] == TRANS_WRITE_SIZE_HIGH) {
-                search_block = TRANS_WRITE_SIZE_LOW;
-                gap_count = 0;
-            }
+        read_bytes += (unsigned)nread;
+        if (nread < CAMINS_CHUNK_SIZE) {
+            /* End of file (or an error, checked below) */
+            break;
         }
     }
+    g_free(buf);
 
-    if (err != WTAP_ERR_SHORT_READ) {
+    *err = file_error(fh, err_info);
+    if (*err != 0) {
         /* A real read error. */
         return WTAP_OPEN_ERROR;
     }
@@ -180,10 +204,10 @@ static wtap_open_return_val detect_camins_file(FILE_T fh)
 
 
 /* update the current time counter with infos from a timestamp block */
-static void process_timestamp(guint16 timestamp, guint64 *time_us)
+static void process_timestamp(uint16_t timestamp, uint64_t *time_us)
 {
-    guint8 pos, shift;
-    guint64 val;
+    uint8_t pos, shift;
+    uint64_t val;
 
     if (!time_us)
         return;
@@ -203,25 +227,25 @@ static void process_timestamp(guint16 timestamp, guint64 *time_us)
    to retrieve the data
    if requested by the caller, we increment the time counter as we
    walk through the file */
-static gboolean
+static bool
 find_next_pkt_info(FILE_T fh,
-        guint8 *dat_trans_type, /* transaction type used for the data bytes */
-        guint16 *dat_len,       /* the number of data bytes in the packet */
-        guint64 *time_us,
-        int *err, gchar **err_info)
+        uint8_t *dat_trans_type, /* transaction type used for the data bytes */
+        uint16_t *dat_len,       /* the number of data bytes in the packet */
+        uint64_t *time_us,
+        int *err, char **err_info)
 {
-    guint8       block[2];
+    uint8_t      block[2];
     size_read_t  size_stat;
 
     if (!dat_trans_type || !dat_len)
-        return FALSE;
+        return false;
 
     RESET_STAT_VALS;
 
     do {
         if (!wtap_read_bytes_or_eof(fh, block, sizeof(block), err, err_info)) {
             RESET_STAT_VALS;
-            return FALSE;
+            return false;
         }
 
         /* our strategy is to continue reading until we have a high and a
@@ -259,24 +283,23 @@ find_next_pkt_info(FILE_T fh,
                 break;
             default:
                 if (IS_TIMESTAMP(block[1]))
-                    process_timestamp(pletoh16(block), time_us);
+                    process_timestamp(pletohu16(block), time_us);
                 break;
         }
     } while (size_stat != SIZE_HAVE_ALL);
 
-    return TRUE;
+    return true;
 }
 
 
 /* buffer allocated by the caller, must be long enough to hold
    dat_len bytes, ... */
-static gint
-read_packet_data(FILE_T fh, guint8 dat_trans_type, guint8 *buf, guint16 dat_len,
-                 guint64 *time_us, int *err, gchar **err_info)
+static int
+read_packet_data(FILE_T fh, uint8_t dat_trans_type, Buffer *buf, uint16_t dat_len,
+                 uint64_t *time_us, int *err, char **err_info)
 {
-    guint8  *p;
-    guint8   block[2];
-    guint16  bytes_count = 0;
+    uint8_t  block[2];
+    uint16_t bytes_count = 0;
 
     if (!buf)
         return -1;
@@ -285,22 +308,21 @@ read_packet_data(FILE_T fh, guint8 dat_trans_type, guint8 *buf, guint16 dat_len,
        we can get (up to dat_len) and return those
        end-of-file will be detected when we search for the next packet */
 
-    p = buf;
     while (bytes_count < dat_len) {
         if (!wtap_read_bytes_or_eof(fh, block, sizeof(block), err, err_info))
             break;
 
         if (block[1] == dat_trans_type) {
-            *p++ = block[0];
+            ws_buffer_append(buf, block, 1);
             bytes_count++;
         }
         else if (IS_TIMESTAMP(block[1])) {
-                process_timestamp(pletoh16(block), time_us);
+                process_timestamp(pletohu16(block), time_us);
         }
         else if (IS_TRANS_SIZE(block[1])) {
             /* go back before the size transaction block
                the next packet should be able to pick up this block */
-            if (-1 == file_seek(fh, -(gint64)sizeof(block), SEEK_CUR, err))
+            if (-1 == file_seek(fh, -(int64_t)sizeof(block), SEEK_CUR, err))
                 return -1;
             break;
         }
@@ -312,40 +334,42 @@ read_packet_data(FILE_T fh, guint8 dat_trans_type, guint8 *buf, guint16 dat_len,
 
 /* create a DVB-CI pseudo header
    return its length or -1 for error */
-static gint
-create_pseudo_hdr(guint8 *buf, guint8 dat_trans_type, guint16 dat_len)
+static int
+create_pseudo_hdr(Buffer *buf, uint8_t dat_trans_type, uint16_t dat_len,
+    char **err_info)
 {
-    if (!buf)
-        return -1;
+    uint8_t phdr[DVB_CI_PSEUDO_HDR_LEN];
 
-    buf[0] = DVB_CI_PSEUDO_HDR_VER;
+    phdr[0] = DVB_CI_PSEUDO_HDR_VER;
 
     if (dat_trans_type==TRANS_CAM_HOST)
-        buf[1] = DVB_CI_PSEUDO_HDR_CAM_TO_HOST;
+        phdr[1] = DVB_CI_PSEUDO_HDR_CAM_TO_HOST;
     else if (dat_trans_type==TRANS_HOST_CAM)
-        buf[1] = DVB_CI_PSEUDO_HDR_HOST_TO_CAM;
-    else
+        phdr[1] = DVB_CI_PSEUDO_HDR_HOST_TO_CAM;
+    else {
+        *err_info = ws_strdup_printf("camins: invalid dat_trans_type %u", dat_trans_type);
         return -1;
+    }
 
-    buf[2] = (dat_len>>8) & 0xFF;
-    buf[3] = dat_len & 0xFF;
+    phtonu16(&phdr[2], dat_len);
+
+    ws_buffer_append(buf, phdr, DVB_CI_PSEUDO_HDR_LEN);
 
     return DVB_CI_PSEUDO_HDR_LEN;
 }
 
 
-static gboolean
-camins_read_packet(FILE_T fh, wtap_rec *rec, Buffer *buf,
-    guint64 *time_us, int *err, gchar **err_info)
+static bool
+camins_read_packet(wtap *wth, FILE_T fh, wtap_rec *rec,
+    uint64_t *time_us, int *err, char **err_info)
 {
-    guint8      dat_trans_type;
-    guint16     dat_len;
-    guint8     *p;
-    gint        offset, bytes_read;
+    uint8_t     dat_trans_type;
+    uint16_t    dat_len;
+    int         offset, bytes_read;
 
     if (!find_next_pkt_info(
                 fh, &dat_trans_type, &dat_len, time_us, err, err_info))
-        return FALSE;
+        return false;
     /*
      * The maximum value of length is 65535, which, even after
      * DVB_CI_PSEUDO_HDR_LEN is added to it, is less than
@@ -353,27 +377,27 @@ camins_read_packet(FILE_T fh, wtap_rec *rec, Buffer *buf,
      * it.
      */
 
-    ws_buffer_assure_space(buf, DVB_CI_PSEUDO_HDR_LEN+dat_len);
-    p = ws_buffer_start_ptr(buf);
-    /* NULL check for p is done in create_pseudo_hdr() */
-    offset = create_pseudo_hdr(p, dat_trans_type, dat_len);
+    ws_buffer_assure_space(&rec->data, DVB_CI_PSEUDO_HDR_LEN+dat_len);
+    offset = create_pseudo_hdr(&rec->data, dat_trans_type, dat_len, err_info);
     if (offset<0) {
         /* shouldn't happen, all invalid packets must be detected by
            find_next_pkt_info() */
         *err = WTAP_ERR_INTERNAL;
-        return FALSE;
+        /* create_pseudo_hdr() set err_info appropriately */
+        return false;
     }
 
     bytes_read = read_packet_data(fh, dat_trans_type,
-            &p[offset], dat_len, time_us, err, err_info);
+            &rec->data, dat_len, time_us, err, err_info);
     /* 0<=bytes_read<=dat_len is very likely a corrupted packet
        we let the dissector handle this */
     if (bytes_read < 0)
-        return FALSE;
+        return false;
     offset += bytes_read;
 
-    rec->rec_type = REC_TYPE_PACKET;
-    rec->rec_header.packet_header.pkt_encap = WTAP_ENCAP_DVBCI;
+    wtap_setup_packet_rec(rec, wth->file_encap);
+    rec->block = wtap_block_create(WTAP_BLOCK_PACKET);
+    rec->presence_flags = 0; /* we may or may not have a time stamp */
     if (time_us) {
         rec->presence_flags = WTAP_HAS_TS;
         rec->ts.secs = (time_t)(*time_us / (1000 * 1000));
@@ -382,37 +406,53 @@ camins_read_packet(FILE_T fh, wtap_rec *rec, Buffer *buf,
     rec->rec_header.packet_header.caplen = offset;
     rec->rec_header.packet_header.len = offset;
 
-    return TRUE;
+    return true;
 }
 
 
-static gboolean
-camins_read(wtap *wth, wtap_rec *rec, Buffer *buf, int *err,
-    gchar **err_info, gint64 *data_offset)
+static bool
+camins_read(wtap *wth, wtap_rec *rec, int *err,
+    char **err_info, int64_t *data_offset)
 {
     *data_offset = file_tell(wth->fh);
 
-    return camins_read_packet(wth->fh, rec, buf, (guint64 *)(wth->priv),
+    return camins_read_packet(wth, wth->fh, rec, (uint64_t *)(wth->priv),
                               err, err_info);
 }
 
 
-static gboolean
-camins_seek_read(wtap *wth, gint64 seek_off, wtap_rec *rec, Buffer *buf,
-                 int *err, gchar **err_info)
+static bool
+camins_seek_read(wtap *wth, int64_t seek_off, wtap_rec *rec,
+                 int *err, char **err_info)
 {
     if (-1 == file_seek(wth->random_fh, seek_off, SEEK_SET, err))
-        return FALSE;
+        return false;
 
-    return camins_read_packet(wth->random_fh, rec, buf, NULL, err, err_info);
+    return camins_read_packet(wth, wth->random_fh, rec, NULL, err, err_info);
 }
 
 
-wtap_open_return_val camins_open(wtap *wth, int *err, gchar **err_info _U_)
+wtap_open_return_val camins_open(wtap *wth, int *err, char **err_info)
 {
     wtap_open_return_val status;
 
-    status = detect_camins_file(wth->fh);
+    /*
+     * The heuristic always reads to the end of the file (or up to
+     * CAMINS_BYTES_TO_CHECK bytes, 1 GiB) before deciding, and then
+     * seeks back to the beginning. On a pipe, that reads past what the
+     * I/O routines buffer, after which neither we nor the open routines
+     * tried after us (which also start by seeking back to the beginning)
+     * can seek back, so it only ever worked on a pipe for a file small
+     * enough to be buffered entirely. Don't try.
+     *
+     * XXX - to read CAM Inspector files from a pipe, the heuristic would
+     * have to decide after reading a bounded amount, perhaps only on a
+     * pipe, so that it stays within what the I/O routines buffer.
+     */
+    if (wth->ispipe)
+        return WTAP_OPEN_NOT_MINE;
+
+    status = detect_camins_file(wth->fh, err, err_info);
     if (status != WTAP_OPEN_MINE) {
         /* A read error or a failed heuristic. */
         return status;
@@ -428,16 +468,49 @@ wtap_open_return_val camins_open(wtap *wth, int *err, gchar **err_info _U_)
 
    /* wth->priv stores a pointer to the global time counter. we update
       it as we go through the file sequentially. */
-   wth->priv = g_malloc0(sizeof(guint64));
+   wth->priv = g_new0(uint64_t, 1);
 
    wth->subtype_read = camins_read;
    wth->subtype_seek_read = camins_seek_read;
-   wth->file_type_subtype = WTAP_FILE_TYPE_SUBTYPE_CAMINS;
+   wth->file_type_subtype = camins_file_type_subtype;
 
    *err = 0;
+
+   /*
+    * Add an IDB; we don't know how many interfaces were
+    * involved, so we just say one interface, about which
+    * we only know the link-layer type, snapshot length,
+    * and time stamp resolution.
+    */
+   wtap_add_generated_idb(wth);
+
    return WTAP_OPEN_MINE;
 }
 
+static const struct supported_block_type camins_blocks_supported[] = {
+   /*
+    * We support packet blocks, with no comments or other options.
+    */
+   { WTAP_BLOCK_PACKET, MULTIPLE_BLOCKS_SUPPORTED, NO_OPTIONS_SUPPORTED }
+};
+
+static const struct file_type_subtype_info camins_info = {
+   "CAM Inspector file", "camins", "camins", NULL,
+   false, BLOCKS_SUPPORTED(camins_blocks_supported),
+   NULL, NULL, NULL
+};
+
+void register_camins(void)
+{
+   camins_file_type_subtype = wtap_register_file_type_subtype(&camins_info);
+
+   /*
+    * Register name for backwards compatibility with the
+    * wtap_filetypes table in Lua.
+    */
+   wtap_register_backwards_compatibility_lua_name("CAMINS",
+                                                  camins_file_type_subtype);
+}
 
 /*
  * Editor modelines  -  https://www.wireshark.org/tools/modelines.html

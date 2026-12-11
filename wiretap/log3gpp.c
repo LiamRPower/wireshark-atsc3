@@ -11,15 +11,16 @@
  */
 
 #include "config.h"
+#define WS_LOG_DOMAIN LOG_DOMAIN_WIRETAP
+
+#include "log3gpp.h"
 
 #include <errno.h>
 #include <string.h>
 #include <stdlib.h>
 
-#include "wtap-int.h"
+#include "wtap_module.h"
 #include "file_wrappers.h"
-
-#include "log3gpp.h"
 
 #define MAX_FIRST_LINE_LENGTH      200
 #define MAX_TIMESTAMP_LINE_LENGTH  100
@@ -30,7 +31,7 @@
 #define MAX_PROTOCOL_NAME          64
 #define MAX_PROTOCOL_PAR_STRING    64
 
-/* 's' or 'r' of a packet as read from .out file */
+/* 'u' or 'd' of a packet as read from file */
 typedef enum packet_direction_t
 {
     uplink,
@@ -38,58 +39,54 @@ typedef enum packet_direction_t
 } packet_direction_t;
 
 typedef struct {
-    time_t	start_secs;
-    guint32	start_usecs;
+    /* Protocol name of the packet that the packet was captured at */
+    char        name[MAX_PROTOCOL_NAME+1];
+
+    /* Optional string parameter giving info required for the protocol dissector */
+    char        parameters[MAX_PROTOCOL_PAR_STRING+1];
+} log3gpp_protocol_t;
+
+typedef struct {
+    int                first_packet_offset;
+
+    log3gpp_protocol_t protocol;
+    char               linebuff[MAX_LINE_LENGTH + 1];
 } log3gpp_t;
 
-gint first_packet_offset;
-gchar firstline[MAX_FIRST_LINE_LENGTH];
-gchar secondline[MAX_TIMESTAMP_LINE_LENGTH];
-gint secondline_length = 0;
-
-/***********************************************************/
-/* Transient data used for parsing                         */
-
 /* 'Magic number' at start of 3gpp log files. */
-static const gchar log3gpp_magic[] = "3GPP protocols transcript";
+static const char log3gpp_magic[] = "3GPP protocols transcript";
 
-/* Protocol name of the packet that the packet was captured at */
-static gchar protocol_name[MAX_PROTOCOL_NAME+1];
-
-/* Optional string parameter giving info required for the protocol dissector */
-static gchar protocol_parameters[MAX_PROTOCOL_PAR_STRING+1];
 /************************************************************/
 /* Functions called from wiretap core                       */
-static gboolean log3gpp_read( wtap* wth, wtap_rec* rec, Buffer* buf,
-                                    int* err, gchar** err_info, gint64* data_offset);
-static gboolean log3gpp_seek_read(struct wtap *wth, gint64 seek_off,
+static bool log3gpp_read( wtap* wth, wtap_rec* rec,
+                                    int* err, char** err_info, int64_t* data_offset);
+static bool log3gpp_seek_read(struct wtap *wth, int64_t seek_off,
                                   wtap_rec *rec,
-                                  Buffer *buf,
-                                  int *err, gchar **err_info);
+                                  int *err, char **err_info);
 
 /************************************************************/
 /* Private helper functions                                 */
-static gboolean read_new_line(FILE_T fh, gint* length,
-    gchar* buf, size_t bufsize, int* err,
-    gchar** err_info);
+static bool read_new_line(FILE_T fh, int* length,
+    char* buf, size_t bufsize, int* err,
+    char** err_info);
 
-static gboolean parse_line(char* linebuff, gint line_length, gint *seconds, gint *useconds,
-                           long *data_offset,
-                           gint *data_chars,
-                           packet_direction_t *direction,
-                           gboolean *is_text_data);
-static int write_stub_header(guchar *frame_buffer, char *timestamp_string,
+static bool parse_line_into_record(wtap* wth, wtap_rec *rec, log3gpp_t *log3gpp, int line_length);
+static unsigned write_stub_header(log3gpp_protocol_t const *protocol, Buffer *buf, char *timestamp_string,
                              packet_direction_t direction);
-static guchar hex_from_char(gchar c);
-/*not used static gchar char_from_hex(guchar hex);*/
+static unsigned char hex_from_char(char c);
+/*not used static char char_from_hex(unsigned char hex);*/
 
-static gboolean get_file_time_stamp(gchar* linebuff, time_t *secs, guint32 *usecs);
+static bool get_file_time_stamp(const char* linebuff, time_t *secs, uint32_t *usecs);
 
+
+static int log3gpp_file_type_subtype = -1;
+
+void register_log3gpp(void);
 
 /***************************************************************************/
 /* Free log3gpp-specific capture info from file that was open for reading  */
 /***************************************************************************/
-void log3gpp_close(wtap* wth)
+static void log3gpp_close(wtap* wth)
 {
     log3gpp_t* log3gpp = (log3gpp_t*)wth->priv;
     /* Also free this capture info */
@@ -97,40 +94,20 @@ void log3gpp_close(wtap* wth)
     wth->priv = NULL;
 }
 
-#if 0
-static gboolean
-log3gpp_dump(wtap_dumper* wdh _U_, const wtap_rec* rec _U_,
-    const guchar* buf _U_, int* err _U_, gchar** err_info _U_)
-{
-    return TRUE;
-}
-#endif
-
-
-/******************************************************/
-/* Close a file we've been writing to.                */
-/******************************************************/
-#if 0
-static gboolean
-log3gpp_dump_finish(wtap_dumper* wdh _U_, int* err _U_)
-{
-    return TRUE;
-}
-#endif
-
 /********************************************/
-/* Open file (for reading)                 */
+/* Open file (for reading)                  */
 /********************************************/
 wtap_open_return_val
-log3gpp_open(wtap *wth, int *err, gchar **err_info _U_)
+log3gpp_open(wtap *wth, int *err, char **err_info _U_)
 {
     time_t  timestamp;
-    guint32 usecs;
+    uint32_t usecs;
     log3gpp_t *log3gpp;
     wtap_open_return_val retval;
     /* Buffer to hold a single text line read from the file */
-    static gchar linebuff[MAX_LINE_LENGTH];
-    gint firstline_length = 0;
+    char linebuff[MAX(MAX_FIRST_LINE_LENGTH, MAX_TIMESTAMP_LEN) + 1];
+    int firstline_length = 0;
+    int secondline_length;
 
     /* Clear errno before reading from the file */
     errno = 0;
@@ -138,7 +115,7 @@ log3gpp_open(wtap *wth, int *err, gchar **err_info _U_)
     /********************************************************************/
     /* First line needs to contain at least as many characters as magic */
 
-    /*g_warning("Open file"); */
+    /*ws_warning("Open file"); */
 
     if (!read_new_line(wth->fh, &firstline_length, linebuff,
         sizeof linebuff, err, err_info)) {
@@ -176,8 +153,6 @@ log3gpp_open(wtap *wth, int *err, gchar **err_info _U_)
         }
     }
 
-    first_packet_offset = firstline_length +  secondline_length;
-
     if ((secondline_length >= MAX_TIMESTAMP_LINE_LENGTH) ||
         (!get_file_time_stamp(linebuff, &timestamp, &usecs)))
     {
@@ -187,16 +162,17 @@ log3gpp_open(wtap *wth, int *err, gchar **err_info _U_)
     }
 
     /* Allocate struct and fill in timestamp (netmon re used)*/
-    log3gpp = (log3gpp_t *)g_malloc(sizeof(log3gpp_t));
-    log3gpp->start_secs = timestamp;
-    log3gpp->start_usecs = usecs;
+    log3gpp = g_new(log3gpp_t, 1);
+    log3gpp->first_packet_offset = firstline_length + secondline_length;
+    log3gpp->protocol.name[0] = '\0';
+    log3gpp->protocol.parameters[0] = '\0';
     wth->priv = (void *)log3gpp;
 
     /************************************************************/
     /* File is for us. Fill in details so packets can be read   */
 
     /* Set our file type */
-    wth->file_type_subtype = WTAP_FILE_TYPE_SUBTYPE_LOG_3GPP;
+    wth->file_type_subtype = log3gpp_file_type_subtype;
 
     /* Use our own encapsulation to send all packets to our stub dissector */
     wth->file_encap = WTAP_ENCAP_LOG_3GPP;
@@ -207,167 +183,166 @@ log3gpp_open(wtap *wth, int *err, gchar **err_info _U_)
     wth->subtype_close = log3gpp_close;
 
     /* Choose microseconds (have 4 decimal places...) */
+    /* XXX - If there are 4 decimal places, why not WTAP_TSPREC_100_USEC? */
     wth->file_tsprec = WTAP_TSPREC_USEC;
 
+    wth->file_start_ts.secs = timestamp;
+    wth->file_start_ts.nsecs = usecs * 1000;
+
     *err = errno;
+
+    /*
+     * Add an IDB; we don't know how many interfaces were
+     * involved, so we just say one interface, about which
+     * we only know the link-layer type, snapshot length,
+     * and time stamp resolution.
+     */
+    wtap_add_generated_idb(wth);
 
     retval = WTAP_OPEN_MINE;
     return retval;
 }
 
+/**************************************************/
+/* Emit a packet record into 'rec'                */
+/**************************************************/
+static void
+build_packet_record(wtap* wth, wtap_rec *rec, log3gpp_t const *log3gpp,
+                    int seconds, int useconds, long data_offset, int data_chars,
+                    packet_direction_t direction, bool is_text_data)
+{
+    unsigned char *frame_buffer;
+    int n;
+    unsigned stub_offset = 0;
+    char timestamp_string[MAX_TIMESTAMP_LEN+1];
+
+    snprintf(timestamp_string, 32, "%d.%04d", seconds, useconds/100);
+
+    wtap_setup_packet_rec(rec, wth->file_encap);
+    rec->block = wtap_block_create(WTAP_BLOCK_PACKET);
+    rec->presence_flags = WTAP_HAS_TS;
+
+    /* Fill in timestamp (capture base + packet offset) */
+    nstime_t tmp_ts = NSTIME_INIT_SECS_USECS(seconds, useconds);
+    nstime_sum(&rec->ts, &wth->file_start_ts, &tmp_ts);
+
+    if (!is_text_data)
+    {
+      /* Get buffer pointer ready */
+      ws_buffer_assure_space(&rec->data,
+                          strlen(timestamp_string)+1 +
+                          strlen(log3gpp->protocol.name)+1 +
+                          1 +                                /* direction */
+                          strlen(log3gpp->protocol.parameters)+1 +
+                          (size_t)(data_chars/2));
+
+      /*********************/
+      /* Write stub header */
+      stub_offset = write_stub_header(&log3gpp->protocol, &rec->data, timestamp_string,
+                                      direction);
+
+      /* Binary data length is half bytestring length + stub header */
+      rec->rec_header.packet_header.len = data_chars/2 + stub_offset;
+      rec->rec_header.packet_header.caplen = data_chars/2 + stub_offset;
+      /********************************/
+      /* Copy packet data into buffer */
+      frame_buffer = ws_buffer_end_ptr(&rec->data);
+      for (n=0; n < (data_chars & ~1); n+=2)
+      {
+        frame_buffer[n/2] = (hex_from_char(log3gpp->linebuff[data_offset+n]) << 4) |
+                             hex_from_char(log3gpp->linebuff[data_offset+n+1]);
+      }
+      ws_buffer_increase_length(&rec->data, data_chars/2);
+    }
+    else
+    {
+      /* Get buffer pointer ready */
+      ws_buffer_assure_space(&rec->data,
+                          strlen(timestamp_string)+1 +
+                          strlen(log3gpp->protocol.name)+1 +
+                          1 +                                /* direction */
+                          strlen(log3gpp->protocol.parameters)+1 +
+                          data_chars);
+
+      /*********************/
+      /* Write stub header */
+      stub_offset = write_stub_header(&log3gpp->protocol, &rec->data, timestamp_string,
+                                      direction);
+
+      /* Binary data length is bytestring length + stub header */
+      rec->rec_header.packet_header.len = data_chars + stub_offset;
+      rec->rec_header.packet_header.caplen = data_chars + stub_offset;
+
+      /* do not convert the ascii char */
+      ws_buffer_append(&rec->data, (const uint8_t*)&log3gpp->linebuff[data_offset], data_chars);
+      /* XXX - Does this really need to be null terminated? */
+      ws_buffer_start_ptr(&rec->data)[stub_offset+data_chars-1] = '\0';
+    }
+}
 
 /**************************************************/
 /* Read packet function.                          */
 /* Look for and read the next usable packet       */
-/* - return TRUE and details if found             */
+/* - return true and details if found             */
 /**************************************************/
-gboolean log3gpp_read(wtap* wth, wtap_rec* rec, Buffer* buf,
-    int* err, gchar** err_info, gint64* data_offset)
+bool log3gpp_read(wtap* wth, wtap_rec* rec,
+    int* err, char** err_info, int64_t* data_offset)
 {
-    gint64 offset = file_tell(wth->fh);
-    static gchar linebuff[MAX_LINE_LENGTH + 1];
-    long dollar_offset;
-    packet_direction_t direction;
-    gboolean is_text_data;
+    int64_t offset = file_tell(wth->fh);
     log3gpp_t *log3gpp = (log3gpp_t *)wth->priv;
 
     /* Search for a line containing a usable packet */
     while (1)
     {
-        int line_length, seconds, useconds, data_chars;
-        gint64 this_offset = offset;
+        int line_length;
+        int64_t this_offset = offset;
 
         /* Are looking for first packet after 2nd line */
         if (file_tell(wth->fh) == 0)
         {
-            this_offset += (gint64)first_packet_offset +1+1;
+            this_offset += (int64_t)log3gpp->first_packet_offset +1+1;
         }
 
         /* Clear errno before reading from the file */
         errno = 0;
 
         /* Read a new line from file into linebuff */
-        if (!read_new_line(wth->fh, &line_length, linebuff,
-            sizeof linebuff, err, err_info)) {
+        if (!read_new_line(wth->fh, &line_length, log3gpp->linebuff,
+            sizeof log3gpp->linebuff, err, err_info)) {
             if (*err != 0) {
-                return FALSE;  /* error */
+                return false;  /* error */
             }
             /* No more lines can be read, so quit. */
             break;
         }
 
         /* Try to parse the line as a frame record */
-        if (parse_line(linebuff, line_length, &seconds, &useconds,
-                       &dollar_offset,
-                       &data_chars,
-                       &direction,
-                       &is_text_data))
+        if (parse_line_into_record(wth, rec, log3gpp, line_length))
         {
-            guchar *frame_buffer;
-            int n;
-            int stub_offset = 0;
-            char timestamp_string[MAX_TIMESTAMP_LEN+1];
-            /*not used gint64 *pkey = NULL;*/
-
-            g_snprintf(timestamp_string, 32, "%d.%04d", seconds, useconds/100);
-
-            /* All packets go to 3GPP protocol stub dissector */
-            rec->rec_header.packet_header.pkt_encap = WTAP_ENCAP_LOG_3GPP;
-            rec->rec_type = REC_TYPE_PACKET;
-            rec->presence_flags = WTAP_HAS_TS;
-
             /* Set data_offset to the beginning of the line we're returning.
                This will be the seek_off parameter when this frame is re-read.
             */
             *data_offset = this_offset;
-
-            /* Fill in timestamp (capture base + packet offset) */
-            rec->ts.secs = log3gpp->start_secs + seconds;
-            if ((log3gpp->start_usecs + useconds) >= 1000000)
-            {
-                rec->ts.secs++;
-            }
-            rec->ts.nsecs =
-                ((log3gpp->start_usecs + useconds) % 1000000) *1000;
-
-            if (!is_text_data)
-            {
-              /* Get buffer pointer ready */
-              ws_buffer_assure_space(buf,
-                                  strlen(timestamp_string)+1 + /* timestamp */
-                                  strlen(protocol_name)+1 +    /* Protocol name */
-                                  1 +                          /* direction */
-                                  (size_t)(data_chars/2));
-
-              frame_buffer = ws_buffer_start_ptr(buf);
-              /*********************/
-              /* Write stub header */
-              stub_offset = write_stub_header(frame_buffer, timestamp_string,
-                                              direction);
-
-              /* Binary data length is half bytestring length + stub header */
-              rec->rec_header.packet_header.len = data_chars/2 + stub_offset;
-              rec->rec_header.packet_header.caplen = data_chars/2 + stub_offset;
-              /********************************/
-              /* Copy packet data into buffer */
-              for (n=0; n <= data_chars; n+=2)
-              {
-                frame_buffer[stub_offset + n/2] = (hex_from_char(linebuff[dollar_offset+n]) << 4) |
-                                                   hex_from_char(linebuff[dollar_offset+n+1]);
-              }
-              *err = errno = 0;
-              return TRUE;
-            }
-            else
-            {
-              /* Get buffer pointer ready */
-              ws_buffer_assure_space(buf,
-                                  strlen(timestamp_string)+1 + /* timestamp */
-                                  strlen(protocol_name)+1 +    /* Protocol name */
-                                  1 +                          /* direction */
-                                  data_chars);
-              frame_buffer = ws_buffer_start_ptr(buf);
-
-              /*********************/
-              /* Write stub header */
-              stub_offset = write_stub_header(frame_buffer, timestamp_string,
-                                              direction);
-
-              /* Binary data length is bytestring length + stub header */
-              rec->rec_header.packet_header.len = data_chars + stub_offset;
-              rec->rec_header.packet_header.caplen = data_chars + stub_offset;
-
-              /* do not convert the ascii char */
-              memcpy(&frame_buffer[stub_offset],&linebuff[dollar_offset],data_chars);
-              frame_buffer[stub_offset+data_chars-1]= '\0';
-              *err = errno = 0;
-              return TRUE;
-            }
+            *err = errno = 0;
+            return true;
         }
     }
 
     /* No packet details to return... */
     *err = errno;
-    return FALSE;
+    return false;
 }
 
 
 /**************************************************/
-/* Read & seek function.                          */
+/* Seek & read function.                          */
 /**************************************************/
-static gboolean
-log3gpp_seek_read(wtap *wth, gint64 seek_off,
-                    wtap_rec *rec _U_ , Buffer *buf,
-                    int *err, gchar **err_info)
+static bool
+log3gpp_seek_read(wtap *wth, int64_t seek_off, wtap_rec *rec,
+                    int *err, char **err_info)
 {
-    long dollar_offset;
-    static gchar linebuff[MAX_LINE_LENGTH + 1];
-    packet_direction_t direction;
-    int seconds, useconds, data_chars;
-    gboolean is_text_data;
     log3gpp_t* log3gpp = (log3gpp_t*)wth->priv;
-    int length = 0;
-    guchar *frame_buffer;
+    int line_length = 0;
 
     /* Reset errno */
     *err = errno = 0;
@@ -375,127 +350,29 @@ log3gpp_seek_read(wtap *wth, gint64 seek_off,
     /* Seek to beginning of packet */
     if (file_seek(wth->random_fh, seek_off, SEEK_SET, err) == -1)
     {
-        return FALSE;
+        return false;
     }
 
     /* Re-read whole line (this really should succeed) */
-    if (!read_new_line(wth->random_fh, &length, linebuff,
-        sizeof linebuff, err, err_info)) {
-        return FALSE;
+    if (!read_new_line(wth->random_fh, &line_length, log3gpp->linebuff,
+        sizeof log3gpp->linebuff, err, err_info)) {
+        return false;
     }
 
     /* Try to parse this line again (should succeed as re-reading...) */
-    if (parse_line(linebuff, length, &seconds, &useconds,
-                   &dollar_offset,
-                   &data_chars,
-                   &direction,
-                   &is_text_data))
+    if (parse_line_into_record(wth, rec, log3gpp, line_length))
     {
-        int n;
-        int stub_offset = 0;
-        char timestamp_string[32];
-        g_snprintf(timestamp_string, 32, "%d.%04d", seconds, useconds/100);
-
-        /* Make sure all packets go to log3gpp dissector */
-        rec->rec_header.packet_header.pkt_encap = WTAP_ENCAP_LOG_3GPP;
-        rec->rec_type = REC_TYPE_PACKET;
-        rec->presence_flags = WTAP_HAS_TS;
-
-        /* Fill in timestamp (capture base + packet offset) */
-        rec->ts.secs = log3gpp->start_secs + seconds;
-        if ((log3gpp->start_usecs + useconds) >= 1000000)
-        {
-            rec->ts.secs++;
-        }
-        rec->ts.nsecs =
-            ((log3gpp->start_usecs + useconds) % 1000000) * 1000;
-
-        /*********************/
-        /* Write stub header */
-        ws_buffer_assure_space(buf,
-                               strlen(timestamp_string)+1 + /* timestamp */
-                               strlen(protocol_name)+1 +    /* Protocol name */
-                               1 +                          /* direction */
-                               data_chars);
-        frame_buffer = ws_buffer_start_ptr(buf);
-        stub_offset = write_stub_header(frame_buffer, timestamp_string,
-                                        direction);
-
-        if (!is_text_data)
-        {
-          /********************************/
-          /* Copy packet data into buffer */
-          for (n=0; n <= data_chars; n+=2)
-          {
-            frame_buffer[stub_offset + n/2] = (hex_from_char(linebuff[dollar_offset+n]) << 4) |
-                                               hex_from_char(linebuff[dollar_offset+n+1]);
-          }
-          *err = errno = 0;
-          return TRUE;
-        }
-        else
-        {
-          /* do not convert the ascii char */
-          memcpy(&frame_buffer[stub_offset],&linebuff[dollar_offset],data_chars);
-          frame_buffer[stub_offset+data_chars-1] = '\0';
-          *err = errno = 0;
-          return TRUE;
-        }
+        *err = errno = 0;
+        return true;
     }
 
     /* If get here, must have failed */
     *err = errno;
-    *err_info = g_strdup_printf("prot 3gpp: seek_read failed to read/parse "
-                                "line at position %" G_GINT64_MODIFIER "d",
+    *err_info = ws_strdup_printf("prot 3gpp: seek_read failed to read/parse "
+                                "line at position %" PRId64,
                                 seek_off);
-    return FALSE;
+    return false;
 }
-
-
-/***************************/
-/* Dump functions          */
-/***************************/
-
-/*****************************************************/
-/* The file that we are writing to has been opened.  */
-/* Set other dump callbacks.                         */
-/*****************************************************/
-#if 0
-gboolean log3gpp_dump_open(wtap_dumper *wdh, gboolean cant_seek _U_, int *err _U_)
-{
-    /* Fill in other dump callbacks */
-    wdh->subtype_write = log3gpp_dump;
-    wdh->subtype_finish = log3gpp_dump_finish;
-
-    return TRUE;
-}
-#endif
-
-/*****************************************/
-/* Write a single packet out to the file */
-/*****************************************/
-/*
-static gboolean do_fwrite(const void *data, size_t size, size_t count, FILE *stream, int *err_p)
-{
-    size_t nwritten;
-
-    nwritten = fwrite(data, size, count, stream);
-    if (nwritten != count) {
-        if (nwritten == 0 && ferror(stream))
-        {
-            *err_p = errno;
-        }
-        else
-        {
-            *err_p = WTAP_ERR_SHORT_WRITE;
-        }
-
-        return FALSE;
-    }
-    return TRUE;
-}*/
-
-
 
 /****************************/
 /* Private helper functions */
@@ -503,25 +380,25 @@ static gboolean do_fwrite(const void *data, size_t size, size_t count, FILE *str
 
 /**********************************************************************/
 /* Read a new line from the file, starting at offset.                 */
-/* - writes data to static var linebuff                               */
-/* - on return 'offset' will point to the next position to read from  */
-/* - return TRUE if this read is successful                           */
+/* - writes data to 'linebuff'                                        */
+/* - on return 'length' will contain the number of bytes read         */
+/* - return true if this read is successful                           */
 /**********************************************************************/
-static gboolean
-read_new_line(FILE_T fh, gint* length,
-    gchar* linebuff, size_t linebuffsize, int* err, gchar** err_info)
+static bool
+read_new_line(FILE_T fh, int* length,
+    char* linebuff, size_t linebuffsize, int* err, char** err_info)
 {
     /* Read in a line */
-    gint64 pos_before = file_tell(fh);
+    int64_t pos_before = file_tell(fh);
 
     if (file_gets(linebuff, (int)linebuffsize - 1, fh) == NULL) {
         /* No characters found, or error */
         *err = file_error(fh, err_info);
-        return FALSE;
+        return false;
     }
 
     /* Set length (avoiding strlen()) and offset.. */
-    *length = (gint)(file_tell(fh) - pos_before);
+    *length = (int)(file_tell(fh) - pos_before);
 
     /* ...but don't want to include newline in line length */
     if (*length > 0 && linebuff[*length - 1] == '\n') {
@@ -534,40 +411,39 @@ read_new_line(FILE_T fh, gint* length,
         *length = *length - 1;
     }
 
-    return TRUE;
+    return true;
 }
 
 
 /**********************************************************************/
 /* Parse a line from buffer, by identifying:                          */
-/* - context, port and direction of packet                            */
 /* - timestamp                                                        */
 /* - data position and length                                         */
-/* Return TRUE if this packet looks valid and can be displayed        */
+/* Return true if this packet looks valid and can be displayed        */
 /**********************************************************************/
-gboolean parse_line(gchar* linebuff, gint line_length, gint *seconds, gint *useconds,
-                    long *data_offset, gint *data_chars,
-                    packet_direction_t *direction,
-                    gboolean *is_text_data)
+bool parse_line_into_record(wtap* wth, wtap_rec *rec, log3gpp_t *log3gpp, int line_length)
 {
     int  n = 0;
-    /*not used int  variant_digits = 0;*/
-    /*not used int  variant = 1;*/
     int  protocol_chars = 0;
     int  prot_option_chars = 0;
     char seconds_buff[MAX_SECONDS_CHARS+1];
     int  seconds_chars;
-    char subsecond_decimals_buff[MAX_SUBSECOND_DECIMALS+1];
+    char subsecond_decimals_buff[MAX_SUBSECOND_DECIMALS];
     int  subsecond_decimals_chars;
+    long data_offset;
+    packet_direction_t direction;
+    bool is_text_data;
+    int seconds, useconds, data_chars;
+    char const *linebuff = log3gpp->linebuff;
 
     /*********************************************************************/
     /* Find and read the timestamp                                       */
     /*********************************************************************/
     /* Now scan to the next digit, which should be the start of the timestamp */
-    for (; !g_ascii_isdigit((guchar)linebuff[n]) && (n < line_length); n++);
+    for (; !g_ascii_isdigit((unsigned char)linebuff[n]) && (n < line_length); n++);
     if (n >= line_length)
     {
-        return FALSE;
+        return false;
     }
 
     /* Seconds */
@@ -577,17 +453,17 @@ gboolean parse_line(gchar* linebuff, gint line_length, gint *seconds, gint *usec
          (n < line_length);
          n++, seconds_chars++)
     {
-        if (!g_ascii_isdigit((guchar)linebuff[n]))
+        if (!g_ascii_isdigit((unsigned char)linebuff[n]))
         {
             /* Found a non-digit before decimal point. Fail */
-            return FALSE;
+            return false;
         }
         seconds_buff[seconds_chars] = linebuff[n];
     }
     if (seconds_chars > MAX_SECONDS_CHARS || n >= line_length)
     {
         /* Didn't fit in buffer.  Fail rather than use truncated */
-        return FALSE;
+        return false;
     }
 
     /* Convert found value into number */
@@ -595,164 +471,169 @@ gboolean parse_line(gchar* linebuff, gint line_length, gint *seconds, gint *usec
 
     /* Already know they are digits, so avoid expense of ws_strtoi32() */
     int multiplier = 1;
-    *seconds = 0;
+    seconds = 0;
     for (int d = seconds_chars - 1; d >= 0; d--) {
-        *seconds += ((seconds_buff[d] - '0') * multiplier);
+        seconds += ((seconds_buff[d] - '0') * multiplier);
         multiplier *= 10;
     }
 
     /* The decimal point must follow the last of the seconds digits */
     if (linebuff[n] != '.')
     {
-        return FALSE;
+        return false;
     }
     /* Skip it */
     n++;
 
     /* Subsecond decimal digits (expect 4-digit accuracy) */
     for (subsecond_decimals_chars = 0;
-         (linebuff[n] != ' ') &&
-         (subsecond_decimals_chars <= MAX_SUBSECOND_DECIMALS) &&
-         (n < line_length);
+         (linebuff[n] != ' ') && (subsecond_decimals_chars < MAX_SUBSECOND_DECIMALS) && (n < line_length);
          n++, subsecond_decimals_chars++)
     {
-        if (!g_ascii_isdigit((guchar)linebuff[n]))
+        if (!g_ascii_isdigit((unsigned char)linebuff[n]))
         {
-            return FALSE;
+            return false;
         }
         subsecond_decimals_buff[subsecond_decimals_chars] = linebuff[n];
     }
+
     if (subsecond_decimals_chars > MAX_SUBSECOND_DECIMALS || n >= line_length)
     {
         /* More numbers than expected - give up */
-        return FALSE;
+        return false;
     }
+
     /* Convert found value into microseconds */
-    subsecond_decimals_buff[subsecond_decimals_chars] = '\0';
+    while (subsecond_decimals_chars < MAX_SUBSECOND_DECIMALS) {
+        subsecond_decimals_buff[subsecond_decimals_chars++] = '0';
+    }
     /* Already know they are digits, so avoid expense of ws_strtoi32() */
-    *useconds = ((subsecond_decimals_buff[0] - '0') * 100000) +
-        ((subsecond_decimals_buff[1] - '0') * 10000) +
-        ((subsecond_decimals_buff[2] - '0') * 1000) +
-        ((subsecond_decimals_buff[3] - '0') * 100);
+    useconds = ((subsecond_decimals_buff[0] - '0') * 100000) +
+               ((subsecond_decimals_buff[1] - '0') * 10000) +
+               ((subsecond_decimals_buff[2] - '0') * 1000) +
+               ((subsecond_decimals_buff[3] - '0') * 100);
 
     /* Space character must follow end of timestamp */
     if (linebuff[n] != ' ')
     {
-        return FALSE;
+        return false;
     }
     n++;
 
     /*********************************************************************/
     /* Find and read protocol name                                       */
     /*********************************************************************/
-    /* Read context name until find ' ' */
     for (protocol_chars = 0;
          (linebuff[n] != ' ') && (protocol_chars < MAX_PROTOCOL_NAME) && (n < line_length);
          n++, protocol_chars++)
     {
-        if (!g_ascii_isalnum((guchar)linebuff[n]) && linebuff[n] != '_' && linebuff[n] != '.' && linebuff[n] != '-')
+        if (!g_ascii_isalnum((unsigned char)linebuff[n]) && linebuff[n] != '_' && linebuff[n] != '.' && linebuff[n] != '-')
         {
-            return FALSE;
+            return false;
         }
-        protocol_name[protocol_chars] = linebuff[n];
+        log3gpp->protocol.name[protocol_chars] = linebuff[n];
     }
     if (protocol_chars == MAX_PROTOCOL_NAME || n >= line_length)
     {
         /* If doesn't fit, fail rather than truncate */
-        return FALSE;
+        return false;
     }
-    protocol_name[protocol_chars] = '\0';
+    log3gpp->protocol.name[protocol_chars] = '\0';
 
     /* Space char must follow protocol name */
     if (linebuff[n] != ' ')
     {
-        return FALSE;
+        return false;
     }
     /* Skip it */
     n++;
 
     /* Scan ahead to the next space */
-    for (; (!g_ascii_isalnum((guchar)linebuff[n])) && (n < line_length); n++);
+    for (; (!g_ascii_isalnum((unsigned char)linebuff[n])) && (n < line_length); n++);
     if (n >= line_length)
     {
-        return FALSE;
+        return false;
     }
 
 
-    if (strcmp(protocol_name,"TXT") == 0)
+    if (strcmp(log3gpp->protocol.name,"TXT") == 0)
     {
-      *direction = uplink;
-      *data_offset = n;
-      *data_chars = line_length - n;
-      *is_text_data = TRUE;
+      direction = uplink;
+      data_offset = n;
+      data_chars = line_length - n;
+      is_text_data = true;
     }
     else
     {
       /* Next character gives direction of message (must be 'u' or 'd') */
       if (linebuff[n] == 'u')
       {
-        *direction = uplink;
+        direction = uplink;
       }
       else if (linebuff[n] == 'd')
       {
-        *direction = downlink;
+        direction = downlink;
       }
       else
       {
-        return FALSE;
+        return false;
       }
       n++;
 
       /* Now skip ahead to find start of data (marked by '$') */
-      for (; (n <= line_length) && (linebuff[n] != '$') && (prot_option_chars <= MAX_PROTOCOL_PAR_STRING);
+      for (; (n < line_length) && (linebuff[n] != '$') && (prot_option_chars < MAX_PROTOCOL_PAR_STRING);
            n++,prot_option_chars++)
       {
-        protocol_parameters[prot_option_chars] = linebuff[n];
+        log3gpp->protocol.parameters[prot_option_chars] = linebuff[n];
       }
-      protocol_parameters[prot_option_chars] = '\0';
+      log3gpp->protocol.parameters[prot_option_chars] = '\0';
       if (prot_option_chars == MAX_PROTOCOL_PAR_STRING || n >= line_length)
       {
         /* If doesn't fit, fail rather than truncate */
-        return FALSE;
+        return false;
       }
 
       /* Skip it */
       n++;
 
-    /* Set offset to data start within line */
-    *data_offset = n;
+      /* Set offset to data start within line */
+      data_offset = n;
 
-    /* Set number of chars that comprise the hex string protocol data */
-    *data_chars = line_length - n;
+      /* Set number of chars that comprise the hex string protocol data */
+      data_chars = line_length - n;
 
-    *is_text_data = FALSE;
+      is_text_data = false;
     }
-    return TRUE;
+    build_packet_record(wth, rec, log3gpp, seconds, useconds, data_offset, data_chars, direction, is_text_data);
+    return true;
 }
 
 /*****************************************************************/
 /* Write the stub info to the data buffer while reading a packet */
 /*****************************************************************/
-int write_stub_header(guchar *frame_buffer, char *timestamp_string,
+unsigned write_stub_header(log3gpp_protocol_t const *protocol, Buffer *buf, char *timestamp_string,
                       packet_direction_t direction)
 {
-    int stub_offset = 0;
+    unsigned stub_offset = 0;
+    uint8_t *frame_buffer = ws_buffer_end_ptr(buf);
+    size_t retval;
 
     /* Timestamp within file */
-    g_strlcpy((char*)&frame_buffer[stub_offset], timestamp_string, MAX_TIMESTAMP_LEN+1);
-    stub_offset += (int)(strlen(timestamp_string) + 1);
+    retval = g_strlcpy((char*)&frame_buffer[stub_offset], timestamp_string, MAX_TIMESTAMP_LEN+1);
+    stub_offset += (unsigned)MIN(retval, MAX_TIMESTAMP_LEN) + 1;
 
     /* Protocol name */
-    g_strlcpy((char*)&frame_buffer[stub_offset], protocol_name, MAX_PROTOCOL_NAME+1);
-    stub_offset += (int)(strlen(protocol_name) + 1);
+    retval = g_strlcpy((char*)&frame_buffer[stub_offset], protocol->name, MAX_PROTOCOL_NAME+1);
+    stub_offset += (unsigned)MIN(retval, MAX_PROTOCOL_NAME) + 1;
 
     /* Direction */
     frame_buffer[stub_offset] = direction;
     stub_offset++;
 
     /* Option string (might be string of length 0) */
-    g_strlcpy((char*)&frame_buffer[stub_offset], protocol_parameters,MAX_PROTOCOL_PAR_STRING+1);
-    stub_offset += (int)(strlen(protocol_parameters) + 1);
+    retval = g_strlcpy((char*)&frame_buffer[stub_offset], protocol->parameters, MAX_PROTOCOL_PAR_STRING+1);
+    stub_offset += (unsigned)MIN(retval, MAX_PROTOCOL_PAR_STRING) + 1;
+    ws_buffer_increase_length(buf, stub_offset);
     return stub_offset;
 }
 
@@ -760,7 +641,7 @@ int write_stub_header(guchar *frame_buffer, char *timestamp_string,
 /********************************************************/
 /* Return hex nibble equivalent of hex string character */
 /********************************************************/
-guchar hex_from_char(gchar c)
+unsigned char hex_from_char(char c)
 {
     if ((c >= '0') && (c <= '9'))
     {
@@ -784,7 +665,7 @@ guchar hex_from_char(gchar c)
 /********************************************************/
 /* Return character corresponding to hex nibble value   */
 /********************************************************/
-/*gchar char_from_hex(guchar hex)
+/*char char_from_hex(unsigned char hex)
 {
     static char hex_lookup[16] =
     { '0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f'};
@@ -800,9 +681,9 @@ guchar hex_from_char(gchar c)
 /************************************************************************/
 /* Parse year, month, day, hour, minute, seconds out of formatted line. */
 /* Set secs and usecs as output                                         */
-/* Return FALSE if no valid time can be read                            */
+/* Return false if no valid time can be read                            */
 /************************************************************************/
-gboolean get_file_time_stamp(gchar* linebuff, time_t *secs, guint32 *usecs)
+bool get_file_time_stamp(const char* linebuff, time_t *secs, uint32_t *usecs)
 {
     int n;
     struct tm tm;
@@ -815,7 +696,7 @@ gboolean get_file_time_stamp(gchar* linebuff, time_t *secs, guint32 *usecs)
     /* If line longer than expected, file is probably not correctly formatted */
     if (strlen(linebuff) > MAX_TIMESTAMP_LINE_LENGTH)
     {
-        return FALSE;
+        return false;
     }
 
     /**************************************************************/
@@ -841,7 +722,7 @@ gboolean get_file_time_stamp(gchar* linebuff, time_t *secs, guint32 *usecs)
     else
     {
         /* Give up if not found a properly-formatted date */
-        return FALSE;
+        return false;
     }
     /* Skip space char */
     n++;
@@ -853,7 +734,7 @@ gboolean get_file_time_stamp(gchar* linebuff, time_t *secs, guint32 *usecs)
     if (scan_found != 6)
     {
         /* Give up if not all found */
-        return FALSE;
+        return false;
     }
 
     /******************************************************/
@@ -871,24 +752,34 @@ gboolean get_file_time_stamp(gchar* linebuff, time_t *secs, guint32 *usecs)
     /* Multiply 4 digits given to get micro-seconds */
     *usecs = *usecs * 100;
 
-    return TRUE;
+    return true;
 }
 
-#if 0
-/* Register with wtap */
-void wtap_register_phonelog(void) {
-        static struct file_type_subtype_info fi =
-        { "3GPP Log", "3gpp_log", "*.log", NULL, TRUE, FALSE, 0, NULL, NULL, NULL };
+static const struct supported_block_type log3gpp_blocks_supported[] = {
+    /*
+     * We support packet blocks, with no comments or other options.
+     */
+    { WTAP_BLOCK_PACKET, MULTIPLE_BLOCKS_SUPPORTED, NO_OPTIONS_SUPPORTED }
+};
 
-        static struct open_info phonelog_oi =
-        { "3gpp_log", OPEN_INFO_MAGIC, log3gpp_open, "*.log", NULL, NULL };
+static const struct file_type_subtype_info log3gpp_info = {
+    "3GPP Log", "3gpp_log", "*.log", NULL,
+    true, BLOCKS_SUPPORTED(log3gpp_blocks_supported),
+    NULL, NULL, NULL
+};
 
-        wtap_register_open_info(&phonelog_oi, TRUE);
+void register_log3gpp(void)
+{
+    log3gpp_file_type_subtype = wtap_register_file_type_subtype(&log3gpp_info);
 
-        encap_3gpp_log = wtap_register_encap_type("3GPP Log","3gpp_log");
-        wf_3gpp_log =  wtap_register_file_type_subtypes(&fi, WTAP_FILE_TYPE_SUBTYPE_UNKNOWN);
+    /*
+     * Register name for backwards compatibility with the
+     * wtap_filetypes table in Lua.
+     */
+    wtap_register_backwards_compatibility_lua_name("LOG_3GPP",
+                                                   log3gpp_file_type_subtype);
 }
-#endif
+
 /*
  * Editor modelines  -  https://www.wireshark.org/tools/modelines.html
  *

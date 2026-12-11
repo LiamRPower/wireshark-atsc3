@@ -1,13 +1,17 @@
 #
-# - Find minizip libraries
+# - Find minizip libraries, which might be minizip-ng with a
+#   compatibility layer and the name minzip
 #
 #  MINIZIP_INCLUDE_DIRS - where to find minizip headers.
 #  MINIZIP_LIBRARIES    - List of libraries when using minizip.
 #  MINIZIP_FOUND        - True if minizip is found.
+#  MINIZIP_DLL_DIR      - (Windows) Path to the minizip DLL.
+#  MINIZIP_DLL          - (Windows) Name of the minizip DLL.
 
-FindWSWinLibs( "minizip-*" "MINIZIP_HINTS" )
+include(FindWSWinLibs)
+FindWSWinLibs("minizip-[0-9]" "MINIZIP_HINTS")
 
-if(NOT WIN32)
+if(NOT USE_REPOSITORY)
   find_package(PkgConfig QUIET)
   pkg_search_module(MINIZIP QUIET minizip)
 endif()
@@ -42,10 +46,23 @@ find_package_handle_standard_args(Minizip
 if(MINIZIP_FOUND)
   set(MINIZIP_LIBRARIES ${MINIZIP_LIBRARY})
   set(MINIZIP_INCLUDE_DIRS ${MINIZIP_INCLUDE_DIR})
-  SET(HAVE_MINIZIP ON)
+  set(HAVE_MINIZIP ON)
+
+  # Some distributions have minizip-ng code instead of the original zlib contrib
+  # library but keep the old minizip name (because minizip-ng is
+  # better maintained and provides a compatibility layer). However the
+  # minizip-ng compatibility layer has some issues. We need to check
+  # for renamed struct members to avoid an endless game of whack-a-mole.
+  include(CheckStructHasMember)
+  ws_reset_checks_on_change(HAVE_MZCOMPAT_DOS_DATE "${MINIZIP_INCLUDE_DIR}" HAVE_MZCOMPAT_DOS_DATE)
+  check_struct_has_member("zip_fileinfo" "dos_date" "minizip/zip.h" HAVE_MZCOMPAT_DOS_DATE)
+
+  AddWSWinDLL(MINIZIP MINIZIP_HINTS "minizip")
 else()
   set(MINIZIP_LIBRARIES)
   set(MINIZIP_INCLUDE_DIRS)
+  set(MINIZIP_DLL_DIR)
+  set(MINIZIP_DLL)
 endif()
 
 mark_as_advanced(MINIZIP_LIBRARIES MINIZIP_INCLUDE_DIRS)

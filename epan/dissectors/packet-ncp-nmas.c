@@ -18,42 +18,42 @@
 
 void proto_register_nmas(void);
 
-static gint ett_nmas = -1;
+static int ett_nmas;
 
-static int proto_nmas = -1;
-/* static int hf_func = -1; */
-/* static int hf_subfunc = -1; */
-static int hf_ping_version = -1;
-static int hf_ping_flags = -1;
-static int hf_frag_handle = -1;
-static int hf_length = -1;
-static int hf_subverb = -1;
-static int hf_tree = -1;
-static int hf_user = -1;
-static int hf_nmas_version = -1;
-static int hf_msg_version = -1;
-static int hf_session_ident = -1;
-static int hf_verb = -1;
-static int hf_msg_verb = -1;
-/* static int hf_attribute = -1; */
-static int hf_clearance = -1;
-static int hf_login_sequence = -1;
-static int hf_opaque = -1;
-static int hf_data = -1;
-static int hf_return_code = -1;
-static int hf_lsm_verb = -1;
-static int hf_squeue_bytes = -1;
-static int hf_cqueue_bytes = -1;
-static int hf_num_creds = -1;
-static int hf_cred_type = -1;
-static int hf_login_state = -1;
-static int hf_enc_cred = -1;
-static int hf_enc_data = -1;
-static int hf_reply_buffer_size = -1;
-static int hf_encrypt_error = -1;
+static int proto_nmas;
+/* static int hf_func; */
+/* static int hf_subfunc; */
+static int hf_ping_version;
+static int hf_ping_flags;
+static int hf_frag_handle;
+static int hf_length;
+static int hf_subverb;
+static int hf_tree;
+static int hf_user;
+static int hf_nmas_version;
+static int hf_msg_version;
+static int hf_session_ident;
+static int hf_verb;
+static int hf_msg_verb;
+/* static int hf_attribute; */
+static int hf_clearance;
+static int hf_login_sequence;
+static int hf_opaque;
+static int hf_data;
+static int hf_return_code;
+static int hf_lsm_verb;
+static int hf_squeue_bytes;
+static int hf_cqueue_bytes;
+static int hf_num_creds;
+static int hf_cred_type;
+static int hf_login_state;
+static int hf_enc_cred;
+static int hf_enc_data;
+static int hf_reply_buffer_size;
+static int hf_encrypt_error;
 
-static expert_field ei_encrypt_error = EI_INIT;
-static expert_field ei_return_error = EI_INIT;
+static expert_field ei_encrypt_error;
+static expert_field ei_return_error;
 
 static const value_string nmas_func_enum[] = {
     { 0x01, "Ping" },
@@ -163,28 +163,16 @@ static const value_string nmas_errors_enum[] = {
     { 0,          NULL }
 };
 
-#if 0
 static int
-align_4(tvbuff_t *tvb, int aoffset)
-{
-    if (tvb_length_remaining(tvb, aoffset) > 4 ) {
-        return (aoffset%4);
-    }
-    return 0;
-}
-#endif
-
-static int
-nmas_string(tvbuff_t* tvb, int hfinfo, proto_tree *nmas_tree, int offset, gboolean little)
+nmas_string(packet_info *pinfo, tvbuff_t* tvb, int hfinfo, proto_tree *nmas_tree, int offset, bool little)
 {
     int     foffset = offset;
-    guint32 str_length;
-    char    *buffer;
-    guint32 i;
-    guint16 c_char;
-    guint32 length_remaining = 0;
+    uint32_t str_length;
+    wmem_strbuf_t *buffer;
+    uint32_t i;
+    uint8_t c_char;
+    uint32_t length_remaining = 0;
 
-    buffer = (char *)wmem_alloc(wmem_packet_scope(), ITEM_LABEL_LENGTH+1);
     if (little) {
         str_length = tvb_get_letohl(tvb, foffset);
     } else {
@@ -192,6 +180,7 @@ nmas_string(tvbuff_t* tvb, int hfinfo, proto_tree *nmas_tree, int offset, gboole
     }
     foffset += 4;
     if (str_length >= ITEM_LABEL_LENGTH) {
+        length_remaining = tvb_reported_length_remaining(tvb, foffset);
         proto_tree_add_string(nmas_tree, hfinfo, tvb, foffset,
             length_remaining + 4, "<String too long to process>");
         foffset += length_remaining;
@@ -202,6 +191,7 @@ nmas_string(tvbuff_t* tvb, int hfinfo, proto_tree *nmas_tree, int offset, gboole
             "<Not Specified>");
         return foffset;
     }
+    buffer = wmem_strbuf_create(pinfo->pool);
     /*
      * XXX - other than the special-casing of null bytes,
      * we could just use "proto_tree_add_item()", as for
@@ -211,61 +201,43 @@ nmas_string(tvbuff_t* tvb, int hfinfo, proto_tree *nmas_tree, int offset, gboole
      * characters.
      */
     for ( i = 0; i < str_length; i++ ) {
-        c_char = tvb_get_guint8(tvb, foffset );
-        if (c_char<0x20 || c_char>0x7e) {
-            if (c_char != 0x00) {
-                c_char = 0x2e;
-                buffer[i] = c_char & 0xff;
-            } else {
-                i--;
-                str_length--;
-            }
+        c_char = tvb_get_uint8(tvb, foffset++);
+        if (c_char == 0x00) {
+            // skip
+        } else if (!g_ascii_isprint(c_char)) {
+            wmem_strbuf_append_c(buffer, '.');
         } else {
-            buffer[i] = c_char & 0xff;
-        }
-        foffset++;
-        length_remaining--;
-
-        if (length_remaining==1) {
-            i++;
-            break;
+            wmem_strbuf_append_c(buffer, c_char);
         }
     }
-    buffer[i] = '\0';
-
-    if (little) {
-        str_length = tvb_get_letohl(tvb, offset);
-    } else {
-        str_length = tvb_get_ntohl(tvb, offset);
-    }
-    proto_tree_add_string(nmas_tree, hfinfo, tvb, offset+4, str_length, buffer);
+    proto_tree_add_string(nmas_tree, hfinfo, tvb, offset+4, str_length, wmem_strbuf_finalize(buffer));
     return foffset;
 }
 
 void
 dissect_nmas_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *ncp_tree, ncp_req_hash_value *request_value)
 {
-    guint8              /*func,*/ subfunc;
-    guint32             msg_length=0, cur_string_len=0;
-    guint32             foffset;
-    guint32             subverb=0;
-    guint32             attribute=0;
-    guint8              msgverb=0;
+    uint8_t             /*func,*/ subfunc;
+    uint32_t            msg_length=0, cur_string_len=0;
+    uint32_t            foffset;
+    uint32_t            subverb=0;
+    uint32_t            attribute=0;
+    uint8_t             msgverb=0;
     proto_tree          *atree;
 
     foffset = 6;
-    /*func = tvb_get_guint8(tvb, foffset);*/
+    /*func = tvb_get_uint8(tvb, foffset);*/
     foffset += 1;
-    subfunc = tvb_get_guint8(tvb, foffset);
+    subfunc = tvb_get_uint8(tvb, foffset);
     foffset += 1;
 
     /* Fill in the INFO column. */
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "NMAS");
     col_add_fstr(pinfo->cinfo, COL_INFO, "C NMAS - %s",
-        val_to_str(subfunc, nmas_func_enum, "Unknown (0x%02x)"));
+        val_to_str(pinfo->pool, subfunc, nmas_func_enum, "Unknown (0x%02x)"));
 
     atree = proto_tree_add_subtree_format(ncp_tree, tvb, foffset, -1, ett_nmas, NULL, "Packet Type: %s",
-        val_to_str(subfunc, nmas_func_enum, "Unknown (0x%02x)"));
+        val_to_str(pinfo->pool, subfunc, nmas_func_enum, "Unknown (0x%02x)"));
     switch (subfunc) {
     case 1:
         proto_tree_add_item(atree, hf_ping_version, tvb, foffset, 4, ENC_LITTLE_ENDIAN);
@@ -286,15 +258,14 @@ dissect_nmas_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *ncp_tree, nc
         foffset += 4;
         foffset += 12;
         msg_length -= 16;
-        proto_tree_add_item(atree, hf_subverb, tvb, foffset, 4, ENC_LITTLE_ENDIAN);
-        subverb = tvb_get_letohl(tvb, foffset);
+        proto_tree_add_item_ret_uint(atree, hf_subverb, tvb, foffset, 4, ENC_LITTLE_ENDIAN, &subverb);
         if (request_value) {
             request_value->req_nds_flags=subverb; /* Store the NMAS fragment verb */
         }
         foffset += 4;
         msg_length -= 4;
         col_append_fstr(pinfo->cinfo, COL_INFO, ", %s",
-            val_to_str(subverb, nmas_subverb_enum, "Unknown subverb (%u)"));
+            val_to_str(pinfo->pool, subverb, nmas_subverb_enum, "Unknown subverb (%u)"));
         switch (subverb) {
         case 0:             /* Fragmented Ping */
             proto_tree_add_item(atree, hf_ping_version, tvb, foffset, 4, ENC_LITTLE_ENDIAN);
@@ -313,14 +284,14 @@ dissect_nmas_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *ncp_tree, nc
         case 8:             /* Login Store Management */
             proto_tree_add_item(atree, hf_reply_buffer_size, tvb, foffset, 1, ENC_LITTLE_ENDIAN);
             foffset += 4;
-            msgverb = tvb_get_guint8(tvb, foffset);
+            msgverb = tvb_get_uint8(tvb, foffset);
             if (request_value) {
                 request_value->nds_request_verb=msgverb; /* Use nds_request_verb for passed subverb */
             }
             proto_tree_add_item(atree, hf_lsm_verb, tvb, foffset, 1, ENC_LITTLE_ENDIAN);
             /*foffset += 4;*/
             col_append_fstr(pinfo->cinfo, COL_INFO, ", %s",
-                val_to_str(msgverb, nmas_lsmverb_enum, "Unknown (%u)"));
+                val_to_str(pinfo->pool, msgverb, nmas_lsmverb_enum, "Unknown (%u)"));
 
             switch (msgverb) {
             case 1:
@@ -342,8 +313,8 @@ dissect_nmas_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *ncp_tree, nc
             foffset += 4;
             /* The next two GUINT32 values are reserved and always 0 */
             foffset += 8;
-            foffset = nmas_string(tvb, hf_tree, atree, foffset, TRUE);
-            /*foffset = */nmas_string(tvb, hf_user, atree, foffset, TRUE);
+            foffset = nmas_string(pinfo, tvb, hf_tree, atree, foffset, true);
+            /*foffset = */nmas_string(pinfo, tvb, hf_user, atree, foffset, true);
             break;
         case 1242:          /* Message Handler */
             foffset += 4;
@@ -352,7 +323,7 @@ dissect_nmas_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *ncp_tree, nc
             proto_tree_add_item(atree, hf_session_ident, tvb, foffset, 4, ENC_BIG_ENDIAN);
             foffset += 4;
             foffset += 3;
-            msgverb = tvb_get_guint8(tvb, foffset);
+            msgverb = tvb_get_uint8(tvb, foffset);
             if (request_value) {
                 request_value->nds_request_verb=msgverb; /* Use nds_request_verb for passed verb */
             }
@@ -360,7 +331,7 @@ dissect_nmas_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *ncp_tree, nc
             foffset += 1;
             /*msg_length -= 12;*/
             col_append_fstr(pinfo->cinfo, COL_INFO, ", %s",
-                val_to_str(msgverb, nmas_msgverb_enum, "Unknown (%u)"));
+                val_to_str(pinfo->pool, msgverb, nmas_msgverb_enum, "Unknown (%u)"));
 
             switch(msgverb) {
             case 1:
@@ -381,16 +352,16 @@ dissect_nmas_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *ncp_tree, nc
                     cur_string_len=tvb_get_ntohl(tvb, foffset);
                     switch (attribute) {
                     case 1:
-                        foffset = nmas_string(tvb, hf_user, atree, foffset, FALSE);
+                        foffset = nmas_string(pinfo, tvb, hf_user, atree, foffset, false);
                         break;
                     case 2:
-                        foffset = nmas_string(tvb, hf_tree, atree, foffset, FALSE);
+                        foffset = nmas_string(pinfo, tvb, hf_tree, atree, foffset, false);
                         break;
                     case 4:
-                        foffset = nmas_string(tvb, hf_clearance, atree, foffset, FALSE);
+                        foffset = nmas_string(pinfo, tvb, hf_clearance, atree, foffset, false);
                         break;
                     case 11:
-                        foffset = nmas_string(tvb, hf_login_sequence, atree, foffset, FALSE);
+                        foffset = nmas_string(pinfo, tvb, hf_login_sequence, atree, foffset, false);
                         break;
                     default:
                         break;
@@ -427,16 +398,17 @@ dissect_nmas_request(tvbuff_t *tvb, packet_info *pinfo, proto_tree *ncp_tree, nc
 }
 
 void
-dissect_nmas_reply(tvbuff_t *tvb, packet_info *pinfo, proto_tree *ncp_tree, guint8 func _U_, guint8 subfunc, ncp_req_hash_value *request_value)
+dissect_nmas_reply(tvbuff_t *tvb, packet_info *pinfo, proto_tree *ncp_tree, uint8_t func _U_, uint8_t subfunc, ncp_req_hash_value *request_value)
 {
-    guint32             foffset=0, roffset=0;
-    guint32             subverb=0;
-    guint8              msgverb=0;
-    guint32             msg_length=0;
-    guint32             return_code=0, encrypt_error=0;
+    uint32_t            foffset=0, roffset=0;
+    uint32_t            subverb=0;
+    uint8_t             msgverb=0;
+    uint32_t            msg_length=0;
+    uint32_t            return_code=0, encrypt_error=0;
     proto_tree          *atree;
     proto_item          *expert_item;
-    const gchar         *str;
+    proto_item          *ti;
+    const char          *str;
 
 
     foffset = 8;
@@ -450,7 +422,7 @@ dissect_nmas_reply(tvbuff_t *tvb, packet_info *pinfo, proto_tree *ncp_tree, guin
     }
 
     atree = proto_tree_add_subtree_format(ncp_tree, tvb, foffset, -1, ett_nmas, NULL, "Packet Type: %s",
-        val_to_str(subfunc, nmas_func_enum, "Unknown (0x%02x)"));
+        val_to_str(pinfo->pool, subfunc, nmas_func_enum, "Unknown (0x%02x)"));
     switch (subfunc) {
     case 1:
         proto_tree_add_item(atree, hf_ping_flags, tvb, foffset, 4, ENC_LITTLE_ENDIAN);
@@ -459,7 +431,8 @@ dissect_nmas_reply(tvbuff_t *tvb, packet_info *pinfo, proto_tree *ncp_tree, guin
         /*foffset += 4;*/
         break;
     case 2:
-        proto_tree_add_uint(atree, hf_verb, tvb, foffset, -1, subverb);
+        ti = proto_tree_add_uint(atree, hf_verb, tvb, 0, 0, subverb);
+        proto_item_set_generated(ti);
         proto_tree_add_item(atree, hf_length, tvb, foffset, 4, ENC_LITTLE_ENDIAN);
         msg_length = tvb_get_letohl(tvb, foffset);
         foffset +=4;
@@ -503,8 +476,9 @@ dissect_nmas_reply(tvbuff_t *tvb, packet_info *pinfo, proto_tree *ncp_tree, guin
                 /*foffset += msg_length;*/
                 break;
             case 8:             /* Login Store Management */
-                proto_tree_add_uint_format(atree, hf_lsm_verb, tvb, foffset, -1, msgverb,
-                    "Subverb: %s", val_to_str(msgverb, nmas_lsmverb_enum, "Unknown (%u)"));
+                ti = proto_tree_add_uint_format(atree, hf_lsm_verb, tvb, 0, 0, msgverb,
+                    "Subverb: %s", val_to_str(pinfo->pool, msgverb, nmas_lsmverb_enum, "Unknown (%u)"));
+                proto_item_set_generated(ti);
                 switch(msgverb) {
                     /* The data within these structures is all encrypted. */
                 case 1:
@@ -525,7 +499,7 @@ dissect_nmas_reply(tvbuff_t *tvb, packet_info *pinfo, proto_tree *ncp_tree, guin
                 break;
             case 1242:          /* Message Handler */
                 proto_tree_add_uint_format(atree, hf_msg_verb, tvb, foffset, 1, msgverb,
-                                "Subverb: %s", val_to_str(msgverb, nmas_msgverb_enum, "Unknown (%u)"));
+                                "Subverb: %s", val_to_str(pinfo->pool, msgverb, nmas_msgverb_enum, "Unknown (%u)"));
                 switch(msgverb) {
                 case 1:
                     msg_length = tvb_get_ntohl(tvb, foffset);
@@ -720,7 +694,7 @@ proto_register_nmas(void)
             "Payload/Encryption Return Code", HFILL }}
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_nmas
     };
 

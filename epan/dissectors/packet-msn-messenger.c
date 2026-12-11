@@ -19,6 +19,8 @@
 void proto_register_msnms(void);
 void proto_reg_handoff_msnms(void);
 
+static dissector_handle_t msnms_handle;
+
 /*
  * The now-expired Internet-Draft for the MSN Messenger 1.0 protocol
  * can, as of the time of the writing of this comment, be found at:
@@ -40,10 +42,10 @@ void proto_reg_handoff_msnms(void);
  * this should be done.
  */
 
-static int proto_msnms = -1;
-/* static int hf_msnms_command = -1; */
+static int proto_msnms;
+/* static int hf_msnms_command; */
 
-static gint ett_msnms = -1;
+static int ett_msnms;
 
 #define TCP_PORT_MSNMS    1863
 
@@ -52,23 +54,23 @@ dissect_msnms(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U
 {
     proto_tree   *msnms_tree;
     proto_item   *ti;
-    gint          offset = 0;
-    const guchar *line;
-    gint          next_offset;
-    int           linelen;
+    unsigned      offset = 0;
+    const unsigned char *line;
+    unsigned      next_offset;
+    unsigned      linelen;
     /* int              tokenlen; */
-    /* const guchar     *next_token; */
+    /* const unsigned char     *next_token; */
 
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "MSNMS");
 
     /*
      * Find the end of the first line.
      *
-     * Note that "tvb_find_line_end()" will return a value that is
+     * Note that "tvb_find_line_end_remaining()" will return a value that is
      * not longer than what's in the buffer, so the "tvb_get_ptr()"
      * call won't throw an exception.
      */
-    linelen = tvb_find_line_end(tvb, offset, -1, &next_offset, FALSE);
+    (void) tvb_find_line_end_remaining(tvb, offset, &linelen, &next_offset);
     line = tvb_get_ptr(tvb, offset, linelen);
 
 
@@ -76,7 +78,7 @@ dissect_msnms(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U
      * Put the first line from the buffer into the summary.
      */
     col_add_str(pinfo->cinfo, COL_INFO,
-                format_text(wmem_packet_scope(), line, linelen));
+                format_text(pinfo->pool, (const char*)line, linelen));
 
     if (tree) {
         ti = proto_tree_add_item(tree, proto_msnms, tvb, offset, -1,
@@ -91,8 +93,7 @@ dissect_msnms(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U
             /*
              * Find the end of the line.
              */
-            tvb_find_line_end(tvb, offset, -1,
-                              &next_offset, FALSE);
+            (void) tvb_find_line_end_remaining(tvb, offset, NULL, &next_offset);
 
             /*
              * Put this line.
@@ -107,20 +108,19 @@ dissect_msnms(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void* data _U
 void
 proto_register_msnms(void)
 {
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_msnms,
     };
 
     proto_msnms = proto_register_protocol("MSN Messenger Service", "MSNMS", "msnms");
     proto_register_subtree_array(ett, array_length(ett));
+
+    msnms_handle = register_dissector("msnms", dissect_msnms, proto_msnms);
 }
 
 void
 proto_reg_handoff_msnms(void)
 {
-    dissector_handle_t msnms_handle;
-
-    msnms_handle = create_dissector_handle(dissect_msnms, proto_msnms);
     dissector_add_uint_with_preference("tcp.port", TCP_PORT_MSNMS, msnms_handle);
     /*
      * For MSN Messenger Protocol over HTTP

@@ -1,4 +1,4 @@
-/* wireshark_dialog.h
+/** @file
  *
  * Wireshark - Network traffic analyzer
  * By Gerald Combs <gerald@wireshark.org>
@@ -31,18 +31,44 @@
 #include "capture_file.h"
 #include "geometry_state_dialog.h"
 
+/**
+ * @brief Base class for Wireshark specific dialogs that require interaction with a CaptureFile.
+ */
 class WiresharkDialog : public GeometryStateDialog
 {
     Q_OBJECT
 
 public:
     // XXX Unlike the entire QWidget API, parent is mandatory here.
+    /**
+     * @brief Constructs a new WiresharkDialog object.
+     * @param parent The parent widget.
+     * @param capture_file The associated capture file.
+     */
     explicit WiresharkDialog(QWidget &parent, CaptureFile &capture_file);
 
+    /**
+     * @brief Checks if the capture file has been closed.
+     * @return true if the file has been closed, false otherwise.
+     */
+    bool fileClosed() const { return file_closed_; }
+
 protected:
-    virtual void keyPressEvent(QKeyEvent *event) { QDialog::keyPressEvent(event); }
-    virtual void accept();
-    virtual void reject();
+    /**
+     * @brief Handles key press events.
+     * @param event The key press event.
+     */
+    virtual void keyPressEvent(QKeyEvent *event) override { QDialog::keyPressEvent(event); }
+
+    /**
+     * @brief Accepts the dialog.
+     */
+    virtual void accept() override;
+
+    /**
+     * @brief Rejects the dialog.
+     */
+    virtual void reject() override;
 
     /**
      * @brief Mark the start of a code block that retaps packets. If the user
@@ -50,17 +76,17 @@ protected:
      * endRetapPackets is called.
      *
      * This is automatically called when tapping begins, but might need to be
-     * called explicilty if any member functions are called or variables are
+     * called explicitly if any member functions are called or variables are
      * accessed after tapping is finished.
      */
+    virtual void beginRetapPackets();
 
-    void beginRetapPackets();
     /**
      * @brief Mark the end of a code block that retaps packets. If the user
-     * has closed the dialog it will be desroyed at this point.
+     * has closed the dialog it will be destroyed at this point.
      *
      * This is automatically called when tapping ends, but might need to be
-     * called explicilty if any member functions are called or variables are
+     * called explicitly if any member functions are called or variables are
      * accessed after tapping is finished.
      */
     virtual void endRetapPackets();
@@ -72,11 +98,22 @@ protected:
      * descriptive.
      */
     void setWindowSubtitle(const QString &subtitle);
+
+    /**
+     * @brief Retrieves the current window subtitle.
+     * @return The window subtitle string.
+     */
     const QString &windowSubtitle() { return subtitle_; }
+
+    /**
+     * @brief Updates the state and contents of the dialog's widgets.
+     */
     virtual void updateWidgets();
 
     // Capture file and tapping
+    /** @brief Reference to the underlying capture file. */
     CaptureFile &cap_file_;
+
     /**
      * @brief Convenience wrapper for register_tap_listener. Tap
      * listeners registered via this function are automatically
@@ -91,62 +128,81 @@ protected:
      * @param tap_reset Reset callback.
      * @param tap_packet Per-packet callback.
      * @param tap_draw Draw callback.
+     * @return True if registration was successful, false otherwise.
      */
     bool registerTapListener(const char *tap_name, void *tap_data,
-                        const char *filter, guint flags,
-                        void (*tap_reset)(void *tapdata),
-                        tap_packet_status (*tap_packet)(void *tapdata, struct _packet_info *pinfo, struct epan_dissect *edt, const void *data),
-                        void (*tap_draw)(void *tap_data));
+                        const char *filter, unsigned flags,
+                        tap_reset_cb tap_reset,
+                        tap_packet_cb tap_packet,
+                        tap_draw_cb tap_draw);
 
     /**
      * @brief Remove all tap listeners registered via registerTapListener.
      */
     virtual void removeTapListeners();
 
-    /**
-     * @brief true if the file has been closed, false otherwise.
-     */
-    // XXX Needs a getter?
+    // XXX - Move this to private, have subclasses use the getter?
+    /** @brief Flag indicating if the capture file has been closed. */
     bool file_closed_;
+
+    bool listening() const { return !tap_listeners_.isEmpty(); }
 
     /**
      * @brief Check to see if the user has closed (and not minimized) the dialog.
      * @return true if the dialog has been closed, false otherwise.
      */
-    bool dialogClosed() { return dialog_closed_; }
+    bool dialogClosed() const { return dialog_closed_; }
+
+    /**
+     * @brief Check to see if we're currently retapping. If this is positive,
+     * tapping will fail in process_specified_records.
+     * @return The current retap depth. (In current implementation, 0 or 1.)
+     */
+    int retapDepth() const { return retap_depth_; }
 
     /**
      * @brief Called when the capture file is about to close. This can be
-     * used to enable or disable widgets according to the state of
-     * file_closed_.
+     * used to disconnect taps and similar actions.
+     * updateWidgets() is called at the end.
+     * To enable/disable widgets captureFileClosed() is more suitable.
      */
     virtual void captureFileClosing();
 
+    /**
+     * @brief Called when the capture file was closed. This can be
+     * used to enable or disable widgets according to the state of
+     * file_closed_.
+     * updateWidgets() is called at the end.
+     */
+    virtual void captureFileClosed();
+
 protected slots:
-    void captureEvent(CaptureEvent);
+    /**
+     * @brief Handles capture events.
+     * @param e The capture event.
+     */
+    void captureEvent(CaptureEvent e);
 
 private:
+    /**
+     * @brief Cleans up dialog resources, optionally closing the dialog.
+     * @param closeDialog True to also close the dialog window.
+     */
     void dialogCleanup(bool closeDialog = false);
 
+    /** @brief The dialog's subtitle string. */
     QString subtitle_;
+
+    /** @brief List of registered tap listener data pointers. */
     QList<void *> tap_listeners_;
+
+    /** @brief The current depth of nested retap operations. */
     int retap_depth_;
+
+    /** @brief Flag indicating if the dialog has been closed by the user. */
     bool dialog_closed_;
 
 private slots:
 };
 
 #endif // WIRESHARK_DIALOG_H
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

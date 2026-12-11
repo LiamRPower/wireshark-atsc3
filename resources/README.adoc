@@ -1,0 +1,74 @@
+== Introduction
+
+This directory contains a set of resources for the Wireshark suite of
+applications. Of particular note for people creating packages for
+distribution are the files wireshark.ico, wiresharkdoc.ico, wsicon*.png,
+and WiresharkDoc-*.png in the icons directory.
+
+File descriptions:
+
+wsicon16.png ... wsicon256.png::
+Wireshark application icons in various sizes
+
+wireshark.ico::
+Windows application icon file with 16x16, 24x24 32x32, 48x48, and 256x256 pixel images.
+
+wsiconcap16.png ... wsiconcap256.png::
+“Capture in progress” application icon in various sizes
+
+WiresharkDoc-16.png ... WiresharkDoc-256.png::
+Capture document icon in various sizes.
+
+wiresharkdoc.ico::
+Windows document icon file with 16 and 32 pixel 3D logo icons, high and low color.
+
+stratoshark-app-icon.png::
+Stratoshark application icon base image.
+
+stratoshark-capture-icon.png::
+Stratoshark capture icon base image.
+
+ssicon16.png ... ssicon256.png::
+Stratoshark application icons in various sizes.
+
+stratoshark.ico::
+Windows application icon file with 16x16, 32x32, 48x48, and 256x256 pixel images.
+
+ssiconcap16.png ... ssiconcap256.png::
+“Capture in progress” application icon in various sizes
+
+*.rc.in::
+MSVC++ resource templates
+
+svg_icons::
+Monochrome and multi-colour SVG icons used by the Qt user interface, recoloured at runtime to
+follow the active theme. See svg_icons/README.adoc for their sources and how to add one.
+
+historic::
+Old assets that should no longer be used.
+
+The modern macOS Wireshark application icon was created by Aaron Null.
+The classic Wireshark application icon and document icon were created by Elliott Aldrich.
+The Stratoshark application and capture icons were created by Travis Andersen.
+
+The following projects provide icons which are a) nicely drawn and b) released under a compatible license and c) actively developed (as of October 2020) which might want to use in the future:
+
+Bootstrap Icons: https://github.com/twbs/icons
+
+Ionicons: https://github.com/ionic-team/ionicons
+
+Mono Icons: https://github.com/mono-company/mono-icons
+
+Tabler Icons: https://github.com/tabler/tabler-icons
+
+Fluent UI System Icons: https://github.com/microsoft/fluentui-system-icons
+
+Hero Icons: https://heroicons.com/
+
+== Links
+
+Microsoft: https://learn.microsoft.com/en-us/windows/apps/design/style/iconography/app-icon-construction[Construct your Windows app's icon]
+
+Apple: https://developer.apple.com/design/human-interface-guidelines/app-icons[App icons]
+
+GNOME: https://developer.gnome.org/hig/guidelines/app-icons.html[App Icons]

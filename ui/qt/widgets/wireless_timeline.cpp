@@ -23,15 +23,13 @@
 #include <cmath>
 
 #include "globals.h"
-#include "../../log.h"
 #include <epan/dissectors/packet-ieee80211-radio.h>
 
 #include <epan/color_filters.h>
-#include "frame_tvbuff.h"
 
 #include <ui/qt/utils/color_utils.h>
 #include <ui/qt/utils/qt_ui_utils.h>
-#include "wireshark_application.h"
+#include "main_application.h"
 #include <wsutil/report_message.h>
 #include <wsutil/utf8_entities.h>
 
@@ -45,10 +43,9 @@
 #include <QGraphicsScene>
 #include <QToolTip>
 
+#include <ui/qt/main_window.h>
 #include "packet_list.h"
-#include <ui/qt/models/packet_list_model.h>
-
-#include "ui/main_statusbar.h"
+#include <ui/qt/models/packet_list_proxy_model.h>
 
 /* we start rendering this number of microseconds left of the left edge - to ensure
  * NAV lines are drawn correctly, and that small errors in time order don't prevent some
@@ -77,10 +74,11 @@ static void reset_rgb(float rgb[TIMELINE_HEIGHT][3])
         rgb[i][0] = rgb[i][1] = rgb[i][2] = 1.0;
 }
 
-static void render_pixels(QPainter &p, gint x, gint width, float rgb[TIMELINE_HEIGHT][3], float ratio)
+static void render_pixels(QPainter &p, int x, int width, float rgb[TIMELINE_HEIGHT][3], float ratio)
 {
-    int previous = 0, i;
+    int previous, i;
     for (i = 1; i <= TIMELINE_HEIGHT; i++) {
+        previous = i - 1;
         if (i != TIMELINE_HEIGHT &&
                 rgb[previous][0] == rgb[i][0] &&
                 rgb[previous][1] == rgb[i][1] &&
@@ -89,12 +87,11 @@ static void render_pixels(QPainter &p, gint x, gint width, float rgb[TIMELINE_HE
         if (rgb[previous][0] != 1.0 || rgb[previous][1] != 1.0 || rgb[previous][2] != 1.0) {
           p.fillRect(QRectF(x/ratio, previous, width/ratio, i-previous), pcolor(rgb[previous][0],rgb[previous][1],rgb[previous][2]));
         }
-        previous = i;
     }
     reset_rgb(rgb);
 }
 
-static void render_rectangle(QPainter &p, gint x, gint width, guint height, int dfilter, float r, float g, float b, float ratio)
+static void render_rectangle(QPainter &p, int x, int width, unsigned height, int dfilter, float r, float g, float b, float ratio)
 {
     p.fillRect(QRectF(x/ratio, TIMELINE_HEIGHT/2-height, width/ratio, dfilter ? height * 2 : height), pcolor(r,g,b));
 }
@@ -112,7 +109,7 @@ static void accumulate_rgb(float rgb[TIMELINE_HEIGHT][3], int height, int dfilte
 
 void WirelessTimeline::mousePressEvent(QMouseEvent *event)
 {
-    start_x = last_x = event->localPos().x();
+    start_x = last_x = event->position().x();
 }
 
 
@@ -121,8 +118,8 @@ void WirelessTimeline::mouseMoveEvent(QMouseEvent *event)
     if (event->buttons() == Qt::NoButton)
         return;
 
-    qreal offset = event->localPos().x() - last_x;
-    last_x = event->localPos().x();
+    qreal offset = event->position().x() - last_x;
+    last_x = event->position().x();
 
     qreal shift = ((qreal) (end_tsf - start_tsf))/width() * offset;
     start_tsf -= shift;
@@ -138,7 +135,7 @@ void WirelessTimeline::mouseMoveEvent(QMouseEvent *event)
 
 void WirelessTimeline::mouseReleaseEvent(QMouseEvent *event)
 {
-    QPointF localPos = event->localPos();
+    QPointF localPos = event->position();
     qreal offset = localPos.x() - start_x;
 
     /* if this was a drag, ignore it */
@@ -146,29 +143,25 @@ void WirelessTimeline::mouseReleaseEvent(QMouseEvent *event)
         return;
 
     /* this was a click */
-    guint num = find_packet(localPos.x());
+    unsigned num = find_packet(localPos.x());
     if (num == 0)
         return;
 
-    frame_data *fdata = frame_data_sequence_find(cfile.provider.frames, num);
-    if (!fdata->passed_dfilter && fdata->prev_dis_num > 0)
-        num = fdata->prev_dis_num;
-
-    cf_goto_frame(&cfile, num);
+    cf_goto_frame(&cfile, num, false);
 }
 
 
 void WirelessTimeline::clip_tsf()
 {
     // did we go past the start of the file?
-    if (((gint64) start_tsf) < ((gint64) first->start_tsf)) {
+    if (((int64_t) start_tsf) < ((int64_t) first->start_tsf)) {
         // align the start of the file at the left edge
-        guint64 shift = first->start_tsf - start_tsf;
+        uint64_t shift = first->start_tsf - start_tsf;
         start_tsf += shift;
         end_tsf += shift;
     }
     if (end_tsf > last->end_tsf) {
-        guint64 shift = end_tsf - last->end_tsf;
+        uint64_t shift = end_tsf - last->end_tsf;
         start_tsf -= shift;
         end_tsf -= shift;
     }
@@ -183,32 +176,32 @@ void WirelessTimeline::selectedFrameChanged(QList<int>)
     if (cfile.current_frame) {
         struct wlan_radio *wr = get_wlan_radio(cfile.current_frame->num);
 
-        guint left_margin = 0.9 * start_tsf + 0.1 * end_tsf;
-        guint right_margin = 0.1 * start_tsf + 0.9 * end_tsf;
-        guint64 half_window = (end_tsf - start_tsf)/2;
+        unsigned left_margin = 0.9 * start_tsf + 0.1 * end_tsf;
+        unsigned right_margin = 0.1 * start_tsf + 0.9 * end_tsf;
+        uint64_t half_window = (end_tsf - start_tsf)/2;
 
         if (wr) {
             // are we to the left of the left margin?
             if (wr->start_tsf < left_margin) {
                 // scroll the left edge back to the left margin
-                guint64 offset = left_margin - wr->start_tsf;
+                uint64_t offset = left_margin - wr->start_tsf;
                 if (offset < half_window) {
                     // small movement; keep packet to margin
                     start_tsf -= offset;
                     end_tsf -= offset;
                 } else {
                     // large movement; move packet to center of window
-                    guint64 center = (wr->start_tsf + wr->end_tsf)/2;
+                    uint64_t center = (wr->start_tsf + wr->end_tsf)/2;
                     start_tsf = center - half_window;
                     end_tsf = center + half_window;
                 }
             } else if (wr->end_tsf > right_margin) {
-                guint64 offset = wr->end_tsf - right_margin;
+                uint64_t offset = wr->end_tsf - right_margin;
                 if (offset < half_window) {
                     start_tsf += offset;
                     end_tsf += offset;
                 } else {
-                    guint64 center = (wr->start_tsf + wr->end_tsf)/2;
+                    uint64_t center = (wr->start_tsf + wr->end_tsf)/2;
                     start_tsf = center - half_window;
                     end_tsf = center + half_window;
                 }
@@ -223,10 +216,10 @@ void WirelessTimeline::selectedFrameChanged(QList<int>)
 
 /* given an x position find which packet that corresponds to.
  * if it's inter frame space the subsequent packet is returned */
-guint
+unsigned
 WirelessTimeline::find_packet(qreal x_position)
 {
-    guint64 x_time = start_tsf + (x_position/width() * (end_tsf - start_tsf));
+    uint64_t x_time = start_tsf + (x_position/width() * (end_tsf - start_tsf));
 
     return find_packet_tsf(x_time);
 }
@@ -256,14 +249,16 @@ void WirelessTimeline::captureFileReadFinished()
      */
     /* TODO: update GUI to handle captures with occasional frames missing TSF data */
     /* TODO: indicate error message to the user */
-    for (guint32 n = 1; n < cfile.count; n++) {
+    for (uint32_t n = 1; n < cfile.count; n++) {
         struct wlan_radio *w = get_wlan_radio(n);
         if (w->start_tsf == 0 || w->end_tsf == 0) {
-            statusbar_push_temporary_msg("Packet number %u does not include TSF timestamp, not showing timeline.", n);
+            QString err = tr("Packet number %1 does not include TSF timestamp, not showing timeline.").arg(n);
+            mainApp->pushStatus(MainApplication::TemporaryStatus, err);
             return;
         }
         if (w->ifs < -RENDER_EARLY) {
-            statusbar_push_temporary_msg("Packet number %u has large negative jump in TSF, not showing timeline. Perhaps TSF reference point is set wrong?", n);
+            QString err = tr("Packet number %u has large negative jump in TSF, not showing timeline. Perhaps TSF reference point is set wrong?").arg(n);
+            mainApp->pushStatus(MainApplication::TemporaryStatus, err);
             return;
         }
     }
@@ -285,7 +280,7 @@ void WirelessTimeline::captureFileReadFinished()
 
 void WirelessTimeline::appInitialized()
 {
-    connect(wsApp->mainWindow(), SIGNAL(framesSelected(QList<int>)), this, SLOT(selectedFrameChanged(QList<int>)));
+    connect(mainApp->mainWindow(), &MainWindow::framesSelected, this, &WirelessTimeline::selectedFrameChanged);
 
     GString *error_string;
     error_string = register_tap_listener("wlan_radio_timeline", this, NULL, TL_REQUIRES_NOTHING, tap_timeline_reset, tap_timeline_packet, NULL/*tap_draw_cb tap_draw*/, NULL);
@@ -302,11 +297,11 @@ void WirelessTimeline::resizeEvent(QResizeEvent*)
 
 
 // Calculate the x position on the GUI from the timestamp
-int WirelessTimeline::position(guint64 tsf, float ratio)
+int WirelessTimeline::position(uint64_t tsf, float ratio)
 {
     int position = -100;
 
-    if (tsf != G_MAXUINT64) {
+    if (tsf != UINT64_MAX) {
         position = ((double) tsf - start_tsf)*width()*ratio/(end_tsf-start_tsf);
     }
     return position;
@@ -329,13 +324,27 @@ WirelessTimeline::WirelessTimeline(QWidget *parent) : QWidget(parent)
     last = NULL;
     capfile = NULL;
 
-    radio_packet_list = NULL;
-    connect(wsApp, SIGNAL(appInitialized()), this, SLOT(appInitialized()));
+    radio_packet_list = g_hash_table_new(g_direct_hash, g_direct_equal);
+    mainApp->whenInitialized(this, [this]() { appInitialized(); });
+}
+
+WirelessTimeline::~WirelessTimeline()
+{
+    if (radio_packet_list != NULL)
+    {
+        g_hash_table_destroy(radio_packet_list);
+    }
 }
 
 void WirelessTimeline::setPacketList(PacketList *packet_list)
 {
     this->packet_list = packet_list;
+    PacketListProxyModel *packet_list_model = qobject_cast<PacketListProxyModel *>(packet_list->model());
+    if (packet_list_model) {
+        connect(packet_list_model, &PacketListProxyModel::bgColorizationProgress,
+                this, &WirelessTimeline::bgColorizationProgress);
+    }
+
 }
 
 void WirelessTimeline::tap_timeline_reset(void* tapdata)
@@ -351,17 +360,17 @@ void WirelessTimeline::tap_timeline_reset(void* tapdata)
     timeline->radio_packet_list = g_hash_table_new(g_direct_hash, g_direct_equal);
 }
 
-tap_packet_status WirelessTimeline::tap_timeline_packet(void *tapdata, packet_info* pinfo, epan_dissect_t* edt _U_, const void *data)
+tap_packet_status WirelessTimeline::tap_timeline_packet(void *tapdata, packet_info* pinfo, epan_dissect_t* edt _U_, const void *data, tap_flags_t)
 {
     WirelessTimeline* timeline = (WirelessTimeline*)tapdata;
     const struct wlan_radio *wlan_radio_info = (const struct wlan_radio *)data;
 
     /* Save the radio information in our own (GUI) hashtable */
-    g_hash_table_insert(timeline->radio_packet_list, GUINT_TO_POINTER(pinfo->num), (gpointer)wlan_radio_info);
+    g_hash_table_insert(timeline->radio_packet_list, GUINT_TO_POINTER(pinfo->num), (void *)wlan_radio_info);
     return TAP_PACKET_DONT_REDRAW;
 }
 
-struct wlan_radio* WirelessTimeline::get_wlan_radio(guint32 packet_num)
+struct wlan_radio* WirelessTimeline::get_wlan_radio(uint32_t packet_num)
 {
     return (struct wlan_radio*)g_hash_table_lookup(radio_packet_list, GUINT_TO_POINTER(packet_num));
 }
@@ -369,10 +378,10 @@ struct wlan_radio* WirelessTimeline::get_wlan_radio(guint32 packet_num)
 void WirelessTimeline::doToolTip(struct wlan_radio *wr, QPoint pos, int x)
 {
     if (x < position(wr->start_tsf, 1.0)) {
-        QToolTip::showText(pos, QString("Inter frame space %1 " UTF8_MICRO_SIGN "s").arg(wr->ifs));
+        QToolTip::showText(pos, QStringLiteral("Inter frame space %1 %2s").arg(wr->ifs).arg(UTF8_MICRO_SIGN));
     } else {
-        QToolTip::showText(pos, QString("Total duration %1 " UTF8_MICRO_SIGN "s\nNAV %2 " UTF8_MICRO_SIGN "s")
-                           .arg(wr->end_tsf-wr->start_tsf).arg(wr->nav));
+        QToolTip::showText(pos, QStringLiteral("Total duration %1 %2s\nNAV %3 %2s")
+                           .arg(wr->end_tsf-wr->start_tsf).arg(UTF8_MICRO_SIGN).arg(wr->nav));
     }
 }
 
@@ -381,7 +390,7 @@ bool WirelessTimeline::event(QEvent *event)
 {
     if (event->type() == QEvent::ToolTip) {
         QHelpEvent *helpEvent = static_cast<QHelpEvent *>(event);
-        guint packet = find_packet(helpEvent->pos().x());
+        unsigned packet = find_packet(helpEvent->pos().x());
         if (packet) {
             doToolTip(get_wlan_radio(packet), helpEvent->globalPos(), helpEvent->x());
         } else {
@@ -398,12 +407,12 @@ void WirelessTimeline::wheelEvent(QWheelEvent *event)
 {
     // "Most mouse types work in steps of 15 degrees, in which case the delta
     // value is a multiple of 120; i.e., 120 units * 1/8 = 15 degrees"
-    double steps = event->delta() / 120.0;
+    double steps = event->angleDelta().y() / 120.0;
     if (steps != 0.0) {
         zoom_level += steps;
         if (zoom_level < 0) zoom_level = 0;
         if (zoom_level > TIMELINE_MAX_ZOOM) zoom_level = TIMELINE_MAX_ZOOM;
-        zoom((float)event->pos().x() / width());
+        zoom(event->position().x() / width());
     }
 }
 
@@ -427,16 +436,16 @@ void WirelessTimeline::bgColorizationProgress(int first, int last)
 void WirelessTimeline::zoom(double x_fraction)
 {
     /* adjust the zoom around the selected packet */
-    guint64 file_range = last->end_tsf - first->start_tsf;
-    guint64 center = start_tsf + x_fraction * (end_tsf - start_tsf);
-    guint64 span = pow(file_range, 1.0 - zoom_level / TIMELINE_MAX_ZOOM);
+    uint64_t file_range = last->end_tsf - first->start_tsf;
+    uint64_t center = start_tsf + x_fraction * (end_tsf - start_tsf);
+    uint64_t span = pow(file_range, 1.0 - zoom_level / TIMELINE_MAX_ZOOM);
     start_tsf = center - span * x_fraction;
     end_tsf = center + span * (1.0 - x_fraction);
     clip_tsf();
     update();
 }
 
-int WirelessTimeline::find_packet_tsf(guint64 tsf)
+int WirelessTimeline::find_packet_tsf(uint64_t tsf)
 {
     if (cfile.count < 1)
         return 0;
@@ -444,11 +453,11 @@ int WirelessTimeline::find_packet_tsf(guint64 tsf)
     if (cfile.count < 2)
         return 1;
 
-    guint32 min_count = 1;
-    guint32 max_count = cfile.count-1;
+    uint32_t min_count = 1;
+    uint32_t max_count = cfile.count-1;
 
-    guint64 min_tsf = get_wlan_radio(min_count)->end_tsf;
-    guint64 max_tsf = get_wlan_radio(max_count)->end_tsf;
+    uint64_t min_tsf = get_wlan_radio(min_count)->end_tsf;
+    uint64_t max_tsf = get_wlan_radio(max_count)->end_tsf;
 
     for (;;) {
         if (tsf >= max_tsf)
@@ -457,11 +466,11 @@ int WirelessTimeline::find_packet_tsf(guint64 tsf)
         if (tsf < min_tsf)
             return min_count;
 
-        guint32 middle = (min_count + max_count)/2;
+        uint32_t middle = (min_count + max_count)/2;
         if (middle == min_count)
             return middle+1;
 
-        guint64 middle_tsf = get_wlan_radio(middle)->end_tsf;
+        uint64_t middle_tsf = get_wlan_radio(middle)->end_tsf;
 
         if (tsf >= middle_tsf) {
             min_count = middle;
@@ -491,8 +500,8 @@ WirelessTimeline::paintEvent(QPaintEvent *qpe)
 
     zoom = ((double) width())/(end_tsf - start_tsf) * ratio;
 
-    /* background is light grey */
-    p.fillRect(0, 0, width(), TIMELINE_HEIGHT, QColor(240,240,240));
+    /* background uses the palette window color so it adapts to the theme */
+    p.fillRect(0, 0, width(), TIMELINE_HEIGHT, palette().color(QPalette::Window));
 
     /* background of packets visible in packet_list is white */
     int top = packet_list->indexAt(QPoint(0,0)).row();
@@ -505,15 +514,15 @@ WirelessTimeline::paintEvent(QPaintEvent *qpe)
 
     int x1 = top == -1 ? 0 : position(get_wlan_radio(topData->num)->start_tsf, ratio);
     int x2 = bottom == -1 ? width() : position(get_wlan_radio(botData->num)->end_tsf, ratio);
-    p.fillRect(QRectF(x1/ratio, 0, (x2-x1+1)/ratio, TIMELINE_HEIGHT), Qt::white);
+    p.fillRect(QRectF(x1/ratio, 0, (x2-x1+1)/ratio, TIMELINE_HEIGHT), palette().color(QPalette::Base));
 
-    /* background of current packet is blue */
+    /* background of current packet uses the palette highlight color */
     if (cfile.current_frame) {
         struct wlan_radio *wr = get_wlan_radio(cfile.current_frame->num);
         if (wr) {
             x1 = position(wr->start_tsf, ratio);
             x2 = position(wr->end_tsf, ratio);
-            p.fillRect(QRectF(x1/ratio, 0, (x2-x1+1)/ratio, TIMELINE_HEIGHT), Qt::blue);
+            p.fillRect(QRectF(x1/ratio, 0, (x2-x1+1)/ratio, TIMELINE_HEIGHT), palette().color(QPalette::Highlight));
         }
     }
 
@@ -525,9 +534,9 @@ WirelessTimeline::paintEvent(QPaintEvent *qpe)
 
         if (ri == NULL) continue;
 
-        gint8 rssi = ri->aggregate ? ri->aggregate->rssi : ri->rssi;
-        guint height = (rssi+100)/2;
-        gint end_nav;
+        int8_t rssi = ri->aggregate ? ri->aggregate->rssi : ri->rssi;
+        unsigned height = (rssi+100)/2;
+        int end_nav;
 
         /* leave a margin above the packets so the selected packet can be seen */
         if (height > TIMELINE_HEIGHT/2-6)
@@ -542,7 +551,7 @@ WirelessTimeline::paintEvent(QPaintEvent *qpe)
         if (ri->start_tsf == 0 || ri->end_tsf == 0)
             continue;
 
-        x = ((gint64) (ri->start_tsf - start_tsf))*zoom;
+        x = ((int64_t) (ri->start_tsf - start_tsf))*zoom;
         /* is there a previous anti-aliased pixel to output */
         if (last_x >= 0 && ((int) x) != last_x) {
             /* write it out now */
@@ -581,7 +590,7 @@ WirelessTimeline::paintEvent(QPaintEvent *qpe)
         /* record NAV field at higher magnifications */
         end_nav = x + width + ri->nav*zoom;
         if (zoom >= 0.01 && ri->nav && end_nav > 0) {
-            gint y = 2*(packet % (TIMELINE_HEIGHT/2));
+            int y = 2*(packet % (TIMELINE_HEIGHT/2));
             qs.addLine(QLineF((x+width)/ratio, y, end_nav/ratio, y), QPen(pcolor(red,green,blue)));
         }
 
@@ -619,17 +628,3 @@ WirelessTimeline::paintEvent(QPaintEvent *qpe)
     // draw the NAV lines last, so they appear on top of the packets
     qs.render(&p, rect(), rect());
 }
-
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

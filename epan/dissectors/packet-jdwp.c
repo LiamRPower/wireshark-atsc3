@@ -11,19 +11,19 @@
 
 #include "config.h"
 
-#include <stdio.h>
-
 #include <epan/packet.h>
 #include <epan/prefs.h>
 #include <epan/expert.h>
 #include <epan/to_str.h>
 #include <epan/conversation.h>
-#include <epan/wmem/wmem.h>
+#include <epan/wmem_scopes.h>
 
 #include "packet-tcp.h"
 
 void proto_register_jdwp(void);
 void proto_reg_handoff_jdwp(void);
+
+static dissector_handle_t jdwp_handle;
 
 /* IMPORTANT IMPLEMENTATION NOTES
  *
@@ -31,6 +31,9 @@ void proto_reg_handoff_jdwp(void);
  *
  *     https://docs.oracle.com/javase/8/docs/technotes/guides/jpda/jdwp-spec.html
  *
+ * Last update: up to Java 19
+ *
+ *     https://docs.oracle.com/en/java/javase/19/docs/specs/jdwp/jdwp-protocol.html
  *
  */
 
@@ -59,39 +62,41 @@ void proto_reg_handoff_jdwp(void);
 #define COMMAND_SET_EVENTREQUEST 15
 #define COMMAND_SET_STACKFRAME 16
 #define COMMAND_SET_CLASSOBJECTREFERENCE 17
+#define COMMAND_SET_MODULEREFERENCE 18
 #define COMMAND_SET_EVENT 64
 
-static int proto_jdwp = -1;
+static int proto_jdwp;
 
-static int hf_jdwp_type = -1;
-static int hf_jdwp_length = -1;
-static int hf_jdwp_id = -1;
-static int hf_jdwp_flags = -1;
-static int hf_jdwp_commandset = -1;
-static int hf_jdwp_commandset_virtualmachine = -1;
-static int hf_jdwp_commandset_referencetype = -1;
-static int hf_jdwp_commandset_classtype = -1;
-static int hf_jdwp_commandset_arraytype = -1;
-static int hf_jdwp_commandset_interfacetype = -1;
-static int hf_jdwp_commandset_method = -1;
-static int hf_jdwp_commandset_field = -1;
-static int hf_jdwp_commandset_objectreference = -1;
-static int hf_jdwp_commandset_stringreference = -1;
-static int hf_jdwp_commandset_threadreference = -1;
-static int hf_jdwp_commandset_threadgroupreference = -1;
-static int hf_jdwp_commandset_arrayreference = -1;
-static int hf_jdwp_commandset_classloaderreference = -1;
-static int hf_jdwp_commandset_eventrequest = -1;
-static int hf_jdwp_commandset_stackframe = -1;
-static int hf_jdwp_commandset_classobjectreference = -1;
-static int hf_jdwp_commandset_event = -1;
-static int hf_jdwp_errorcode = -1;
-static int hf_jdwp_data = -1;
+static int hf_jdwp_type;
+static int hf_jdwp_length;
+static int hf_jdwp_id;
+static int hf_jdwp_flags;
+static int hf_jdwp_commandset;
+static int hf_jdwp_commandset_virtualmachine;
+static int hf_jdwp_commandset_referencetype;
+static int hf_jdwp_commandset_classtype;
+static int hf_jdwp_commandset_arraytype;
+static int hf_jdwp_commandset_interfacetype;
+static int hf_jdwp_commandset_method;
+static int hf_jdwp_commandset_field;
+static int hf_jdwp_commandset_objectreference;
+static int hf_jdwp_commandset_stringreference;
+static int hf_jdwp_commandset_threadreference;
+static int hf_jdwp_commandset_threadgroupreference;
+static int hf_jdwp_commandset_arrayreference;
+static int hf_jdwp_commandset_classloaderreference;
+static int hf_jdwp_commandset_eventrequest;
+static int hf_jdwp_commandset_stackframe;
+static int hf_jdwp_commandset_classobjectreference;
+static int hf_jdwp_commandset_modulereference;
+static int hf_jdwp_commandset_event;
+static int hf_jdwp_errorcode;
+static int hf_jdwp_data;
 
-static gint ett_jdwp = -1;
+static int ett_jdwp;
 
-static expert_field ei_jdwp_hlen_invalid  = EI_INIT;
-static expert_field ei_jdwp_flags_invalid  = EI_INIT;
+static expert_field ei_jdwp_hlen_invalid;
+static expert_field ei_jdwp_flags_invalid;
 
 // contains the command set names
 static const value_string commandsetnames[] = {
@@ -111,6 +116,7 @@ static const value_string commandsetnames[] = {
   {15, "EventRequest"},
   {16, "StackFrame"},
   {17, "ClassObjectReference"},
+  {18, "ModuleReference"},
   {64, "Event"},
   {0, NULL}
 };
@@ -138,6 +144,7 @@ static const value_string commandset_virtualmachine[] = {
   {19, "SetDefaultStratum"},
   {20, "AllClassesWithGeneric"},
   {21, "InstanceCounts"},
+  {22, "AllModules"},
   {0, NULL}
 };
 
@@ -161,6 +168,7 @@ static const value_string commandset_referencetype[] = {
   {16, "Instances"},
   {17, "ClassFileVersion"},
   {18, "ConstantPool"},
+  {19, "Module"},
   {0, NULL}
 };
 
@@ -235,7 +243,8 @@ static const value_string commandset_threadreference[] = {
   {11, "Interrupt"},
   {12, "SuspendCount"},
   {13, "OwnedMonitorsStackDepthInfo"},
-  {14, "ForceEearlyReturn"},
+  {14, "ForceEarlyReturn"},
+  {15, "IsVirtual"},
   {0, NULL}
 };
 
@@ -281,6 +290,13 @@ static const value_string commandset_stackframe[] = {
 // contains the commands for the command set of type ClassObject Reference
 static const value_string commandset_classobjectreference[] = {
   {1, "ReflectedType"},
+  {0, NULL}
+};
+
+// contains the commands for the command set of type Module Reference
+static const value_string commandset_modulereference[] = {
+  {1, "Name"},
+  {2, "ClassLoader"},
   {0, NULL}
 };
 
@@ -354,7 +370,7 @@ static const value_string error_codes[] = {
 };
 
 /* determine PDU length of protocol JDWP */
-static guint
+static unsigned
 get_jdwp_message_len(packet_info *pinfo _U_, tvbuff_t *tvb, int offset, void *data _U_)
 {
   /* Handshake messages don't contain the length field and
@@ -369,7 +385,7 @@ get_jdwp_message_len(packet_info *pinfo _U_, tvbuff_t *tvb, int offset, void *da
   /* All other packets are either a Command or a Reply, of different lengths
    * and this length is indicated on the 4 first bytes
    */
-  return (guint)tvb_get_ntohl(tvb, offset);
+  return (unsigned)tvb_get_ntohl(tvb, offset);
 }
 
 static int
@@ -378,17 +394,17 @@ dissect_jdwp_message(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
   int offset = 0;
 
   /* packet type can take 3 values (handshake, command, reply) */
-  gint packet_type;
+  int packet_type;
 
   /* length */
-  gint32 hlen = 0;
+  uint32_t hlen = 0;
 
   /* flag can take 2 values (0, 128) */
-  guint32 flags;
+  uint32_t flags;
 
   /* fields that need to be remembered */
-  guint32 mem_commandset = -1;
-  guint32 mem_errorcode = -1;
+  uint32_t mem_commandset = -1;
+  uint32_t mem_errorcode = -1;
 
   /* Check that there's enough data */
   if (tvb_reported_length(tvb) < JDWP_MIN_LENGTH)
@@ -414,13 +430,13 @@ dissect_jdwp_message(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
   packet_type = 1;
   if (tvb_reported_length(tvb) == JDWP_HANDSHAKE_LENGTH) {
     if (tvb_strneql(tvb, offset, JDWP_HANDSHAKE_MSG, JDWP_HANDSHAKE_LENGTH) == 0) {
-      col_append_fstr(pinfo->cinfo, COL_INFO, "JDWP Handshake");
+      col_append_str(pinfo->cinfo, COL_INFO, "JDWP Handshake");
       packet_type = 0;
     }
   }
 
   if (packet_type == 0) {
-    proto_tree_add_item(jdwp_tree, hf_jdwp_type, tvb, offset, 14, ENC_ASCII|ENC_NA);
+    proto_tree_add_item(jdwp_tree, hf_jdwp_type, tvb, offset, 14, ENC_ASCII);
     return tvb_captured_length(tvb);
   }
 
@@ -443,7 +459,7 @@ dissect_jdwp_message(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
    */
   switch (flags) {
     case PACKET_TYPE_COMMAND:
-      col_append_fstr(pinfo->cinfo, COL_INFO, "Command");
+      col_append_str(pinfo->cinfo, COL_INFO, "Command");
       proto_tree_add_item_ret_uint(jdwp_tree, hf_jdwp_commandset, tvb, offset, 1, ENC_BIG_ENDIAN, &mem_commandset);
       offset += 1;
 
@@ -529,6 +545,11 @@ dissect_jdwp_message(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
           offset += 1;
           break;
 
+        case COMMAND_SET_MODULEREFERENCE:
+          proto_tree_add_item(jdwp_tree, hf_jdwp_commandset_modulereference, tvb, offset, 1, ENC_BIG_ENDIAN);
+          offset += 1;
+          break;
+
         case COMMAND_SET_EVENT:
           proto_tree_add_item(jdwp_tree, hf_jdwp_commandset_event, tvb, offset, 1, ENC_BIG_ENDIAN);
           offset += 1;
@@ -555,9 +576,9 @@ dissect_jdwp_message(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
       offset += 2;
 
       if(mem_errorcode == 0) {
-        col_append_fstr(pinfo->cinfo, COL_INFO, "Reply (Success)");
+        col_append_str(pinfo->cinfo, COL_INFO, "Reply (Success)");
       } else {
-        col_append_fstr(pinfo->cinfo, COL_INFO, "Reply (Failure)");
+        col_append_str(pinfo->cinfo, COL_INFO, "Reply (Failure)");
       }
 
       /* reply comes with data when the minimal length is 12 */
@@ -580,7 +601,7 @@ dissect_jdwp_message(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *
 static int
 dissect_jdwp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
-  tcp_dissect_pdus(tvb, pinfo, tree, TRUE, FRAME_HEADER_LEN,
+  tcp_dissect_pdus(tvb, pinfo, tree, true, FRAME_HEADER_LEN,
                    get_jdwp_message_len, dissect_jdwp_message, data);
   return tvb_captured_length(tvb);
 }
@@ -593,7 +614,7 @@ proto_register_jdwp(void)
 
   static hf_register_info hf[] = {
     { &hf_jdwp_type,
-      { "Packet Type", "jdwp.type", FT_STRING, BASE_NONE, NULL, 0x0, "Type",
+      { "Packet Type", "jdwp.type", FT_STRING, BASE_NONE, NULL, 0x0, NULL,
         HFILL }
     },
     { &hf_jdwp_length,
@@ -676,12 +697,16 @@ proto_register_jdwp(void)
       { "command",  "jdwp.command", FT_UINT8, BASE_DEC, VALS(commandset_classobjectreference), 0x0, NULL,
         HFILL }
     },
+    { &hf_jdwp_commandset_modulereference,
+      { "command",  "jdwp.command", FT_UINT8, BASE_DEC, VALS(commandset_modulereference), 0x0, NULL,
+        HFILL }
+    },
     { &hf_jdwp_commandset_event,
       { "command",  "jdwp.command", FT_UINT8, BASE_DEC, VALS(commandset_event), 0x0, NULL,
         HFILL }
     },
     { &hf_jdwp_errorcode,
-      { "error code",  "jdwp.errorcode", FT_UINT8, BASE_DEC, VALS(error_codes), 0x0, NULL,
+      { "error code",  "jdwp.errorcode", FT_UINT16, BASE_DEC, VALS(error_codes), 0x0, NULL,
         HFILL }
     },
     { &hf_jdwp_data,
@@ -695,11 +720,12 @@ proto_register_jdwp(void)
     { &ei_jdwp_flags_invalid, { "jdwp.flags.invalid", PI_MALFORMED, PI_ERROR, "Decode aborted: invalid flags value", EXPFILL }}
   };
 
-  static gint *ett[] = {
+  static int *ett[] = {
     &ett_jdwp
   };
 
   proto_jdwp = proto_register_protocol("Java Debug Wire Protocol", "JDWP", "jdwp");
+  jdwp_handle = register_dissector("jdwp", dissect_jdwp, proto_jdwp);
   proto_register_field_array(proto_jdwp, hf, array_length(hf));
   proto_register_subtree_array(ett, array_length(ett));
   expert_jdwp = expert_register_protocol(proto_jdwp);
@@ -710,9 +736,6 @@ proto_register_jdwp(void)
 void
 proto_reg_handoff_jdwp(void)
 {
-  dissector_handle_t jdwp_handle;
-
-  jdwp_handle = create_dissector_handle(dissect_jdwp, proto_jdwp);
   dissector_add_uint_with_preference("tcp.port", JDWP_PORT, jdwp_handle);
 }
 

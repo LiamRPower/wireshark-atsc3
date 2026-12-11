@@ -1,4 +1,4 @@
-/* tvbuff_real.c
+/* tvbuff_subset.c
  *
  * Copyright (c) 2000 by Gilbert Ramirez <gram@alumni.rice.edu>
  *
@@ -21,9 +21,9 @@ typedef struct {
 	struct tvbuff	*tvb;
 
 	/** The offset of 'tvb' to which I'm privy */
-	guint		offset;
+	unsigned		offset;
 	/** The length of 'tvb' to which I'm privy */
-	guint		length;
+	unsigned		length;
 
 } tvb_backing_t;
 
@@ -33,8 +33,8 @@ struct tvb_subset {
 	tvb_backing_t	subset;
 };
 
-static guint
-subset_offset(const tvbuff_t *tvb, const guint counter)
+static unsigned
+subset_offset(const tvbuff_t *tvb, const unsigned counter)
 {
 	const struct tvb_subset *subset_tvb = (const struct tvb_subset *) tvb;
 	const tvbuff_t *member = subset_tvb->subset.tvb;
@@ -43,39 +43,61 @@ subset_offset(const tvbuff_t *tvb, const guint counter)
 }
 
 static void *
-subset_memcpy(tvbuff_t *tvb, void *target, guint abs_offset, guint abs_length)
+subset_memcpy(tvbuff_t *tvb, void *target, unsigned abs_offset, unsigned abs_length)
 {
 	struct tvb_subset *subset_tvb = (struct tvb_subset *) tvb;
 
 	return tvb_memcpy(subset_tvb->subset.tvb, target, subset_tvb->subset.offset + abs_offset, abs_length);
 }
 
-static const guint8 *
-subset_get_ptr(tvbuff_t *tvb, guint abs_offset, guint abs_length)
+static const uint8_t *
+subset_get_ptr(tvbuff_t *tvb, unsigned abs_offset, unsigned abs_length)
 {
 	struct tvb_subset *subset_tvb = (struct tvb_subset *) tvb;
 
 	return tvb_get_ptr(subset_tvb->subset.tvb, subset_tvb->subset.offset + abs_offset, abs_length);
 }
 
-static gint
-subset_find_guint8(tvbuff_t *tvb, guint abs_offset, guint limit, guint8 needle)
+static bool
+subset_find_uint8(tvbuff_t *tvb, unsigned abs_offset, unsigned limit, uint8_t needle, unsigned *found_offset)
 {
 	struct tvb_subset *subset_tvb = (struct tvb_subset *) tvb;
+	bool result;
 
-	return tvb_find_guint8(subset_tvb->subset.tvb, subset_tvb->subset.offset + abs_offset, limit, needle);
+	result = tvb_find_uint8_length(subset_tvb->subset.tvb, subset_tvb->subset.offset + abs_offset, limit, needle, found_offset);
+
+	/*
+	 * Make the result relative to the beginning of the tvbuff we
+	 * were handed, *not* relative to the beginning of its parent
+	 * tvbuff.
+	 */
+	if (found_offset) {
+		*found_offset -= subset_tvb->subset.offset;
+	}
+	return result;
 }
 
-static gint
-subset_pbrk_guint8(tvbuff_t *tvb, guint abs_offset, guint limit, const ws_mempbrk_pattern* pattern, guchar *found_needle)
+static bool
+subset_pbrk_uint8(tvbuff_t *tvb, unsigned abs_offset, unsigned limit, const ws_mempbrk_pattern* pattern, unsigned *found_offset, unsigned char *found_needle)
 {
 	struct tvb_subset *subset_tvb = (struct tvb_subset *) tvb;
+	bool result;
 
-	return tvb_ws_mempbrk_pattern_guint8(subset_tvb->subset.tvb, subset_tvb->subset.offset + abs_offset, limit, pattern, found_needle);
+	result = tvb_ws_mempbrk_uint8_length(subset_tvb->subset.tvb, subset_tvb->subset.offset + abs_offset, limit, pattern, found_offset, found_needle);
+
+	/*
+	 * Make the result relative to the beginning of the tvbuff we
+	 * were handed, *not* relative to the beginning of its parent
+	 * tvbuff.
+	 */
+	if (found_offset) {
+		*found_offset -= subset_tvb->subset.offset;
+	}
+	return result;
 }
 
 static tvbuff_t *
-subset_clone(tvbuff_t *tvb, guint abs_offset, guint abs_length)
+subset_clone(tvbuff_t *tvb, unsigned abs_offset, unsigned abs_length)
 {
 	struct tvb_subset *subset_tvb = (struct tvb_subset *) tvb;
 
@@ -89,14 +111,14 @@ static const struct tvb_ops tvb_subset_ops = {
 	subset_offset,        /* offset */
 	subset_get_ptr,       /* get_ptr */
 	subset_memcpy,        /* memcpy */
-	subset_find_guint8,   /* find_guint8 */
-	subset_pbrk_guint8,   /* pbrk_guint8 */
+	subset_find_uint8,    /* find_uint8 */
+	subset_pbrk_uint8,    /* pbrk_uint8 */
 	subset_clone,         /* clone */
 };
 
 static tvbuff_t *
-tvb_new_with_subset(tvbuff_t *backing, const guint reported_length,
-    const guint subset_tvb_offset, const guint subset_tvb_length)
+tvb_new_with_subset(tvbuff_t *backing, const unsigned reported_length,
+    const unsigned subset_tvb_offset, const unsigned subset_tvb_length)
 {
 	tvbuff_t *tvb = tvb_new(&tvb_subset_ops);
 	struct tvb_subset *subset_tvb = (struct tvb_subset *) tvb;
@@ -114,12 +136,16 @@ tvb_new_with_subset(tvbuff_t *backing, const guint reported_length,
 	tvb->flags		     = backing->flags;
 
 	tvb->reported_length	     = reported_length;
-	tvb->initialized	     = TRUE;
+	tvb->initialized	     = true;
 
 	/* Optimization. If the backing buffer has a pointer to contiguous, real data,
 	 * then we can point directly to our starting offset in that buffer */
 	if (backing->real_data != NULL) {
 		tvb->real_data = backing->real_data + subset_tvb_offset;
+	}
+
+	if (backing->flags & TVBUFF_RAW_OFFSET) {
+		tvb->raw_offset = backing->raw_offset + subset_tvb_offset;
 	}
 
 	/*
@@ -132,67 +158,26 @@ tvb_new_with_subset(tvbuff_t *backing, const guint reported_length,
 }
 
 tvbuff_t *
-tvb_new_subset_length_caplen(tvbuff_t *backing, const gint backing_offset, const gint backing_length, const gint reported_length)
+tvb_new_subset_length_caplen(tvbuff_t *backing, const unsigned backing_offset, const unsigned backing_length, const unsigned reported_length)
 {
 	tvbuff_t *tvb;
-	guint	  subset_tvb_offset;
-	guint	  subset_tvb_length;
-	guint	  actual_reported_length;
+	unsigned	  subset_tvb_length;
 
 	DISSECTOR_ASSERT(backing && backing->initialized);
 
-	THROW_ON(reported_length < -1, ReportedBoundsError);
+	tvb_validate_offset_length(backing, backing_offset, backing_length);
 
-	tvb_check_offset_length(backing, backing_offset, backing_length,
-			        &subset_tvb_offset,
-			        &subset_tvb_length);
-
-	if (reported_length == -1)
-		actual_reported_length = backing->reported_length - subset_tvb_offset;
-	else
-		actual_reported_length = (guint)reported_length;
-
-	tvb = tvb_new_with_subset(backing, actual_reported_length,
-	    subset_tvb_offset, subset_tvb_length);
-
-	tvb_add_to_chain(backing, tvb);
-
-	return tvb;
-}
-
-tvbuff_t *
-tvb_new_subset_length(tvbuff_t *backing, const gint backing_offset, const gint reported_length)
-{
-	gint	  captured_length;
-	gint	  actual_reported_length;
-	tvbuff_t *tvb;
-	guint	  subset_tvb_offset;
-	guint	  subset_tvb_length;
-
-	DISSECTOR_ASSERT(backing && backing->initialized);
-
-	THROW_ON(reported_length < -1, ReportedBoundsError);
-
-	if (reported_length == -1)
-		actual_reported_length = backing->reported_length;
-	else
-		actual_reported_length = reported_length;
+	subset_tvb_length = backing_length;
 
 	/*
 	 * Cut the captured length short, so it doesn't go past the subset's
 	 * reported length.
 	 */
-	captured_length = tvb_captured_length_remaining(backing, backing_offset);
-	THROW_ON(captured_length < 0, BoundsError);
-	if (captured_length > actual_reported_length)
-		captured_length = actual_reported_length;
+	if (subset_tvb_length > reported_length)
+		subset_tvb_length = reported_length;
 
-	tvb_check_offset_length(backing, backing_offset, captured_length,
-			        &subset_tvb_offset,
-			        &subset_tvb_length);
-
-	tvb = tvb_new_with_subset(backing, (guint)actual_reported_length,
-	    subset_tvb_offset, subset_tvb_length);
+	tvb = tvb_new_with_subset(backing, reported_length,
+	    backing_offset, subset_tvb_length);
 
 	tvb_add_to_chain(backing, tvb);
 
@@ -200,22 +185,45 @@ tvb_new_subset_length(tvbuff_t *backing, const gint backing_offset, const gint r
 }
 
 tvbuff_t *
-tvb_new_subset_remaining(tvbuff_t *backing, const gint backing_offset)
+tvb_new_subset_length(tvbuff_t *backing, const unsigned backing_offset, const unsigned reported_length)
 {
 	tvbuff_t *tvb;
-	guint	  subset_tvb_offset;
-	guint	  subset_tvb_length;
-	guint	  reported_length;
+	unsigned	  subset_tvb_length;
 
-	tvb_check_offset_length(backing, backing_offset, -1 /* backing_length */,
-			        &subset_tvb_offset,
-			        &subset_tvb_length);
+	DISSECTOR_ASSERT(backing && backing->initialized);
 
-	THROW_ON(backing->reported_length < subset_tvb_offset, ReportedBoundsError);
-	reported_length = backing->reported_length - subset_tvb_offset;
+	tvb_validate_offset_and_remaining(backing, backing_offset, &subset_tvb_length);
+	/*
+	 * Cut the captured length short, so it doesn't go past the subset's
+	 * reported length.
+	 */
+	if (subset_tvb_length > reported_length)
+		subset_tvb_length = reported_length;
 
 	tvb = tvb_new_with_subset(backing, reported_length,
-	    subset_tvb_offset, subset_tvb_length);
+	    backing_offset, subset_tvb_length);
+
+	tvb_add_to_chain(backing, tvb);
+
+	return tvb;
+}
+
+tvbuff_t *
+tvb_new_subset_remaining(tvbuff_t *backing, const unsigned backing_offset)
+{
+	tvbuff_t *tvb;
+	unsigned	  subset_tvb_length;
+	unsigned	  reported_length;
+
+	DISSECTOR_ASSERT(backing && backing->initialized);
+
+	tvb_validate_offset_and_remaining(backing, backing_offset, &subset_tvb_length);
+
+	THROW_ON(backing->reported_length < backing_offset, ReportedBoundsError);
+	reported_length = backing->reported_length - backing_offset;
+
+	tvb = tvb_new_with_subset(backing, reported_length,
+	    backing_offset, subset_tvb_length);
 
 	tvb_add_to_chain(backing, tvb);
 

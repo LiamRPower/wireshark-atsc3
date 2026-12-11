@@ -10,30 +10,43 @@
  */
 
 #include "config.h"
-
-/* Start with G_MESSAGES_DEBUG=secrets to see messages. */
-#define G_LOG_DOMAIN "secrets"
+#define WS_LOG_DOMAIN LOG_DOMAIN_EPAN
 
 #include "secrets.h"
+#include "wmem_scopes.h"
 #include <wiretap/wtap.h>
+#include <wsutil/glib-compat.h>
+#include <wsutil/wslog.h>
 
 #include <string.h>
 #ifdef HAVE_LIBGNUTLS
 # include <gnutls/gnutls.h>
 # include <gnutls/abstract.h>
-# include <wsutil/wsgcrypt.h>
+# include <gcrypt.h>
 # include <wsutil/rsa.h>
+# include <wsutil/wsgcrypt.h>
 # include <epan/uat.h>
 # include <wsutil/report_message.h>
 # include <wsutil/file_util.h>
 # include <errno.h>
-# if GNUTLS_VERSION_NUMBER < 0x030401
-#   define GNUTLS_KEYID_USE_SHA1 0
-# endif
 #endif  /* HAVE_LIBGNUTLS */
 
-/** Maps guint32 secrets_type -> secrets_block_callback_t. */
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+/** Maps uint32_t secrets_type -> secrets_block_callback_t. */
 static GHashTable *secrets_callbacks;
+
+typedef struct _secret_inject_data_t
+{
+    const char* name;
+    secret_inject_count_func count;
+    secret_inject_export_func inject;
+    secret_export_func export;
+} secret_inject_data_t;
+
+static wmem_map_t* secrets_injection;
 
 #ifdef HAVE_LIBGNUTLS
 /** Maps public key IDs (cert_key_id_t) -> gnutls_privkey_t.  */
@@ -44,9 +57,9 @@ typedef struct {
     char *password;         /**< User-supplied PKCS #11 PIN or RSA private key file password. */
 } rsa_privkey_record_t;
 
-static uat_t *rsa_privkeys_uat;
+//static uat_t *rsa_privkeys_uat;
 static rsa_privkey_record_t *uat_rsa_privkeys;
-static guint uat_num_rsa_privkeys;
+static unsigned uat_num_rsa_privkeys;
 
 static void register_rsa_uats(void);
 #endif  /* HAVE_LIBGNUTLS */
@@ -59,15 +72,16 @@ typedef struct {
     char *library_path;     /**< PKCS #11 library path. */
 } pkcs11_lib_record_t;
 
-static uat_t *pkcs11_libs_uat;
+//static uat_t *pkcs11_libs_uat;
 static pkcs11_lib_record_t *uat_pkcs11_libs;
-static guint uat_num_pkcs11_libs;
+static unsigned uat_num_pkcs11_libs;
 #endif  /* HAVE_GNUTLS_PKCS11 */
 
 void
 secrets_init(void)
 {
     secrets_callbacks = g_hash_table_new(g_direct_hash, g_direct_equal);
+    secrets_injection = wmem_map_new(wmem_epan_scope(), g_str_hash, g_str_equal);
 #ifdef HAVE_LIBGNUTLS
     rsa_privkeys = privkey_hash_table_new();
     register_rsa_uats();
@@ -79,6 +93,8 @@ secrets_cleanup(void)
 {
     g_hash_table_destroy(secrets_callbacks);
     secrets_callbacks = NULL;
+    wmem_map_destroy(secrets_injection, true, true);
+    secrets_injection = NULL;
 #ifdef HAVE_LIBGNUTLS
     g_hash_table_destroy(rsa_privkeys);
     rsa_privkeys = NULL;
@@ -90,13 +106,82 @@ secrets_cleanup(void)
 }
 
 void
-secrets_register_type(guint32 secrets_type, secrets_block_callback_t cb)
+secrets_register_type(uint32_t secrets_type, secrets_block_callback_t cb)
 {
-    g_hash_table_insert(secrets_callbacks, GUINT_TO_POINTER(secrets_type), (gpointer)cb);
+    g_hash_table_insert(secrets_callbacks, GUINT_TO_POINTER(secrets_type), (void *)cb);
 }
 
 void
-secrets_wtap_callback(guint32 secrets_type, const void *secrets, guint size)
+secrets_register_inject_type(const char* name, secret_inject_count_func count_func, secret_inject_export_func inject_func, secret_export_func export_func)
+{
+    secret_inject_data_t* injector = wmem_new(wmem_epan_scope(), secret_inject_data_t);
+    injector->name = name;
+    injector->count = count_func;
+    injector->inject = inject_func;
+    injector->export = export_func;
+
+    wmem_map_insert(secrets_injection, injector->name, injector);
+}
+
+unsigned
+secrets_get_count(const char* name)
+{
+    secret_inject_data_t* injector = wmem_map_lookup(secrets_injection, name);
+    if (injector == NULL)
+        return 0;
+
+    return injector->count();
+}
+
+secrets_export_values
+secrets_export_dsb(const char* name, wtap* wth)
+{
+    //lookup name
+    secret_inject_data_t* injector = wmem_map_lookup(secrets_injection, name);
+    if (injector == NULL)
+        return SECRETS_UNKNOWN_PROTOCOL;
+
+    //get count
+    unsigned count = injector->count();
+    if (count == 0)
+        return SECRETS_NO_SECRETS;
+
+    if (!injector->inject(wth))
+        return SECRETS_EXPORT_FAILED;
+
+    return SECRETS_EXPORT_SUCCESS;
+}
+
+WS_DLL_PUBLIC secrets_export_values
+secrets_export(const char* name, char** secrets, size_t* secrets_len, unsigned* num_secrets)
+{
+    //lookup name
+    secret_inject_data_t* exporter = wmem_map_lookup(secrets_injection, name);
+    if (exporter == NULL)
+        return SECRETS_UNKNOWN_PROTOCOL;
+
+    //get count
+    *num_secrets = exporter->count();
+    if (*num_secrets == 0)
+        return SECRETS_NO_SECRETS;
+
+    //XXX - Not required to provide ???
+    if (exporter->export == NULL)
+        return SECRETS_EXPORT_FAILED;
+
+    *secrets = exporter->export(secrets_len);
+    return SECRETS_EXPORT_SUCCESS;
+
+}
+
+void
+secrets_inject_foreach(GHFunc func, void* param)
+{
+    wmem_map_foreach(secrets_injection, func, param);
+}
+
+void
+secrets_wtap_callback(uint32_t secrets_type, const void *secrets, unsigned size)
 {
     secrets_block_callback_t cb = (secrets_block_callback_t)g_hash_table_lookup(
             secrets_callbacks, GUINT_TO_POINTER(secrets_type));
@@ -106,11 +191,11 @@ secrets_wtap_callback(guint32 secrets_type, const void *secrets, guint size)
 }
 
 #ifdef HAVE_LIBGNUTLS
-static guint
-key_id_hash(gconstpointer key)
+static unsigned
+key_id_hash(const void *key)
 {
     const cert_key_id_t *key_id = (const cert_key_id_t *)key;
-    const guint32 *dw = (const guint32 *)key_id->key_id;
+    const uint32_t *dw = (const uint32_t *)key_id->key_id;
 
     /* The public key' SHA-1 hash (which maps to a private key) has a uniform
      * distribution, hence simply xor'ing them should be sufficient. */
@@ -118,7 +203,7 @@ key_id_hash(gconstpointer key)
 }
 
 static gboolean
-key_id_equal(gconstpointer a, gconstpointer b)
+key_id_equal(const void *a, const void *b)
 {
     const cert_key_id_t *key_id_a = (const cert_key_id_t *)a;
     const cert_key_id_t *key_id_b = (const cert_key_id_t *)b;
@@ -135,10 +220,10 @@ privkey_hash_table_new(void)
 static void
 rsa_privkey_add(const cert_key_id_t *key_id, gnutls_privkey_t pkey)
 {
-    void *ht_key = g_memdup(key_id->key_id, sizeof(cert_key_id_t));
-    const guint32 *dw = (const guint32 *)key_id->key_id;
+    void *ht_key = g_memdup2(key_id->key_id, sizeof(cert_key_id_t));
+    const uint32_t *dw = (const uint32_t *)key_id->key_id;
     g_hash_table_insert(rsa_privkeys, ht_key, pkey);
-    g_debug("Adding RSA private, Key ID %08x%08x%08x%08x%08x", g_htonl(dw[0]),
+    ws_debug("Adding RSA private, Key ID %08x%08x%08x%08x%08x", g_htonl(dw[0]),
             g_htonl(dw[1]), g_htonl(dw[2]), g_htonl(dw[3]), g_htonl(dw[4]));
 }
 
@@ -168,33 +253,29 @@ get_pkcs11_token_uris(void)
 
     for (unsigned i = 0; ; i++) {
         char *uri = NULL;
-        int flags;
+        unsigned flags;
         int ret = gnutls_pkcs11_token_get_url(i, GNUTLS_PKCS11_URL_GENERIC, &uri);
         if (ret == GNUTLS_E_REQUESTED_DATA_NOT_AVAILABLE) {
             break;
         }
 
         if (ret < 0) {
-            g_debug("Failed to query token %u: %s\n", i, gnutls_strerror(ret));
+            ws_debug("Failed to query token %u: %s\n", i, gnutls_strerror(ret));
             break;
         }
 
         ret = gnutls_pkcs11_token_get_flags(uri, &flags);
         if (ret < 0) {
-            g_debug("Failed to query token flags for %s: %s\n", uri, gnutls_strerror(ret));
+            ws_debug("Failed to query token flags for %s: %s\n", uri, gnutls_strerror(ret));
             gnutls_free(uri);
             continue;
         }
 
-#if GNUTLS_VERSION_NUMBER >= 0x030300
         // The "Trust module" is useless for decryption, so do not return it.
-        // We can only check this in GnuTLS 3.3.0, older versions lack this flag
-        // and thus we will just return some useless keys.
         if ((flags & GNUTLS_PKCS11_TOKEN_TRUSTED)) {
             gnutls_free(uri);
             continue;
         }
-#endif
 
         tokens = g_slist_prepend(tokens, g_strdup(uri));
         gnutls_free(uri);
@@ -205,8 +286,8 @@ get_pkcs11_token_uris(void)
     return tokens;
 }
 
-static gboolean
-verify_pkcs11_token(const char *token_uri, const char *pin, gboolean *pin_needed, char **error)
+static bool
+verify_pkcs11_token(const char *token_uri, const char *pin, bool *pin_needed, char **error)
 {
     gnutls_pkcs11_obj_t *list = NULL;
     unsigned int nlist = 0;
@@ -238,9 +319,9 @@ verify_pkcs11_token(const char *token_uri, const char *pin, gboolean *pin_needed
         if (error) {
             *error = g_strdup(gnutls_strerror(ret));
         }
-        return FALSE;
+        return false;
     }
-    return TRUE;
+    return true;
 }
 
 /**
@@ -255,7 +336,7 @@ pkcs11_load_keys_from_token(const char *token_uri, const char *pin, char **err)
     int ret;
     /* An empty/NULL PIN means that none is necessary. */
     char *fixed_pin = pin && pin[0] ? g_strdup(pin) : NULL;
-    gboolean pin_in_use = FALSE;
+    bool pin_in_use = false;
 
     /* Set PIN via a global callback since import_url can prompt for one. */
     gnutls_pkcs11_set_pin_function(set_pin_callback, fixed_pin);
@@ -264,7 +345,7 @@ pkcs11_load_keys_from_token(const char *token_uri, const char *pin, char **err)
     ret = gnutls_pkcs11_obj_list_import_url4(&list, &nlist, token_uri,
             GNUTLS_PKCS11_OBJ_FLAG_PRIVKEY|GNUTLS_PKCS11_OBJ_FLAG_LOGIN);
     if (ret < 0) {
-        *err = g_strdup_printf("Failed to iterate through objects for %s: %s", token_uri, gnutls_strerror(ret));
+        *err = ws_strdup_printf("Failed to iterate through objects for %s: %s", token_uri, gnutls_strerror(ret));
         goto cleanup;
     }
 
@@ -301,12 +382,12 @@ pkcs11_load_keys_from_token(const char *token_uri, const char *pin, char **err)
         ret = gnutls_privkey_import_url(privkey, obj_uri, 0);
         if (ret < 0) {
             /* Bad PIN or some other system error? */
-            g_debug("Failed to import private key %s: %s", obj_uri, gnutls_strerror(ret));
+            ws_debug("Failed to import private key %s: %s", obj_uri, gnutls_strerror(ret));
             goto cont;
         }
 
         if (gnutls_privkey_get_pk_algorithm(privkey, NULL) != GNUTLS_PK_RSA) {
-            g_debug("Skipping private key %s, not RSA.", obj_uri);
+            ws_debug("Skipping private key %s, not RSA.", obj_uri);
             goto cont;
         }
 
@@ -319,21 +400,21 @@ pkcs11_load_keys_from_token(const char *token_uri, const char *pin, char **err)
         /* This requires GnuTLS 3.4.0 and will fail on older versions. */
         ret = gnutls_pubkey_import_privkey(pubkey, privkey, 0, 0);
         if (ret < 0) {
-            g_debug("Failed to import public key %s: %s", obj_uri, gnutls_strerror(ret));
+            ws_debug("Failed to import public key %s: %s", obj_uri, gnutls_strerror(ret));
             goto cont;
         }
 
         size = sizeof(key_id);
         ret = gnutls_pubkey_get_key_id(pubkey, GNUTLS_KEYID_USE_SHA1, key_id.key_id, &size);
         if (ret < 0 || size != sizeof(key_id)) {
-            g_debug("Failed to calculate Key ID for %s: %s", obj_uri, gnutls_strerror(ret));
+            ws_debug("Failed to calculate Key ID for %s: %s", obj_uri, gnutls_strerror(ret));
             goto cont;
         }
 
         /* Remember the private key. */
         rsa_privkey_add(&key_id, privkey);
         privkey = NULL;
-        pin_in_use = TRUE;
+        pin_in_use = true;
 
 cont:
         gnutls_privkey_deinit(privkey);
@@ -363,10 +444,10 @@ uat_pkcs11_libs_load_all(void)
     int ret;
     GString *err = NULL;
 
-    for (guint i = 0; i < uat_num_pkcs11_libs; i++) {
+    for (unsigned i = 0; i < uat_num_pkcs11_libs; i++) {
         const pkcs11_lib_record_t *rec = &uat_pkcs11_libs[i];
         const char *libname = rec->library_path;
-#ifdef WIN32
+#ifdef _MSC_VER
         // Work around a bug in p11-kit < 0.23.16 on Windows
         HMODULE provider_lib = LoadLibraryA(libname);
         if (! provider_lib || ! GetProcAddress(provider_lib, "C_GetFunctionList")) {
@@ -375,7 +456,7 @@ uat_pkcs11_libs_load_all(void)
 #endif
         /* Note: should return success for already loaded libraries.  */
         ret = gnutls_pkcs11_add_provider(libname, NULL);
-#ifdef WIN32
+#ifdef _MSC_VER
         }
         if (provider_lib) {
             FreeLibrary(provider_lib);
@@ -435,7 +516,7 @@ uat_rsa_privkey_free_str_cb(void *record)
 }
 
 static void
-load_rsa_keyfile(const char *filename, const char *password, gboolean save_key, char **err)
+load_rsa_keyfile(const char *filename, const char *password, bool save_key, char **err)
 {
     gnutls_x509_privkey_t x509_priv_key;
     gnutls_privkey_t privkey = NULL;
@@ -446,7 +527,7 @@ load_rsa_keyfile(const char *filename, const char *password, gboolean save_key, 
 
     FILE *fp = ws_fopen(filename, "rb");
     if (!fp) {
-        *err = g_strdup_printf("Error loading RSA key file %s: %s", filename, g_strerror(errno));
+        *err = ws_strdup_printf("Error loading RSA key file %s: %s", filename, g_strerror(errno));
         return;
     }
 
@@ -458,7 +539,7 @@ load_rsa_keyfile(const char *filename, const char *password, gboolean save_key, 
     }
     fclose(fp);
     if (!x509_priv_key) {
-        *err = g_strdup_printf("Error loading RSA key file %s: %s", filename, errmsg);
+        *err = ws_strdup_printf("Error loading RSA key file %s: %s", filename, errmsg);
         g_free(errmsg);
         return;
     }
@@ -467,12 +548,12 @@ load_rsa_keyfile(const char *filename, const char *password, gboolean save_key, 
     ret = gnutls_privkey_import_x509(privkey, x509_priv_key,
             GNUTLS_PRIVKEY_IMPORT_AUTO_RELEASE|GNUTLS_PRIVKEY_IMPORT_COPY);
     if (ret < 0) {
-        *err = g_strdup_printf("Error importing private key %s: %s", filename, gnutls_strerror(ret));
+        *err = ws_strdup_printf("Error importing private key %s: %s", filename, gnutls_strerror(ret));
         goto end;
     }
     ret = gnutls_x509_privkey_get_key_id(x509_priv_key, GNUTLS_KEYID_USE_SHA1, key_id.key_id, &size);
     if (ret < 0 || size != sizeof(key_id)) {
-        *err = g_strdup_printf("Error calculating Key ID for %s: %s", filename, gnutls_strerror(ret));
+        *err = ws_strdup_printf("Error calculating Key ID for %s: %s", filename, gnutls_strerror(ret));
         goto end;
     }
 
@@ -498,7 +579,7 @@ uat_rsa_privkeys_post_update(void)
 #endif  /* HAVE_GNUTLS_PKCS11 */
     GString *errors = NULL;
 
-    for (guint i = 0; i < uat_num_rsa_privkeys; i++) {
+    for (unsigned i = 0; i < uat_num_rsa_privkeys; i++) {
         const rsa_privkey_record_t *rec = &uat_rsa_privkeys[i];
         const char *token_uri = rec->uri;
         char *err = NULL;
@@ -508,7 +589,7 @@ uat_rsa_privkeys_post_update(void)
             pkcs11_load_keys_from_token(token_uri, rec->password, &err);
 #endif  /* HAVE_GNUTLS_PKCS11 */
         } else {
-            load_rsa_keyfile(token_uri, rec->password, TRUE, &err);
+            load_rsa_keyfile(token_uri, rec->password, true, &err);
         }
         if (err) {
             if (!errors) {
@@ -535,11 +616,11 @@ secrets_get_available_keys(void)
     return keys;
 }
 
-gboolean
-secrets_verify_key(const char *uri, const char *password, gboolean *need_password, char **error)
+bool
+secrets_verify_key(const char *uri, const char *password, bool *need_password, char **error)
 {
     if (need_password) {
-        *need_password = FALSE;
+        *need_password = false;
     }
     if (error) {
         *error = NULL;
@@ -552,11 +633,11 @@ secrets_verify_key(const char *uri, const char *password, gboolean *need_passwor
         if (error) {
             *error = g_strdup("PKCS #11 support is not available in this build");
         }
-        return FALSE;
+        return false;
 #endif
     } else if (g_file_test(uri, G_FILE_TEST_IS_REGULAR)) {
-        gchar *err = NULL;
-        load_rsa_keyfile(uri, password, FALSE, &err);
+        char *err = NULL;
+        load_rsa_keyfile(uri, password, false, &err);
         if (need_password) {
             // Assume that failure to load the key is due to password errors.
             // This might not be correct, but fixing this needs more changes.
@@ -568,14 +649,14 @@ secrets_verify_key(const char *uri, const char *password, gboolean *need_passwor
             } else {
                 g_free(err);
             }
-            return FALSE;
+            return false;
         }
-        return TRUE;
+        return true;
     } else {
         if (error) {
             *error = g_strdup("Unsupported key URI or path");
         }
-        return FALSE;
+        return false;
     }
 }
 
@@ -592,10 +673,10 @@ register_rsa_uats(void)
         UAT_FLD_FILENAME_OTHER(pkcs11_libs_uats, library_path, "Library Path", NULL, "PKCS #11 provider library file"),
         UAT_END_FIELDS
     };
-    pkcs11_libs_uat = uat_new("PKCS #11 Provider Libraries",
+    /* pkcs11_libs_uat = */ uat_new("PKCS #11 Provider Libraries",
             sizeof(pkcs11_lib_record_t),
             "pkcs11_libs",                  /* filename */
-            FALSE,                          /* from_profile */
+            false,                          /* from_profile */
             &uat_pkcs11_libs,               /* data_ptr */
             &uat_num_pkcs11_libs,           /* numitems_ptr */
             0,                              /* does not directly affect dissection */
@@ -613,10 +694,10 @@ register_rsa_uats(void)
         UAT_FLD_FILENAME_OTHER(rsa_privkeys_uats, password, "Password", NULL, "RSA Key File password or PKCS #11 Token PIN"),
         UAT_END_FIELDS
     };
-    rsa_privkeys_uat = uat_new("RSA Private Keys",
+    /* rsa_privkeys_uat = */ uat_new("RSA Private Keys",
             sizeof(rsa_privkey_record_t),
             "rsa_keys",                     /* filename */
-            FALSE,                          /* from_profile */
+            false,                          /* from_profile */
             &uat_rsa_privkeys,              /* data_ptr */
             &uat_num_rsa_privkeys,          /* numitems_ptr */
             0,                              /* does not directly affect dissection */
@@ -630,10 +711,10 @@ register_rsa_uats(void)
 }
 
 int
-secrets_rsa_decrypt(const cert_key_id_t *key_id, const guint8 *encr, int encr_len, guint8 **out, int *out_len)
+secrets_rsa_decrypt(const cert_key_id_t *key_id, const uint8_t *encr, unsigned encr_len, uint8_t **out, unsigned *out_len)
 {
-    gboolean ret;
-    gnutls_datum_t ciphertext = { (guchar *)encr, encr_len };
+    int ret;
+    gnutls_datum_t ciphertext = { (unsigned char *)encr, encr_len };
     gnutls_datum_t plain = { 0 };
 
     gnutls_privkey_t pkey = (gnutls_privkey_t)g_hash_table_lookup(rsa_privkeys, key_id->key_id);
@@ -643,9 +724,29 @@ secrets_rsa_decrypt(const cert_key_id_t *key_id, const guint8 *encr, int encr_le
 
     ret = gnutls_privkey_decrypt_data(pkey, 0, &ciphertext, &plain);
     if (ret == 0) {
-        *out = (guint8 *)g_memdup(plain.data, plain.size);
+        *out = (uint8_t *)g_memdup2(plain.data, plain.size);
         *out_len = plain.size;
         gnutls_free(plain.data);
+#if GNUTLS_VERSION_NUMBER >= 0x030805
+    } else if (ret == GNUTLS_E_UNSUPPORTED_ENCRYPTION_ALGORITHM) {
+        // This failure means that RSA PKCS#1 v1.5 padding is
+        // disabled globally in GnuTLS. See if we can export the
+        // key and use libgcrypt.
+        char* err;
+        gcry_sexp_t private_key = rsa_abstract_privkey_to_sexp(pkey, &err);
+        if (!private_key) {
+            // Can't export either. Presumably a token, no need to warn.
+            g_free(err);
+        } else {
+            *out_len = (int)rsa_decrypt(encr_len, encr, out, private_key, "pkcs1", &err);
+            rsa_private_key_free(private_key);
+            if (*out_len) {
+                ret = 0;
+            } else {
+                g_free(err);
+            }
+        }
+#endif
     }
 
     return ret;

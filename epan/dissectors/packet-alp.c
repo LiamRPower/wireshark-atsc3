@@ -15,23 +15,29 @@
  */
 
 #include <config.h>
-#include <stdbool.h>
 #include <epan/packet.h>
+#include <epan/to_str.h>
+#include <epan/unit_strings.h>
+#include <wsutil/array.h>
+#include <wiretap/wtap.h>
 
 void proto_reg_handoff_alp(void);
 void proto_register_alp(void);
 
-static int proto_alp = -1;
-static gint ett_alp = -1;
-static gint ett_alp_si = -1;
-static gint ett_alp_he = -1;
-static gint ett_alp_sig_info = -1;
+static int proto_alp;
+static int ett_alp;
+static int ett_alp_si;
+static int ett_alp_he;
+static int ett_alp_sig_info;
+static int ett_alp_lmt;
+static int ett_alp_lmt_plp;
+static int ett_alp_lmt_plp_mc;
 
 static dissector_handle_t alp_handle;
 static dissector_handle_t ip_handle;
 static dissector_handle_t ts_handle;
 
-static int hf_alp_packet_type = -1;
+static int hf_alp_packet_type;
 #define ALP_PACKET_TYPE_MASK 0xE0
 #define ALP_PACKET_TYPE_IPV4 0
 #define ALP_PACKET_TYPE_SIGNALLING 4
@@ -48,18 +54,18 @@ static const value_string alp_packet_type_vals[] = {
     { 0, NULL }
 };
 
-static int hf_alp_mpegts_numts = -1;
-static int hf_alp_mpegts_ahf = -1;
-static int hf_alp_mpegts_hdm = -1;
-static int hf_alp_mpegts_dnp = -1;
+static int hf_alp_mpegts_numts;
+static int hf_alp_mpegts_ahf;
+static int hf_alp_mpegts_hdm;
+static int hf_alp_mpegts_dnp;
 #define ALP_MPEGTS_NUMTS_MASK 0x1E
 #define ALP_MPEGTS_AHF_MASK 0x01
 #define ALP_MPEGTS_HDM_MASK 0x80
 #define ALP_MPEGTS_DNP_MASK 0x7F
 
-static int hf_alp_payload_configuration = -1;
-static int hf_alp_header_mode = -1;
-static int hf_alp_segmentation_concatenation = -1;
+static int hf_alp_payload_configuration;
+static int hf_alp_header_mode;
+static int hf_alp_segmentation_concatenation;
 #define ALP_PAYLOAD_CONFIGURATION_MASK 0x10
 #define ALP_HEADER_MODE_MASK 0x08
 #define ALP_SEGMENTATION_CONCATENATION_MASK 0x08
@@ -69,50 +75,66 @@ static const value_string alp_segmentation_concatenation_vals[] = {
     { 0, NULL }
 };
 
-static int hf_alp_length = -1;
+static int hf_alp_length;
 #define ALP_LENGTH_MASK 0x07FF
 
-static int hf_alp_single_length = -1;
-static int hf_alp_single_sif = -1;
-static int hf_alp_single_hef = -1;
+static int hf_alp_single_length;
+static int hf_alp_single_sif;
+static int hf_alp_single_hef;
 #define ALP_SINGLE_LENGTH_MASK 0x07FFF8
 #define ALP_SINGLE_SIF_MASK 0x02
 #define ALP_SINGLE_HEF_MASK 0x01
 
-static int hf_alp_segment_sequence_number = -1;
-static int hf_alp_segment_last_indicator = -1;
-static int hf_alp_segment_sif = -1;
-static int hf_alp_segment_hef = -1;
+static int hf_alp_segment_sequence_number;
+static int hf_alp_segment_last_indicator;
+static int hf_alp_segment_sif;
+static int hf_alp_segment_hef;
 #define ALP_SEGMENT_SEQUENCE_NUMBER_MASK 0xF8
 #define ALP_SEGMENT_LAST_INDICATOR_MASK 0x04
 #define ALP_SEGMENT_SIF_MASK 0x02
 #define ALP_SEGMENT_HEF_MASK 0x01
 
-static int hf_alp_concat_length = -1;
-static int hf_alp_concat_count = -1;
-static int hf_alp_concat_sif = -1;
+static int hf_alp_concat_length;
+static int hf_alp_concat_count;
+static int hf_alp_concat_sif;
 #define ALP_CONCAT_LENGTH_MASK 0x07FFF0
 #define ALP_CONCAT_COUNT_MASK 0x0E
 #define ALP_CONCAT_SIF_MASK 0x01
 
-static int hf_alp_si = -1;
-static int hf_alp_sid = -1;
+static int hf_alp_si;
+static int hf_alp_sid;
 
-static int hf_alp_header_extension = -1;
-static int hf_alp_header_extension_type = -1;
-static int hf_alp_header_extension_length = -1;
+static int hf_alp_header_extension;
+static int hf_alp_header_extension_type;
+static int hf_alp_header_extension_length;
 
-static int hf_alp_header_extension_sony_l1d_extension = -1;
+static int hf_alp_header_extension_sony_l1d_timeinfo;
+static int hf_alp_header_extension_sony_l1d_timeinfo_flag;
+static int hf_alp_header_extension_sony_l1d_timeinfo_sec;
+static int hf_alp_header_extension_sony_l1d_timeinfo_ms;
+static int hf_alp_header_extension_sony_l1d_timeinfo_us;
+static int hf_alp_header_extension_sony_l1d_timeinfo_ns;
+static int hf_alp_header_extension_sony_l1d_timeinfo_time;
+static int hf_alp_header_extension_sony_l1d_timeinfo_time_ns;
+static int hf_alp_header_extension_sony_plp_id;
+static int hf_alp_header_extension_sony_plp_unk;
+#define ALP_HE_SONY_L1D_TIME_FLAG_MASK 0xC000000000000000
+#define ALP_HE_SONY_L1D_TIME_SEC_MASK  0x3FFFFFFFC0000000
+#define ALP_HE_SONY_L1D_TIME_MS_MASK   0x000000003FF00000
+#define ALP_HE_SONY_L1D_TIME_US_MASK   0x00000000000FFC00
+#define ALP_HE_SONY_L1D_TIME_NS_MASK   0x00000000000003FF
+#define ALP_HE_SONY_PLP_NUM_MASK 0xFC
+#define ALP_HE_SONY_PLP_UNK_MASK 0x03
 
-
-static int hf_alp_sig_info = -1;
-static int hf_alp_sig_info_type = -1;
-static int hf_alp_sig_info_type_extension = -1;
-static int hf_alp_sig_info_version = -1;
-static int hf_alp_sig_info_format = -1;
-static int hf_alp_sig_info_encoding = -1;
+static int hf_alp_sig_info;
+static int hf_alp_sig_info_type;
+static int hf_alp_sig_info_type_extension;
+static int hf_alp_sig_info_version;
+static int hf_alp_sig_info_format;
+static int hf_alp_sig_info_encoding;
 #define ALP_SIG_INFO_FORMAT_MASK 0xC0
 #define ALP_SIG_INFO_ENCODING_MASK 0x30
+#define ALP_SIG_INFO_TYPE_LMT 0x01
 static const value_string alp_sig_info_type_vals[] = {
     { 0x01, "Link Mapping Table" },
     { 0x02, "ROHC-U Description Table" },
@@ -133,41 +155,70 @@ static const value_string alp_sig_info_encoding_vals[] = {
     { 0, NULL }
 };
 
-static int hf_alp_payload = -1;
-static int hf_alp_junk = -1;
+static int hf_alp_lmt;
+static int hf_alp_lmt_numplp;
+static int hf_alp_lmt_reserved;
+static int hf_alp_lmt_plp;
+static int hf_alp_lmt_plp_id;
+static int hf_alp_lmt_plp_reserved;
+static int hf_alp_lmt_plp_nummc;
+static int hf_alp_lmt_plp_mc;
+static int hf_alp_lmt_plp_mc_src_ip;
+static int hf_alp_lmt_plp_mc_dst_ip;
+static int hf_alp_lmt_plp_mc_src_port;
+static int hf_alp_lmt_plp_mc_dst_port;
+static int hf_alp_lmt_plp_mc_sid_flag;
+static int hf_alp_lmt_plp_mc_comp_flag;
+static int hf_alp_lmt_plp_mc_reserved;
+static int hf_alp_lmt_plp_mc_sid;
+static int hf_alp_lmt_plp_mc_context_id;
+
+#define ALP_LMT_NUMPLP_MASK 0xFC
+#define ALP_LMT_RESERVED_MASK 0x03
+#define ALP_LMT_PLP_ID_MASK 0xFC
+#define ALP_LMT_PLP_RESERVED_MASK 0x03
+#define ALP_LMT_PLP_MC_SID_MASK 0x80
+#define ALP_LMT_PLP_MC_COMP_MASK 0x40
+#define ALP_LMT_PLP_MC_RESERVED_MASK 0x3F
+
+static int hf_alp_junk;
 
 static int
-dissect_alp_mpegts(tvbuff_t *tvb, gint offset, packet_info *pinfo, proto_tree *tree, proto_tree *alp_tree)
+dissect_alp_mpegts(tvbuff_t *tvb, unsigned offset, packet_info *pinfo, proto_tree *tree, proto_tree *alp_tree)
 {
-    guint8 header0 = tvb_get_guint8(tvb, offset);
-    guint8 ahf = header0 & ALP_MPEGTS_AHF_MASK;
-    guint8 numts = (header0 & ALP_MPEGTS_NUMTS_MASK) >> 1;
+    uint8_t header0 = tvb_get_uint8(tvb, offset);
+    uint8_t ahf = header0 & ALP_MPEGTS_AHF_MASK;
+    uint8_t numts = (header0 & ALP_MPEGTS_NUMTS_MASK) >> 1;
     if (numts == 0) {
         numts = 16;
     }
 
-    proto_tree_add_uint_format_value(alp_tree, hf_alp_mpegts_numts, tvb, offset, 1, header0, "%u", numts);
-    proto_tree_add_uint(alp_tree, hf_alp_mpegts_ahf, tvb, offset, 1, header0);
+    PROTO_ITEM_SET_GENERATED(
+        proto_tree_add_uint(alp_tree, hf_alp_mpegts_numts, tvb, offset, 1, numts)
+    );
+    proto_tree_add_item(alp_tree, hf_alp_mpegts_ahf, tvb, offset, 1, ENC_BIG_ENDIAN);
     offset++;
 
-    guint8 hdm = 0;
-    guint8 dnp = 0;
+    uint8_t hdm = 0;
+    uint8_t dnp = 0;
 
     if (ahf) {
-        guint8 header1 = tvb_get_guint8(tvb, offset);
+        uint8_t header1 = tvb_get_uint8(tvb, offset);
         hdm = header1 & ALP_MPEGTS_HDM_MASK;
         dnp = header1 & ALP_MPEGTS_DNP_MASK;
         if ((hdm == 0) && (dnp == 0)) {
             dnp = 128;
         }
 
-        proto_tree_add_uint(alp_tree, hf_alp_mpegts_hdm, tvb, offset, 1, header1);
-        proto_tree_add_uint_format_value(alp_tree, hf_alp_mpegts_dnp, tvb, offset, 1, header1, "%u", dnp);
+        proto_tree_add_item(alp_tree, hf_alp_mpegts_hdm, tvb, offset, 1, ENC_BIG_ENDIAN);
+        PROTO_ITEM_SET_GENERATED(
+            proto_tree_add_uint(alp_tree, hf_alp_mpegts_dnp, tvb, offset, 1, dnp)
+        );
         offset++;
     }
 
-    while (dnp--) {
-        guchar *ts_frame = (guchar*)wmem_alloc(pinfo->pool, 188);
+    while (dnp != 0) {
+        unsigned char *ts_frame = (unsigned char*)wmem_alloc(pinfo->pool, 188);
 
         ts_frame[0] = 0x47;
         ts_frame[1] = 0x1F;
@@ -178,31 +229,32 @@ dissect_alp_mpegts(tvbuff_t *tvb, gint offset, packet_info *pinfo, proto_tree *t
 
         tvbuff_t *ts_frame_tvb = tvb_new_child_real_data(tvb, ts_frame, 188, 188);
         call_dissector(ts_handle, ts_frame_tvb, pinfo, tree);
+        dnp--;
     }
 
-    guchar *ts_frame = (guchar*)wmem_alloc(pinfo->pool, 188);
+    unsigned char *ts_frame = (unsigned char*)wmem_alloc(pinfo->pool, 188);
 
     ts_frame[0] = 0x47;
-    memcpy(ts_frame + 1, tvb_get_ptr(tvb, offset, -1), 187);
+    tvb_memcpy(tvb, ts_frame + 1, offset, 187);
     offset += 187;
 
-    guchar header[4];
+    unsigned char header[4];
     memcpy(header, ts_frame, 4);
 
     tvbuff_t *ts_frame_tvb = tvb_new_child_real_data(tvb, ts_frame, 188, 188);
     call_dissector(ts_handle, ts_frame_tvb, pinfo, tree);
 
-    while (numts--) {
-        ts_frame = (guchar*)wmem_alloc(pinfo->pool, 188);
+    while (--numts) {
+        ts_frame = (unsigned char*)wmem_alloc(pinfo->pool, 188);
 
         if (hdm) {
             header[3] = (header[3] & 0xF0) | ((header[3] + 1) & 0x0F);
             memcpy(ts_frame, header, 4);
-            memcpy(ts_frame + 4, tvb_get_ptr(tvb, offset, -1), 184);
+            tvb_memcpy(tvb, ts_frame + 4, offset, 184);
             offset += 184;
         } else {
             ts_frame[0] = 0x47;
-            memcpy(ts_frame + 1, tvb_get_ptr(tvb, offset, -1), 187);
+            tvb_memcpy(tvb, ts_frame + 1, offset, 187);
             offset += 187;
         }
 
@@ -210,8 +262,8 @@ dissect_alp_mpegts(tvbuff_t *tvb, gint offset, packet_info *pinfo, proto_tree *t
         call_dissector(ts_handle, ts_frame_tvb, pinfo, tree);
     }
 
-    if (offset < (gint)tvb_captured_length(tvb)) {
-        gint junk_length = tvb_captured_length(tvb) - offset;
+    if (offset < tvb_captured_length(tvb)) {
+        unsigned junk_length = tvb_captured_length(tvb) - offset;
         proto_tree_add_bytes_format(alp_tree, hf_alp_junk, tvb, offset, -1, NULL, "Junk at end (%u byte%s)", junk_length, (junk_length == 1) ? "" : "s");
     }
 
@@ -227,68 +279,68 @@ dissect_alp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
     proto_item *ti = proto_tree_add_item(tree, proto_alp, tvb, 0, -1, ENC_NA);
     proto_tree *alp_tree = proto_item_add_subtree(ti, ett_alp);
 
-    gint offset = 0;
-    guint8 packet_type = tvb_get_guint8(tvb, offset) >> 5;
+    unsigned offset = 0;
+    uint8_t packet_type = tvb_get_uint8(tvb, offset) >> 5;
     proto_tree_add_item(alp_tree, hf_alp_packet_type, tvb, offset, 1, ENC_BIG_ENDIAN);
 
     if (packet_type == ALP_PACKET_TYPE_MPEG_TS) {
         return dissect_alp_mpegts(tvb, offset, pinfo, tree, alp_tree);
     }
 
-    bool payload_configuration = (tvb_get_guint8(tvb, offset) & ALP_PAYLOAD_CONFIGURATION_MASK) != 0;
+    bool payload_configuration = (tvb_get_uint8(tvb, offset) & ALP_PAYLOAD_CONFIGURATION_MASK) != 0;
     proto_tree_add_item(alp_tree, hf_alp_payload_configuration, tvb, offset, 1, ENC_BIG_ENDIAN);
 
     bool sif = false;
     bool hef = false;
-    guint16 payload_length = 0;
+    uint16_t payload_length = 0;
 
     if (payload_configuration == 0) {
-        bool header_mode = (tvb_get_guint8(tvb, offset) & ALP_HEADER_MODE_MASK) != 0;
+        bool header_mode = (tvb_get_uint8(tvb, offset) & ALP_HEADER_MODE_MASK) != 0;
         proto_tree_add_item(alp_tree, hf_alp_header_mode, tvb, offset, 1, ENC_BIG_ENDIAN);
 
         if (header_mode == 0) {
-            payload_length = tvb_get_guint16(tvb, offset, ENC_BIG_ENDIAN) & ALP_LENGTH_MASK;
+            payload_length = tvb_get_uint16(tvb, offset, ENC_BIG_ENDIAN) & ALP_LENGTH_MASK;
             proto_tree_add_item(alp_tree, hf_alp_length, tvb, offset, 2, ENC_BIG_ENDIAN);
             offset += 2;
         } else {
-            payload_length = (tvb_get_guint24(tvb, offset, ENC_BIG_ENDIAN) & ALP_SINGLE_LENGTH_MASK) >> 3;
+            payload_length = (tvb_get_uint24(tvb, offset, ENC_BIG_ENDIAN) & ALP_SINGLE_LENGTH_MASK) >> 3;
             proto_tree_add_item(alp_tree, hf_alp_single_length, tvb, offset, 3, ENC_BIG_ENDIAN);
             offset += 2;
 
-            sif = (tvb_get_guint8(tvb, offset) & ALP_SINGLE_SIF_MASK) != 0;
-            hef = (tvb_get_guint8(tvb, offset) & ALP_SINGLE_HEF_MASK) != 0;
+            sif = (tvb_get_uint8(tvb, offset) & ALP_SINGLE_SIF_MASK) != 0;
+            hef = (tvb_get_uint8(tvb, offset) & ALP_SINGLE_HEF_MASK) != 0;
             proto_tree_add_item(alp_tree, hf_alp_single_sif, tvb, offset, 1, ENC_BIG_ENDIAN);
             proto_tree_add_item(alp_tree, hf_alp_single_hef, tvb, offset, 1, ENC_BIG_ENDIAN);
             offset++;
         }
     } else {
-        bool segmentation_concatenation = (tvb_get_guint8(tvb, offset) & ALP_SEGMENTATION_CONCATENATION_MASK) != 0;
+        bool segmentation_concatenation = (tvb_get_uint8(tvb, offset) & ALP_SEGMENTATION_CONCATENATION_MASK) != 0;
         proto_tree_add_item(alp_tree, hf_alp_segmentation_concatenation, tvb, offset, 1, ENC_BIG_ENDIAN);
 
         if (segmentation_concatenation == 0) {
-            payload_length = tvb_get_guint16(tvb, offset, ENC_BIG_ENDIAN) & ALP_LENGTH_MASK;
+            payload_length = tvb_get_uint16(tvb, offset, ENC_BIG_ENDIAN) & ALP_LENGTH_MASK;
             proto_tree_add_item(alp_tree, hf_alp_length, tvb, offset, 2, ENC_BIG_ENDIAN);
             offset += 2;
 
-            sif = (tvb_get_guint8(tvb, offset) & ALP_SEGMENT_SIF_MASK) != 0;
-            hef = (tvb_get_guint8(tvb, offset) & ALP_SEGMENT_HEF_MASK) != 0;
+            sif = (tvb_get_uint8(tvb, offset) & ALP_SEGMENT_SIF_MASK) != 0;
+            hef = (tvb_get_uint8(tvb, offset) & ALP_SEGMENT_HEF_MASK) != 0;
             proto_tree_add_item(alp_tree, hf_alp_segment_sequence_number, tvb, offset, 1, ENC_BIG_ENDIAN);
             proto_tree_add_item(alp_tree, hf_alp_segment_last_indicator, tvb, offset, 1, ENC_BIG_ENDIAN);
             proto_tree_add_item(alp_tree, hf_alp_segment_sif, tvb, offset, 1, ENC_BIG_ENDIAN);
             proto_tree_add_item(alp_tree, hf_alp_segment_hef, tvb, offset, 1, ENC_BIG_ENDIAN);
             offset++;
         } else {
-            payload_length = (tvb_get_guint24(tvb, offset, ENC_BIG_ENDIAN) & ALP_CONCAT_LENGTH_MASK) >> 4;
+            payload_length = (tvb_get_uint24(tvb, offset, ENC_BIG_ENDIAN) & ALP_CONCAT_LENGTH_MASK) >> 4;
             proto_tree_add_item(alp_tree, hf_alp_concat_length, tvb, offset, 3, ENC_BIG_ENDIAN);
             offset += 2;
 
-            guint8 count = (tvb_get_guint8(tvb, offset) & ALP_CONCAT_COUNT_MASK) >> 1;
-            sif = (tvb_get_guint8(tvb, offset) & ALP_CONCAT_SIF_MASK) != 0;
+            uint8_t count = (tvb_get_uint8(tvb, offset) & ALP_CONCAT_COUNT_MASK) >> 1;
+            sif = (tvb_get_uint8(tvb, offset) & ALP_CONCAT_SIF_MASK) != 0;
             proto_tree_add_item(alp_tree, hf_alp_concat_count, tvb, offset, 1, ENC_BIG_ENDIAN);
             proto_tree_add_item(alp_tree, hf_alp_concat_sif, tvb, offset, 1, ENC_BIG_ENDIAN);
             offset++;
 
-            guint32 skip = (guint32)count * 12;
+            uint32_t skip = (uint32_t)count * 12;
             if (count & 0x01) {
                 skip += 4;
            }
@@ -305,42 +357,68 @@ dissect_alp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
     }
 
     if (hef) {
-        guint8 he_length_m1 = tvb_get_guint8(tvb, offset + 1);
-        guint16 he_length = (guint16)he_length_m1 + 1;
+        uint8_t he_length_m1 = tvb_get_uint8(tvb, offset + 1);
+        uint16_t he_length = (uint16_t)he_length_m1 + 1;
         proto_item *he_item = proto_tree_add_item(alp_tree, hf_alp_header_extension, tvb, offset, 2 + he_length, ENC_NA);
         proto_tree *he_tree = proto_item_add_subtree(he_item, ett_alp_he);
 
-        guint8 he_type = tvb_get_guint8(tvb, offset);
+        uint8_t he_type = tvb_get_uint8(tvb, offset);
 
         proto_tree_add_item(he_tree, hf_alp_header_extension_type, tvb, offset, 1, ENC_BIG_ENDIAN);
         offset++;
 
-
-        proto_tree_add_uint_format_value(he_tree, hf_alp_header_extension_length, tvb, offset, 1, he_length_m1, "%u bytes", he_length);
+        PROTO_ITEM_SET_GENERATED(
+            proto_tree_add_uint(he_tree, hf_alp_header_extension_length, tvb, offset, 1, he_length)
+        );
         offset++;
 
+        if (he_type == 0xF0 && he_length == 8) {
+            /* Sony L1D Time Info Extension */
+            uint64_t sony_time = tvb_get_uint64(tvb, offset, ENC_BIG_ENDIAN);
+            uint64_t sony_sec = (sony_time & ALP_HE_SONY_L1D_TIME_SEC_MASK) >> 30;
+            uint64_t sony_ms = (sony_time & ALP_HE_SONY_L1D_TIME_MS_MASK) >> 20;
+            uint64_t sony_us = (sony_time & ALP_HE_SONY_L1D_TIME_US_MASK) >> 10;
+            uint64_t sony_ns = sony_time & ALP_HE_SONY_L1D_TIME_NS_MASK;
+            uint64_t ns_part = sony_ns + sony_us * 1000 + sony_ms * 1000000;
+            uint64_t ns_full = ns_part + sony_sec * 1000000000;
+            nstime_t abs_time = {
+                .secs = (time_t) sony_sec,
+                .nsecs = (int) ns_part
+            };
+            col_add_fstr(pinfo->cinfo, COL_INFO, "Sony L1D TAI Time: %s (%" PRIu64 ")",
+                abs_time_to_str(pinfo->pool, &abs_time, ABSOLUTE_TIME_UTC, false), ns_full);
 
-        if(he_type == 0xf0) {
-        	//sony extension for l1d_timeinfo data
-            proto_item *he_sony_l1d_item = proto_tree_add_item(he_tree, hf_alp_header_extension_sony_l1d_extension, tvb, offset, 2 + he_length, ENC_NA);
-            proto_tree *he_tree_sony_l1d = proto_item_add_subtree(he_sony_l1d_item, ett_alp_he);
-//            proto_tree_add_item(he_tree, hf_alp_header_extension_sony_l1d, tvb, offset, 1, ENC_BIG_ENDIAN);
-
-        	tvbuff_t *he_data_tvb = tvb_new_subset_length(tvb, offset, he_length);
-        	call_data_dissector(he_data_tvb, pinfo, he_tree_sony_l1d);
-
+            proto_tree_add_item(he_tree, hf_alp_header_extension_sony_l1d_timeinfo, tvb, offset, 8, ENC_BIG_ENDIAN);
+            proto_tree_add_item(he_tree, hf_alp_header_extension_sony_l1d_timeinfo_flag, tvb, offset, 8, ENC_BIG_ENDIAN);
+            proto_tree_add_item(he_tree, hf_alp_header_extension_sony_l1d_timeinfo_sec, tvb, offset, 8, ENC_BIG_ENDIAN);
+            proto_tree_add_item(he_tree, hf_alp_header_extension_sony_l1d_timeinfo_ms, tvb, offset, 8, ENC_BIG_ENDIAN);
+            proto_tree_add_item(he_tree, hf_alp_header_extension_sony_l1d_timeinfo_us, tvb, offset, 8, ENC_BIG_ENDIAN);
+            proto_tree_add_item(he_tree, hf_alp_header_extension_sony_l1d_timeinfo_ns, tvb, offset, 8, ENC_BIG_ENDIAN);
+            PROTO_ITEM_SET_GENERATED(
+                proto_tree_add_time(he_tree, hf_alp_header_extension_sony_l1d_timeinfo_time, tvb, offset, 8, &abs_time)
+            );
+            PROTO_ITEM_SET_GENERATED(
+                proto_tree_add_uint64(he_tree, hf_alp_header_extension_sony_l1d_timeinfo_time_ns, tvb, offset, 8, ns_full)
+            );
+            offset += 8;
+        } else if (he_type == 0xF1 && he_length == 1) {
+            /* Sony PLP Extension */
+            col_add_fstr(pinfo->cinfo, COL_INFO, "Sony PLP Extension: PLP %u", (tvb_get_uint8(tvb, offset) & ALP_HE_SONY_PLP_NUM_MASK) >> 2);
+            proto_tree_add_item(he_tree, hf_alp_header_extension_sony_plp_id, tvb, offset, 1, ENC_BIG_ENDIAN);
+            proto_tree_add_item(he_tree, hf_alp_header_extension_sony_plp_unk, tvb, offset, 1, ENC_BIG_ENDIAN);
+            offset++;
         } else {
-
-			tvbuff_t *he_data_tvb = tvb_new_subset_length(tvb, offset, he_length);
-			call_data_dissector(he_data_tvb, pinfo, he_tree);
+            tvbuff_t *he_data_tvb = tvb_new_subset_length(tvb, offset, he_length);
+            call_data_dissector(he_data_tvb, pinfo, he_tree);
+            offset += he_length;
         }
-        offset += he_length;
     }
 
     if (packet_type == ALP_PACKET_TYPE_SIGNALLING) {
         proto_item *sig_info_item = proto_tree_add_item(alp_tree, hf_alp_sig_info, tvb, offset, 5, ENC_NA);
         proto_tree *sig_info_tree = proto_item_add_subtree(sig_info_item, ett_alp_sig_info);
 
+        uint8_t sig_info_type = tvb_get_uint8(tvb, offset);
         proto_tree_add_item(sig_info_tree, hf_alp_sig_info_type, tvb, offset, 1, ENC_BIG_ENDIAN);
         offset++;
 
@@ -353,21 +431,111 @@ dissect_alp(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data _U_)
         proto_tree_add_item(sig_info_tree, hf_alp_sig_info_format, tvb, offset, 1, ENC_BIG_ENDIAN);
         proto_tree_add_item(sig_info_tree, hf_alp_sig_info_encoding, tvb, offset, 1, ENC_BIG_ENDIAN);
         offset++;
+
+        if (sig_info_type == ALP_SIG_INFO_TYPE_LMT) {
+            proto_item *lmt_item = proto_tree_add_item(alp_tree, hf_alp_lmt, tvb, offset, payload_length, ENC_NA);
+            proto_tree *lmt_tree = proto_item_add_subtree(lmt_item, ett_alp_lmt);
+
+            uint8_t lmt_numplp = ((tvb_get_uint8(tvb, offset) & ALP_LMT_NUMPLP_MASK) >> 2) + 1;
+            col_add_fstr(pinfo->cinfo, COL_INFO, "Link Mapping Table, number of PLPs: %u", lmt_numplp);
+            PROTO_ITEM_SET_GENERATED(
+                proto_tree_add_uint(lmt_tree, hf_alp_lmt_numplp, tvb, offset, 1, lmt_numplp)
+            );
+            proto_tree_add_item(lmt_tree, hf_alp_lmt_reserved, tvb, offset, 1, ENC_BIG_ENDIAN);
+            offset++;
+
+            for(uint8_t i = 0; i < lmt_numplp; i++) {
+                /* First pass. Calculate PLP entry length */
+                int lmt_plp_length = 2;
+                uint8_t lmt_mc_nummc = tvb_get_uint8(tvb, offset + 1);
+                int plp_mc_len = 0;
+                for(uint8_t j = 0; j < lmt_mc_nummc; j++) {
+                    uint8_t lmt_mc_plp_flags = tvb_get_uint8(tvb, offset + 2 + plp_mc_len + 12);
+                    plp_mc_len += 13;
+                    uint8_t lmt_mc_plp_sid_flag = lmt_mc_plp_flags & ALP_LMT_PLP_MC_SID_MASK;
+                    uint8_t lmt_mc_plp_comp_flag = lmt_mc_plp_flags & ALP_LMT_PLP_MC_COMP_MASK;
+                    if (lmt_mc_plp_sid_flag) {
+                        plp_mc_len += 1;
+                    }
+                    if (lmt_mc_plp_comp_flag) {
+                        plp_mc_len += 1;
+                    }
+                }
+                lmt_plp_length += plp_mc_len;
+
+                /* Second pass. Add PLP to the tree */
+                proto_item *lmt_plp_item = proto_tree_add_item(lmt_tree, hf_alp_lmt_plp, tvb, offset, lmt_plp_length, ENC_NA);
+                proto_tree *lmt_plp_tree = proto_item_add_subtree(lmt_plp_item, ett_alp_lmt_plp);
+
+                uint8_t lmt_plp_id = (tvb_get_uint8(tvb, offset) & ALP_LMT_PLP_ID_MASK) >> 2;
+                proto_item_append_text(lmt_plp_item, " ID=%u", lmt_plp_id);
+
+                proto_tree_add_item(lmt_plp_tree, hf_alp_lmt_plp_id, tvb, offset, 1, ENC_BIG_ENDIAN);
+                proto_tree_add_item(lmt_plp_tree, hf_alp_lmt_plp_reserved, tvb, offset, 1, ENC_BIG_ENDIAN);
+                offset++;
+
+                proto_tree_add_item(lmt_plp_tree, hf_alp_lmt_plp_nummc, tvb, offset, 1, ENC_BIG_ENDIAN);
+                offset++;
+
+                for(uint8_t j = 0; j < lmt_mc_nummc; j++) {
+                    int mc_len = 13;
+                    uint8_t lmt_mc_plp_flags = tvb_get_uint8(tvb, offset + 12);
+                    uint8_t lmt_mc_plp_sid_flag = lmt_mc_plp_flags & ALP_LMT_PLP_MC_SID_MASK;
+                    uint8_t lmt_mc_plp_comp_flag = lmt_mc_plp_flags & ALP_LMT_PLP_MC_COMP_MASK;
+                    if (lmt_mc_plp_sid_flag) {
+                        mc_len += 1;
+                    }
+                    if (lmt_mc_plp_comp_flag) {
+                        mc_len += 1;
+                    }
+
+                    proto_item *lmt_plp_mc_item = proto_tree_add_item(lmt_plp_tree, hf_alp_lmt_plp_mc, tvb, offset, mc_len, ENC_NA);
+                    proto_item_append_text(lmt_plp_mc_item, " (%u) Dst=%s:%u", j, tvb_ip_to_str(pinfo->pool, tvb, offset + 4), tvb_get_uint16(tvb, offset + 10, ENC_BIG_ENDIAN));
+                    proto_tree *lmt_plp_mc_tree = proto_item_add_subtree(lmt_plp_mc_item, ett_alp_lmt_plp_mc);
+
+                    proto_tree_add_item(lmt_plp_mc_tree, hf_alp_lmt_plp_mc_src_ip, tvb, offset, 4, ENC_BIG_ENDIAN);
+                    offset += 4;
+
+                    proto_tree_add_item(lmt_plp_mc_tree, hf_alp_lmt_plp_mc_dst_ip, tvb, offset, 4, ENC_BIG_ENDIAN);
+                    offset += 4;
+
+                    proto_tree_add_item(lmt_plp_mc_tree, hf_alp_lmt_plp_mc_src_port, tvb, offset, 2, ENC_BIG_ENDIAN);
+                    offset += 2;
+
+                    proto_tree_add_item(lmt_plp_mc_tree, hf_alp_lmt_plp_mc_dst_port, tvb, offset, 2, ENC_BIG_ENDIAN);
+                    offset += 2;
+
+                    proto_tree_add_item(lmt_plp_mc_tree, hf_alp_lmt_plp_mc_sid_flag, tvb, offset, 1, ENC_BIG_ENDIAN);
+                    proto_tree_add_item(lmt_plp_mc_tree, hf_alp_lmt_plp_mc_comp_flag, tvb, offset, 1, ENC_BIG_ENDIAN);
+                    proto_tree_add_item(lmt_plp_mc_tree, hf_alp_lmt_plp_mc_reserved, tvb, offset, 1, ENC_BIG_ENDIAN);
+                    offset += 1;
+
+                    if (lmt_mc_plp_sid_flag) {
+                        proto_tree_add_item(lmt_plp_mc_tree, hf_alp_lmt_plp_mc_sid, tvb, offset, 1, ENC_BIG_ENDIAN);
+                        offset += 1;
+                    }
+                    if (lmt_mc_plp_comp_flag) {
+                        proto_tree_add_item(lmt_plp_mc_tree, hf_alp_lmt_plp_mc_context_id, tvb, offset, 1, ENC_BIG_ENDIAN);
+                        offset += 1;
+                    }
+                }
+            }
+        }
     }
-    
+
     if (payload_length > 0) {
         tvbuff_t *payload_tvb = tvb_new_subset_length(tvb, offset, payload_length);
         offset += payload_length;
 
-    	if ((packet_type == ALP_PACKET_TYPE_IPV4) && (payload_configuration == 0)) {
+        if ((packet_type == ALP_PACKET_TYPE_IPV4) && (payload_configuration == 0)) {
             call_dissector(ip_handle, payload_tvb, pinfo, tree);
         } else {
             call_data_dissector(payload_tvb, pinfo, tree);
         }
     }
 
-    if (offset < (gint)tvb_captured_length(tvb)) {
-        gint junk_length = tvb_captured_length(tvb) - offset;
+    if (offset < tvb_captured_length(tvb)) {
+        unsigned junk_length = tvb_captured_length(tvb) - offset;
         proto_tree_add_bytes_format(alp_tree, hf_alp_junk, tvb, offset, -1, NULL, "Junk at end (%u byte%s)", junk_length, (junk_length == 1) ? "" : "s");
     }
 
@@ -385,7 +553,7 @@ proto_register_alp(void)
 
         { &hf_alp_mpegts_numts, {
             "Number of TS packets", "alp.numts",
-            FT_UINT8, BASE_DEC, NULL, ALP_MPEGTS_NUMTS_MASK, NULL, HFILL
+            FT_UINT8, BASE_DEC, NULL, 0, NULL, HFILL
         } },
         { &hf_alp_mpegts_ahf, {
             "Additional Header Flag", "alp.ahf",
@@ -397,7 +565,7 @@ proto_register_alp(void)
         } },
         { &hf_alp_mpegts_dnp, {
             "Deleted Null Packets", "alp.dnp",
-            FT_UINT8, BASE_DEC, NULL, ALP_MPEGTS_DNP_MASK, NULL, HFILL
+            FT_UINT8, BASE_DEC, NULL, 0, NULL, HFILL
         } },
 
         { &hf_alp_payload_configuration, {
@@ -475,20 +643,55 @@ proto_register_alp(void)
             FT_NONE, BASE_NONE, NULL, 0, NULL, HFILL
         } },
         { &hf_alp_header_extension_type, {
-            "Header Extension Type", "alp.he_type",
+            "Header Extension Type", "alp.he.type",
             FT_UINT8, BASE_HEX, NULL, 0, NULL, HFILL
         } },
         { &hf_alp_header_extension_length, {
-            "Header Extension Length", "alp.he_length",
-            FT_UINT8, BASE_DEC, NULL, 0, NULL, HFILL
+            "Header Extension Length", "alp.he.length",
+            FT_UINT8, BASE_DEC|BASE_UNIT_STRING, UNS(&units_byte_bytes), 0, NULL, HFILL
         } },
 
-		/* hf_alp_header_extension_sony_l1d */
+        { &hf_alp_header_extension_sony_l1d_timeinfo, {
+            "Sony L1D Time Info Extension Raw", "alp.he.sony_l1d_timeinfo",
+            FT_UINT64, BASE_HEX, NULL, 0, NULL, HFILL
+        } },
+        { &hf_alp_header_extension_sony_l1d_timeinfo_flag, {
+            "Sony L1D Time Info Flag", "alp.he.sony_l1d_timeinfo.flag",
+            FT_UINT64, BASE_HEX, NULL, ALP_HE_SONY_L1D_TIME_FLAG_MASK, NULL, HFILL
+        } },
+        { &hf_alp_header_extension_sony_l1d_timeinfo_sec, {
+            "Sony L1D Time Info Seconds", "alp.he.sony_l1d_timeinfo.sec",
+            FT_UINT64, BASE_DEC, NULL, ALP_HE_SONY_L1D_TIME_SEC_MASK, NULL, HFILL
+        } },
+        { &hf_alp_header_extension_sony_l1d_timeinfo_ms, {
+            "Sony L1D Time Info Milliseconds", "alp.he.sony_l1d_timeinfo.ms",
+            FT_UINT64, BASE_DEC, NULL, ALP_HE_SONY_L1D_TIME_MS_MASK, NULL, HFILL
+        } },
+        { &hf_alp_header_extension_sony_l1d_timeinfo_us, {
+            "Sony L1D Time Info Microseconds", "alp.he.sony_l1d_timeinfo.us",
+            FT_UINT64, BASE_DEC, NULL, ALP_HE_SONY_L1D_TIME_US_MASK, NULL, HFILL
+        } },
+        { &hf_alp_header_extension_sony_l1d_timeinfo_ns, {
+            "Sony L1D Time Info Nanoseconds", "alp.he.sony_l1d_timeinfo.ns",
+            FT_UINT64, BASE_DEC, NULL, ALP_HE_SONY_L1D_TIME_NS_MASK, NULL, HFILL
+        } },
+        { &hf_alp_header_extension_sony_l1d_timeinfo_time, {
+            "Sony L1D Time Info TAI Time", "alp.he.sony_l1d_timeinfo.time",
+            FT_ABSOLUTE_TIME, ABSOLUTE_TIME_LOCAL, NULL, 0, NULL, HFILL
+        } },
+        { &hf_alp_header_extension_sony_l1d_timeinfo_time_ns, {
+            "Sony L1D Time Info TAI Time (ns)", "alp.he.sony_l1d_timeinfo.time_ns",
+            FT_UINT64, BASE_DEC, NULL, 0, NULL, HFILL
+        } },
 
-		 { &hf_alp_header_extension_sony_l1d_extension, {
-		            "Sony L1D Extension", "alp.sony_l1d",
-		            FT_NONE, BASE_NONE, NULL, 0, NULL, HFILL
-		        } },
+        { &hf_alp_header_extension_sony_plp_id, {
+            "Sony PLP Extension PLP ID", "alp.he.sony_plp.id",
+            FT_UINT8, BASE_DEC, NULL, ALP_HE_SONY_PLP_NUM_MASK, NULL, HFILL
+        } },
+        { &hf_alp_header_extension_sony_plp_unk, {
+            "Sony PLP Extension Unknown Bits", "alp.he.sony_plp.unknown",
+            FT_UINT8, BASE_HEX, NULL, ALP_HE_SONY_PLP_UNK_MASK, NULL, HFILL
+        } },
 
         { &hf_alp_sig_info, {
             "Signalling Information Header", "alp.sih",
@@ -515,32 +718,103 @@ proto_register_alp(void)
             FT_UINT8, BASE_DEC, VALS(alp_sig_info_encoding_vals), ALP_SIG_INFO_ENCODING_MASK, NULL, HFILL
         } },
 
-        { &hf_alp_payload, {
-            "Payload", "alp.payload",
-            FT_BYTES, BASE_NONE, NULL, 0, NULL, HFILL
+        { &hf_alp_lmt, {
+            "Link Mapping Table", "alp.lmt",
+            FT_NONE, BASE_NONE, NULL, 0, NULL, HFILL
         } },
+        { &hf_alp_lmt_numplp, {
+            "Number of PLPs", "alp.lmt.numplp",
+            FT_UINT8, BASE_DEC, NULL, 0, NULL, HFILL
+        } },
+        { &hf_alp_lmt_reserved, {
+            "Reserved", "alp.lmt.reserved",
+            FT_UINT8, BASE_HEX, NULL, ALP_LMT_RESERVED_MASK, NULL, HFILL
+        } },
+
+        { &hf_alp_lmt_plp, {
+            "PLP", "alp.plp",
+            FT_NONE, BASE_NONE, NULL, 0, NULL, HFILL
+        } },
+        { &hf_alp_lmt_plp_id, {
+            "PLP ID", "alp.plp.id",
+            FT_UINT8, BASE_DEC, NULL, ALP_LMT_PLP_ID_MASK, NULL, HFILL
+        } },
+        { &hf_alp_lmt_plp_reserved, {
+            "Reserved", "alp.plp.reserved",
+            FT_UINT8, BASE_HEX, NULL, ALP_LMT_PLP_RESERVED_MASK, NULL, HFILL
+        } },
+        { &hf_alp_lmt_plp_nummc, {
+            "Number of Multicast Entries", "alp.plp.nummc",
+            FT_UINT8, BASE_DEC, NULL, 0, NULL, HFILL
+        } },
+        { &hf_alp_lmt_plp_mc, {
+            "Multicast Entry", "alp.plp.mc",
+            FT_NONE, BASE_NONE, NULL, 0, NULL, HFILL
+        } },
+        { &hf_alp_lmt_plp_mc_src_ip, {
+            "Source IP", "alp.plp.mc.src_ip",
+            FT_IPv4, BASE_NONE, NULL, 0, NULL, HFILL
+        } },
+        { &hf_alp_lmt_plp_mc_dst_ip, {
+            "Destination IP", "alp.plp.mc.dst_ip",
+            FT_IPv4, BASE_NONE, NULL, 0, NULL, HFILL
+        } },
+        { &hf_alp_lmt_plp_mc_src_port, {
+            "Source Port", "alp.plp.mc.src_port",
+            FT_UINT16, BASE_DEC, NULL, 0, NULL, HFILL
+        } },
+        { &hf_alp_lmt_plp_mc_dst_port, {
+            "Destination IP", "alp.plp.mc.dst_port",
+            FT_UINT16, BASE_DEC, NULL, 0, NULL, HFILL
+        } },
+        { &hf_alp_lmt_plp_mc_sid_flag, {
+            "SID Flag", "alp.plp.mc.sid_flag",
+            FT_UINT8, BASE_DEC, NULL, ALP_LMT_PLP_MC_SID_MASK, NULL, HFILL
+        } },
+        { &hf_alp_lmt_plp_mc_comp_flag, {
+            "Compressed Flag", "alp.plp.mc.comp_flag",
+            FT_UINT8, BASE_DEC, NULL, ALP_LMT_PLP_MC_COMP_MASK, NULL, HFILL
+        } },
+        { &hf_alp_lmt_plp_mc_reserved, {
+            "Reserved", "alp.plp.mc.reserved",
+            FT_UINT8, BASE_HEX, NULL, ALP_LMT_PLP_MC_RESERVED_MASK, NULL, HFILL
+        } },
+        { &hf_alp_lmt_plp_mc_sid, {
+            "Reserved", "alp.plp.mc.sid",
+            FT_UINT8, BASE_DEC, NULL, 0, NULL, HFILL
+        } },
+        { &hf_alp_lmt_plp_mc_context_id, {
+            "Reserved", "alp.plp.mc.context_id",
+            FT_UINT8, BASE_HEX, NULL, 0, NULL, HFILL
+        } },
+
         { &hf_alp_junk, {
             "Junk", "alp.junk",
             FT_BYTES, BASE_NONE, NULL, 0, NULL, HFILL
         } },
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_alp,
         &ett_alp_si,
         &ett_alp_he,
         &ett_alp_sig_info,
+        &ett_alp_lmt,
+        &ett_alp_lmt_plp,
+        &ett_alp_lmt_plp_mc,
     };
 
     proto_alp = proto_register_protocol("ATSC Link-Layer Protocol", "ALP", "alp");
     proto_register_field_array(proto_alp, hf, array_length(hf));
     proto_register_subtree_array(ett, array_length(ett));
+
+    /* Named so tunnel dissectors (e.g. ATSC 3.0 STLTP) can hand ALP packets to it */
+    alp_handle = register_dissector("alp", dissect_alp, proto_alp);
 }
 
 void
 proto_reg_handoff_alp(void)
 {
-    alp_handle = create_dissector_handle(dissect_alp, proto_alp);
     dissector_add_uint("wtap_encap", WTAP_ENCAP_ATSC_ALP, alp_handle);
 
     ip_handle = find_dissector("ip");

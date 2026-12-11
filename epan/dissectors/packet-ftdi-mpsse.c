@@ -17,92 +17,146 @@
 #include <wsutil/str_util.h>
 #include "packet-ftdi-ft.h"
 
-static int proto_ftdi_mpsse = -1;
+static int proto_ftdi_mpsse;
 
-static gint hf_mpsse_command = -1;
+static int hf_mpsse_command;
 /* Data Shifting commands bits (b0-b6 are relevant only if b7 is 0) */
-static gint hf_mpsse_command_b0 = -1;
-static gint hf_mpsse_command_b1 = -1;
-static gint hf_mpsse_command_b2 = -1;
-static gint hf_mpsse_command_b3 = -1;
-static gint hf_mpsse_command_b4 = -1;
-static gint hf_mpsse_command_b5 = -1;
-static gint hf_mpsse_command_b6 = -1;
-static gint hf_mpsse_command_b7 = -1;
-static gint hf_mpsse_command_with_parameters = -1;
-static gint hf_mpsse_response = -1;
-static gint hf_mpsse_command_in = -1;
-static gint hf_mpsse_response_in = -1;
-static gint hf_mpsse_length_uint8 = -1;
-static gint hf_mpsse_length_uint16 = -1;
-static gint hf_mpsse_bytes_out = -1;
-static gint hf_mpsse_bits_out = -1;
-static gint hf_mpsse_value = -1;
-static gint hf_mpsse_value_b0 = -1;
-static gint hf_mpsse_value_b1 = -1;
-static gint hf_mpsse_value_b2 = -1;
-static gint hf_mpsse_value_b3 = -1;
-static gint hf_mpsse_value_b4 = -1;
-static gint hf_mpsse_value_b5 = -1;
-static gint hf_mpsse_value_b6 = -1;
-static gint hf_mpsse_value_b7 = -1;
-static gint hf_mpsse_direction = -1;
-static gint hf_mpsse_direction_b0 = -1;
-static gint hf_mpsse_direction_b1 = -1;
-static gint hf_mpsse_direction_b2 = -1;
-static gint hf_mpsse_direction_b3 = -1;
-static gint hf_mpsse_direction_b4 = -1;
-static gint hf_mpsse_direction_b5 = -1;
-static gint hf_mpsse_direction_b6 = -1;
-static gint hf_mpsse_direction_b7 = -1;
-static gint hf_mpsse_cpumode_address_short = -1;
-static gint hf_mpsse_cpumode_address_extended = -1;
-static gint hf_mpsse_cpumode_data = -1;
-static gint hf_mpsse_clk_divisor = -1;
+static int hf_mpsse_command_b0;
+static int hf_mpsse_command_b1;
+static int hf_mpsse_command_b2;
+static int hf_mpsse_command_b3;
+static int hf_mpsse_command_b4;
+static int hf_mpsse_command_b5;
+static int hf_mpsse_command_b6;
+static int hf_mpsse_command_b7;
+static int hf_mpsse_command_with_parameters;
+static int hf_mpsse_bad_command_error;
+static int hf_mpsse_bad_command_code;
+static int hf_mpsse_response;
+static int hf_mpsse_command_in;
+static int hf_mpsse_response_in;
+static int hf_mpsse_length_uint8;
+static int hf_mpsse_length_uint16;
+static int hf_mpsse_bytes_out;
+static int hf_mpsse_bytes_in;
+static int hf_mpsse_bits_out;
+static int hf_mpsse_bits_in;
+static int hf_mpsse_value;
+static int hf_mpsse_value_b0;
+static int hf_mpsse_value_b1;
+static int hf_mpsse_value_b2;
+static int hf_mpsse_value_b3;
+static int hf_mpsse_value_b4;
+static int hf_mpsse_value_b5;
+static int hf_mpsse_value_b6;
+static int hf_mpsse_value_b7;
+static int hf_mpsse_direction;
+static int hf_mpsse_direction_b0;
+static int hf_mpsse_direction_b1;
+static int hf_mpsse_direction_b2;
+static int hf_mpsse_direction_b3;
+static int hf_mpsse_direction_b4;
+static int hf_mpsse_direction_b5;
+static int hf_mpsse_direction_b6;
+static int hf_mpsse_direction_b7;
+static int hf_mpsse_cpumode_address_short;
+static int hf_mpsse_cpumode_address_extended;
+static int hf_mpsse_cpumode_data;
+static int hf_mpsse_clk_divisor;
+static int hf_mpsse_open_drain_enable_low;
+static int hf_mpsse_open_drain_enable_low_b0;
+static int hf_mpsse_open_drain_enable_low_b1;
+static int hf_mpsse_open_drain_enable_low_b2;
+static int hf_mpsse_open_drain_enable_low_b3;
+static int hf_mpsse_open_drain_enable_low_b4;
+static int hf_mpsse_open_drain_enable_low_b5;
+static int hf_mpsse_open_drain_enable_low_b6;
+static int hf_mpsse_open_drain_enable_low_b7;
+static int hf_mpsse_open_drain_enable_high;
+static int hf_mpsse_open_drain_enable_high_b0;
+static int hf_mpsse_open_drain_enable_high_b1;
+static int hf_mpsse_open_drain_enable_high_b2;
+static int hf_mpsse_open_drain_enable_high_b3;
+static int hf_mpsse_open_drain_enable_high_b4;
+static int hf_mpsse_open_drain_enable_high_b5;
+static int hf_mpsse_open_drain_enable_high_b6;
+static int hf_mpsse_open_drain_enable_high_b7;
 
-static gint ett_ftdi_mpsse = -1;
-static gint ett_mpsse_command = -1;
-static gint ett_mpsse_command_with_parameters = -1;
-static gint ett_mpsse_response_data = -1;
-static gint ett_mpsse_value = -1;
-static gint ett_mpsse_direction = -1;
+static int ett_ftdi_mpsse;
+static int ett_mpsse_command;
+static int ett_mpsse_command_with_parameters;
+static int ett_mpsse_response_data;
+static int ett_mpsse_value;
+static int ett_mpsse_direction;
+static int ett_mpsse_open_drain_enable;
+static int ett_mpsse_skipped_response_data;
 
-static expert_field ei_undecoded = EI_INIT;
-static expert_field ei_response_without_command = EI_INIT;
-static expert_field ei_skipped_response_data = EI_INIT;
+static expert_field ei_undecoded;
+static expert_field ei_response_without_command;
+static expert_field ei_skipped_response_data;
+static expert_field ei_reassembly_unavailable;
 
-static dissector_handle_t ftdi_mpsse_handle;
+//static dissector_handle_t ftdi_mpsse_handle;
 
-static wmem_tree_t *command_info = NULL;
+/* Commands expecting response add command_data_t entry to a list. The list is created when first command
+ * appears on MPSSE instance TX or when previously created list has matched responses to all entries.
+ * When a new list is created, head pointer is inserted into both tx_command_info and rx_command_info tree.
+ *
+ * When RX packet is dissected, it obtains the pointer to a list (if there isn't any then the capture is
+ * incomplete/malformed and ei_response_without_command is presented to the user). The RX dissection code
+ * matches commands with responses and updates the response_in_packet and is_response_set flag. When next
+ * RX packet is being dissected, it skips all the command_data_t entries that have is_response_set flag set.
+ * To reduce the effective list length that needs to be traversed, a pointer to the first element that does
+ * not have is_response_set flag set, is added to rx_command_info with the current packet number in the key.
+ *
+ * After first pass, RX packets always obtain relevant command_data_t entry without traversing the list.
+ * If there wasn't a separate tree TX packets (tx_command_info), TX packet dissection would have to
+ * traverse the list from the pointer obtained from rx_command_info. In normal conditions the number of
+ * entries to skip in such case is low. However, when the capture file has either:
+ *   * A lot of TX packets with commands expecting response but no RX packets, or
+ *   * Bad Command in TX packet that does not have matching Bad Command response in RX data
+ * then the traversal time in TX packet dissection becomes significant. To bring performance to acceptable
+ * levels, tx_command_info tree is being used. It contains pointers to the same list as rx_command_info but
+ * allows TX dissection to obtain the relevant command_data_t entry without traversing the list.
+ */
+static wmem_tree_t *rx_command_info;
+static wmem_tree_t *tx_command_info;
 
 typedef struct _command_data command_data_t;
 
 struct _command_data {
     ftdi_mpsse_info_t  mpsse_info;
 
-    /* TRUE if response_in_packet has been set (response packet is known) */
-    gboolean           is_response_set;
-    guint8             cmd;
-    gint32             response_length;
-    guint32            command_in_packet;
-    guint32            response_in_packet;
+    /* true if complete command parameters were not dissected yet */
+    bool               preliminary;
+    /* true if response_in_packet has been set (response packet is known) */
+    bool               is_response_set;
+    uint8_t            cmd;
+    uint32_t           response_length;
+    uint32_t           command_in_packet;
+    uint32_t           response_in_packet;
 
     command_data_t    *next;
 };
 
 void proto_register_ftdi_mpsse(void);
 
-#define BAD_COMMAND_SYNC_CODE         0xFA
+#define BAD_COMMAND_SYNC_CODE                      0xFA
 
-#define CMD_SET_DATA_BITS_LOW_BYTE    0x80
-#define CMD_READ_DATA_BITS_LOW_BYTE   0x81
-#define CMD_SET_DATA_BITS_HIGH_BYTE   0x82
-#define CMD_READ_DATA_BITS_HIGH_BYTE  0x83
-#define CMD_CLOCK_SET_DIVISOR         0x86
-#define CMD_CPUMODE_READ_SHORT_ADDR   0x90
-#define CMD_CPUMODE_READ_EXT_ADDR     0x91
-#define CMD_CPUMODE_WRITE_SHORT_ADDR  0x92
-#define CMD_CPUMODE_WRITE_EXT_ADDR    0x93
+#define CMD_SET_DATA_BITS_LOW_BYTE                 0x80
+#define CMD_READ_DATA_BITS_LOW_BYTE                0x81
+#define CMD_SET_DATA_BITS_HIGH_BYTE                0x82
+#define CMD_READ_DATA_BITS_HIGH_BYTE               0x83
+#define CMD_CLOCK_SET_DIVISOR                      0x86
+#define CMD_CLOCK_N_BITS                           0x8E
+#define CMD_CLOCK_N_TIMES_8_BITS                   0x8F
+#define CMD_CPUMODE_READ_SHORT_ADDR                0x90
+#define CMD_CPUMODE_READ_EXT_ADDR                  0x91
+#define CMD_CPUMODE_WRITE_SHORT_ADDR               0x92
+#define CMD_CPUMODE_WRITE_EXT_ADDR                 0x93
+#define CMD_CLOCK_N_TIMES_8_BITS_OR_UNTIL_L1_HIGH  0x9C
+#define CMD_CLOCK_N_TIMES_8_BITS_OR_UNTIL_L1_LOW   0x9D
+#define CMD_IO_OPEN_DRAIN_ENABLE                   0x9E
 
 static const value_string command_vals[] = {
     {0x10, "Clock Data Bytes Out on + ve clock edge MSB first(no read) [Use if CLK starts at '1']"},
@@ -118,7 +172,9 @@ static const value_string command_vals[] = {
     {0x24, "Clock Data Bytes In on -ve clock edge MSB first (no write)"},
     {0x26, "Clock Data Bits In on -ve clock edge MSB first (no write) [TDO/DI sampled just prior to falling edge]"},
     {0x28, "Clock Data Bytes In on +ve clock edge LSB first (no write)"},
+    {0x29, "Clock Data Bytes In on +ve clock edge LSB first (no write) [undocumented alternative]"},
     {0x2A, "Clock Data Bits In on +ve clock edge LSB first (no write) [TDO/DI sampled just prior to rising edge]"},
+    {0x2B, "Clock Data Bits In on +ve clock edge LSB first (no write) [TDO/DI sampled just prior to rising edge] [undocumented alternative]"},
     {0x2C, "Clock Data Bytes In on -ve clock edge LSB first (no write)"},
     {0x2E, "Clock Data Bits In on -ve clock edge LSB first (no write) [TDO/DI sampled just prior to falling edge]"},
     {0x31, "Clock Data Bytes In and Out MSB first [out on -ve edge, in on +ve edge]"},
@@ -144,13 +200,18 @@ static const value_string command_vals[] = {
     {0x87, "Send Immediate (flush buffer back to the PC)"},
     {0x88, "Wait On I/O High (wait until GPIOL1 (JTAG) or I/O1 (CPU) is high)"},
     {0x89, "Wait On I/O Low (wait until GPIOL1 (JTAG) or I/O1 (CPU) is low)"},
+    {0, NULL}
+};
+static value_string_ext command_vals_ext = VALUE_STRING_EXT_INIT(command_vals);
+
+static const value_string cpumode_command_vals[] = {
     {CMD_CPUMODE_READ_SHORT_ADDR, "CPUMode Read Short Address"},
     {CMD_CPUMODE_READ_EXT_ADDR, "CPUMode Read Extended Address"},
     {CMD_CPUMODE_WRITE_SHORT_ADDR, "CPUMode Write Short Address"},
     {CMD_CPUMODE_WRITE_EXT_ADDR, "CPUMode Write Extended Address"},
     {0, NULL}
 };
-static value_string_ext command_vals_ext = VALUE_STRING_EXT_INIT(command_vals);
+static value_string_ext cpumode_command_vals_ext = VALUE_STRING_EXT_INIT(cpumode_command_vals);
 
 static const value_string ft2232d_only_command_vals[] = {
     {CMD_CLOCK_SET_DIVISOR, "Set TCK/SK Divisor"},
@@ -164,20 +225,20 @@ static const value_string h_only_command_vals[] = {
     {0x8B, "Enable Clk Divide by 5"},
     {0x8C, "Enable 3 Phase Data Clocking"},
     {0x8D, "Disable 3 Phase Data Clocking"},
-    {0x8E, "Clock For n bits with no data transfer"},
-    {0x8F, "Clock For n x 8 bits with no data transfer"},
+    {CMD_CLOCK_N_BITS, "Clock For n bits with no data transfer"},
+    {CMD_CLOCK_N_TIMES_8_BITS, "Clock For n x 8 bits with no data transfer"},
     {0x94, "Clk continuously and Wait On I/O High"},
     {0x95, "Clk continuously and Wait On I/O Low"},
     {0x96, "Turn On Adaptive clocking"},
     {0x97, "Turn Off Adaptive clocking"},
-    {0x9C, "Clock For n x 8 bits with no data transfer or Until GPIOL1 is High"},
-    {0x9D, "Clock For n x 8 bits with no data transfer or Until GPIOL1 is Low"},
+    {CMD_CLOCK_N_TIMES_8_BITS_OR_UNTIL_L1_HIGH, "Clock For n x 8 bits with no data transfer or Until GPIOL1 is High"},
+    {CMD_CLOCK_N_TIMES_8_BITS_OR_UNTIL_L1_LOW, "Clock For n x 8 bits with no data transfer or Until GPIOL1 is Low"},
     {0, NULL}
 };
 static value_string_ext h_only_command_vals_ext = VALUE_STRING_EXT_INIT(h_only_command_vals);
 
 static const value_string ft232h_only_command_vals[] = {
-    {0x9E, "Set I/O to only drive on a '0' and tristate on a '1'"},
+    {CMD_IO_OPEN_DRAIN_ENABLE, "Set I/O to only drive on a '0' and tristate on a '1'"},
     {0, NULL}
 };
 
@@ -201,16 +262,17 @@ static const value_string command_b7_vals[] = {
 
 #define IS_DATA_SHIFTING_COMMAND_BIT_ACTIVE(cmd) ((cmd & (1u << 7)) == 0)
 #define IS_DATA_SHIFTING_BYTE_MODE(cmd)          ((cmd & (1u << 1)) == 0)
+#define IS_DATA_SHIFTING_MSB_FIRST(cmd)          ((cmd & (1u << 3)) == 0)
 #define IS_DATA_SHIFTING_WRITING_TDI(cmd)        (cmd & (1u << 4))
 #define IS_DATA_SHIFTING_READING_TDO(cmd)        (cmd & (1u << 5))
 #define IS_DATA_SHIFTING_WRITING_TMS(cmd)        (cmd & (1u << 6))
 
-static gboolean is_data_shifting_command(guint8 cmd)
+static bool is_data_shifting_command(uint8_t cmd)
 {
     switch (cmd)
     {
     /* Not all data shifting commands (with bit 7 clear) are explicitly listed in MPSSE documentation
-     * Some undocumented data shifting commands trigger BadCommmand response, but some seem to be handled by the device.
+     * Some undocumented data shifting commands trigger BadCommand response, but some seem to be handled by the device.
      *
      * Commands listed below (with bit 7 clear) trigger BadCommand response on FT2232L, FT232H and FT2232H
      */
@@ -227,15 +289,27 @@ static gboolean is_data_shifting_command(guint8 cmd)
     case 0x74: case 0x75:
     case 0x78: case 0x79:
     case 0x7C: case 0x7D:
-        return FALSE;
+        return false;
     default:
         return IS_DATA_SHIFTING_COMMAND_BIT_ACTIVE(cmd);
     }
 }
 
+static bool is_data_shifting_command_returning_response(uint8_t cmd, ftdi_mpsse_info_t *mpsse_info)
+{
+    DISSECTOR_ASSERT(is_data_shifting_command(cmd));
+    if (mpsse_info->mcu_mode)
+    {
+        /* MCU mode seems to consume data shifting payloads but do not actually return any response data */
+        return false;
+    }
+
+    return IS_DATA_SHIFTING_READING_TDO(cmd) ? true : false;
+}
+
 /* Returns human-readable command description string or NULL on BadCommand */
 static const char *
-get_command_string(guint8 cmd, ftdi_mpsse_info_t *mpsse_info)
+get_command_string(uint8_t cmd, ftdi_mpsse_info_t *mpsse_info)
 {
     const char *str;
 
@@ -272,40 +346,48 @@ get_command_string(guint8 cmd, ftdi_mpsse_info_t *mpsse_info)
         break;
     }
 
+    if (!str && mpsse_info->mcu_mode)
+    {
+        str = try_val_to_str_ext(cmd, &cpumode_command_vals_ext);
+    }
+
     return str;
 }
 
-static gboolean is_valid_command(guint8 cmd, ftdi_mpsse_info_t *mpsse_info)
+static bool is_valid_command(uint8_t cmd, ftdi_mpsse_info_t *mpsse_info)
 {
     return get_command_string(cmd, mpsse_info) != NULL;
 }
 
-static gboolean is_same_mpsse_instance(ftdi_mpsse_info_t *info1, ftdi_mpsse_info_t *info2)
+static bool is_same_mpsse_instance(ftdi_mpsse_info_t *info1, ftdi_mpsse_info_t *info2)
 {
     return (info1->bus_id == info2->bus_id) &&
            (info1->device_address == info2->device_address) &&
            (info1->chip == info2->chip) &&
-           (info1->iface == info2->iface);
+           (info1->iface == info2->iface) &&
+           (info1->mcu_mode == info2->mcu_mode);
 }
 
 static command_data_t *
-get_recorded_command_data(packet_info *pinfo, ftdi_mpsse_info_t *mpsse_info)
+get_recorded_command_data(wmem_tree_t *command_tree, packet_info *pinfo, ftdi_mpsse_info_t *mpsse_info)
 {
-    guint32         k_bus_id = mpsse_info->bus_id;
-    guint32         k_device_address = mpsse_info->device_address;
-    guint32         k_chip = (guint32)mpsse_info->chip;
-    guint32         k_interface = (guint32)mpsse_info->iface;
+    uint32_t        k_bus_id = mpsse_info->bus_id;
+    uint32_t        k_device_address = mpsse_info->device_address;
+    uint32_t        k_chip = (uint32_t)mpsse_info->chip;
+    uint32_t        k_interface = (uint32_t)mpsse_info->iface;
+    uint32_t        k_mcu_mode = mpsse_info->mcu_mode;
     wmem_tree_key_t key[] = {
         {1, &k_bus_id},
         {1, &k_device_address},
         {1, &k_chip},
         {1, &k_interface},
+        {1, &k_mcu_mode},
         {1, &pinfo->num},
         {0, NULL}
     };
 
     command_data_t *data = NULL;
-    data = (command_data_t *)wmem_tree_lookup32_array_le(command_info, key);
+    data = (command_data_t *)wmem_tree_lookup32_array_le(command_tree, key);
     if (data && is_same_mpsse_instance(mpsse_info, &data->mpsse_info))
     {
         return data;
@@ -314,75 +396,132 @@ get_recorded_command_data(packet_info *pinfo, ftdi_mpsse_info_t *mpsse_info)
     return NULL;
 }
 
-static void insert_command_data_pointer(packet_info *pinfo, ftdi_mpsse_info_t *mpsse_info, command_data_t *data)
+static void
+insert_command_data_pointer(wmem_tree_t *command_tree, packet_info *pinfo, ftdi_mpsse_info_t *mpsse_info, command_data_t *data)
 {
-    guint32         k_bus_id = mpsse_info->bus_id;
-    guint32         k_device_address = mpsse_info->device_address;
-    guint32         k_chip = (guint32)mpsse_info->chip;
-    guint32         k_interface = (guint32)mpsse_info->iface;
+    uint32_t        k_bus_id = mpsse_info->bus_id;
+    uint32_t        k_device_address = mpsse_info->device_address;
+    uint32_t        k_chip = (uint32_t)mpsse_info->chip;
+    uint32_t        k_interface = (uint32_t)mpsse_info->iface;
+    uint32_t        k_mcu_mode = mpsse_info->mcu_mode;
     wmem_tree_key_t key[] = {
         {1, &k_bus_id},
         {1, &k_device_address},
         {1, &k_chip},
         {1, &k_interface},
+        {1, &k_mcu_mode},
         {1, &pinfo->num},
         {0, NULL}
     };
 
-    wmem_tree_insert32_array(command_info, key, data);
+    wmem_tree_insert32_array(command_tree, key, data);
 }
 
-static void record_command_data(command_data_t **cmd_data, packet_info *pinfo, ftdi_mpsse_info_t *mpsse_info, guint8 cmd, guint16 response_length)
+static void
+record_command_data(command_data_t **cmd_data, packet_info *pinfo, ftdi_mpsse_info_t *mpsse_info, uint8_t cmd,
+                    uint32_t response_length, bool preliminary)
 {
-    command_data_t *data = wmem_new(wmem_file_scope(), command_data_t);
+    command_data_t *data = *cmd_data;
+
+    if (response_length == 0)
+    {
+        return;
+    }
+
+    if (data && data->preliminary)
+    {
+        if (data->cmd == cmd && data->response_length == response_length)
+        {
+            if (data->command_in_packet != pinfo->num)
+            {
+                /* Completed by reassembly in a later frame: make the record
+                 * findable from that frame in the next pass. */
+                insert_command_data_pointer(tx_command_info, pinfo, mpsse_info, data);
+            }
+            data->command_in_packet = pinfo->num;
+            data->preliminary = preliminary;
+            return;
+        }
+        /* Stale preliminary record (e.g. from another MPSSE instance) */
+        data->preliminary = false;
+    }
+
+    data = wmem_new(wmem_file_scope(), command_data_t);
     memcpy(&data->mpsse_info, mpsse_info, sizeof(ftdi_mpsse_info_t));
-    data->is_response_set = FALSE;
+    data->preliminary = preliminary;
+    data->is_response_set = false;
     data->cmd = cmd;
     data->response_length = response_length;
     data->command_in_packet = pinfo->num;
     data->response_in_packet = 0;
     data->next = NULL;
 
-    if (*cmd_data)
+    if (*cmd_data && (!(*cmd_data)->is_response_set) && (*cmd_data)->next == NULL)
     {
-        DISSECTOR_ASSERT((*cmd_data)->next == NULL);
         (*cmd_data)->next = data;
+        if ((*cmd_data)->command_in_packet != pinfo->num)
+        {
+            insert_command_data_pointer(tx_command_info, pinfo, mpsse_info, data);
+        }
     }
     else
     {
-        insert_command_data_pointer(pinfo, mpsse_info, data);
+        insert_command_data_pointer(rx_command_info, pinfo, mpsse_info, data);
+        insert_command_data_pointer(tx_command_info, pinfo, mpsse_info, data);
     }
     *cmd_data = data;
 }
 
-static gchar* freq_to_str(gfloat freq)
+static void expect_response(command_data_t **cmd_data, packet_info *pinfo, proto_tree *tree,
+                            ftdi_mpsse_info_t *mpsse_info, uint8_t cmd, uint32_t response_length)
 {
-    if (freq < 1e3)
+    if (pinfo->fd->visited)
     {
-        return g_strdup_printf("%.12g Hz", freq);
-    }
-    else if (freq < 1e6)
-    {
-        return g_strdup_printf("%.12g KHz", freq / 1e3);
+        if (!*cmd_data || (*cmd_data)->cmd != cmd || (*cmd_data)->response_length != response_length)
+        {
+            return;
+        }
+        if ((*cmd_data)->is_response_set)
+        {
+            proto_tree *response_in = proto_tree_add_uint(tree, hf_mpsse_response_in, NULL, 0, 0, (*cmd_data)->response_in_packet);
+            proto_item_set_generated(response_in);
+        }
+        *cmd_data = (*cmd_data)->next;
     }
     else
     {
-        return g_strdup_printf("%.12g MHz", freq / 1e6);
+        record_command_data(cmd_data, pinfo, mpsse_info, cmd, response_length, false);
     }
 }
 
-static gint
-dissect_data_shifting_command_parameters(guint8 cmd, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset,
+static char* freq_to_str(float freq)
+{
+    if (freq < 1e3)
+    {
+        return ws_strdup_printf("%.12g Hz", freq);
+    }
+    else if (freq < 1e6)
+    {
+        return ws_strdup_printf("%.12g kHz", freq / 1e3);
+    }
+    else
+    {
+        return ws_strdup_printf("%.12g MHz", freq / 1e6);
+    }
+}
+
+static int
+dissect_data_shifting_command_parameters(uint8_t cmd, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset,
                                          ftdi_mpsse_info_t *mpsse_info, command_data_t **cmd_data)
 {
-    gint         offset_start = offset;
-    guint32      length;
+    int          offset_start = offset;
+    int32_t      length;
 
     DISSECTOR_ASSERT(is_data_shifting_command(cmd));
 
     if (IS_DATA_SHIFTING_BYTE_MODE(cmd))
     {
-        length = tvb_get_guint16(tvb, offset, ENC_LITTLE_ENDIAN);
+        length = tvb_get_uint16(tvb, offset, ENC_LITTLE_ENDIAN);
         proto_tree_add_uint_format(tree, hf_mpsse_length_uint16, tvb, offset, 2, length, "Length: %d byte%s", length + 1, plurality(length + 1, "", "s"));
         offset += 2;
 
@@ -394,33 +533,34 @@ dissect_data_shifting_command_parameters(guint8 cmd, tvbuff_t *tvb, packet_info 
     }
     else
     {
-        length = tvb_get_guint8(tvb, offset);
+        length = tvb_get_uint8(tvb, offset);
         proto_tree_add_uint_format(tree, hf_mpsse_length_uint8, tvb, offset, 1, length, "Length: %d bit%s", length + 1, plurality(length + 1, "", "s"));
         offset += 1;
 
-        if (IS_DATA_SHIFTING_WRITING_TDI(cmd) || IS_DATA_SHIFTING_WRITING_TMS(cmd))
+        if (IS_DATA_SHIFTING_WRITING_TMS(cmd) && IS_DATA_SHIFTING_READING_TDO(cmd) && IS_DATA_SHIFTING_MSB_FIRST(cmd))
+        {
+            /* These undocumented commands do not seem to consume the data byte, only the length */
+        }
+        else if (IS_DATA_SHIFTING_WRITING_TDI(cmd) || IS_DATA_SHIFTING_WRITING_TMS(cmd))
         {
             proto_tree_add_item(tree, hf_mpsse_bits_out, tvb, offset, 1, ENC_LITTLE_ENDIAN);
             offset += 1;
         }
     }
 
-    if (!pinfo->fd->visited)
+    if (is_data_shifting_command_returning_response(cmd, mpsse_info))
     {
-        if (IS_DATA_SHIFTING_READING_TDO(cmd))
-        {
-            record_command_data(cmd_data, pinfo, mpsse_info, cmd, IS_DATA_SHIFTING_BYTE_MODE(cmd) ? length + 1 : 1);
-        }
+        expect_response(cmd_data, pinfo, tree, mpsse_info, cmd, IS_DATA_SHIFTING_BYTE_MODE(cmd) ? length + 1 : 1);
     }
 
     return offset - offset_start;
 }
 
-static gint
-dissect_set_data_bits_parameters(guint8 cmd _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset,
-                                 const char *signal_names[8], const char *pin_prefix, guint num_pins)
+static int
+dissect_set_data_bits_parameters(uint8_t cmd _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset,
+                                 const char *signal_names[8], const char *pin_prefix, unsigned num_pins)
 {
-    static const gint *value_bits_hf[] = {
+    static const int *value_bits_hf[] = {
         &hf_mpsse_value_b0,
         &hf_mpsse_value_b1,
         &hf_mpsse_value_b2,
@@ -430,7 +570,7 @@ dissect_set_data_bits_parameters(guint8 cmd _U_, tvbuff_t *tvb, packet_info *pin
         &hf_mpsse_value_b6,
         &hf_mpsse_value_b7,
     };
-    static const gint *direction_bits_hf[] = {
+    static const int *direction_bits_hf[] = {
         &hf_mpsse_direction_b0,
         &hf_mpsse_direction_b1,
         &hf_mpsse_direction_b2,
@@ -440,11 +580,11 @@ dissect_set_data_bits_parameters(guint8 cmd _U_, tvbuff_t *tvb, packet_info *pin
         &hf_mpsse_direction_b6,
         &hf_mpsse_direction_b7,
     };
-    guint32 value, direction;
+    uint32_t value, direction;
     proto_item *item;
     proto_item *value_item, *direction_item;
     proto_tree *value_tree, *direction_tree;
-    guint bit;
+    unsigned bit;
 
     value_item = proto_tree_add_item_ret_uint(tree, hf_mpsse_value, tvb, offset, 1, ENC_LITTLE_ENDIAN, &value);
     direction_item = proto_tree_add_item_ret_uint(tree, hf_mpsse_direction, tvb, offset + 1, 1, ENC_LITTLE_ENDIAN, &direction);
@@ -484,11 +624,11 @@ dissect_set_data_bits_parameters(guint8 cmd _U_, tvbuff_t *tvb, packet_info *pin
     return 2;
 }
 
-static gint
-dissect_cpumode_parameters(guint8 cmd, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset,
+static int
+dissect_cpumode_parameters(uint8_t cmd, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset,
                            ftdi_mpsse_info_t *mpsse_info, command_data_t **cmd_data)
 {
-    gint         offset_start = offset;
+    int          offset_start = offset;
 
     /* Address is either short (1 byte) or extended (2 bytes) */
     if ((cmd == CMD_CPUMODE_READ_SHORT_ADDR) || (cmd == CMD_CPUMODE_WRITE_SHORT_ADDR))
@@ -509,30 +649,27 @@ dissect_cpumode_parameters(guint8 cmd, tvbuff_t *tvb, packet_info *pinfo, proto_
         offset += 1;
     }
 
-    if (!pinfo->fd->visited)
+    if ((cmd == CMD_CPUMODE_READ_SHORT_ADDR) || (cmd == CMD_CPUMODE_READ_EXT_ADDR))
     {
-        if ((cmd == CMD_CPUMODE_READ_SHORT_ADDR) || (cmd == CMD_CPUMODE_READ_EXT_ADDR))
-        {
-            record_command_data(cmd_data, pinfo, mpsse_info, cmd, 1);
-        }
+        expect_response(cmd_data, pinfo, tree, mpsse_info, cmd, 1);
     }
 
     return offset - offset_start;
 }
 
-static gint
-dissect_clock_parameters(guint8 cmd _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, gint offset, ftdi_mpsse_info_t *mpsse_info)
+static int
+dissect_clock_parameters(uint8_t cmd _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset, ftdi_mpsse_info_t *mpsse_info)
 {
-    gint         offset_start = offset;
-    guint32      value;
+    int          offset_start = offset;
+    uint32_t     value;
     proto_item   *item;
-    gchar        *str_old, *str;
+    char         *str_old, *str;
 
     item = proto_tree_add_item_ret_uint(tree, hf_mpsse_clk_divisor, tvb, offset, 2, ENC_LITTLE_ENDIAN, &value);
     offset += 2;
 
-    str_old = freq_to_str((gfloat) 12e6 / ((1 + value) * 2));
-    str = freq_to_str((gfloat) 60e6 / ((1 + value) * 2));
+    str_old = freq_to_str((float) 12e6 / ((1 + value) * 2));
+    str = freq_to_str((float) 60e6 / ((1 + value) * 2));
 
     if (mpsse_info->chip == FTDI_CHIP_FT2232D)
     {
@@ -549,8 +686,48 @@ dissect_clock_parameters(guint8 cmd _U_, tvbuff_t *tvb, packet_info *pinfo _U_, 
     return offset - offset_start;
 }
 
-static const char *get_data_bit_pin_prefix(gboolean is_high_byte, ftdi_mpsse_info_t *mpsse_info, guint *out_num_pins)
+static int
+dissect_clock_n_bits_parameters(uint8_t cmd _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset, ftdi_mpsse_info_t *mpsse_info _U_)
 {
+    uint32_t length = tvb_get_uint8(tvb, offset);
+    proto_tree_add_uint_format(tree, hf_mpsse_length_uint8, tvb, offset, 1, length, "Length: %d clock%s", length + 1, plurality(length + 1, "", "s"));
+    return 1;
+}
+
+static int
+dissect_clock_n_times_8_bits_parameters(uint8_t cmd _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset, ftdi_mpsse_info_t *mpsse_info _U_)
+{
+    uint32_t length = tvb_get_uint16(tvb, offset, ENC_LITTLE_ENDIAN);
+    proto_tree_add_uint_format(tree, hf_mpsse_length_uint16, tvb, offset, 2, length, "Length: %d clocks", (length + 1) * 8);
+    return 2;
+}
+
+static const char *
+get_data_bit_pin_prefix(bool is_high_byte, ftdi_mpsse_info_t *mpsse_info, unsigned *out_num_pins, const char *(**out_names)[8])
+{
+    static const char *low_byte_signal_names[8] = {
+        "TCK/SK",
+        "TDI/DO",
+        "TDO/DI",
+        "TMS/CS",
+        "GPIOL0",
+        "GPIOL1",
+        "GPIOL2",
+        "GPIOL3",
+    };
+    static const char *high_byte_signal_names[8] = {
+        "GPIOH0",
+        "GPIOH1",
+        "GPIOH2",
+        "GPIOH3",
+        "GPIOH4",
+        "GPIOH5",
+        "GPIOH6",
+        "GPIOH7",
+    };
+
+    *out_names = (is_high_byte) ? &high_byte_signal_names : &low_byte_signal_names;
+
     /* Based on table from FTDI AN_108 chapter 2.1 Data bit Definition */
     switch (mpsse_info->chip)
     {
@@ -599,50 +776,93 @@ static const char *get_data_bit_pin_prefix(gboolean is_high_byte, ftdi_mpsse_inf
     return NULL;
 }
 
-static gint
-dissect_non_data_shifting_command_parameters(guint8 cmd, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset,
+static int
+dissect_io_open_drain_enable_parameters(uint8_t cmd _U_, tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset, ftdi_mpsse_info_t *mpsse_info _U_)
+{
+    static const int *low_byte_bits_hf[] = {
+        &hf_mpsse_open_drain_enable_low_b0,
+        &hf_mpsse_open_drain_enable_low_b1,
+        &hf_mpsse_open_drain_enable_low_b2,
+        &hf_mpsse_open_drain_enable_low_b3,
+        &hf_mpsse_open_drain_enable_low_b4,
+        &hf_mpsse_open_drain_enable_low_b5,
+        &hf_mpsse_open_drain_enable_low_b6,
+        &hf_mpsse_open_drain_enable_low_b7,
+    };
+    static const int *high_byte_bits_hf[] = {
+        &hf_mpsse_open_drain_enable_high_b0,
+        &hf_mpsse_open_drain_enable_high_b1,
+        &hf_mpsse_open_drain_enable_high_b2,
+        &hf_mpsse_open_drain_enable_high_b3,
+        &hf_mpsse_open_drain_enable_high_b4,
+        &hf_mpsse_open_drain_enable_high_b5,
+        &hf_mpsse_open_drain_enable_high_b6,
+        &hf_mpsse_open_drain_enable_high_b7,
+    };
+    int         offset_start = offset;
+    const char *pin_prefix = NULL;
+    unsigned    num_pins = 0;
+    const char *(*signal_names)[8] = NULL;
+    uint32_t    value;
+    proto_item *item;
+    proto_item *byte_item;
+    proto_tree *byte_tree;
+    unsigned    bit;
+
+    pin_prefix = get_data_bit_pin_prefix(false, mpsse_info, &num_pins, &signal_names);
+    byte_item = proto_tree_add_item_ret_uint(tree, hf_mpsse_open_drain_enable_low, tvb, offset, 1, ENC_LITTLE_ENDIAN, &value);
+    byte_tree = proto_item_add_subtree(byte_item, ett_mpsse_open_drain_enable);
+    for (bit = 0; bit < 8; bit++)
+    {
+        const char *output_type = ((1 << bit) & value) ? "Open-Drain" : "Push-Pull";
+        item = proto_tree_add_uint_format_value(byte_tree, *low_byte_bits_hf[bit], tvb, offset, 1, value, "%s", (*signal_names)[bit]);
+        if (pin_prefix && (bit < num_pins))
+        {
+            proto_item_append_text(item, " [%s%d]", pin_prefix, bit);
+        }
+        proto_item_append_text(item, " %s", output_type);
+    }
+    offset++;
+
+    pin_prefix = get_data_bit_pin_prefix(true, mpsse_info, &num_pins, &signal_names);
+    byte_item = proto_tree_add_item_ret_uint(tree, hf_mpsse_open_drain_enable_high, tvb, offset, 1, ENC_LITTLE_ENDIAN, &value);
+    byte_tree = proto_item_add_subtree(byte_item, ett_mpsse_open_drain_enable);
+    for (bit = 0; bit < 8; bit++)
+    {
+        const char *output_type = ((1 << bit) & value) ? "Open-Drain" : "Push-Pull";
+        item = proto_tree_add_uint_format_value(byte_tree, *high_byte_bits_hf[bit], tvb, offset, 1, value, "%s", (*signal_names)[bit]);
+        if (pin_prefix && (bit < num_pins))
+        {
+            proto_item_append_text(item, " [%s%d]", pin_prefix, bit);
+        }
+        proto_item_append_text(item, " %s", output_type);
+    }
+    offset++;
+
+    return offset - offset_start;
+}
+
+static int
+dissect_non_data_shifting_command_parameters(uint8_t cmd, tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset,
                                              ftdi_mpsse_info_t *mpsse_info, command_data_t **cmd_data)
 {
-    static const char *low_byte_signal_names[8] = {
-        "TCK/SK",
-        "TDI/DO",
-        "TDO/DI",
-        "TMS/CS",
-        "GPIOL0",
-        "GPIOL1",
-        "GPIOL2",
-        "GPIOL3",
-    };
-    static const char *high_byte_signal_names[8] = {
-        "GPIOH0",
-        "GPIOH1",
-        "GPIOH2",
-        "GPIOH3",
-        "GPIOH4",
-        "GPIOH5",
-        "GPIOH6",
-        "GPIOH7",
-    };
-
-    const char *pin_prefix = NULL;
-    guint       num_pins   = 0;
+    const char *pin_prefix         = NULL;
+    unsigned    num_pins           = 0;
+    const char *(*signal_names)[8] = NULL;
 
     DISSECTOR_ASSERT(!is_data_shifting_command(cmd) && is_valid_command(cmd, mpsse_info));
 
     switch (cmd)
     {
     case CMD_SET_DATA_BITS_LOW_BYTE:
-        pin_prefix = get_data_bit_pin_prefix(FALSE, mpsse_info, &num_pins);
-        return dissect_set_data_bits_parameters(cmd, tvb, pinfo, tree, offset, low_byte_signal_names, pin_prefix, num_pins);
+        pin_prefix = get_data_bit_pin_prefix(false, mpsse_info, &num_pins, &signal_names);
+        return dissect_set_data_bits_parameters(cmd, tvb, pinfo, tree, offset, *signal_names, pin_prefix, num_pins);
     case CMD_SET_DATA_BITS_HIGH_BYTE:
-        pin_prefix = get_data_bit_pin_prefix(TRUE, mpsse_info, &num_pins);
-        return dissect_set_data_bits_parameters(cmd, tvb, pinfo, tree, offset, high_byte_signal_names, pin_prefix, num_pins);
+        pin_prefix = get_data_bit_pin_prefix(true, mpsse_info, &num_pins, &signal_names);
+        return dissect_set_data_bits_parameters(cmd, tvb, pinfo, tree, offset, *signal_names, pin_prefix, num_pins);
     case CMD_READ_DATA_BITS_LOW_BYTE:
     case CMD_READ_DATA_BITS_HIGH_BYTE:
-        if (!pinfo->fd->visited)
-        {
-            record_command_data(cmd_data, pinfo, mpsse_info, cmd, 1);
-        }
+        expect_response(cmd_data, pinfo, tree, mpsse_info, cmd, 1);
         return 0;
     case CMD_CPUMODE_READ_SHORT_ADDR:
     case CMD_CPUMODE_READ_EXT_ADDR:
@@ -651,14 +871,23 @@ dissect_non_data_shifting_command_parameters(guint8 cmd, tvbuff_t *tvb, packet_i
         return dissect_cpumode_parameters(cmd, tvb, pinfo, tree, offset, mpsse_info, cmd_data);
     case CMD_CLOCK_SET_DIVISOR:
         return dissect_clock_parameters(cmd, tvb, pinfo, tree, offset, mpsse_info);
+    case CMD_CLOCK_N_BITS:
+        return dissect_clock_n_bits_parameters(cmd, tvb, pinfo, tree, offset, mpsse_info);
+    case CMD_CLOCK_N_TIMES_8_BITS:
+    case CMD_CLOCK_N_TIMES_8_BITS_OR_UNTIL_L1_HIGH:
+    case CMD_CLOCK_N_TIMES_8_BITS_OR_UNTIL_L1_LOW:
+        return dissect_clock_n_times_8_bits_parameters(cmd, tvb, pinfo, tree, offset, mpsse_info);
+    case CMD_IO_OPEN_DRAIN_ENABLE:
+        return dissect_io_open_drain_enable_parameters(cmd, tvb, pinfo, tree, offset, mpsse_info);
     default:
         return 0;
     }
 }
 
-static gint estimated_command_parameters_length(guint8 cmd, tvbuff_t *tvb, gint offset, ftdi_mpsse_info_t *mpsse_info)
+static unsigned estimated_command_parameters_length(uint8_t cmd, tvbuff_t *tvb, packet_info *pinfo, unsigned offset,
+                                                ftdi_mpsse_info_t *mpsse_info, command_data_t **cmd_data)
 {
-    gint parameters_length = 0;
+    unsigned parameters_length = 0;
 
     if (!is_valid_command(cmd, mpsse_info))
     {
@@ -667,6 +896,7 @@ static gint estimated_command_parameters_length(guint8 cmd, tvbuff_t *tvb, gint 
 
     if (is_data_shifting_command(cmd))
     {
+        int32_t data_length = 0;
         if (IS_DATA_SHIFTING_BYTE_MODE(cmd))
         {
             parameters_length = 2;
@@ -674,7 +904,8 @@ static gint estimated_command_parameters_length(guint8 cmd, tvbuff_t *tvb, gint 
             {
                 if (tvb_reported_length_remaining(tvb, offset) >= 2)
                 {
-                    parameters_length += tvb_get_guint16(tvb, offset, ENC_LITTLE_ENDIAN) + 1;
+                    data_length = (int32_t)tvb_get_uint16(tvb, offset, ENC_LITTLE_ENDIAN) + 1;
+                    parameters_length += data_length;
                 }
                 /* else length is not available already so the caller will know that reassembly is needed */
             }
@@ -682,6 +913,25 @@ static gint estimated_command_parameters_length(guint8 cmd, tvbuff_t *tvb, gint 
         else /* bit mode */
         {
             parameters_length = (IS_DATA_SHIFTING_WRITING_TDI(cmd) || IS_DATA_SHIFTING_WRITING_TMS(cmd)) ? 2 : 1;
+            data_length = 1;
+            if (IS_DATA_SHIFTING_WRITING_TMS(cmd) && IS_DATA_SHIFTING_READING_TDO(cmd) && IS_DATA_SHIFTING_MSB_FIRST(cmd))
+            {
+                /* These undocumented commands do not seem to consume the data byte, only the length */
+                parameters_length = 1;
+            }
+        }
+
+        if (!pinfo->fd->visited)
+        {
+            if (is_data_shifting_command_returning_response(cmd, mpsse_info) && data_length)
+            {
+                /* Record preliminary command info so the response handler can find the matching command
+                 * if host starts reading data before all output is sent. If this command requires reassembly
+                 * the command_in_packet member will continue updating until the reassembly is complete.
+                 * The preliminary flag will be reset when expect_response() executes.
+                 */
+                record_command_data(cmd_data, pinfo, mpsse_info, cmd, data_length, true);
+            }
         }
     }
     else
@@ -714,13 +964,13 @@ static gint estimated_command_parameters_length(guint8 cmd, tvbuff_t *tvb, gint 
     return parameters_length;
 }
 
-static guint8
-dissect_command_code(guint8 cmd, const char *cmd_str, tvbuff_t *tvb, proto_tree *tree, gint offset, ftdi_mpsse_info_t *mpsse_info _U_)
+static uint8_t
+dissect_command_code(uint8_t cmd, const char *cmd_str, tvbuff_t *tvb, proto_tree *tree, unsigned offset, ftdi_mpsse_info_t *mpsse_info _U_)
 {
     proto_item        *cmd_item;
     proto_tree        *cmd_tree;
-    const int        **cmd_bits;
-    static const int  *data_shifting_cmd_bits[] = {
+    int               * const *cmd_bits;
+    static int * const data_shifting_cmd_bits[] = {
         &hf_mpsse_command_b7,
         &hf_mpsse_command_b6,
         &hf_mpsse_command_b5,
@@ -732,7 +982,7 @@ dissect_command_code(guint8 cmd, const char *cmd_str, tvbuff_t *tvb, proto_tree 
         NULL
     };
 
-    static const int *non_data_shifting_cmd_bits[] = {
+    static int * const non_data_shifting_cmd_bits[] = {
         &hf_mpsse_command_b7,
         NULL
     };
@@ -746,34 +996,30 @@ dissect_command_code(guint8 cmd, const char *cmd_str, tvbuff_t *tvb, proto_tree 
     return cmd;
 }
 
-static gint
-dissect_command(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset, gboolean *need_reassembly,
+static int
+dissect_command(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset, bool *need_reassembly,
                 ftdi_mpsse_info_t *mpsse_info, command_data_t **cmd_data)
 {
-    guint8       cmd;
+    uint8_t      cmd;
     const char  *cmd_str;
-    gint         offset_start = offset;
-    gint         parameters_length;
-    gint         dissected;
+    unsigned     offset_start = offset;
+    unsigned     parameters_length;
+    unsigned     dissected;
     proto_item  *cmd_with_parameters;
     proto_tree  *cmd_tree;
 
-    cmd = tvb_get_guint8(tvb, offset);
+    cmd = tvb_get_uint8(tvb, offset);
     cmd_str = get_command_string(cmd, mpsse_info);
-    parameters_length = estimated_command_parameters_length(cmd, tvb, offset + 1, mpsse_info);
-    if (tvb_reported_length_remaining(tvb, offset + 1) < parameters_length)
+    parameters_length = estimated_command_parameters_length(cmd, tvb, pinfo, offset + 1, mpsse_info, cmd_data);
+    if ((unsigned)tvb_reported_length_remaining(tvb, offset + 1) < parameters_length)
     {
-        *need_reassembly = TRUE;
+        *need_reassembly = true;
         return 0;
     }
 
     if (!cmd_str)
     {
         cmd_str = "Bad Command";
-        if (!pinfo->fd->visited)
-        {
-            record_command_data(cmd_data, pinfo, mpsse_info, cmd, 2);
-        }
     }
 
     cmd_with_parameters = proto_tree_add_bytes_format(tree, hf_mpsse_command_with_parameters, tvb, offset, 1 + parameters_length, NULL, "%s", cmd_str);
@@ -782,7 +1028,7 @@ dissect_command(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset
     cmd = dissect_command_code(cmd, cmd_str, tvb, cmd_tree, offset, mpsse_info);
     offset += 1;
 
-    *need_reassembly = FALSE;
+    *need_reassembly = false;
     if (is_valid_command(cmd, mpsse_info))
     {
         if (IS_DATA_SHIFTING_COMMAND_BIT_ACTIVE(cmd))
@@ -801,36 +1047,147 @@ dissect_command(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset
             offset += parameters_length;
         }
     }
-
-    if (*cmd_data && (*cmd_data)->is_response_set)
+    else
     {
-        proto_tree *response_in = proto_tree_add_uint(cmd_tree, hf_mpsse_response_in, tvb, offset_start, 0, (*cmd_data)->response_in_packet);
-        proto_item_set_generated(response_in);
+        /* Expect Bad Command response */
+        expect_response(cmd_data, pinfo, cmd_tree, mpsse_info, cmd, 2);
     }
 
     return offset - offset_start;
 }
 
-static gint
-dissect_response_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset, command_data_t *cmd_data)
+
+static int
+dissect_read_data_bits_response(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset,
+                                const char *signal_names[8], const char *pin_prefix, unsigned num_pins)
 {
-    if (!cmd_data->is_response_set)
+    static const int *value_bits_hf[] = {
+        &hf_mpsse_value_b0,
+        &hf_mpsse_value_b1,
+        &hf_mpsse_value_b2,
+        &hf_mpsse_value_b3,
+        &hf_mpsse_value_b4,
+        &hf_mpsse_value_b5,
+        &hf_mpsse_value_b6,
+        &hf_mpsse_value_b7,
+    };
+    uint32_t value;
+    proto_item *item;
+    proto_item *value_item;
+    proto_tree *value_tree;
+    unsigned bit;
+
+    value_item = proto_tree_add_item_ret_uint(tree, hf_mpsse_value, tvb, offset, 1, ENC_LITTLE_ENDIAN, &value);
+    value_tree = proto_item_add_subtree(value_item, ett_mpsse_value);
+    for (bit = 0; bit < 8; bit++)
     {
-        cmd_data->response_in_packet = pinfo->num;
-        cmd_data->is_response_set = TRUE;
+        const char *state;
+        state = ((1 << bit) & value) ? "High" : "Low";
+        item = proto_tree_add_uint_format_value(value_tree, *value_bits_hf[bit], tvb, offset, 1, value, "%s", signal_names[bit]);
+        if (pin_prefix && (bit < num_pins))
+        {
+            proto_item_append_text(item, " [%s%d]", pin_prefix, bit);
+        }
+        proto_item_append_text(item, " %s", state);
     }
 
-    proto_tree_add_expert(tree, pinfo, &ei_undecoded, tvb, offset, cmd_data->response_length);
-
-    return cmd_data->response_length;
+    return 1;
 }
 
-static gint
-dissect_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offset, gboolean *need_reassembly,
+static int
+dissect_cpumode_response(tvbuff_t *tvb, packet_info *pinfo _U_, proto_tree *tree, unsigned offset)
+{
+    proto_tree_add_item(tree, hf_mpsse_cpumode_data, tvb, offset, 1, ENC_LITTLE_ENDIAN);
+    return 1;
+}
+
+static int
+dissect_non_data_shifting_command_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset, command_data_t *cmd_data)
+{
+    const char *pin_prefix         = NULL;
+    unsigned    num_pins           = 0;
+    const char *(*signal_names)[8] = NULL;
+
+    DISSECTOR_ASSERT(!is_data_shifting_command(cmd_data->cmd) && is_valid_command(cmd_data->cmd, &cmd_data->mpsse_info));
+
+    switch (cmd_data->cmd)
+    {
+    case CMD_READ_DATA_BITS_LOW_BYTE:
+        pin_prefix = get_data_bit_pin_prefix(false, &cmd_data->mpsse_info, &num_pins, &signal_names);
+        return dissect_read_data_bits_response(tvb, pinfo, tree, offset, *signal_names, pin_prefix, num_pins);
+    case CMD_READ_DATA_BITS_HIGH_BYTE:
+        pin_prefix = get_data_bit_pin_prefix(true, &cmd_data->mpsse_info, &num_pins, &signal_names);
+        return dissect_read_data_bits_response(tvb, pinfo, tree, offset, *signal_names, pin_prefix, num_pins);
+    case CMD_CPUMODE_READ_SHORT_ADDR:
+    case CMD_CPUMODE_READ_EXT_ADDR:
+        return dissect_cpumode_response(tvb, pinfo, tree, offset);
+    default:
+        return 0;
+    }
+}
+static int
+dissect_response_data(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset, command_data_t *cmd_data)
+{
+    unsigned    offset_start = offset;
+
+    if (pinfo->fd->visited)
+    {
+        DISSECTOR_ASSERT(cmd_data->is_response_set && cmd_data->response_in_packet == pinfo->num);
+    }
+    else
+    {
+        DISSECTOR_ASSERT(!cmd_data->is_response_set);
+        cmd_data->response_in_packet = pinfo->num;
+        cmd_data->is_response_set = true;
+    }
+
+    if (is_valid_command(cmd_data->cmd, &cmd_data->mpsse_info))
+    {
+        if (IS_DATA_SHIFTING_COMMAND_BIT_ACTIVE(cmd_data->cmd))
+        {
+            if (IS_DATA_SHIFTING_BYTE_MODE(cmd_data->cmd))
+            {
+                proto_tree_add_item(tree, hf_mpsse_bytes_in, tvb, offset, cmd_data->response_length, ENC_NA);
+            }
+            else
+            {
+                proto_tree_add_item(tree, hf_mpsse_bits_in, tvb, offset, cmd_data->response_length, ENC_LITTLE_ENDIAN);
+            }
+            offset += cmd_data->response_length;
+        }
+        else
+        {
+            unsigned dissected;
+
+            dissected = dissect_non_data_shifting_command_response(tvb, pinfo, tree, offset, cmd_data);
+            offset += dissected;
+
+            DISSECTOR_ASSERT(dissected <= cmd_data->response_length);
+            if (cmd_data->response_length > dissected)
+            {
+                proto_tree_add_expert(tree, pinfo, &ei_undecoded, tvb, offset, cmd_data->response_length - dissected);
+                offset += (cmd_data->response_length - dissected);
+            }
+        }
+    }
+    else
+    {
+        proto_tree_add_item(tree, hf_mpsse_bad_command_error, tvb, offset, 1, ENC_LITTLE_ENDIAN);
+        offset++;
+
+        proto_tree_add_item(tree, hf_mpsse_bad_command_code, tvb, offset, 1, ENC_LITTLE_ENDIAN);
+        offset++;
+    }
+
+    return offset - offset_start;
+}
+
+static unsigned
+dissect_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, unsigned offset, bool *need_reassembly,
                  command_data_t *cmd_data)
 {
     const char  *cmd_str;
-    gint         offset_start = offset;
+    unsigned     offset_start = offset;
     proto_item  *rsp_data;
     proto_tree  *rsp_tree;
     proto_item  *command_in;
@@ -838,38 +1195,77 @@ dissect_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offse
     cmd_str = get_command_string(cmd_data->cmd, &cmd_data->mpsse_info);
     if (!cmd_str)
     {
+        bool found = false;
+        bool request_reassembly = false;
+
         DISSECTOR_ASSERT(cmd_data->response_length == 2);
         cmd_str = "Bad Command";
 
         /* Look for Bad Command response in data */
         while (tvb_reported_length_remaining(tvb, offset) >= 2)
         {
-            if (tvb_get_guint8(tvb, offset) == BAD_COMMAND_SYNC_CODE)
+            if (tvb_get_uint8(tvb, offset) == BAD_COMMAND_SYNC_CODE)
             {
-                if (tvb_get_guint8(tvb, offset + 1) == cmd_data->cmd)
+                if (tvb_get_uint8(tvb, offset + 1) == cmd_data->cmd)
                 {
+                    found = true;
                     break;
                 }
             }
             offset++;
         }
 
+        if (!found)
+        {
+            if (tvb_get_uint8(tvb, offset) == BAD_COMMAND_SYNC_CODE)
+            {
+                /* Request reassembly only if there is chance it will help */
+                request_reassembly = true;
+            }
+            else
+            {
+                offset++;
+            }
+        }
+
         if (offset != offset_start)
         {
-            proto_tree_add_expert(tree, pinfo, &ei_skipped_response_data, tvb, offset_start, offset - offset_start);
+            proto_item *item;
+            proto_tree *expert_tree;
+
+            item = proto_tree_add_expert(tree, pinfo, &ei_skipped_response_data, tvb, offset_start, offset - offset_start);
+            expert_tree = proto_item_add_subtree(item, ett_mpsse_skipped_response_data);
+
+            command_in = proto_tree_add_uint_format(expert_tree, hf_mpsse_command_in, NULL, 0, 0, cmd_data->command_in_packet,
+                                                    "Bad Command 0x%02x in: %" PRIu32, cmd_data->cmd, cmd_data->command_in_packet);
+            proto_item_set_generated(command_in);
+            if (cmd_data->is_response_set)
+            {
+                proto_item *response_in;
+
+                response_in = proto_tree_add_uint(expert_tree, hf_mpsse_response_in, NULL, 0, 0, cmd_data->response_in_packet);
+                proto_item_set_generated(response_in);
+            }
+        }
+
+        if (!found)
+        {
+            *need_reassembly = request_reassembly;
+            return offset - offset_start;
         }
     }
 
     if (tvb_reported_length_remaining(tvb, offset) < cmd_data->response_length)
     {
-        *need_reassembly = TRUE;
+        *need_reassembly = true;
         return 0;
     }
 
     rsp_data = proto_tree_add_bytes_format(tree, hf_mpsse_response, tvb, offset, cmd_data->response_length, NULL, "%s", cmd_str);
     rsp_tree = proto_item_add_subtree(rsp_data, ett_mpsse_response_data);
 
-    command_in = proto_tree_add_uint(rsp_tree, hf_mpsse_command_in, tvb, offset, 0, cmd_data->command_in_packet);
+    command_in = proto_tree_add_uint_format(rsp_tree, hf_mpsse_command_in, NULL, 0, 0, cmd_data->command_in_packet,
+                                            "Command 0x%02x in: %" PRIu32, cmd_data->cmd, cmd_data->command_in_packet);
     proto_item_set_generated(command_in);
 
     offset += dissect_response_data(tvb, pinfo, rsp_tree, offset, cmd_data);
@@ -877,14 +1273,14 @@ dissect_response(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, gint offse
     return offset - offset_start;
 }
 
-static gint
+static int
 dissect_ftdi_mpsse(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *data)
 {
+    bool               need_reassembly = false;
     ftdi_mpsse_info_t *mpsse_info = (ftdi_mpsse_info_t *)data;
-    gint               offset = 0;
+    unsigned           offset = 0;
     proto_item        *main_item;
     proto_tree        *main_tree;
-    command_data_t    *head;
 
     if (!mpsse_info)
     {
@@ -896,22 +1292,11 @@ dissect_ftdi_mpsse(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
 
     col_set_str(pinfo->cinfo, COL_PROTOCOL, "FTDI MPSSE");
 
-    head = get_recorded_command_data(pinfo, mpsse_info);
-
     if (pinfo->p2p_dir == P2P_DIR_SENT)
     {
-        command_data_t *iter = head;
-        gboolean need_reassembly = FALSE;
+        command_data_t *iter = get_recorded_command_data(tx_command_info, pinfo, mpsse_info);
 
-        if (pinfo->fd->visited)
-        {
-            /* Advance iterator to element matching first command from current packet */
-            while (iter && (iter->command_in_packet < pinfo->num))
-            {
-                iter = iter->next;
-            }
-        }
-        else
+        if (!pinfo->fd->visited)
         {
             /* Not visited yet - advance iterator to last element */
             while (iter && iter->next)
@@ -924,17 +1309,11 @@ dissect_ftdi_mpsse(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
         {
             offset += dissect_command(tvb, pinfo, main_tree, offset, &need_reassembly, mpsse_info, &iter);
         }
-
-        if (need_reassembly)
-        {
-            /* TODO: Implement desegmentation in FTDI FT and ask for one more segment */
-            REPORT_DISSECTOR_BUG("Reassembly is not implemented yet. Dissection will get out of sync.");
-        }
     }
     else if (pinfo->p2p_dir == P2P_DIR_RECV)
     {
+        command_data_t *head = get_recorded_command_data(rx_command_info, pinfo, mpsse_info);
         command_data_t *iter = head;
-        gboolean need_reassembly = FALSE;
 
         if (!pinfo->fd->visited)
         {
@@ -945,7 +1324,7 @@ dissect_ftdi_mpsse(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
 
             if (iter != head)
             {
-                insert_command_data_pointer(pinfo, mpsse_info, iter);
+                insert_command_data_pointer(rx_command_info, pinfo, mpsse_info, iter);
             }
         }
 
@@ -953,7 +1332,7 @@ dissect_ftdi_mpsse(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
         {
             if (!iter)
             {
-                proto_tree_add_expert(main_tree, pinfo, &ei_response_without_command, tvb, offset, -1);
+                proto_tree_add_expert_remaining(main_tree, pinfo, &ei_response_without_command, tvb, offset);
                 offset += tvb_reported_length_remaining(tvb, offset);
             }
             else
@@ -962,17 +1341,25 @@ dissect_ftdi_mpsse(tvbuff_t *tvb, packet_info *pinfo, proto_tree *tree, void *da
                 iter = iter->next;
             }
         }
+    }
 
-        if (need_reassembly)
+    if (need_reassembly)
+    {
+        if (pinfo->can_desegment)
         {
-            /* TODO: Implement desegmentation in FTDI FT and ask for one more segment */
-            REPORT_DISSECTOR_BUG("Reassembly is not implemented yet. Dissection will get out of sync.");
+            pinfo->desegment_offset = offset;
+            pinfo->desegment_len = DESEGMENT_ONE_MORE_SEGMENT;
         }
+        else
+        {
+            proto_tree_add_expert_remaining(main_tree, pinfo, &ei_reassembly_unavailable, tvb, offset);
+        }
+        offset += tvb_reported_length_remaining(tvb, offset);
     }
 
     if (tvb_reported_length_remaining(tvb, offset) > 0)
     {
-        proto_tree_add_expert(main_tree, pinfo, &ei_undecoded, tvb, offset, -1);
+        proto_tree_add_expert_remaining(main_tree, pinfo, &ei_undecoded, tvb, offset);
     }
 
     return tvb_reported_length(tvb);
@@ -1034,6 +1421,16 @@ proto_register_ftdi_mpsse(void)
             FT_BYTES, BASE_NONE, NULL, 0x0,
             "Command including optional parameter bytes", HFILL }
         },
+        { &hf_mpsse_bad_command_error,
+          { "Error code", "ftdi-mpsse.bad_command.error",
+            FT_UINT8, BASE_HEX, NULL, 0x0,
+            "Bad Command error code 0xFA", HFILL }
+        },
+        { &hf_mpsse_bad_command_code,
+          { "Received invalid command", "ftdi-mpsse.bad_command.command",
+            FT_UINT8, BASE_HEX, NULL, 0x0,
+            "Byte which caused the bad command", HFILL }
+        },
         { &hf_mpsse_response,
           { "Command response data", "ftdi-mpsse.response",
             FT_BYTES, BASE_NONE, NULL, 0x0,
@@ -1041,12 +1438,12 @@ proto_register_ftdi_mpsse(void)
         },
         { &hf_mpsse_command_in,
           { "Command in", "ftdi-mpsse.command.in",
-            FT_FRAMENUM, BASE_NONE, NULL, 0x0,
+            FT_FRAMENUM, BASE_NONE, FRAMENUM_TYPE(FT_FRAMENUM_REQUEST), 0x0,
             NULL, HFILL }
         },
         { &hf_mpsse_response_in,
           { "Response in", "ftdi-mpsse.response.in",
-            FT_FRAMENUM, BASE_NONE, NULL, 0x0,
+            FT_FRAMENUM, BASE_NONE, FRAMENUM_TYPE(FT_FRAMENUM_RESPONSE), 0x0,
             NULL, HFILL }
         },
         { &hf_mpsse_length_uint8,
@@ -1060,12 +1457,22 @@ proto_register_ftdi_mpsse(void)
             NULL, HFILL }
         },
         { &hf_mpsse_bytes_out,
-          { "Bytes", "ftdi-mpsse.bytes_out",
+          { "Bytes out", "ftdi-mpsse.bytes_out",
+            FT_BYTES, BASE_NONE, NULL, 0x0,
+            NULL, HFILL }
+        },
+        { &hf_mpsse_bytes_in,
+          { "Bytes in", "ftdi-mpsse.bytes_in",
             FT_BYTES, BASE_NONE, NULL, 0x0,
             NULL, HFILL }
         },
         { &hf_mpsse_bits_out,
-          { "Bits", "ftdi-mpsse.bits_out",
+          { "Bits out", "ftdi-mpsse.bits_out",
+            FT_UINT8, BASE_HEX, NULL, 0x0,
+            NULL, HFILL }
+        },
+        { &hf_mpsse_bits_in,
+          { "Bits in", "ftdi-mpsse.bits_in",
             FT_UINT8, BASE_HEX, NULL, 0x0,
             NULL, HFILL }
         },
@@ -1179,29 +1586,123 @@ proto_register_ftdi_mpsse(void)
             FT_UINT16, BASE_HEX, NULL, 0x0,
             NULL, HFILL }
         },
+        { &hf_mpsse_open_drain_enable_low,
+          { "Low Byte", "ftdi-mpsse.open_drain_enable_low",
+            FT_UINT8, BASE_HEX, NULL, 0x0,
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_low_b0,
+          { "Bit 0", "ftdi-mpsse.open_drain_enable_low.b0",
+            FT_UINT8, BASE_DEC, NULL, (1 << 0),
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_low_b1,
+          { "Bit 1", "ftdi-mpsse.open_drain_enable_low.b1",
+            FT_UINT8, BASE_DEC, NULL, (1 << 1),
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_low_b2,
+          { "Bit 2", "ftdi-mpsse.open_drain_enable_low.b2",
+            FT_UINT8, BASE_DEC, NULL, (1 << 2),
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_low_b3,
+          { "Bit 3", "ftdi-mpsse.open_drain_enable_low.b3",
+            FT_UINT8, BASE_DEC, NULL, (1 << 3),
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_low_b4,
+          { "Bit 4", "ftdi-mpsse.open_drain_enable_low.b4",
+            FT_UINT8, BASE_DEC, NULL, (1 << 4),
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_low_b5,
+          { "Bit 5", "ftdi-mpsse.open_drain_enable_low.b5",
+            FT_UINT8, BASE_DEC, NULL, (1 << 5),
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_low_b6,
+          { "Bit 6", "ftdi-mpsse.open_drain_enable_low.b6",
+            FT_UINT8, BASE_DEC, NULL, (1 << 6),
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_low_b7,
+          { "Bit 7", "ftdi-mpsse.open_drain_enable_low.b7",
+            FT_UINT8, BASE_DEC, NULL, (1 << 7),
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_high,
+          { "High Byte", "ftdi-mpsse.open_drain_enable_high",
+            FT_UINT8, BASE_HEX, NULL, 0x0,
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_high_b0,
+          { "Bit 0", "ftdi-mpsse.open_drain_enable_high.b0",
+            FT_UINT8, BASE_DEC, NULL, (1 << 0),
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_high_b1,
+          { "Bit 1", "ftdi-mpsse.open_drain_enable_high.b1",
+            FT_UINT8, BASE_DEC, NULL, (1 << 1),
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_high_b2,
+          { "Bit 2", "ftdi-mpsse.open_drain_enable_high.b2",
+            FT_UINT8, BASE_DEC, NULL, (1 << 2),
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_high_b3,
+          { "Bit 3", "ftdi-mpsse.open_drain_enable_high.b3",
+            FT_UINT8, BASE_DEC, NULL, (1 << 3),
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_high_b4,
+          { "Bit 4", "ftdi-mpsse.open_drain_enable_high.b4",
+            FT_UINT8, BASE_DEC, NULL, (1 << 4),
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_high_b5,
+          { "Bit 5", "ftdi-mpsse.open_drain_enable_high.b5",
+            FT_UINT8, BASE_DEC, NULL, (1 << 5),
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_high_b6,
+          { "Bit 6", "ftdi-mpsse.open_drain_enable_high.b6",
+            FT_UINT8, BASE_DEC, NULL, (1 << 6),
+            NULL, HFILL }
+        },
+        { &hf_mpsse_open_drain_enable_high_b7,
+          { "Bit 7", "ftdi-mpsse.open_drain_enable_high.b7",
+            FT_UINT8, BASE_DEC, NULL, (1 << 7),
+            NULL, HFILL }
+        },
     };
 
     static ei_register_info ei[] = {
         { &ei_undecoded, { "ftdi-mpsse.undecoded", PI_UNDECODED, PI_WARN, "Not dissected yet (report to wireshark.org)", EXPFILL }},
         { &ei_response_without_command, { "ftdi-mpsse.response_without_command", PI_PROTOCOL, PI_ERROR, "Unable to associate response with command (response without command?)", EXPFILL }},
         { &ei_skipped_response_data, { "ftdi-mpsse.skipped_response_data", PI_PROTOCOL, PI_WARN, "Skipped response data while looking for Bad Command response", EXPFILL }},
+        { &ei_reassembly_unavailable, { "ftdi-mpsse.reassembly_unavailable", PI_UNDECODED, PI_ERROR, "Data source dissector does not support reassembly. Dissection will get out of sync.", EXPFILL }},
     };
 
-    static gint *ett[] = {
+    static int *ett[] = {
         &ett_ftdi_mpsse,
         &ett_mpsse_command,
         &ett_mpsse_command_with_parameters,
         &ett_mpsse_response_data,
         &ett_mpsse_value,
         &ett_mpsse_direction,
+        &ett_mpsse_open_drain_enable,
+        &ett_mpsse_skipped_response_data,
     };
 
-    command_info = wmem_tree_new_autoreset(wmem_epan_scope(), wmem_file_scope());
+    rx_command_info = wmem_tree_new_autoreset(wmem_epan_scope(), wmem_file_scope());
+    tx_command_info = wmem_tree_new_autoreset(wmem_epan_scope(), wmem_file_scope());
 
     proto_ftdi_mpsse = proto_register_protocol("FTDI Multi-Protocol Synchronous Serial Engine", "FTDI MPSSE", "ftdi-mpsse");
     proto_register_field_array(proto_ftdi_mpsse, hf, array_length(hf));
     proto_register_subtree_array(ett, array_length(ett));
-    ftdi_mpsse_handle = register_dissector("ftdi-mpsse", dissect_ftdi_mpsse, proto_ftdi_mpsse);
+    /* ftdi_mpsse_handle = */ register_dissector("ftdi-mpsse", dissect_ftdi_mpsse, proto_ftdi_mpsse);
 
     expert_module = expert_register_protocol(proto_ftdi_mpsse);
     expert_register_field_array(expert_module, ei, array_length(ei));

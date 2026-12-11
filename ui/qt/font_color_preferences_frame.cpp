@@ -11,24 +11,19 @@
 #include <ui/qt/utils/qt_ui_utils.h>
 
 #include "font_color_preferences_frame.h"
-#include <ui/qt/models/pref_models.h>
 #include <ui_font_color_preferences_frame.h>
-#include <ui/qt/utils/color_utils.h>
-#include "wireshark_application.h"
+#include <ui/qt/utils/theme_manager.h>
+#include "theme_designer_dialog.h"
 
-#include <functional>
-#include <QFontDialog>
-#include <QColorDialog>
+#include <ui/recent.h>
 
-#include <epan/prefs-int.h>
+#include <QFormLayout>
+#include <QSignalBlocker>
+#include <QVBoxLayout>
 
-//: These are pangrams. Feel free to replace with nonsense text that spans your alphabet.
-//: https://en.wikipedia.org/wiki/Pangram
-static const char *font_pangrams_[] = {
-    QT_TR_NOOP("Example GIF query packets have jumbo window sizes"),
-    QT_TR_NOOP("Lazy badgers move unique waxy jellyfish packets")
-};
-const int num_font_pangrams_ = (sizeof font_pangrams_ / sizeof font_pangrams_[0]);
+// Item data roles of the theme combo box entries.
+static const int theme_author_role_        = Qt::UserRole + 1;
+static const int theme_high_contrast_role_ = Qt::UserRole + 2;
 
 FontColorPreferencesFrame::FontColorPreferencesFrame(QWidget *parent) :
     QFrame(parent),
@@ -36,27 +31,102 @@ FontColorPreferencesFrame::FontColorPreferencesFrame(QWidget *parent) :
 {
     ui->setupUi(this);
 
-    pref_qt_gui_font_name_ = prefFromPrefPtr(&prefs.gui_qt_font_name);
-    pref_active_fg_ = prefFromPrefPtr(&prefs.gui_active_fg);
-    pref_active_bg_ = prefFromPrefPtr(&prefs.gui_active_bg);
-    pref_active_style_ = prefFromPrefPtr(&prefs.gui_active_style);
-    pref_inactive_fg_ = prefFromPrefPtr(&prefs.gui_inactive_fg);
-    pref_inactive_bg_ = prefFromPrefPtr(&prefs.gui_inactive_bg);
-    pref_inactive_style_ = prefFromPrefPtr(&prefs.gui_inactive_style);
-    pref_marked_fg_ = prefFromPrefPtr(&prefs.gui_marked_fg);
-    pref_marked_bg_ = prefFromPrefPtr(&prefs.gui_marked_bg);
-    pref_ignored_fg_ = prefFromPrefPtr(&prefs.gui_ignored_fg);
-    pref_ignored_bg_ = prefFromPrefPtr(&prefs.gui_ignored_bg);
-    pref_client_fg_ = prefFromPrefPtr(&prefs.st_client_fg);
-    pref_client_bg_ = prefFromPrefPtr(&prefs.st_client_bg);
-    pref_server_fg_ = prefFromPrefPtr(&prefs.st_server_fg);
-    pref_server_bg_ = prefFromPrefPtr(&prefs.st_server_bg);
-    pref_valid_bg_ = prefFromPrefPtr(&prefs.gui_text_valid);
-    pref_invalid_bg_ = prefFromPrefPtr(&prefs.gui_text_invalid);
-    pref_deprecated_bg_ = prefFromPrefPtr(&prefs.gui_text_deprecated);
+    // Appearance mode — System / Dark / Light.  Stashed in
+    // stashed_color_scheme_ and committed to recent.gui_color_scheme (global
+    // recent_common storage) on Apply.  Drives ThemeManager's light/dark
+    // selection independently of which theme is active.
+    stashed_color_scheme_ = recent.gui_color_scheme;
 
-    cur_font_.fromString(prefs_get_string_value(pref_qt_gui_font_name_, pref_stashed));
+    ui->colorSchemeComboBox->clear();
+    ui->colorSchemeComboBox->addItem(tr("System"), COLOR_SCHEME_DEFAULT);
+    ui->colorSchemeComboBox->addItem(tr("Light"),  COLOR_SCHEME_LIGHT);
+    ui->colorSchemeComboBox->addItem(tr("Dark"),   COLOR_SCHEME_DARK);
+    connect(ui->colorSchemeComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged),
+        this, &FontColorPreferencesFrame::colorSchemeIndexChanged);
 
+    // Contrast — System / Standard / High.  Stashed like the appearance
+    // mode and committed to recent.gui_contrast on Apply.
+    stashed_contrast_ = recent.gui_contrast;
+
+    ui->contrastComboBox->clear();
+    ui->contrastComboBox->addItem(tr("System"),   GUI_CONTRAST_SYSTEM);
+    ui->contrastComboBox->addItem(tr("Standard"), GUI_CONTRAST_STANDARD);
+    ui->contrastComboBox->addItem(tr("High"),     GUI_CONTRAST_HIGH);
+    ui->contrastComboBox->setItemData(ui->contrastComboBox->findData(GUI_CONTRAST_SYSTEM),
+        ThemeManager::canDetectSystemContrast()
+            ? tr("System follows the operating system contrast setting (Qt 6.10 or later).")
+            : tr("The operating system contrast setting cannot be read with this Qt version; System acts as Standard."),
+        Qt::ToolTipRole);
+    connect(ui->contrastComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged),
+        this, &FontColorPreferencesFrame::contrastIndexChanged);
+
+    // Theme picker — populated from ThemeManager::availableThemes().
+    // Persists its selection in recent_common.gui_theme_name via the
+    // frame's stash/unstash flow, so the choice survives profile switches.
+    // Resolve empty/legacy "default" to the flavor's preferred default so
+    // the dropdown shows a real, currently-shipped theme selected on
+    // first run instead of an entry that no longer exists.
+    stashed_theme_name_ = ThemeManager::selectedThemeName();
+    populateThemeCombo();
+    connect(ui->themeComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged),
+        this, &FontColorPreferencesFrame::themeIndexChanged);
+
+    // Repaint the preview when the live theme changes underneath us.
+    // ThemeManager emits themeChanged whenever the OS scheme flips while
+    // the live mode is System (the detector hook re-applies and signals),
+    // so keeping the dialog in sync requires nothing more than re-running
+    // refreshPreview — the stashed dropdown choice doesn't change, but
+    // the OS-resolved side of it does.
+    connect(ThemeManager::instance(), &ThemeManager::themeChanged,
+            this, &FontColorPreferencesFrame::refreshPreview);
+
+    // Section title and theme hints share their styling with the Fonts page.
+    // Done last, after the combos and the preview above exist.
+    set_section_title_font(ui->themeGroupBox);
+    set_hint_label_style(ui->themeAuthorLabel);
+    set_hint_label_style(ui->themeDescriptionLabel);
+}
+
+void FontColorPreferencesFrame::populateThemeCombo()
+{
+    QSignalBlocker blocker(ui->themeComboBox);
+    ui->themeComboBox->clear();
+    const QList<ThemeInfo> themes = ThemeManager::availableThemes();
+
+    int selectedIdx = -1;
+
+    // availableThemes() lists built-in themes first; separate them from the
+    // personal ones that follow.
+    bool separatorAdded = false;
+    for (const ThemeInfo &t : themes) {
+        if (!t.builtIn && !separatorAdded && ui->themeComboBox->count() > 0) {
+            ui->themeComboBox->insertSeparator(ui->themeComboBox->count());
+            separatorAdded = true;
+        }
+
+        // Show the theme name only; the author moves to a hint label below
+        // the preview (set in refreshPreview()) so the dropdown stays clean.
+        // The author is stashed in a private item-data role to feed it.
+        const int i = ui->themeComboBox->count();
+        ui->themeComboBox->addItem(t.name, t.internalName);
+        ui->themeComboBox->setItemData(i, t.author, theme_author_role_);
+        ui->themeComboBox->setItemData(i, t.contrast == ThemeContrast::High, theme_high_contrast_role_);
+        if (!t.description.isEmpty())
+            ui->themeComboBox->setItemData(i, t.description, Qt::ToolTipRole);
+        if (t.internalName == stashed_theme_name_)
+            selectedIdx = i;
+    }
+
+    if (selectedIdx >= 0) {
+        ui->themeComboBox->setCurrentIndex(selectedIdx);
+    } else if (!themes.isEmpty()) {
+        // The stashed theme vanished (e.g. its file was removed).
+        ui->themeComboBox->setCurrentIndex(0);
+        stashed_theme_name_ = themes.at(0).internalName;
+    }
+
+    updateContrastCombo();
+    refreshPreview();
 }
 
 FontColorPreferencesFrame::~FontColorPreferencesFrame()
@@ -66,359 +136,135 @@ FontColorPreferencesFrame::~FontColorPreferencesFrame()
 
 void FontColorPreferencesFrame::showEvent(QShowEvent *)
 {
-    GRand *rand_state = g_rand_new();
-    QString pangram = QString(font_pangrams_[g_rand_int_range(rand_state, 0, num_font_pangrams_)]) + " 0123456789";
-    ui->fontSampleLineEdit->setText(pangram);
-    ui->fontSampleLineEdit->setCursorPosition(0);
-    ui->fontSampleLineEdit->setMinimumWidth(wsApp->monospaceTextSize(pangram.toUtf8().constData()) + wsApp->monospaceTextSize(" "));
-    g_rand_free(rand_state);
-
     updateWidgets();
 }
 
 void FontColorPreferencesFrame::updateWidgets()
 {
-    gint     colorstyle;
-    QColor   foreground;
-    QColor   background1;
-    QColor   background2;
-    QPalette default_pal;
-
-    int margin = style()->pixelMetric(QStyle::PM_LayoutLeftMargin);
-
-    ui->fontPushButton->setText(
-        cur_font_.family() + " " + cur_font_.styleName() + " " +
-        QString::number(cur_font_.pointSizeF(), 'f', 1));
-    ui->fontSampleLineEdit->setFont(cur_font_);
-
-    QString line_edit_ss = QString("QLineEdit { margin-left: %1px; }").arg(margin);
-    ui->fontSampleLineEdit->setStyleSheet(line_edit_ss);
-
-    QString color_button_ss =
-        "QPushButton {"
-        "  border: 1px solid palette(Dark);"
-        "  background-color: %1;"
-        "  margin-left: %2px;"
-        "}";
-    QString sample_text_ss =
-        "QLineEdit {"
-        "  color: %1;"
-        "  background-color: %2;"
-        "}";
-    QString sample_text_ex_ss =
-        "QLineEdit {"
-        "  color: %1;"
-        "  background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1 stop: 0 %3, stop: 0.5 %2, stop: 1 %3);"
-        "}";
-
-    //
-    // Sample active selected item
-    //
-    colorstyle = prefs_get_enum_value(pref_active_style_, pref_stashed);
-
-    // Make foreground and background colors
-    switch (colorstyle)
-    {
-    case COLOR_STYLE_DEFAULT:
-        default_pal = QApplication::palette();
-        default_pal.setCurrentColorGroup(QPalette::Active);
-
-        foreground  = default_pal.highlightedText().color();
-        background1 = default_pal.highlight().color();
-        background2 = default_pal.highlight().color();
-        break;
-
-    case COLOR_STYLE_FLAT:
-        foreground  = ColorUtils::fromColorT(prefs_get_color_value(pref_active_fg_, pref_stashed));
-        background1 = ColorUtils::fromColorT(prefs_get_color_value(pref_active_bg_, pref_stashed));
-        background2 = ColorUtils::fromColorT(prefs_get_color_value(pref_active_bg_, pref_stashed));
-        break;
-
-    case COLOR_STYLE_GRADIENT:
-        foreground  = ColorUtils::fromColorT(prefs_get_color_value(pref_active_fg_, pref_stashed));
-        background1 = ColorUtils::fromColorT(prefs_get_color_value(pref_active_bg_, pref_stashed));
-        background2 = QColor::fromRgb(ColorUtils::alphaBlend(foreground, background1, COLOR_STYLE_ALPHA));
-        break;
+    if (ui->colorSchemeComboBox) {
+        ui->colorSchemeComboBox->setCurrentIndex(
+            ui->colorSchemeComboBox->findData(stashed_color_scheme_));
     }
 
-    ui->activeFGPushButton->setStyleSheet(color_button_ss.arg(foreground.name()).arg(margin));
-    ui->activeBGPushButton->setStyleSheet(color_button_ss.arg(background1.name()).arg(0));
-    ui->activeSampleLineEdit->setStyleSheet(sample_text_ex_ss.arg(
-                                                foreground.name(),
-                                                background1.name(),
-                                                background2.name()));
-    ui->activeSampleLineEdit->setFont(cur_font_);
-    ui->activeStyleComboBox->setCurrentIndex(prefs_get_enum_value(pref_active_style_, pref_stashed));
-
-    // Show or hide the widgets
-    ui->activeFGPushButton->setVisible(colorstyle != COLOR_STYLE_DEFAULT);
-    ui->activeBGPushButton->setVisible(colorstyle != COLOR_STYLE_DEFAULT);
-
-    //
-    // Sample inactive selected item
-    //
-    colorstyle = prefs_get_enum_value(pref_inactive_style_, pref_stashed);
-
-    // Make foreground and background colors
-    switch (colorstyle)
-    {
-    case COLOR_STYLE_DEFAULT:
-        default_pal = QApplication::palette();
-        default_pal.setCurrentColorGroup(QPalette::Inactive);
-
-        foreground  = default_pal.highlightedText().color();
-        background1 = default_pal.highlight().color();
-        background2 = default_pal.highlight().color();
-        break;
-
-    case COLOR_STYLE_FLAT:
-        foreground  = ColorUtils::fromColorT(prefs_get_color_value(pref_inactive_fg_, pref_stashed));
-        background1 = ColorUtils::fromColorT(prefs_get_color_value(pref_inactive_bg_, pref_stashed));
-        background2 = ColorUtils::fromColorT(prefs_get_color_value(pref_inactive_bg_, pref_stashed));
-        break;
-
-    case COLOR_STYLE_GRADIENT:
-        foreground  = ColorUtils::fromColorT(prefs_get_color_value(pref_inactive_fg_, pref_stashed));
-        background1 = ColorUtils::fromColorT(prefs_get_color_value(pref_inactive_bg_, pref_stashed));
-        background2 = QColor::fromRgb(ColorUtils::alphaBlend(foreground, background1, COLOR_STYLE_ALPHA));
-        break;
-    }
-
-    ui->inactiveFGPushButton->setStyleSheet(color_button_ss.arg(foreground.name()).arg(margin));
-    ui->inactiveBGPushButton->setStyleSheet(color_button_ss.arg(background1.name()).arg(0));
-    ui->inactiveSampleLineEdit->setStyleSheet(sample_text_ex_ss.arg(
-                                                foreground.name(),
-                                                background1.name(),
-                                                background2.name()));
-    ui->inactiveSampleLineEdit->setFont(cur_font_);
-    ui->inactiveStyleComboBox->setCurrentIndex(prefs_get_enum_value(pref_inactive_style_, pref_stashed));
-
-    // Show or hide the widgets
-    ui->inactiveFGPushButton->setVisible(colorstyle != COLOR_STYLE_DEFAULT);
-    ui->inactiveBGPushButton->setVisible(colorstyle != COLOR_STYLE_DEFAULT);
-
-    //
-    // Sample marked packet text
-    //
-    ui->markedFGPushButton->setStyleSheet(color_button_ss.arg(
-                                              ColorUtils::fromColorT(prefs_get_color_value(pref_marked_fg_, pref_stashed)).name())
-                                              .arg(margin));
-    ui->markedBGPushButton->setStyleSheet(color_button_ss.arg(
-                                              ColorUtils::fromColorT(prefs_get_color_value(pref_marked_bg_, pref_stashed)).name())
-                                              .arg(0));
-    ui->markedSampleLineEdit->setStyleSheet(sample_text_ss.arg(
-                                                ColorUtils::fromColorT(prefs_get_color_value(pref_marked_fg_, pref_stashed)).name(),
-                                                ColorUtils::fromColorT(prefs_get_color_value(pref_marked_bg_, pref_stashed)).name()));
-    ui->markedSampleLineEdit->setFont(cur_font_);
-
-    //
-    // Sample ignored packet text
-    //
-    ui->ignoredFGPushButton->setStyleSheet(color_button_ss.arg(
-                                               ColorUtils::fromColorT(prefs_get_color_value(pref_ignored_fg_, pref_stashed)).name())
-                                               .arg(margin));
-    ui->ignoredBGPushButton->setStyleSheet(color_button_ss.arg(
-                                               ColorUtils::fromColorT(prefs_get_color_value(pref_ignored_bg_, pref_stashed)).name())
-                                               .arg(0));
-    ui->ignoredSampleLineEdit->setStyleSheet(sample_text_ss.arg(
-                                                 ColorUtils::fromColorT(prefs_get_color_value(pref_ignored_fg_, pref_stashed)).name(),
-                                                 ColorUtils::fromColorT(prefs_get_color_value(pref_ignored_bg_, pref_stashed)).name()));
-    ui->ignoredSampleLineEdit->setFont(cur_font_);
-
-    //
-    // Sample "Follow Stream" client text
-    //
-    ui->clientFGPushButton->setStyleSheet(color_button_ss.arg(
-                                              ColorUtils::fromColorT(prefs_get_color_value(pref_client_fg_, pref_stashed)).name())
-                                              .arg(margin));
-    ui->clientBGPushButton->setStyleSheet(color_button_ss.arg(
-                                              ColorUtils::fromColorT(prefs_get_color_value(pref_client_bg_, pref_stashed)).name())
-                                              .arg(0));
-    ui->clientSampleLineEdit->setStyleSheet(sample_text_ss.arg(
-                                                ColorUtils::fromColorT(prefs_get_color_value(pref_client_fg_, pref_stashed)).name(),
-                                                ColorUtils::fromColorT(prefs_get_color_value(pref_client_bg_, pref_stashed)).name()));
-    ui->clientSampleLineEdit->setFont(cur_font_);
-
-    //
-    // Sample "Follow Stream" server text
-    //
-    ui->serverFGPushButton->setStyleSheet(color_button_ss.arg(
-                                              ColorUtils::fromColorT(prefs_get_color_value(pref_server_fg_, pref_stashed)).name())
-                                              .arg(margin));
-    ui->serverBGPushButton->setStyleSheet(color_button_ss.arg(
-                                              ColorUtils::fromColorT(prefs_get_color_value(pref_server_bg_, pref_stashed)).name())
-                                              .arg(0));
-    ui->serverSampleLineEdit->setStyleSheet(sample_text_ss.arg(
-                                                ColorUtils::fromColorT(prefs_get_color_value(pref_server_fg_, pref_stashed)).name(),
-                                                ColorUtils::fromColorT(prefs_get_color_value(pref_server_bg_, pref_stashed)).name()));
-    ui->serverSampleLineEdit->setFont(cur_font_);
-
-    //
-    // Sample valid filter
-    //
-    ui->validFilterBGPushButton->setStyleSheet(color_button_ss.arg(
-                                                   ColorUtils::fromColorT(prefs_get_color_value(pref_valid_bg_, pref_stashed)).name())
-                                                   .arg(0));
-    ui->validFilterSampleLineEdit->setStyleSheet(sample_text_ss.arg(
-                                                     "palette(text)",
-                                                     ColorUtils::fromColorT(prefs_get_color_value(pref_valid_bg_, pref_stashed)).name()));
-
-    //
-    // Sample invalid filter
-    //
-    ui->invalidFilterBGPushButton->setStyleSheet(color_button_ss.arg(
-                                                     ColorUtils::fromColorT(prefs_get_color_value(pref_invalid_bg_, pref_stashed)).name())
-                                                     .arg(0));
-    ui->invalidFilterSampleLineEdit->setStyleSheet(sample_text_ss.arg(
-                                                       "palette(text)",
-                                                       ColorUtils::fromColorT(prefs_get_color_value(pref_invalid_bg_, pref_stashed)).name()));
-
-    //
-    // Sample warning filter
-    //
-    ui->deprecatedFilterBGPushButton->setStyleSheet(color_button_ss.arg(
-                                                        ColorUtils::fromColorT(prefs_get_color_value(pref_deprecated_bg_, pref_stashed)).name())
-                                                        .arg(0));
-    ui->deprecatedFilterSampleLineEdit->setStyleSheet(sample_text_ss.arg(
-                                                          "palette(text)",
-                                                          ColorUtils::fromColorT(prefs_get_color_value(pref_deprecated_bg_, pref_stashed)).name()));
+    updateContrastCombo();
+    refreshPreview();
 }
 
-void FontColorPreferencesFrame::changeColor(pref_t *pref)
+void FontColorPreferencesFrame::updateContrastCombo()
 {
-    QColorDialog *color_dlg = new QColorDialog();
-    color_t* color = prefs_get_color_value(pref, pref_stashed);
+    if (!ui->contrastComboBox || !ui->themeComboBox)
+        return;
 
-    color_dlg->setCurrentColor(QColor(
-                                  color->red >> 8,
-                                  color->green >> 8,
-                                  color->blue >> 8
-                                  ));
-
-    connect(color_dlg, &QColorDialog::colorSelected, std::bind(&FontColorPreferencesFrame::colorChanged, this, pref, std::placeholders::_1));
-    color_dlg->setWindowModality(Qt::ApplicationModal);
-    color_dlg->setAttribute(Qt::WA_DeleteOnClose);
-    color_dlg->show();
+    const bool forced = ui->themeComboBox->itemData(
+        ui->themeComboBox->currentIndex(), theme_high_contrast_role_).toBool();
+    const QSignalBlocker blocker(ui->contrastComboBox);
+    ui->contrastComboBox->setCurrentIndex(ui->contrastComboBox->findData(
+        forced ? GUI_CONTRAST_HIGH : stashed_contrast_));
+    ui->contrastComboBox->setEnabled(!forced);
+    ui->contrastLabel->setEnabled(!forced);
+    ui->contrastComboBox->setToolTip(forced
+        ? tr("The selected theme always uses high contrast.")
+        : QString());
 }
 
-void FontColorPreferencesFrame::colorChanged(pref_t *pref, const QColor &cc)
+void FontColorPreferencesFrame::contrastIndexChanged(int)
 {
-    color_t new_color;
-    new_color.red = cc.red() << 8 | cc.red();
-    new_color.green = cc.green() << 8 | cc.green();
-    new_color.blue = cc.blue() << 8 | cc.blue();
-    prefs_set_color_value(pref, new_color, pref_stashed);
-    updateWidgets();
+    if (!ui->contrastComboBox)
+        return;
+    stashed_contrast_ = ui->contrastComboBox->currentData().toInt();
+    refreshPreview();
 }
 
-void FontColorPreferencesFrame::on_fontPushButton_clicked()
+void FontColorPreferencesFrame::colorSchemeIndexChanged(int)
 {
-    bool ok;
-    QFont new_font = QFontDialog::getFont(&ok, cur_font_, this, wsApp->windowTitleString(tr("Font")));
-    if (ok) {
-        prefs_set_string_value(pref_qt_gui_font_name_, new_font.toString().toStdString().c_str(), pref_stashed);
-        cur_font_ = new_font;
+    if (ui->colorSchemeComboBox) {
+        stashed_color_scheme_ = ui->colorSchemeComboBox->currentData().toInt();
         updateWidgets();
     }
 }
 
-void FontColorPreferencesFrame::on_activeFGPushButton_clicked()
+void FontColorPreferencesFrame::themeIndexChanged(int)
 {
-    changeColor(pref_active_fg_);
+    if (!ui->themeComboBox)
+        return;
+    // Stash the picked theme's internal name; unstash() commits to
+    // recent_common on Apply.  Not applied live — a switch here requires
+    // the user to accept the preferences dialog.
+    stashed_theme_name_ = ui->themeComboBox->currentData().toString();
+    updateContrastCombo();
+    refreshPreview();
 }
 
-void FontColorPreferencesFrame::on_activeBGPushButton_clicked()
+void FontColorPreferencesFrame::on_themeDesignerPushButton_clicked()
 {
-    changeColor(pref_active_bg_);
+    ThemeDesignerDialog *dialog = new ThemeDesignerDialog(
+            window(), ThemeDesignerDialog::Context::Preferences, stashed_theme_name_);
+    dialog->setWindowModality(Qt::WindowModal);
+    connect(dialog, &ThemeDesignerDialog::themeSaved, this, [this](const QString &stem) {
+        stashed_theme_name_ = stem;
+        populateThemeCombo();
+    });
+    connect(dialog, &ThemeDesignerDialog::themeRemoved, this, [this](const QString &stem) {
+        if (stashed_theme_name_ == stem)
+            stashed_theme_name_ = ThemeManager::defaultThemeName();
+        populateThemeCombo();
+    });
+    dialog->show();
 }
 
-void FontColorPreferencesFrame::on_activeStyleComboBox_currentIndexChanged(int index)
+void FontColorPreferencesFrame::unstash()
 {
-    prefs_set_enum_value(pref_active_style_, index, pref_stashed);
-    updateWidgets();
+    ThemeManager::setSelectedThemeName(stashed_theme_name_);
+
+    recent.gui_color_scheme = stashed_color_scheme_;
+    recent.gui_contrast = stashed_contrast_;
 }
 
-
-void FontColorPreferencesFrame::on_inactiveFGPushButton_clicked()
+void FontColorPreferencesFrame::refreshPreview()
 {
-    changeColor(pref_inactive_fg_);
-}
+    // Author and description hints below the preview, fed from the
+    // stashed roles on the selected theme item (the dropdown itself
+    // shows the name only).  Description is also kept on ToolTipRole so
+    // it surfaces while browsing the dropdown.
+    if (ui->themeComboBox) {
+        const int idx = ui->themeComboBox->currentIndex();
+        const QString author = ui->themeComboBox->itemData(
+            idx, theme_author_role_).toString();
+        ui->themeAuthorLabel->setText(
+            author.isEmpty() ? QString() : tr("Author: %1").arg(author));
+        const QString description = ui->themeComboBox->itemData(
+            idx, Qt::ToolTipRole).toString();
+        ui->themeDescriptionLabel->setText(description);
+    }
 
-void FontColorPreferencesFrame::on_inactiveBGPushButton_clicked()
-{
-    changeColor(pref_inactive_bg_);
-}
+    // Map the stashed gui_color_scheme onto previewTheme's PreviewScheme
+    // enum.  Default forwards "no preference" to previewTheme, which
+    // resolves against the live OS detector — so picking System in the
+    // dropdown immediately reflects the current OS appearance instead of
+    // the previously-applied Light/Dark mode.  Resolving via the stashed
+    // value (not isDarkMode()) is what fixes the bug where the live mode_
+    // short-circuited the answer before the user pressed Apply.
+    ThemeManager::PreviewScheme previewScheme;
+    switch (stashed_color_scheme_) {
+    case COLOR_SCHEME_LIGHT:
+        previewScheme = ThemeManager::PreviewScheme::PreferLight;
+        break;
+    case COLOR_SCHEME_DARK:
+        previewScheme = ThemeManager::PreviewScheme::PreferDark;
+        break;
+    default:
+        previewScheme = ThemeManager::PreviewScheme::Default;
+        break;
+    }
 
-void FontColorPreferencesFrame::on_inactiveStyleComboBox_currentIndexChanged(int index)
-{
-    prefs_set_enum_value(pref_inactive_style_, index, pref_stashed);
-    updateWidgets();
+    // The widget falls back per-token if the hash is empty (e.g. a
+    // corrupt theme name or missing file), so passing an empty hash is
+    // safe — the preview just falls back to the live ThemeManager's
+    // colors token-by-token.
+    bool declaresWindow = false;
+    // Evaluate previewTheme() first: it fills declaresWindow, which is read
+    // as the second argument below.
+    const auto colors = ThemeManager::instance()->previewTheme(
+        stashed_theme_name_, previewScheme, stashed_contrast_, &declaresWindow);
+    ui->previewWidget->setPreviewColors(colors, declaresWindow);
 }
-
-void FontColorPreferencesFrame::on_markedFGPushButton_clicked()
-{
-    changeColor(pref_marked_fg_);
-}
-
-void FontColorPreferencesFrame::on_markedBGPushButton_clicked()
-{
-    changeColor(pref_marked_bg_);
-}
-
-void FontColorPreferencesFrame::on_ignoredFGPushButton_clicked()
-{
-    changeColor(pref_ignored_fg_);
-}
-
-void FontColorPreferencesFrame::on_ignoredBGPushButton_clicked()
-{
-    changeColor(pref_ignored_bg_);
-}
-
-void FontColorPreferencesFrame::on_clientFGPushButton_clicked()
-{
-    changeColor(pref_client_fg_);
-}
-
-void FontColorPreferencesFrame::on_clientBGPushButton_clicked()
-{
-    changeColor(pref_client_bg_);
-}
-
-void FontColorPreferencesFrame::on_serverFGPushButton_clicked()
-{
-    changeColor(pref_server_fg_);
-}
-
-void FontColorPreferencesFrame::on_serverBGPushButton_clicked()
-{
-    changeColor(pref_server_bg_);
-}
-
-void FontColorPreferencesFrame::on_validFilterBGPushButton_clicked()
-{
-    changeColor(pref_valid_bg_);
-}
-
-void FontColorPreferencesFrame::on_invalidFilterBGPushButton_clicked()
-{
-    changeColor(pref_invalid_bg_);
-}
-
-void FontColorPreferencesFrame::on_deprecatedFilterBGPushButton_clicked()
-{
-    changeColor(pref_deprecated_bg_);
-}
-
-/*
- * Editor modelines
- *
- * Local Variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * ex: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

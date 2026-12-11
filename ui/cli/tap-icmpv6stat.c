@@ -29,7 +29,7 @@
 #include <epan/stat_tap_ui.h>
 #include <epan/dissectors/packet-icmp.h>
 
-#include <ui/cmdarg_err.h>
+#include <wsutil/cmdarg_err.h>
 
 void register_tap_listener_icmpv6stat(void);
 
@@ -37,10 +37,10 @@ void register_tap_listener_icmpv6stat(void);
 typedef struct _icmpv6stat_t {
     char *filter;
     GSList *rt_list;
-    guint num_rqsts;
-    guint num_resps;
-    guint min_frame;
-    guint max_frame;
+    unsigned num_rqsts;
+    unsigned num_resps;
+    unsigned min_frame;
+    unsigned max_frame;
     double min_msecs;
     double max_msecs;
     double tot_msecs;
@@ -49,6 +49,7 @@ typedef struct _icmpv6stat_t {
 
 /* This callback is never used by tshark but it is here for completeness.  When
  * registering below, we could just have left this function as NULL.
+ * (But this may soon change; see #20432.)
  *
  * When used by wireshark, this function will be called whenever we would need
  * to reset all state, such as when wireshark opens a new file, when it starts
@@ -63,13 +64,38 @@ icmpv6stat_reset(void *tapdata)
 {
     icmpv6stat_t *icmpv6stat = (icmpv6stat_t *)tapdata;
 
-    g_slist_free(icmpv6stat->rt_list);
-    memset(icmpv6stat, 0, sizeof(icmpv6stat_t));
-    icmpv6stat->min_msecs = 1.0 * G_MAXUINT;
+    g_slist_free_full(g_steal_pointer(&icmpv6stat->rt_list), g_free);
+    icmpv6stat->num_rqsts = 0;
+    icmpv6stat->num_resps = 0;
+    icmpv6stat->min_frame = 0;
+    icmpv6stat->max_frame = 0;
+    icmpv6stat->min_msecs = 1.0 * UINT_MAX;
+    icmpv6stat->max_msecs = 0.0;
+    icmpv6stat->tot_msecs = 0.0;
 }
 
 
-static gint compare_doubles(gconstpointer a, gconstpointer b)
+/* This callback is never used by tshark but it is here for completeness.  When
+ * registering below, we could just have left this function as NULL.
+ * (But this may soon change; see #20432.)
+ *
+ * When used by wireshark, this function will be called when our listener is
+ * being removed.
+ *
+ * So if your application has allocated any memory, this is where to free it.
+ */
+static void
+icmpv6stat_finish(void *tapdata)
+{
+    icmpv6stat_t *icmpv6stat = (icmpv6stat_t *)tapdata;
+
+    g_slist_free_full(icmpv6stat->rt_list, g_free);
+    g_free(icmpv6stat->filter);
+    g_free(icmpv6stat);
+}
+
+
+static int compare_doubles(const void *a, const void *b)
 {
     double ad, bd;
 
@@ -87,8 +113,8 @@ static gint compare_doubles(gconstpointer a, gconstpointer b)
 /* This callback is invoked whenever the tap system has seen a packet we might
  * be interested in.  The function is to be used to only update internal state
  * information in the *tapdata structure, and if there were state changes which
- * requires the window to be redrawn, return 1 and (*draw) will be called
- * sometime later.
+ * requires the window to be redrawn, return TAP_PACKET_REDRAW and (*draw) will
+ * be called sometime later.
  *
  * This function should be as lightweight as possible since it executes
  * together with the normal wireshark dissectors.  Try to push as much
@@ -107,7 +133,7 @@ static gint compare_doubles(gconstpointer a, gconstpointer b)
  *  TAP_PACKET_REDRAW: state has changed, call (*draw) sometime later
  */
 static tap_packet_status
-icmpv6stat_packet(void *tapdata, packet_info *pinfo _U_, epan_dissect_t *edt _U_, const void *data)
+icmpv6stat_packet(void *tapdata, packet_info *pinfo _U_, epan_dissect_t *edt _U_, const void *data, tap_flags_t flags _U_)
 {
     icmpv6stat_t *icmpv6stat = (icmpv6stat_t *)tapdata;
     const icmp_transaction_t *trans = (const icmp_transaction_t *)data;
@@ -191,6 +217,7 @@ static void compute_stats(icmpv6stat_t *icmpv6stat, double *mean, double *med, d
  * output device.  Since this is tshark, the only output is stdout.
  * TShark will only call this callback once, which is when tshark has finished
  * reading all packets and exits.
+ * (But this may soon change; see #20432.)
  * If used with wireshark this may be called any time, perhaps once every 3
  * seconds or so.
  * This function may even be called in parallel with (*reset) or (*draw), so
@@ -238,7 +265,7 @@ icmpv6stat_draw(void *tapdata)
             100.0 * lost / icmpv6stat->num_rqsts);
         printf("Minimum   Maximum   Mean      Median    SDeviation     Min Frame Max Frame\n");
         printf("%-10.3f%-10.3f%-10.3f%-10.3f%-10.3f     %-10u%-10u\n",
-            icmpv6stat->min_msecs >= G_MAXUINT ? 0.0 : icmpv6stat->min_msecs,
+            icmpv6stat->min_msecs >= UINT_MAX ? 0.0 : icmpv6stat->min_msecs,
             icmpv6stat->max_msecs, mean, med, sdev,
             icmpv6stat->min_frame, icmpv6stat->max_frame);
     } else {
@@ -256,7 +283,7 @@ icmpv6stat_draw(void *tapdata)
  * and it creates a new instance to store statistics in and registers this new
  * instance for the icmpv6 tap.
  */
-static void
+static bool
 icmpv6stat_init(const char *opt_arg, void *userdata _U_)
 {
     icmpv6stat_t *icmpv6stat;
@@ -269,10 +296,10 @@ icmpv6stat_init(const char *opt_arg, void *userdata _U_)
     icmpv6stat = (icmpv6stat_t *)g_try_malloc(sizeof(icmpv6stat_t));
     if (icmpv6stat == NULL) {
         cmdarg_err("Couldn't register icmpv6,srt tap: Out of memory");
-        exit(1);
+        return false;
     }
     memset(icmpv6stat, 0, sizeof(icmpv6stat_t));
-    icmpv6stat->min_msecs = 1.0 * G_MAXUINT;
+    icmpv6stat->min_msecs = 1.0 * UINT_MAX;
 
     icmpv6stat->filter = g_strdup(filter);
 
@@ -287,7 +314,7 @@ icmpv6stat_init(const char *opt_arg, void *userdata _U_)
  */
 
     error_string = register_tap_listener("icmpv6", icmpv6stat, icmpv6stat->filter,
-        TL_REQUIRES_NOTHING, icmpv6stat_reset, icmpv6stat_packet, icmpv6stat_draw, NULL);
+        TL_REQUIRES_NOTHING, icmpv6stat_reset, icmpv6stat_packet, icmpv6stat_draw, icmpv6stat_finish);
     if (error_string) {
         /* error, we failed to attach to the tap. clean up */
         g_free(icmpv6stat->filter);
@@ -295,8 +322,10 @@ icmpv6stat_init(const char *opt_arg, void *userdata _U_)
 
         cmdarg_err("Couldn't register icmpv6,srt tap: %s", error_string->str);
         g_string_free(error_string, TRUE);
-        exit(1);
+        return false;
     }
+
+    return true;
 }
 
 static stat_tap_ui icmpv6stat_ui = {
@@ -313,16 +342,3 @@ register_tap_listener_icmpv6stat(void)
 {
     register_stat_tap_ui(&icmpv6stat_ui, NULL);
 }
-
-/*
- * Editor modelines  -  https://www.wireshark.org/tools/modelines.html
- *
- * Local variables:
- * c-basic-offset: 4
- * tab-width: 8
- * indent-tabs-mode: nil
- * End:
- *
- * vi: set shiftwidth=4 tabstop=8 expandtab:
- * :indentSize=4:tabSize=8:noTabs=true:
- */

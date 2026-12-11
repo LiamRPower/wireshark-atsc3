@@ -54,150 +54,152 @@
 
 #include "config.h"
 
-#include <string.h>
-
 #include <epan/packet.h>
-#include <epan/exceptions.h>
 #include <epan/addr_resolv.h>
 #include <epan/expert.h>
+#include <epan/tfs.h>
 #include <epan/prefs.h>
+
+#include <wsutil/ws_roundup.h>
+
 #include "packet-dcerpc.h"
 #include "packet-dcom.h"
 
 void proto_register_dcom (void);
 void proto_reg_handoff_dcom (void);
 
-static int proto_dcom = -1;
+static int proto_dcom;
 
-gboolean dcom_prefs_display_unmarshalling_details = FALSE;
+bool dcom_prefs_display_unmarshalling_details;
 
 
-static gint ett_dcom_this = -1;
-/* static int hf_dcom_this_version_major = -1; */
-/* static int hf_dcom_this_version_minor = -1; */
-static int hf_dcom_this_flags = -1;
-static int hf_dcom_this_res = -1;
-static int hf_dcom_this_cid = -1;
+static int ett_dcom_this;
+/* static int hf_dcom_this_version_major; */
+/* static int hf_dcom_this_version_minor; */
+static int hf_dcom_this_flags;
+static int hf_dcom_this_res;
+static int hf_dcom_this_cid;
 
-static gint ett_dcom_that = -1;
-static int hf_dcom_that_flags = -1;
+static int ett_dcom_that;
+static int hf_dcom_that_flags;
 
-static gint ett_dcom_extent = -1;
-static int hf_dcom_extent = -1;
-static int hf_dcom_extent_array_count = -1;
-static int hf_dcom_extent_array_res = -1;
-static int hf_dcom_extent_size = -1;
-static int hf_dcom_extent_id = -1;
+static int ett_dcom_extent;
+static int hf_dcom_extent;
+static int hf_dcom_extent_array_count;
+static int hf_dcom_extent_array_res;
+static int hf_dcom_extent_size;
+static int hf_dcom_extent_id;
 
-static int hf_dcom_hresult = -1;
-static int hf_dcom_tobedone = -1;
-static int hf_dcom_nospec = -1;
-static int hf_dcom_array_size = -1;
-static int hf_dcom_pointer_val = -1;
+static int hf_dcom_hresult;
+static int hf_dcom_tobedone;
+static int hf_dcom_nospec;
+static int hf_dcom_array_size;
+static int hf_dcom_pointer_val;
 
 /* COMVERSION */
-static int hf_dcom_version_major = -1;
-static int hf_dcom_version_minor = -1;
+static int hf_dcom_version_major;
+static int hf_dcom_version_minor;
 
-static gint ett_dcom_lpwstr = -1;
-static int hf_dcom_max_count = -1;
-static int hf_dcom_offset = -1;
-static int hf_dcom_byte_length = -1;
-/* static int hf_dcom_actual_count = -1; */
+static int ett_dcom_lpwstr;
+static int hf_dcom_max_count;
+static int hf_dcom_offset;
+static int hf_dcom_byte_length;
+/* static int hf_dcom_actual_count; */
 
-static gint ett_dcom_objref = -1;
-static int hf_dcom_objref = -1;
-static int hf_dcom_objref_signature = -1;
-static int hf_dcom_objref_flags = -1;
-int hf_dcom_iid = -1;
-int hf_dcom_clsid = -1;
-static int hf_dcom_objref_resolver_address = -1;
-static int hf_dcom_objref_cbextension = -1;
-static int hf_dcom_objref_size = -1;
+static int ett_dcom_objref;
+static int hf_dcom_objref;
+static int hf_dcom_objref_signature;
+static int hf_dcom_objref_flags;
+int hf_dcom_iid;
+int hf_dcom_clsid;
+static int hf_dcom_objref_resolver_address;
+static int hf_dcom_objref_cbextension;
+static int hf_dcom_objref_size;
 
-static gint ett_dcom_stdobjref = -1;
-static int hf_dcom_stdobjref = -1;
-static int hf_dcom_stdobjref_flags = -1;
-static int hf_dcom_stdobjref_public_refs = -1;
-int hf_dcom_oxid = -1;
-int hf_dcom_oid = -1;
-int hf_dcom_ipid = -1;
+static int ett_dcom_stdobjref;
+static int hf_dcom_stdobjref;
+static int hf_dcom_stdobjref_flags;
+static int hf_dcom_stdobjref_public_refs;
+int hf_dcom_oxid;
+int hf_dcom_oid;
+int hf_dcom_ipid;
 
 
-static gint ett_dcom_custobjref = -1;
-static int hf_dcom_custobjref = -1;
+static int ett_dcom_custobjref;
+static int hf_dcom_custobjref;
 
-static gint ett_dcom_dualstringarray = -1;
-static gint ett_dcom_dualstringarray_binding = -1;
-static int hf_dcom_dualstringarray_num_entries = -1;
-static int hf_dcom_dualstringarray_security_offset = -1;
-static int hf_dcom_dualstringarray_string = -1;
-static int hf_dcom_dualstringarray_string_network_addr = -1;
-static int hf_dcom_dualstringarray_string_tower_id = -1;
-static int hf_dcom_dualstringarray_security = -1;
-static int hf_dcom_dualstringarray_security_authn_svc = -1;
-static int hf_dcom_dualstringarray_security_authz_svc = -1;
-static int hf_dcom_dualstringarray_security_princ_name = -1;
+static int ett_dcom_dualstringarray;
+static int ett_dcom_dualstringarray_binding;
+static int hf_dcom_dualstringarray_num_entries;
+static int hf_dcom_dualstringarray_security_offset;
+static int hf_dcom_dualstringarray_string;
+static int hf_dcom_dualstringarray_string_network_addr;
+static int hf_dcom_dualstringarray_string_tower_id;
+static int hf_dcom_dualstringarray_security;
+static int hf_dcom_dualstringarray_security_authn_svc;
+static int hf_dcom_dualstringarray_security_authz_svc;
+static int hf_dcom_dualstringarray_security_princ_name;
 
-static gint ett_dcom_interface_pointer = -1;
-static int hf_dcom_interface_pointer = -1;
-static int hf_dcom_ip_cnt_data = -1;
+static int ett_dcom_interface_pointer;
+static int hf_dcom_interface_pointer;
+static int hf_dcom_ip_cnt_data;
 
-static gint ett_dcom_safearray = -1;
-static int hf_dcom_safearray = -1;
-static int hf_dcom_sa_dims32 = -1;
-static int hf_dcom_sa_dims16 = -1;
-static int hf_dcom_sa_features = -1;
-static int hf_dcom_sa_element_size = -1;
-static int hf_dcom_sa_locks = -1;
-static int hf_dcom_sa_vartype32 = -1;
-static int hf_dcom_sa_vartype16 = -1;
-static int hf_dcom_sa_elements = -1;
-static int hf_dcom_sa_bound_elements = -1;
-static int hf_dcom_sa_low_bound = -1;
+static int ett_dcom_safearray;
+static int hf_dcom_safearray;
+static int hf_dcom_sa_dims32;
+static int hf_dcom_sa_dims16;
+static int hf_dcom_sa_features;
+static int hf_dcom_sa_element_size;
+static int hf_dcom_sa_locks;
+static int hf_dcom_sa_vartype32;
+static int hf_dcom_sa_vartype16;
+static int hf_dcom_sa_elements;
+static int hf_dcom_sa_bound_elements;
+static int hf_dcom_sa_low_bound;
 
-static gint ett_dcom_sa_features = -1;
-static int hf_dcom_sa_features_auto = -1;
-static int hf_dcom_sa_features_static = -1;
-static int hf_dcom_sa_features_embedded = -1;
-static int hf_dcom_sa_features_fixedsize = -1;
-static int hf_dcom_sa_features_record = -1;
-static int hf_dcom_sa_features_have_iid = -1;
-static int hf_dcom_sa_features_have_vartype = -1;
-static int hf_dcom_sa_features_bstr = -1;
-static int hf_dcom_sa_features_unknown = -1;
-static int hf_dcom_sa_features_dispatch = -1;
-static int hf_dcom_sa_features_variant = -1;
+static int ett_dcom_sa_features;
+static int hf_dcom_sa_features_auto;
+static int hf_dcom_sa_features_static;
+static int hf_dcom_sa_features_embedded;
+static int hf_dcom_sa_features_fixedsize;
+static int hf_dcom_sa_features_record;
+static int hf_dcom_sa_features_have_iid;
+static int hf_dcom_sa_features_have_vartype;
+static int hf_dcom_sa_features_bstr;
+static int hf_dcom_sa_features_unknown;
+static int hf_dcom_sa_features_dispatch;
+static int hf_dcom_sa_features_variant;
 
-static gint ett_dcom_variant = -1;
-/* static int hf_dcom_variant = -1; */
-static int hf_dcom_variant_type = -1;
-static int hf_dcom_variant_size = -1;
-static int hf_dcom_variant_rpc_res = -1;
-static int hf_dcom_variant_wres = -1;
-static int hf_dcom_variant_type32 = -1;
+static int ett_dcom_variant;
+/* static int hf_dcom_variant; */
+static int hf_dcom_variant_type;
+static int hf_dcom_variant_size;
+static int hf_dcom_variant_rpc_res;
+static int hf_dcom_variant_wres;
+static int hf_dcom_variant_type32;
 
-static int hf_dcom_vt_bool = -1;
-static int hf_dcom_vt_i1 = -1;
-static int hf_dcom_vt_i2 = -1;
-static int hf_dcom_vt_i4 = -1;
-static int hf_dcom_vt_i8 = -1;	/* only inside a SAFEARRAY, not in VARIANTs */
-static int hf_dcom_vt_cy = -1;
-static int hf_dcom_vt_ui1 = -1;
-static int hf_dcom_vt_ui2 = -1;
-static int hf_dcom_vt_ui4 = -1;
-static int hf_dcom_vt_ui8 = -1;
-static int hf_dcom_vt_r4 = -1;
-static int hf_dcom_vt_r8 = -1;
-static int hf_dcom_vt_date = -1;
-static int hf_dcom_vt_bstr = -1;
-static int hf_dcom_vt_byref = -1;
-static int hf_dcom_vt_dispatch = -1;
+static int hf_dcom_vt_bool;
+static int hf_dcom_vt_i1;
+static int hf_dcom_vt_i2;
+static int hf_dcom_vt_i4;
+static int hf_dcom_vt_i8;	/* only inside a SAFEARRAY, not in VARIANTs */
+static int hf_dcom_vt_cy;
+static int hf_dcom_vt_ui1;
+static int hf_dcom_vt_ui2;
+static int hf_dcom_vt_ui4;
+static int hf_dcom_vt_ui8;
+static int hf_dcom_vt_r4;
+static int hf_dcom_vt_r8;
+static int hf_dcom_vt_date;
+static int hf_dcom_vt_bstr;
+static int hf_dcom_vt_byref;
+static int hf_dcom_vt_dispatch;
 
-static expert_field ei_dcom_dissetion_incomplete = EI_INIT;
-static expert_field ei_dcom_no_spec = EI_INIT;
-static expert_field ei_dcom_hresult_expert = EI_INIT;
-static expert_field ei_dcom_dualstringarray_mult_ip = EI_INIT;
+static expert_field ei_dcom_dissection_incomplete;
+static expert_field ei_dcom_no_spec;
+static expert_field ei_dcom_hresult_expert;
+static expert_field ei_dcom_safearray_elemsize;
+static expert_field ei_dcom_dualstringarray_mult_ip;
 
 /* this/that extension UUIDs */
 static e_guid_t uuid_debug_ext =    { 0xf1f19680, 0x4d2a, 0x11ce, { 0xa6, 0x6a, 0x00, 0x20, 0xaf, 0x6e, 0x72, 0xf4} };
@@ -215,9 +217,7 @@ static const e_guid_t iid_act_prop_in =   { 0x000001A2, 0x0000, 0x0000, { 0xC0, 
 static const e_guid_t iid_act_prop_out =  { 0x000001A3, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46} };
 #endif
 
-static GList *dcom_machines   = NULL;
-static GList *dcom_interfaces = NULL;
-static GList *dcom_marshalers = NULL;
+static GList *dcom_marshalers;
 
 static const value_string dcom_thisthat_flag_vals[] = {
 	{ 0, "INFO_NULL" },
@@ -233,65 +233,114 @@ static const value_string dcom_boolean_flag_vals[] = {
 };
 #endif
 
-#ifdef DEBUG
-void dcom_interface_dump(void) {
-	dcom_machine_t *machine;
-	dcom_object_t *object;
-	dcom_interface_t *interf;
-	GList *machines;
-	GList *objects;
-	GList *interfaces;
+/*
+ * The interface database is kept in file scope maps, so that looking up
+ * or adding an entry does not depend on the number of entries already
+ * known. Entries are only added on the first pass over a frame.
+ */
+#define DCOM_KEY_MAX 32
 
+typedef struct dcom_key_s {
+	size_t		len;
+	uint8_t		buf[DCOM_KEY_MAX];
+} dcom_key_t;
 
-	for(machines = dcom_machines; machines != NULL; machines = g_list_next(machines)) {
-		machine = (dcom_machine_t *)machines->data;
-		/*g_warning("Machine(#%4u): IP:%s", machine->first_packet, address_to_str(wmem_packet_scope(), &machine->ip));*/
+static wmem_map_t *dcom_machine_map;	/* address -> machine */
+static wmem_map_t *dcom_object_map;	/* machine, oid -> object */
+static wmem_map_t *dcom_interface_map;	/* object, ipid -> interface */
+static wmem_map_t *dcom_ipid_map;	/* ipid -> first interface */
 
-		for(objects = machine->objects; objects != NULL; objects = g_list_next(objects)) {
-			object = (dcom_object_t *)objects->data;
-			/*g_warning(" Object(#%4u): OID:0x%" G_GINT64_MODIFIER "x private:%p", object->first_packet, object->oid, object->private_data);*/
+static unsigned
+dcom_key_hash(const void *k)
+{
+	const dcom_key_t *key = (const dcom_key_t *)k;
 
-			for(interfaces = object->interfaces; interfaces != NULL; interfaces = g_list_next(interfaces)) {
-				interf = (dcom_interface_t *)interfaces->data;
-				/*g_warning("  Interface(#%4u): iid:%s",
-					  interf->first_packet, guids_resolve_guid_to_str(&interf->iid));
-				g_warning("   ipid:%s", guids_resolve_guid_to_str(&interf->ipid));*/
-			}
-		}
+	return wmem_strong_hash(key->buf, key->len);
+}
+
+static gboolean
+dcom_key_equal(const void *k1, const void *k2)
+{
+	const dcom_key_t *key1 = (const dcom_key_t *)k1;
+	const dcom_key_t *key2 = (const dcom_key_t *)k2;
+
+	return key1->len == key2->len && memcmp(key1->buf, key2->buf, key1->len) == 0;
+}
+
+static dcom_key_t *
+dcom_key_new(wmem_allocator_t *scope)
+{
+	return wmem_new0(scope, dcom_key_t);
+}
+
+static void
+dcom_key_append(dcom_key_t *key, const void *data, size_t len)
+{
+	memcpy(&key->buf[key->len], data, len);
+	key->len += len;
+}
+
+static void
+dcom_maps_init(void)
+{
+	if (dcom_machine_map == NULL) {
+		dcom_machine_map = wmem_map_new(wmem_file_scope(), dcom_key_hash, dcom_key_equal);
+		dcom_object_map = wmem_map_new(wmem_file_scope(), dcom_key_hash, dcom_key_equal);
+		dcom_interface_map = wmem_map_new(wmem_file_scope(), dcom_key_hash, dcom_key_equal);
+		dcom_ipid_map = wmem_map_new(wmem_file_scope(), dcom_key_hash, dcom_key_equal);
 	}
 }
-#endif
+
+static void
+dcom_ipid_append(dcom_key_t *key, const e_guid_t *ipid)
+{
+	dcom_key_append(key, &ipid->data1, sizeof(ipid->data1));
+	dcom_key_append(key, &ipid->data2, sizeof(ipid->data2));
+	dcom_key_append(key, &ipid->data3, sizeof(ipid->data3));
+	dcom_key_append(key, ipid->data4, sizeof(ipid->data4));
+}
 
 dcom_interface_t *dcom_interface_find(packet_info *pinfo _U_, const address *addr _U_, e_guid_t *ipid)
 {
-	dcom_interface_t *interf;
-	GList *interfaces;
+	dcom_key_t key;
 
-
-	if(memcmp(ipid, &uuid_null, sizeof(uuid_null)) == 0)
+	if(memcmp(ipid, &uuid_null, sizeof(uuid_null)) == 0 || dcom_ipid_map == NULL)
 	{
 		return NULL;
 	}
 
-	for(interfaces = dcom_interfaces; interfaces != NULL; interfaces = g_list_next(interfaces)) {
-		interf = (dcom_interface_t *)interfaces->data;
-
-		if(memcmp(&interf->ipid, ipid, sizeof(e_guid_t)) == 0) {
-			return interf;
-		}
-	}
-
-	return NULL;
+	memset(&key, 0, sizeof(key));
+	dcom_ipid_append(&key, ipid);
+	return (dcom_interface_t *)wmem_map_lookup(dcom_ipid_map, &key);
 }
 
 
-dcom_interface_t *dcom_interface_new(packet_info *pinfo, const address *addr, e_guid_t *iid, guint64 oxid, guint64 oid, e_guid_t *ipid)
+/* Remember the interface by IPID, the first one added wins. */
+static void
+dcom_ipid_add(dcom_interface_t *interf)
 {
-	GList *dcom_iter;
+	dcom_key_t key;
+	dcom_key_t *newkey;
+
+	memset(&key, 0, sizeof(key));
+	dcom_ipid_append(&key, &interf->ipid);
+	if (wmem_map_contains(dcom_ipid_map, &key)) {
+		return;
+	}
+	newkey = dcom_key_new(wmem_file_scope());
+	*newkey = key;
+	wmem_map_insert(dcom_ipid_map, newkey, interf);
+}
+
+
+dcom_interface_t *dcom_interface_new(packet_info *pinfo, const address *addr, e_guid_t *iid, uint64_t oxid, uint64_t oid, e_guid_t *ipid)
+{
 	dcom_machine_t *machine;
 	dcom_object_t *object;
 	dcom_interface_t *interf;
-
+	dcom_key_t key;
+	dcom_key_t *newkey;
+	bool visited = PINFO_FD_VISITED(pinfo);
 
 	if( memcmp(iid, &uuid_null, sizeof(uuid_null)) == 0 ||
 	    memcmp(ipid, &uuid_null, sizeof(uuid_null)) == 0)
@@ -299,8 +348,16 @@ dcom_interface_t *dcom_interface_new(packet_info *pinfo, const address *addr, e_
 		return NULL;
 	}
 
+	dcom_maps_init();
+
 	if(oxid == 0 || oid == 0) {
-		/*g_warning("interface_new#%u", pinfo->num);*/
+		/* An interface without a known object, only found by IPID. */
+		memset(&key, 0, sizeof(key));
+		dcom_ipid_append(&key, ipid);
+		interf = (dcom_interface_t *)wmem_map_lookup(dcom_ipid_map, &key);
+		if (interf != NULL || visited) {
+			return interf;
+		}
 
 		interf = wmem_new(wmem_file_scope(), dcom_interface_t);
 		interf->parent = NULL;
@@ -309,42 +366,46 @@ dcom_interface_t *dcom_interface_new(packet_info *pinfo, const address *addr, e_
 		interf->iid = *iid;
 		interf->ipid = *ipid;
 
-		dcom_interfaces = g_list_append(dcom_interfaces, interf);
+		dcom_ipid_add(interf);
 		return interf;
 	}
 
 	/* find machine */
-	dcom_iter = dcom_machines;
-	while(dcom_iter != NULL) {
-		machine = (dcom_machine_t *)dcom_iter->data;
-		if(cmp_address(&machine->ip, addr) == 0) {
-			break;
-		}
-		dcom_iter = g_list_next(dcom_iter);
+	if (addr->len > DCOM_KEY_MAX - 1) {
+		return NULL;
 	}
+	memset(&key, 0, sizeof(key));
+	key.buf[0] = (uint8_t)addr->type;
+	key.len = 1;
+	dcom_key_append(&key, addr->data, addr->len);
+	machine = (dcom_machine_t *)wmem_map_lookup(dcom_machine_map, &key);
 
 	/* create new machine if not found */
-	if(dcom_iter == NULL) {
-		machine = g_new(dcom_machine_t,1);
-		copy_address(&machine->ip, addr);
+	if(machine == NULL) {
+		if (visited) {
+			return NULL;
+		}
+		machine = wmem_new0(wmem_file_scope(), dcom_machine_t);
+		copy_address_wmem(wmem_file_scope(), &machine->ip, addr);
 		machine->objects = NULL;
 		machine->first_packet = pinfo->num;
-		dcom_machines = g_list_append(dcom_machines, machine);
+		newkey = dcom_key_new(wmem_file_scope());
+		*newkey = key;
+		wmem_map_insert(dcom_machine_map, newkey, machine);
 	}
 
 	/* find object */
-	dcom_iter = machine->objects;
-	while(dcom_iter != NULL) {
-		object = (dcom_object_t *)dcom_iter->data;
-		if(object->oid == oid) {
-			break;
-		}
-		dcom_iter = g_list_next(dcom_iter);
-	}
+	memset(&key, 0, sizeof(key));
+	dcom_key_append(&key, &machine, sizeof(machine));
+	dcom_key_append(&key, &oid, sizeof(oid));
+	object = (dcom_object_t *)wmem_map_lookup(dcom_object_map, &key);
 
 	/* create new object if not found */
-	if(dcom_iter == NULL) {
-		object = g_new(dcom_object_t,1);
+	if(object == NULL) {
+		if (visited) {
+			return NULL;
+		}
+		object = wmem_new0(wmem_file_scope(), dcom_object_t);
 		object->parent = machine;
 		object->interfaces = NULL;
 		object->private_data = NULL;
@@ -352,30 +413,33 @@ dcom_interface_t *dcom_interface_new(packet_info *pinfo, const address *addr, e_
 		object->oid = oid;
 		object->oxid = oxid;
 
-		machine->objects = g_list_append(machine->objects, object);
+		newkey = dcom_key_new(wmem_file_scope());
+		*newkey = key;
+		wmem_map_insert(dcom_object_map, newkey, object);
 	}
 
 	/* find interface */
-	dcom_iter = object->interfaces;
-	while(dcom_iter != NULL) {
-		interf = (dcom_interface_t *)dcom_iter->data;
-		if(memcmp(&interf->ipid, ipid, sizeof(e_guid_t)) == 0) {
-			break;
-		}
-		dcom_iter = g_list_next(dcom_iter);
-	}
+	memset(&key, 0, sizeof(key));
+	dcom_key_append(&key, &object, sizeof(object));
+	dcom_ipid_append(&key, ipid);
+	interf = (dcom_interface_t *)wmem_map_lookup(dcom_interface_map, &key);
 
 	/* create new interface if not found */
-	if(dcom_iter == NULL) {
-		interf = g_new(dcom_interface_t,1);
+	if(interf == NULL) {
+		if (visited) {
+			return NULL;
+		}
+		interf = wmem_new0(wmem_file_scope(), dcom_interface_t);
 		interf->parent = object;
 		interf->private_data = NULL;
 		interf->first_packet = pinfo->num;
 		interf->iid = *iid;
 		interf->ipid = *ipid;
 
-		object->interfaces = g_list_append(object->interfaces, interf);
-		dcom_interfaces = g_list_append(dcom_interfaces, interf);
+		newkey = dcom_key_new(wmem_file_scope());
+		*newkey = key;
+		wmem_map_insert(dcom_interface_map, newkey, interf);
+		dcom_ipid_add(interf);
 	}
 
 	return interf;
@@ -667,23 +731,23 @@ static const value_string dcom_vt_bool_vals[] = {
 
 
 /* dissect extension to DCOM "this" and "that" */
-static int
-dissect_dcom_extent(tvbuff_t *tvb, int offset,
-	packet_info *pinfo, proto_tree *tree, dcerpc_info *di, guint8 *drep)
+static unsigned
+dissect_dcom_extent(tvbuff_t *tvb, unsigned offset,
+	packet_info *pinfo, proto_tree *tree, dcerpc_info *di, uint8_t *drep)
 {
-	guint32 u32ArraySize;
-	guint32 u32ArraySize2;
-	guint32 u32Pointer;
-	guint32 u32VariableOffset;
-	guint32 u32Idx;
-	guint32 u32SubStart;
+	uint32_t u32ArraySize;
+	uint32_t u32ArraySize2;
+	uint32_t u32Pointer;
+	uint32_t u32VariableOffset;
+	uint32_t u32Idx;
+	uint32_t u32SubStart;
 	proto_item *sub_item;
 	proto_tree *sub_tree;
 
-	guint32 u32ArrayCount;
-	guint32 u32ArrayRes;
+	uint32_t u32ArrayCount;
+	uint32_t u32ArrayRes;
 
-	guint32 u32ExtentSize;
+	uint32_t u32ExtentSize;
 	e_guid_t uuidExtend;
 	const char *uuid_name;
 
@@ -726,7 +790,7 @@ dissect_dcom_extent(tvbuff_t *tvb, int offset,
 					  hf_dcom_extent_id, &uuidExtend);
 
 			/* look for a registered uuid name */
-			if((uuid_name = guids_get_uuid_name(&uuidExtend)) != NULL) {
+			if((uuid_name = guids_get_guid_name(&uuidExtend, pinfo->pool)) != NULL) {
 				proto_tree_add_guid_format_value(sub_tree, hf_dcom_extent_id, tvb,
 								 offset, sizeof(e_guid_t), (e_guid_t *) &uuidExtend,
 								 "%s (%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x)",
@@ -770,18 +834,18 @@ dissect_dcom_extent(tvbuff_t *tvb, int offset,
 
 
 /* dissect DCOM "this" (start of every DCOM request) */
-int
-dissect_dcom_this(tvbuff_t *tvb, int offset,
-	packet_info *pinfo, proto_tree *tree, dcerpc_info *di, guint8 *drep)
+unsigned
+dissect_dcom_this(tvbuff_t *tvb, unsigned offset,
+	packet_info *pinfo, proto_tree *tree, dcerpc_info *di, uint8_t *drep)
 {
-	guint16 u16VersionMajor;
-	guint16 u16VersionMinor;
-	guint32 u32Flags;
-	guint32 u32Res;
+	uint16_t u16VersionMajor;
+	uint16_t u16VersionMinor;
+	uint32_t u32Flags;
+	uint32_t u32Res;
 	e_guid_t uuidCausality;
 	proto_item *sub_item;
 	proto_tree *sub_tree;
-	guint32 u32SubStart;
+	uint32_t u32SubStart;
 	proto_item *pi;
 
 	sub_item = proto_tree_add_protocol_format(tree, proto_dcom, tvb, offset, 0,
@@ -804,13 +868,13 @@ dissect_dcom_this(tvbuff_t *tvb, int offset,
 
 	/* update subtree header */
 	proto_item_append_text(sub_item, ", V%u.%u, Causality ID: %s",
-		u16VersionMajor, u16VersionMinor, guids_resolve_guid_to_str(&uuidCausality));
+		u16VersionMajor, u16VersionMinor, guids_resolve_guid_to_str(&uuidCausality, pinfo->pool));
 	proto_item_set_len(sub_item, offset - u32SubStart);
 
 	if(memcmp(&di->call_data->object_uuid, &uuid_null, sizeof(uuid_null)) != 0) {
 		pi = proto_tree_add_guid_format(tree, hf_dcom_ipid, tvb, offset, 0,
 			(e_guid_t *) &di->call_data->object_uuid,
-			"Object UUID/IPID: %s", guids_resolve_guid_to_str(&di->call_data->object_uuid));
+			"Object UUID/IPID: %s", guids_resolve_guid_to_str(&di->call_data->object_uuid, pinfo->pool));
 		proto_item_set_generated(pi);
 	}
 
@@ -819,13 +883,13 @@ dissect_dcom_this(tvbuff_t *tvb, int offset,
 
 
 /* dissect DCOM "that" (start of every DCOM response) */
-int
-dissect_dcom_that(tvbuff_t *tvb, int offset,
-	packet_info *pinfo, proto_tree *tree, dcerpc_info *di, guint8 *drep) {
-	guint32 u32Flags;
+unsigned
+dissect_dcom_that(tvbuff_t *tvb, unsigned offset,
+	packet_info *pinfo, proto_tree *tree, dcerpc_info *di, uint8_t *drep) {
+	uint32_t u32Flags;
 	proto_item *sub_item;
 	proto_tree *sub_tree;
-	guint32 u32SubStart;
+	uint32_t u32SubStart;
 	proto_item *pi;
 
 	sub_item = proto_tree_add_protocol_format(tree, proto_dcom, tvb, offset, 0,
@@ -844,7 +908,7 @@ dissect_dcom_that(tvbuff_t *tvb, int offset,
 	if(memcmp(&di->call_data->object_uuid, &uuid_null, sizeof(uuid_null)) != 0) {
 		pi = proto_tree_add_guid_format(tree, hf_dcom_ipid, tvb, offset, 0,
 			(e_guid_t *) &di->call_data->object_uuid,
-			"Object UUID/IPID: %s", guids_resolve_guid_to_str(&di->call_data->object_uuid));
+			"Object UUID/IPID: %s", guids_resolve_guid_to_str(&di->call_data->object_uuid, pinfo->pool));
 		proto_item_set_generated(pi);
 	}
 
@@ -853,9 +917,9 @@ dissect_dcom_that(tvbuff_t *tvb, int offset,
 
 
 /* dissect simple dcom request, DCOM "this" only */
-int
-dissect_dcom_simple_rqst(tvbuff_t *tvb, int offset,
-	packet_info *pinfo, proto_tree *tree, dcerpc_info *di, guint8 *drep)
+unsigned
+dissect_dcom_simple_rqst(tvbuff_t *tvb, unsigned offset,
+	packet_info *pinfo, proto_tree *tree, dcerpc_info *di, uint8_t *drep)
 {
 
 	offset = dissect_dcom_this(tvb, offset, pinfo, tree, di, drep);
@@ -865,11 +929,11 @@ dissect_dcom_simple_rqst(tvbuff_t *tvb, int offset,
 
 
 /* dissect simple dcom response, DCOM "that" and returned HRESULT only */
-int
-dissect_dcom_simple_resp(tvbuff_t *tvb, int offset,
-	packet_info *pinfo, proto_tree *tree, dcerpc_info *di, guint8 *drep)
+unsigned
+dissect_dcom_simple_resp(tvbuff_t *tvb, unsigned offset,
+	packet_info *pinfo, proto_tree *tree, dcerpc_info *di, uint8_t *drep)
 {
-	guint32 u32HResult;
+	uint32_t u32HResult;
 
 
 	offset = dissect_dcom_that(tvb, offset, pinfo, tree, di, drep);
@@ -878,7 +942,7 @@ dissect_dcom_simple_resp(tvbuff_t *tvb, int offset,
 				      &u32HResult);
 
 	col_append_fstr(pinfo->cinfo, COL_INFO, " -> %s",
-			val_to_str(u32HResult, dcom_hresult_vals, "Unknown (0x%08x)") );
+			val_to_str(pinfo->pool, u32HResult, dcom_hresult_vals, "Unknown (0x%08x)") );
 
 
 	return offset;
@@ -886,9 +950,9 @@ dissect_dcom_simple_resp(tvbuff_t *tvb, int offset,
 
 
 /* dissect a dcerpc array size */
-int
-dissect_dcom_dcerpc_array_size(tvbuff_t *tvb, gint offset, packet_info *pinfo,
-		       proto_tree *tree, dcerpc_info *di, guint8 *drep, guint32 *pu32ArraySize)
+unsigned
+dissect_dcom_dcerpc_array_size(tvbuff_t *tvb, unsigned offset, packet_info *pinfo,
+		       proto_tree *tree, dcerpc_info *di, uint8_t *drep, uint32_t *pu32ArraySize)
 {
 
 
@@ -906,9 +970,9 @@ dissect_dcom_dcerpc_array_size(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 
 
 /* dissect a dcerpc pointer value */
-int
-dissect_dcom_dcerpc_pointer(tvbuff_t *tvb, gint offset, packet_info *pinfo,
-		       proto_tree *tree, dcerpc_info *di, guint8 *drep, guint32 *pu32Pointer)
+unsigned
+dissect_dcom_dcerpc_pointer(tvbuff_t *tvb, unsigned offset, packet_info *pinfo,
+		       proto_tree *tree, dcerpc_info *di, uint8_t *drep, uint32_t *pu32Pointer)
 {
 
 	/* en-/disable this by preference setting */
@@ -926,16 +990,16 @@ dissect_dcom_dcerpc_pointer(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 
 /* mark data as "ToBeDone" */
 /* XXX: handout data to generic "unknown data" dissector? */
-extern int
-dissect_dcom_tobedone_data(tvbuff_t *tvb, int offset,
-	packet_info *pinfo, proto_tree *tree, guint8 *drep _U_, int length)
+extern unsigned
+dissect_dcom_tobedone_data(tvbuff_t *tvb, unsigned offset,
+	packet_info *pinfo, proto_tree *tree, uint8_t *drep _U_, int length)
 {
 	proto_item *item;
 
 
 	item = proto_tree_add_item(tree, hf_dcom_tobedone, tvb, offset, length, ENC_NA);
 	proto_item_set_generated(item);
-	expert_add_info(pinfo, item, &ei_dcom_dissetion_incomplete);
+	expert_add_info(pinfo, item, &ei_dcom_dissection_incomplete);
 
 	offset += length;
 
@@ -945,9 +1009,9 @@ dissect_dcom_tobedone_data(tvbuff_t *tvb, int offset,
 
 /* mark data as "No Specification Available" */
 /* XXX: handout data to generic "unknown data" dissector? */
-extern int
-dissect_dcom_nospec_data(tvbuff_t *tvb, int offset,
-	packet_info *pinfo, proto_tree *tree, guint8 *drep _U_, int length)
+extern unsigned
+dissect_dcom_nospec_data(tvbuff_t *tvb, unsigned offset,
+	packet_info *pinfo, proto_tree *tree, uint8_t *drep _U_, int length)
 {
 	proto_item *item;
 
@@ -963,12 +1027,12 @@ dissect_dcom_nospec_data(tvbuff_t *tvb, int offset,
 
 
 /* dissect an indexed WORD, something like: "FieldName[1]: 0x1234" */
-int
-dissect_dcom_indexed_WORD(tvbuff_t *tvb, int offset,	packet_info *pinfo,
-					 proto_tree *tree, dcerpc_info *di, guint8 *drep,
-					 int hfindex, guint16 * pu16WORD, int field_index)
+unsigned
+dissect_dcom_indexed_WORD(tvbuff_t *tvb, unsigned offset,	packet_info *pinfo,
+					 proto_tree *tree, dcerpc_info *di, uint8_t *drep,
+					 int hfindex, uint16_t * pu16WORD, int field_index)
 {
-	guint16 u16WORD;
+	uint16_t u16WORD;
 
 
 	/* dissect the WORD, but don't add to tree */
@@ -993,12 +1057,12 @@ dissect_dcom_indexed_WORD(tvbuff_t *tvb, int offset,	packet_info *pinfo,
 
 
 /* dissect an indexed DWORD, something like: "FieldName[1]: 0x12345678" */
-int
-dissect_dcom_indexed_DWORD(tvbuff_t *tvb, int offset,	packet_info *pinfo,
-					 proto_tree *tree, dcerpc_info *di, guint8 *drep,
-					 int hfindex, guint32 * pu32DWORD, int field_index)
+unsigned
+dissect_dcom_indexed_DWORD(tvbuff_t *tvb, unsigned offset,	packet_info *pinfo,
+					 proto_tree *tree, dcerpc_info *di, uint8_t *drep,
+					 int hfindex, uint32_t * pu32DWORD, int field_index)
 {
-	guint32 u32DWORD;
+	uint32_t u32DWORD;
 
 
 	/* dissect the DWORD, but don't add to tree */
@@ -1023,12 +1087,12 @@ dissect_dcom_indexed_DWORD(tvbuff_t *tvb, int offset,	packet_info *pinfo,
 
 
 /* dissect hresult field of a usual DCOM call (create "raw" item) */
-int
-dissect_dcom_HRESULT_item(tvbuff_t *tvb, int offset,	packet_info *pinfo,
-					 proto_tree *tree, dcerpc_info *di, guint8 *drep,
-					 guint32 * pu32HResult, int field_index, proto_item **item)
+unsigned
+dissect_dcom_HRESULT_item(tvbuff_t *tvb, unsigned offset,	packet_info *pinfo,
+					 proto_tree *tree, dcerpc_info *di, uint8_t *drep,
+					 uint32_t * pu32HResult, int field_index, proto_item **item)
 {
-	guint32 u32HResult;
+	uint32_t u32HResult;
 
 	/* dissect the DWORD, but don't add to tree */
 	offset = dissect_dcom_DWORD(tvb, offset, pinfo, NULL /*tree*/, di, drep,
@@ -1047,12 +1111,12 @@ dissect_dcom_HRESULT_item(tvbuff_t *tvb, int offset,	packet_info *pinfo,
 
 
 /* dissect hresult field of a usual DCOM call (separate method, because often used) */
-int
-dissect_dcom_HRESULT(tvbuff_t *tvb, int offset,	packet_info *pinfo,
-					 proto_tree *tree, dcerpc_info *di, guint8 *drep,
-					 guint32 * pu32HResult)
+unsigned
+dissect_dcom_HRESULT(tvbuff_t *tvb, unsigned offset,	packet_info *pinfo,
+					 proto_tree *tree, dcerpc_info *di, uint8_t *drep,
+					 uint32_t * pu32HResult)
 {
-	guint32 u32HResult;
+	uint32_t u32HResult;
 	proto_item *item = NULL;
 
 	/* dissect the DWORD, but don't add to tree */
@@ -1068,7 +1132,7 @@ dissect_dcom_HRESULT(tvbuff_t *tvb, int offset,	packet_info *pinfo,
 	/* XXX - move this to the callers of this function, to provide a more detailed error output */
 	if(u32HResult & 0x80000000) {
 		expert_add_info_format(pinfo, item, &ei_dcom_hresult_expert, "Hresult: %s",
-			val_to_str(u32HResult, dcom_hresult_vals, "Unknown (0x%x)"));
+			val_to_str(pinfo->pool, u32HResult, dcom_hresult_vals, "Unknown (0x%x)"));
 	}
 	if (pu32HResult)
 		*pu32HResult = u32HResult;
@@ -1078,12 +1142,12 @@ dissect_dcom_HRESULT(tvbuff_t *tvb, int offset,	packet_info *pinfo,
 
 
 /* partial results of indexed DCOM subcalls (e.g.: from a kind of array) */
-int
-dissect_dcom_indexed_HRESULT(tvbuff_t *tvb, int offset,	packet_info *pinfo,
-					 proto_tree *tree, dcerpc_info *di, guint8 *drep,
-					 guint32 * pu32HResult, int field_index)
+unsigned
+dissect_dcom_indexed_HRESULT(tvbuff_t *tvb, unsigned offset,	packet_info *pinfo,
+					 proto_tree *tree, dcerpc_info *di, uint8_t *drep,
+					 uint32_t * pu32HResult, int field_index)
 {
-	guint32 u32HResult;
+	uint32_t u32HResult;
 	proto_item *item = NULL;
 
 
@@ -1102,7 +1166,7 @@ dissect_dcom_indexed_HRESULT(tvbuff_t *tvb, int offset,	packet_info *pinfo,
 	/* XXX - move this to the callers of this function, to provide a more detailed error output */
 	if(u32HResult & 0x80000000) {
 		expert_add_info_format(pinfo, item, &ei_dcom_hresult_expert, "Hresult: %s",
-			val_to_str(u32HResult, dcom_hresult_vals, "Unknown (0x%x)"));
+			val_to_str(pinfo->pool, u32HResult, dcom_hresult_vals, "Unknown (0x%x)"));
 	}
 	if (pu32HResult)
 		*pu32HResult = u32HResult;
@@ -1112,10 +1176,10 @@ dissect_dcom_indexed_HRESULT(tvbuff_t *tvb, int offset,	packet_info *pinfo,
 
 
 
-int
-dissect_dcom_COMVERSION(tvbuff_t *tvb, int offset, packet_info *pinfo,
-						proto_tree *tree, dcerpc_info *di, guint8 *drep,
-						guint16	* pu16VersionMajor, guint16 * pu16VersionMinor)
+unsigned
+dissect_dcom_COMVERSION(tvbuff_t *tvb, unsigned offset, packet_info *pinfo,
+						proto_tree *tree, dcerpc_info *di, uint8_t *drep,
+						uint16_t	* pu16VersionMajor, uint16_t * pu16VersionMinor)
 {
 
 	offset = dissect_dcom_WORD(tvb, offset, pinfo, tree, di, drep,
@@ -1127,33 +1191,33 @@ dissect_dcom_COMVERSION(tvbuff_t *tvb, int offset, packet_info *pinfo,
 }
 
 
-int
-dissect_dcom_SAFEARRAY(tvbuff_t *tvb, int offset, packet_info *pinfo,
-						proto_tree *tree, dcerpc_info *di, guint8 *drep, int hfindex _U_, sa_callback_t sacb)
+unsigned
+dissect_dcom_SAFEARRAY(tvbuff_t *tvb, unsigned offset, packet_info *pinfo,
+						proto_tree *tree, dcerpc_info *di, uint8_t *drep, int hfindex _U_, sa_callback_t sacb)
 {
-	guint32 u32Dims;
-	guint16 u16Dims;
-	guint16 u16Features;
-	guint32 u32ElementSize;
-	guint32 u32VarType;
-	guint32 u32Elements;
-	guint32 u32Pointer;
-	guint32 u32BoundElements;
-	guint32 u32LowBound;
-	gchar cData[100];
-	guint32 u32ArraySize;
-	guint32 u32VariableOffset;
-	guint32 u32Data;
-	guint16 u16Data;
-	guint8	u8Data;
-	guint16 u16Locks;
-	guint16 u16VarType;
+	uint32_t u32Dims;
+	uint16_t u16Dims;
+	uint16_t u16Features;
+	uint32_t u32ElementSize;
+	uint32_t u32VarType;
+	uint32_t u32Elements;
+	uint32_t u32Pointer;
+	uint32_t u32BoundElements;
+	uint32_t u32LowBound;
+	char cData[100];
+	uint32_t u32ArraySize;
+	uint32_t u32VariableOffset;
+	uint32_t u32Data;
+	uint16_t u16Data;
+	uint8_t	u8Data;
+	uint16_t u16Locks;
+	uint16_t u16VarType;
 	proto_item *sub_item;
 	proto_tree *sub_tree;
-	guint32 u32SubStart;
-	guint32 u32TmpOffset;
+	uint32_t u32SubStart;
+	uint32_t u32TmpOffset;
 
-	static const int * features[] = {
+	static int * const features[] = {
 		&hf_dcom_sa_features_variant,
 		&hf_dcom_sa_features_dispatch,
 		&hf_dcom_sa_features_unknown,
@@ -1203,23 +1267,33 @@ dissect_dcom_SAFEARRAY(tvbuff_t *tvb, int offset, packet_info *pinfo,
 	offset = dissect_dcom_dcerpc_pointer(tvb, offset, pinfo, sub_tree, di, drep, &u32Pointer);
 
 	u32BoundElements = 0;
-	while(u32Dims--) {
+	while(u32Dims != 0) {
 		offset = dissect_dcom_DWORD(tvb, offset, pinfo, sub_tree, di, drep,
 							hf_dcom_sa_bound_elements, &u32BoundElements);
 		offset = dissect_dcom_DWORD(tvb, offset, pinfo, sub_tree, di, drep,
 							hf_dcom_sa_low_bound, &u32LowBound);
+		u32Dims--;
 	}
 
 	offset = dissect_dcom_dcerpc_array_size(tvb, offset, pinfo, sub_tree, di, drep, &u32ArraySize);
 
-	tvb_ensure_bytes_exist(tvb, offset, u32ArraySize * u32ElementSize);
+	if (u32ElementSize == 0 && u32ArraySize != 0) {
+		/* the elements would not move the offset, and the caller would be
+		 * sent back to the start of them */
+		expert_add_info(pinfo, sub_item, &ei_dcom_safearray_elemsize);
+		proto_item_set_len(sub_item, offset - u32SubStart);
+		return offset;
+	}
+
+	/* 64 bit product, the 32 bit one could wrap */
+	tvb_ensure_bytes_exist64(tvb, offset, (uint64_t)u32ArraySize * u32ElementSize);
 	u32VariableOffset = offset + u32ArraySize * u32ElementSize;
 
 	if(sacb) {
 		sacb(tvb, offset, pinfo, tree, di, drep, u32VarType, u32ArraySize);
 	}
 
-	while(u32ArraySize--) {
+	while(u32ArraySize) {
 		switch(u32VarType) {
 			case(WIRESHARK_VT_ERROR):
 				offset = dissect_dcom_HRESULT(tvb, offset, pinfo, sub_tree, di, drep,
@@ -1261,24 +1335,25 @@ dissect_dcom_SAFEARRAY(tvbuff_t *tvb, int offset, packet_info *pinfo,
 				u32VariableOffset = dissect_dcom_tobedone_data(tvb, u32VariableOffset, pinfo, sub_tree, drep,
 								10000);
 		}
+		u32ArraySize--;
 	}
 
 	/* update subtree header */
 	proto_item_append_text(sub_item, ": Elements: %u/%u VarType: %s",
 			       u32Elements, u32BoundElements,
-			       val_to_str(u32VarType, dcom_variant_type_vals, "Unknown (0x%08x)") );
+			       val_to_str(pinfo->pool, u32VarType, dcom_variant_type_vals, "Unknown (0x%08x)") );
 
 	proto_item_set_len(sub_item, u32VariableOffset - u32SubStart);
 
-	return u32VariableOffset;
+	return MAX(offset, u32VariableOffset);
 }
 
 
 
-int
-dissect_dcom_VARTYPE(tvbuff_t *tvb, int offset,	packet_info *pinfo,
-					proto_tree *tree, dcerpc_info *di, guint8 *drep,
-					guint16 *pu16VarType)
+unsigned
+dissect_dcom_VARTYPE(tvbuff_t *tvb, unsigned offset,	packet_info *pinfo,
+					proto_tree *tree, dcerpc_info *di, uint8_t *drep,
+					uint16_t *pu16VarType)
 {
 
 	offset = dissect_dcom_WORD(tvb, offset, pinfo, tree, di, drep,
@@ -1288,34 +1363,33 @@ dissect_dcom_VARTYPE(tvbuff_t *tvb, int offset,	packet_info *pinfo,
 }
 
 
-int
-dissect_dcom_VARIANT(tvbuff_t *tvb, int offset, packet_info *pinfo,
-					 proto_tree *tree, dcerpc_info *di, guint8 *drep, int hfindex)
+unsigned
+// NOLINTNEXTLINE(misc-no-recursion)
+dissect_dcom_VARIANT(tvbuff_t *tvb, unsigned offset, packet_info *pinfo,
+					 proto_tree *tree, dcerpc_info *di, uint8_t *drep, int hfindex)
 {
-	guint32	u32Size;
-	guint32 u32RPCRes;
-	guint16 u16Res;
-	guint32 u32SubStart;
+	uint32_t	u32Size;
+	uint32_t u32RPCRes;
+	uint16_t u16Res;
+	uint32_t u32SubStart;
 	proto_item *sub_item;
 	proto_tree *sub_tree;
-	guint16 u16VarType;
-	guint32 u32VarType;
+	uint16_t u16VarType;
+	uint32_t u32VarType;
 
-	guint8	u8Data;
-	guint16 u16Data;
-	guint32 u32Data;
-	guint64 u64Data;
-	gint64 cyData;
-	gchar cData[500];
-	guint32 u32Pointer;
-	gfloat	f32Data;
-	gdouble f64Data;
+	uint8_t	u8Data;
+	uint16_t u16Data;
+	uint32_t u32Data;
+	uint64_t u64Data;
+	int64_t cyData;
+	char cData[500];
+	uint32_t u32Pointer;
+	float	f32Data;
+	double f64Data;
 
 
 	/* alignment of 8 needed for a VARIANT */
-	if (offset % 8) {
-		offset += 8 - (offset % 8);
-	}
+	offset = WS_ROUNDUP_8(offset);
 
 	sub_item = proto_tree_add_item(tree, hfindex, tvb, offset, 0, ENC_BIG_ENDIAN);
 	sub_tree = proto_item_add_subtree(sub_item, ett_dcom_variant);
@@ -1349,6 +1423,7 @@ dissect_dcom_VARIANT(tvbuff_t *tvb, int offset, packet_info *pinfo,
 		offset = dissect_dcom_dcerpc_pointer(tvb, offset, pinfo, sub_tree, di, drep, &u32Pointer);
 	}
 
+	increment_dissection_depth(pinfo);
 	switch (u32VarType) {
 		case(WIRESHARK_VT_EMPTY):
 			break;
@@ -1382,9 +1457,9 @@ dissect_dcom_VARIANT(tvbuff_t *tvb, int offset, packet_info *pinfo,
 			break;
 		case(WIRESHARK_VT_CY):
 				offset = dissect_dcom_I8(tvb, offset, pinfo, NULL, di, drep,
-						0, &cyData);
+						-1, (uint64_t*)&cyData);
 				proto_tree_add_int64_format(sub_tree, hf_dcom_vt_cy, tvb, offset - 8,
-						8, cyData, "%s: %" G_GINT64_FORMAT ".%.04" G_GINT64_FORMAT,
+						8, cyData, "%s: %" PRId64 ".%.04" PRId64,
 						proto_registrar_get_name(hf_dcom_vt_cy),
 						cyData / 10000, ABS(cyData % 10000));
 			break;
@@ -1445,10 +1520,11 @@ dissect_dcom_VARIANT(tvbuff_t *tvb, int offset, packet_info *pinfo,
 			offset = dissect_dcom_tobedone_data(tvb, offset, pinfo, sub_tree, drep,
 							10000);
 	}
+	decrement_dissection_depth(pinfo);
 
 	/* update subtree header */
 	proto_item_append_text(sub_item, ": %s",
-		val_to_str(u16VarType, dcom_variant_type_vals, "Unknown (0x%08x)") );
+		val_to_str(pinfo->pool, u16VarType, dcom_variant_type_vals, "Unknown (0x%08x)") );
 
 	proto_item_set_len(sub_item, offset - u32SubStart);
 
@@ -1456,12 +1532,12 @@ dissect_dcom_VARIANT(tvbuff_t *tvb, int offset, packet_info *pinfo,
 }
 
 
-int
-dissect_dcom_UUID(tvbuff_t *tvb, int offset,
-	packet_info *pinfo, proto_tree *tree, dcerpc_info *di, guint8 *drep,
+unsigned
+dissect_dcom_UUID(tvbuff_t *tvb, unsigned offset,
+	packet_info *pinfo, proto_tree *tree, dcerpc_info *di, uint8_t *drep,
 	int hfindex, e_guid_t *pdata)
 {
-	const gchar *uuid_name;
+	const char *uuid_name;
 	header_field_info *hfi;
 	e_guid_t uuid;
 
@@ -1472,7 +1548,7 @@ dissect_dcom_UUID(tvbuff_t *tvb, int offset,
 
 	/* add to the tree */
 	hfi = proto_registrar_get_nth(hfindex);
-	uuid_name = guids_get_uuid_name(&uuid);
+	uuid_name = guids_get_guid_name(&uuid, pinfo->pool);
 	if(uuid_name) {
 		proto_tree_add_guid_format(tree, hfindex, tvb, offset-16, 16, (e_guid_t *) &uuid,
 			  "%s: %s (%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x)",
@@ -1501,12 +1577,12 @@ dissect_dcom_UUID(tvbuff_t *tvb, int offset,
 }
 
 
-int
-dissect_dcom_append_UUID(tvbuff_t *tvb, int offset,
-	packet_info *pinfo, proto_tree *tree, dcerpc_info *di, guint8 *drep,
+unsigned
+dissect_dcom_append_UUID(tvbuff_t *tvb, unsigned offset,
+	packet_info *pinfo, proto_tree *tree, dcerpc_info *di, uint8_t *drep,
 	int hfindex, int field_index, e_guid_t *uuid)
 {
-	const gchar *uuid_name;
+	const char *uuid_name;
 	proto_item *pi;
 	header_field_info *hfi;
 
@@ -1518,7 +1594,7 @@ dissect_dcom_append_UUID(tvbuff_t *tvb, int offset,
 						hfindex, uuid);
 
 	/* look for a registered uuid name */
-	uuid_name = guids_get_uuid_name(uuid);
+	uuid_name = guids_get_guid_name(uuid, pinfo->pool);
 
 	/* add to the tree */
 	hfi = proto_registrar_get_nth(hfindex);
@@ -1561,29 +1637,29 @@ dissect_dcom_append_UUID(tvbuff_t *tvb, int offset,
 /* get a wide character string from tvb (zero terminated or limited through inLength) */
 /* the string will be converted to ASCII if possible or simple hexdump otherwise */
 /* outLength is in output bytes including zero termination output */
-static int
-dcom_tvb_get_nwstringz0(tvbuff_t *tvb, gint offset, guint32 inLength, gchar *pszStr, guint32 outLength, gboolean *isPrintable)
+static unsigned
+dcom_tvb_get_nwstringz0(tvbuff_t *tvb, unsigned offset, uint32_t inLength, char *pszStr, uint32_t outLength, bool *isPrintable)
 {
-	guint32 u32Idx;
-	guint32 u32IdxA;
-	guint32 u32IdxW;
-	guint32 inLengthWithoutNullDelimiter = 0;
+	uint32_t u32Idx;
+	uint32_t u32IdxA;
+	uint32_t u32IdxW;
+	uint32_t inLengthWithoutNullDelimiter = 0;
 
-	guint8	u8Tmp1;
-	guint8	u8Tmp2;
+	uint8_t	u8Tmp1;
+	uint8_t	u8Tmp2;
 
 
-	*isPrintable = TRUE;
+	*isPrintable = true;
 	inLengthWithoutNullDelimiter = inLength == 0 ? 0 : inLength -1;
 
 	/* we must have at least the space for the zero termination */
 	DISSECTOR_ASSERT(outLength >= 1);
 
-	/* determine length and printablility of the string */
+	/* determine length and printability of the string */
 	for(u32Idx = 0; u32Idx < inLengthWithoutNullDelimiter; u32Idx+=2) {
 		/* the marshalling direction of a WCHAR is fixed! */
-		u8Tmp1 = tvb_get_guint8(tvb, offset+u32Idx);
-		u8Tmp2 = tvb_get_guint8(tvb, offset+u32Idx+1);
+		u8Tmp1 = tvb_get_uint8(tvb, offset+u32Idx);
+		u8Tmp2 = tvb_get_uint8(tvb, offset+u32Idx+1);
 
 		/* is this the zero termination? */
 		if (u8Tmp1 == 0 && u8Tmp2 == 0) {
@@ -1595,7 +1671,7 @@ dcom_tvb_get_nwstringz0(tvbuff_t *tvb, gint offset, guint32 inLength, gchar *psz
 		/* 10 = New Line, 13 = Carriage Return */
 		/* XXX - there are probably more printable chars than isprint() */
 		if(!(g_ascii_isprint(u8Tmp1) || u8Tmp1 == 10 || u8Tmp1 == 13)|| u8Tmp2 != 0) {
-			*isPrintable = FALSE;
+			*isPrintable = false;
 		}
 	}
 
@@ -1603,20 +1679,20 @@ dcom_tvb_get_nwstringz0(tvbuff_t *tvb, gint offset, guint32 inLength, gchar *psz
 	/* (including optional zero termination) */
 
 	/* if this is a printable string? */
-	if(*isPrintable == TRUE) {
+	if(*isPrintable == true) {
 		/* convert to ascii (every "2nd char") */
 		/* XXX - is it possible to convert to UTF8, so the output functions work with it? */
 		for(u32IdxA = 0, u32IdxW = 0;
 		    u32IdxW < u32Idx && u32IdxA < outLength-2;
 		    u32IdxW+=2, u32IdxA++) {
-			pszStr[u32IdxA] = tvb_get_guint8(tvb, offset+u32IdxW);
+			pszStr[u32IdxA] = tvb_get_uint8(tvb, offset+u32IdxW);
 		}
 	} else {
 		/* convert to hexdump */
 		for(u32IdxA = 0, u32IdxW = 0;
 		    u32IdxW < u32Idx && u32IdxA < outLength-2;
 		    u32IdxW++, u32IdxA+=2) {
-			g_snprintf(&pszStr[u32IdxA], 3, "%02X", tvb_get_guint8(tvb, offset+u32IdxW));
+			snprintf(&pszStr[u32IdxA], 3, "%02X", tvb_get_uint8(tvb, offset+u32IdxW));
 		}
 	}
 
@@ -1631,25 +1707,23 @@ dcom_tvb_get_nwstringz0(tvbuff_t *tvb, gint offset, guint32 inLength, gchar *psz
 /* dissect a LPWSTR into a given buffer */
 /* use FT_STRING for hfindex */
 /* u32MaxStr is maximum length of string (including trailing zero) */
-int
-dissect_dcom_indexed_LPWSTR(tvbuff_t *tvb, gint offset, packet_info *pinfo,
-		       proto_tree *tree, dcerpc_info *di, guint8 *drep, int hfindex,
-					   gchar *pszStr, guint32 u32MaxStr, int field_index)
+unsigned
+dissect_dcom_indexed_LPWSTR(tvbuff_t *tvb, unsigned offset, packet_info *pinfo,
+		       proto_tree *tree, dcerpc_info *di, uint8_t *drep, int hfindex,
+					   char *pszStr, uint32_t u32MaxStr, int field_index)
 {
-	guint32 u32MaxCount;
-	guint32 u32Offset;
-	guint32 u32ArraySize;
-	guint32 u32StrStart;
+	uint32_t u32MaxCount;
+	uint32_t u32Offset;
+	uint32_t u32ArraySize;
+	uint32_t u32StrStart;
 	proto_item *sub_item;
 	proto_tree *sub_tree;
-	guint32 u32SubStart;
-	gboolean isPrintable;
+	uint32_t u32SubStart;
+	bool isPrintable;
 
 
 	/* alignment of 4 needed */
-	if (offset % 4) {
-		offset += 4 - (offset % 4);
-	}
+	offset = WS_ROUNDUP_4(offset);
 
 	/* add subtree item */
 	sub_item = proto_tree_add_string(tree, hfindex, tvb, offset, 0, "");
@@ -1684,10 +1758,10 @@ dissect_dcom_indexed_LPWSTR(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 }
 
 
-int
-dissect_dcom_LPWSTR(tvbuff_t *tvb, gint offset, packet_info *pinfo,
-		       proto_tree *tree, dcerpc_info *di, guint8 *drep, int hfindex,
-					   gchar *pszStr, guint32 u32MaxStr)
+unsigned
+dissect_dcom_LPWSTR(tvbuff_t *tvb, unsigned offset, packet_info *pinfo,
+		       proto_tree *tree, dcerpc_info *di, uint8_t *drep, int hfindex,
+					   char *pszStr, uint32_t u32MaxStr)
 {
 
 
@@ -1699,23 +1773,21 @@ dissect_dcom_LPWSTR(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 /* dissect a BSTR to tree and into a given buffer (use FT_STRING for hfindex) */
 /* u32MaxStr is maximum length of string (including trailing zero) */
 /* (Hint: the BSTR space is always as long as the maximum size) */
-int
-dissect_dcom_BSTR(tvbuff_t *tvb, gint offset, packet_info *pinfo,
-		       proto_tree *tree, dcerpc_info *di, guint8 *drep, int hfindex,
-					   gchar *pszStr, guint32 u32MaxStr)
+unsigned
+dissect_dcom_BSTR(tvbuff_t *tvb, unsigned offset, packet_info *pinfo,
+		       proto_tree *tree, dcerpc_info *di, uint8_t *drep, int hfindex,
+					   char *pszStr, uint32_t u32MaxStr)
 {
-	guint32 u32MaxCount;
-	guint32 u32ArraySize;
-	gint strStart, subStart, realOffset;
+	uint32_t u32MaxCount;
+	uint32_t u32ArraySize;
+	int strStart, subStart, realOffset;
 	proto_item *sub_item;
 	proto_tree *sub_tree;
-	guint32 u32ByteLength;
-	gboolean isPrintable;
+	uint32_t u32ByteLength;
+	bool isPrintable;
 
 	/* alignment of 4 needed */
-	if (offset % 4) {
-		offset += 4 - (offset % 4);
-	}
+	offset = WS_ROUNDUP_4(offset);
 
 	/* add subtree item */
 	sub_item = proto_tree_add_string(tree, hfindex, tvb, offset, 0, "");
@@ -1729,7 +1801,7 @@ dissect_dcom_BSTR(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 	offset = dissect_dcom_dcerpc_array_size(tvb, offset, pinfo, sub_tree, di, drep,
 			&u32ArraySize);
 
-	if ((guint32)offset + u32ArraySize*2 > G_MAXINT) {
+	if ((uint32_t)offset + u32ArraySize*2 > INT_MAX) {
 		pszStr[0] = 0;
 		return offset;
 	}
@@ -1755,30 +1827,30 @@ dissect_dcom_BSTR(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 
 
 /* dissect an DUALSTRINGARRAY */
-int
-dissect_dcom_DUALSTRINGARRAY(tvbuff_t *tvb, gint offset, packet_info *pinfo,
-		       proto_tree *tree, dcerpc_info *di, guint8 *drep, int hfindex, gchar *ip)
+unsigned
+dissect_dcom_DUALSTRINGARRAY(tvbuff_t *tvb, unsigned offset, packet_info *pinfo,
+		       proto_tree *tree, dcerpc_info *di, uint8_t *drep, int hfindex, char *ip)
 {
-	guint16	u16NumEntries;
-	guint16	u16SecurityOffset;
-	gchar	szStr[1000];
-	guint32	u32MaxStr = sizeof(szStr);
-	guint32	u32Start;
-	guint16 u16TowerId;
-	guint16 u16SecurityAuthnSvc;
-	guint16 u16SecurityAuthzSvc;
+	uint16_t	u16NumEntries;
+	uint16_t	u16SecurityOffset;
+	char	szStr[1000];
+	uint32_t	u32MaxStr = sizeof(szStr);
+	uint32_t	u32Start;
+	uint16_t u16TowerId;
+	uint16_t u16SecurityAuthnSvc;
+	uint16_t u16SecurityAuthzSvc;
 	proto_item *sub_item;
 	proto_tree *sub_tree;
-	guint32	u32SubStart;
-	guint32	u32StringBindings = 0;
-	guint32	u32SecurityBindings = 0;
+	uint32_t	u32SubStart;
+	uint32_t	u32StringBindings = 0;
+	uint32_t	u32SecurityBindings = 0;
 	proto_item *subsub_item;
 	proto_tree *subsub_tree;
-	guint32	u32SubSubStart;
-	gboolean isPrintable;
-	guint32 first_ip = 0;
-	guint32 curr_ip = 0;
-	guint32 ipaddr;
+	uint32_t	u32SubSubStart;
+	bool isPrintable;
+	uint32_t first_ip = 0;
+	uint32_t curr_ip = 0;
+	uint32_t ipaddr;
 	proto_item *pi;
 
 
@@ -1815,7 +1887,7 @@ dissect_dcom_DUALSTRINGARRAY(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 			if(get_host_ipaddr(szStr, &curr_ip)) {
 
 				/*expert_add_info_format(pinfo, NULL, PI_UNDECODED, PI_WARN, "DUALSTRINGARRAY: IP:%s",
-				  ip_to_str( (guint8 *) &curr_ip));*/
+				  ip_to_str( (uint8_t *) &curr_ip));*/
 
 				if(first_ip == 0) {
 					if(ip != NULL) {
@@ -1830,7 +1902,7 @@ dissect_dcom_DUALSTRINGARRAY(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 						set_address(&curr_ip_addr, AT_IPv4, 4, &curr_ip);
 						expert_add_info_format(pinfo, pi, &ei_dcom_dualstringarray_mult_ip,
 								       "DUALSTRINGARRAY: multiple IP's %s %s",
-								       address_to_str(wmem_packet_scope(), &first_ip_addr), address_to_str(wmem_packet_scope(), &curr_ip_addr));
+								       address_to_str(pinfo->pool, &first_ip_addr), address_to_str(pinfo->pool, &curr_ip_addr));
 					}
 				}
 			}
@@ -1838,7 +1910,7 @@ dissect_dcom_DUALSTRINGARRAY(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 
 		proto_item_append_text(subsub_item, "[%u]: TowerId=%s, NetworkAddr=\"%s\"",
 			u32StringBindings,
-			val_to_str(u16TowerId, dcom_protseq_vals, "Unknown (0x%04x"),
+			val_to_str(pinfo->pool, u16TowerId, dcom_protseq_vals, "Unknown (0x%04x"),
 			szStr);
 		proto_item_set_len(subsub_item, offset - u32SubSubStart);
 	}
@@ -1881,16 +1953,16 @@ dissect_dcom_DUALSTRINGARRAY(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 
 
 /* dissect an STDOBJREF */
-int
-dissect_dcom_STDOBJREF(tvbuff_t *tvb, gint offset, packet_info *pinfo,
-		       proto_tree *tree, dcerpc_info *di, guint8 *drep, int hfindex _U_,
-		       guint64 *oxid, guint64 *oid, e_guid_t *ipid)
+unsigned
+dissect_dcom_STDOBJREF(tvbuff_t *tvb, unsigned offset, packet_info *pinfo,
+		       proto_tree *tree, dcerpc_info *di, uint8_t *drep, int hfindex _U_,
+		       uint64_t *oxid, uint64_t *oid, e_guid_t *ipid)
 {
-	guint32	u32Flags;
-	guint32	u32PublicRefs;
+	uint32_t	u32Flags;
+	uint32_t	u32PublicRefs;
 	proto_item *sub_item;
 	proto_tree *sub_tree;
-	guint32	u32SubStart;
+	uint32_t	u32SubStart;
 
 
 	/* add subtree header */
@@ -1912,7 +1984,7 @@ dissect_dcom_STDOBJREF(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 
 	/* append info to subtree header */
 	proto_item_append_text(sub_item, ": PublicRefs=%u IPID=%s",
-		u32PublicRefs, guids_resolve_guid_to_str(ipid));
+		u32PublicRefs, guids_resolve_guid_to_str(ipid, pinfo->pool));
 	proto_item_set_len(sub_item, offset - u32SubStart);
 
 	return offset;
@@ -1937,14 +2009,14 @@ dissect_dcom_STDOBJREF(tvbuff_t *tvb, gint offset, packet_info *pinfo,
  *
  */
 
-int
-dcom_register_rountine(dcom_dissect_fn_t routine, e_guid_t* uuid)
+unsigned
+dcom_register_routine(dcom_dissect_fn_t routine, e_guid_t* uuid)
 {
 	dcom_marshaler_t *marshaler;
 
 
 	/* check if exists already */
-	if (dcom_get_rountine_by_uuid(uuid))
+	if (dcom_get_routine_by_uuid(uuid))
 		return -1;
 
 	marshaler = wmem_new(wmem_file_scope(), dcom_marshaler_t);
@@ -1965,7 +2037,7 @@ dcom_register_rountine(dcom_dissect_fn_t routine, e_guid_t* uuid)
 
 
 dcom_dissect_fn_t
-dcom_get_rountine_by_uuid(const e_guid_t* uuid)
+dcom_get_routine_by_uuid(const e_guid_t* uuid)
 {
 	dcom_marshaler_t *marsh;
 	GList *marshalers;
@@ -1988,14 +2060,14 @@ dcom_get_rountine_by_uuid(const e_guid_t* uuid)
 }
 
 /* dissect an CUSTOM */
-static int
-dissect_dcom_CUSTOBJREF(tvbuff_t *tvb, gint offset, packet_info *pinfo,
-		               proto_tree *tree, dcerpc_info *di, guint8 *drep, int hfindex,
+static unsigned
+dissect_dcom_CUSTOBJREF(tvbuff_t *tvb, unsigned offset, packet_info *pinfo,
+		               proto_tree *tree, dcerpc_info *di, uint8_t *drep, int hfindex,
 		               e_guid_t *clsid, e_guid_t *iid)
 {
-	guint32    u32CBExtension;
-	guint32    u32Size;
-	guint32    u32SubStart;
+	uint32_t   u32CBExtension;
+	uint32_t   u32Size;
+	uint32_t   u32SubStart;
 	proto_item *sub_item;
 	proto_tree *sub_tree;
 	dcom_dissect_fn_t routine = NULL;
@@ -2015,9 +2087,9 @@ dissect_dcom_CUSTOBJREF(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 		    hf_dcom_objref_size, &u32Size);
 
 	/* the following data depends on the iid, get the routine by iid */
-	routine = dcom_get_rountine_by_uuid(iid);
+	routine = dcom_get_routine_by_uuid(iid);
 	if (routine){
-		offset = routine(tvb, offset, pinfo, sub_tree, di, drep, 0);
+		offset = routine(tvb, offset, pinfo, sub_tree, di, drep, u32Size);
 	}
 
 	/* append info to subtree header */
@@ -2028,22 +2100,22 @@ dissect_dcom_CUSTOBJREF(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 }
 
 /* dissect an OBJREF */
-int
-dissect_dcom_OBJREF(tvbuff_t *tvb, gint offset, packet_info *pinfo,
-		       proto_tree *tree, dcerpc_info *di, guint8 *drep, int hfindex, dcom_interface_t **interf)
+unsigned
+dissect_dcom_OBJREF(tvbuff_t *tvb, unsigned offset, packet_info *pinfo,
+		       proto_tree *tree, dcerpc_info *di, uint8_t *drep, int hfindex, dcom_interface_t **interf)
 {
-	guint32	u32Signature;
-	guint32	u32Flags;
+	uint32_t	u32Signature;
+	uint32_t	u32Flags;
 	e_guid_t iid;
 	e_guid_t clsid;
 	proto_item *sub_item;
 	proto_tree *sub_tree;
-	guint32	u32SubStart;
-	guint64 oxid = 0;
-	guint64 oid = 0;
+	uint32_t	u32SubStart;
+	uint64_t oxid = 0;
+	uint64_t oid = 0;
 	e_guid_t ipid;
 	dcom_interface_t *dcom_if = NULL;
-	gchar ip[4];
+	char ip[4];
 
 	memset(&ipid, 0, sizeof(ipid));
 	memset(ip, 0, sizeof(ip));
@@ -2070,15 +2142,18 @@ dissect_dcom_OBJREF(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 		break;
 		case(0x2):	/* handler (untested) */
 			offset = dissect_dcom_STDOBJREF(tvb, offset, pinfo, sub_tree, di, drep, hfindex,
-								&oxid, &oid, &iid);
+								&oxid, &oid, &ipid);
 			offset = dissect_dcom_UUID(tvb, offset, pinfo, sub_tree, di, drep,
 								hf_dcom_clsid, &clsid);
 			offset = dissect_dcom_DUALSTRINGARRAY(tvb, offset, pinfo, sub_tree, di, drep,
 								hf_dcom_objref_resolver_address, ip);
 		break;
 		case(0x4):	/* custom */
+		    /* A custom marshaler can hold an OBJREF of its own */
+		    increment_dissection_depth(pinfo);
 		    offset = dissect_dcom_CUSTOBJREF(tvb, offset, pinfo, sub_tree, di, drep, hfindex,
 		                        &clsid, &iid);
+		    decrement_dissection_depth(pinfo);
 		    break;
 	}
 
@@ -2105,15 +2180,15 @@ dissect_dcom_OBJREF(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 }
 
 /* dissect an MInterfacePointer */
-int
-dissect_dcom_MInterfacePointer(tvbuff_t *tvb, gint offset, packet_info *pinfo,
-		       proto_tree *tree, dcerpc_info *di, guint8 *drep, int hfindex, dcom_interface_t **interf)
+unsigned
+dissect_dcom_MInterfacePointer(tvbuff_t *tvb, unsigned offset, packet_info *pinfo,
+		       proto_tree *tree, dcerpc_info *di, uint8_t *drep, int hfindex, dcom_interface_t **interf)
 {
-	guint32	u32CntData;
-	guint32	u32ArraySize;
+	uint32_t	u32CntData;
+	uint32_t	u32ArraySize;
 	proto_item *sub_item;
 	proto_tree *sub_tree;
-	guint32	u32SubStart;
+	uint32_t	u32SubStart;
 
 
 	if (!hfindex) {
@@ -2139,11 +2214,11 @@ dissect_dcom_MInterfacePointer(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 }
 
 /* dissect a pointer to a MInterfacePointer */
-int
-dissect_dcom_PMInterfacePointer(tvbuff_t *tvb, gint offset, packet_info *pinfo,
-		       proto_tree *tree, dcerpc_info *di, guint8 *drep, int hfindex, dcom_interface_t **interf)
+unsigned
+dissect_dcom_PMInterfacePointer(tvbuff_t *tvb, unsigned offset, packet_info *pinfo,
+		       proto_tree *tree, dcerpc_info *di, uint8_t *drep, int hfindex, dcom_interface_t **interf)
 {
-	guint32 u32Pointer;
+	uint32_t u32Pointer;
 
 
 	offset = dissect_dcom_dcerpc_pointer(tvb, offset, pinfo, tree, di, drep, &u32Pointer);
@@ -2160,48 +2235,20 @@ dissect_dcom_PMInterfacePointer(tvbuff_t *tvb, gint offset, packet_info *pinfo,
 }
 
 static void dcom_cleanup(void) {
-	if (dcom_machines != NULL) {
-		GList *machines;
+	/*  The maps and their data are wmem_file_scoped, so there is nothing
+	 *  to free, only the pointers to forget.
+	 */
+	dcom_machine_map = NULL;
+	dcom_object_map = NULL;
+	dcom_interface_map = NULL;
+	dcom_ipid_map = NULL;
 
-		for(machines = dcom_machines; machines != NULL; machines = g_list_next(machines)) {
-			dcom_machine_t *machine = (dcom_machine_t *)machines->data;
-
-			if (machine->objects != NULL) {
-				GList *objects;
-				for(objects = machine->objects; objects != NULL; objects = g_list_next(objects)) {
-					dcom_object_t *object = (dcom_object_t *)objects->data;
-
-					if (object->interfaces != NULL) {
-						GList *interface;
-						for(interface = object->interfaces; interface != NULL; interface = g_list_next(interface)) {
-							g_free(interface->data);
-							interface->data = NULL; /* for good measure */
-						}
-						g_list_free(object->interfaces);
-						object->interfaces = NULL;  /* for good measure */
-					}
-
-					g_free(objects->data);
-					objects->data = NULL; /* for good measure */
-				}
-				g_list_free(machine->objects);
-				free_address(&machine->ip);
-				machine->objects = NULL; /* for good measure */
-			}
-
-			g_free(machines->data);
-			machines->data = NULL; /* for good measure */
-		}
-		g_list_free(dcom_machines);
-		dcom_machines = NULL;
-	}
-
-	/*  The data in dcom_interfaces is wmem_file_scoped so there's no need to free
+	/*  The data in dcom_marshalers is wmem_file_scoped so there's no need to free
 	 *  the data pointers.
 	 */
-	if (dcom_interfaces != NULL) {
-		g_list_free(dcom_interfaces);
-		dcom_interfaces = NULL;
+	if (dcom_marshalers != NULL) {
+		g_list_free(dcom_marshalers);
+		dcom_marshalers = NULL;
 	}
 }
 
@@ -2435,7 +2482,7 @@ proto_register_dcom (void)
 		{ "VARIANT", "dcom.sa.features_variant", FT_BOOLEAN, 16, TFS (&tfs_set_notset), WIRESHARK_FADF_VARIANT, NULL, HFILL }}
 	};
 
-	static gint *ett_dcom[] = {
+	static int *ett_dcom[] = {
 		&ett_dcom_this,
 		&ett_dcom_that,
 		&ett_dcom_extent,
@@ -2452,9 +2499,10 @@ proto_register_dcom (void)
 	};
 
 	static ei_register_info ei[] = {
-		{ &ei_dcom_dissetion_incomplete, { "dcom.dissetion_incomplete", PI_UNDECODED, PI_WARN, "Dissection incomplete", EXPFILL }},
+		{ &ei_dcom_dissection_incomplete, { "dcom.dissection_incomplete", PI_UNDECODED, PI_WARN, "Dissection incomplete", EXPFILL }},
 		{ &ei_dcom_no_spec, { "dcom.no_spec", PI_UNDECODED, PI_NOTE, "No specification available, dissection not possible", EXPFILL }},
 		{ &ei_dcom_hresult_expert, { "dcom.hresult.expert", PI_RESPONSE_CODE, PI_NOTE, "Hresult", EXPFILL }},
+		{ &ei_dcom_safearray_elemsize, { "dcom.safearray.elemsize", PI_MALFORMED, PI_ERROR, "SAFEARRAY element size is 0", EXPFILL }},
 		{ &ei_dcom_dualstringarray_mult_ip, { "dcom.dualstringarray.mult_ip", PI_UNDECODED, PI_NOTE, "DUALSTRINGARRAY Multiple IP", EXPFILL }},
 	};
 
@@ -2497,14 +2545,14 @@ void
 proto_reg_handoff_dcom (void)
 {
 	/* register some "well known" UUID's */
-	guids_add_uuid(&uuid_debug_ext, "Debug Information Body Extension");
-	guids_add_uuid(&uuid_ext_error_ext, "Extended Error Info Body Extension");
-	guids_add_uuid(&ipid_rem_unknown, "IRemUnknown");
-	guids_add_uuid(&iid_unknown, "IUnknown");
-	guids_add_uuid(&uuid_null, "NULL");
-	guids_add_uuid(&iid_class_factory, "IClassFactory");
-	guids_add_uuid(&iid_type_info, "ITypeInfo");
-	guids_add_uuid(&iid_provide_class_info, "IProvideClassInfo");
+	guids_add_guid(&uuid_debug_ext, "Debug Information Body Extension");
+	guids_add_guid(&uuid_ext_error_ext, "Extended Error Info Body Extension");
+	guids_add_guid(&ipid_rem_unknown, "IRemUnknown");
+	guids_add_guid(&iid_unknown, "IUnknown");
+	guids_add_guid(&uuid_null, "NULL");
+	guids_add_guid(&iid_class_factory, "IClassFactory");
+	guids_add_guid(&iid_type_info, "ITypeInfo");
+	guids_add_guid(&iid_provide_class_info, "IProvideClassInfo");
 
 	/* Currently, we have nothing to register for DCOM */
 }
