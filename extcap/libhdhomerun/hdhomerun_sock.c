@@ -21,7 +21,7 @@
 #include "hdhomerun.h"
 
 #if defined(_WIN32)
-#include <netioapi.h>
+#include <iphlpapi.h> /* not <netioapi.h>: MSVC needs it included via iphlpapi.h */
 #else
 #include <net/if.h>
 #endif
