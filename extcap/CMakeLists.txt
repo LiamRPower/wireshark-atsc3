@@ -280,14 +280,13 @@ if(BUILD_hdhomerun_alp)
 		${SOCKET_LIBRARY}
 	)
 	if(WIN32)
-		# Local interface detection, as upstream's Makefile chooses it
+		# hdhomerun_sock_windows.c also does local interface detection
 		list(APPEND libhdhomerun_FILES
 			libhdhomerun/hdhomerun_os_windows.c
 			libhdhomerun/hdhomerun_sock_windows.c
-			libhdhomerun/hdhomerun_sock_netdevice.c
 		)
-		# GetAdaptersInfo
-		list(APPEND hdhomerun_alp_LIBS iphlpapi)
+		# GetAdaptersAddresses, BCryptGenRandom
+		list(APPEND hdhomerun_alp_LIBS iphlpapi bcrypt)
 	else()
 		list(APPEND libhdhomerun_FILES
 			libhdhomerun/hdhomerun_os_posix.c

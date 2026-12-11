@@ -815,7 +815,7 @@ int main(int argc, char *argv[])
 	extcap_help_add_option(extcap_conf, "--hdhomerun_channel <channel_and_plps>", channel_connection_msg);
 	g_free(channel_connection_msg);
 
-	opterr = 0;
+	ws_opterr = 0;
 	ws_optind = 0;
 
 	if (argc == 1) {
