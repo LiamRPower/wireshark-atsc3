@@ -19,6 +19,7 @@
  */
 
 #include "hdhomerun.h"
+#include <bcrypt.h> /* BCryptGenRandom; not pulled in by windows.h */
 
 void random_getbytes(uint8_t *out, size_t length)
 {
